@@ -58,18 +58,24 @@
 //!   output nobody trusts to end) stops git once it wrote more than its cap,
 //!   and says so. A streamed one (`run_streamed`) keeps nothing of the output
 //!   and gives each piece to its caller, who can stop git too.
-//! - Bounds the memory of a bounded or streamed run, as far as the system lets
-//!   it: see `limit_memory`.
+//! - Bounds the memory of a bounded or streamed run (`MAX_GIT_MEMORY`): on
+//!   Linux by the system (`limit_memory`), elsewhere by a look at what git has
+//!   while it runs (`Watch`), which stops a git that has more.
 //!
 //! Every function here blocks the calling thread; async callers run
 //! them inside `tokio::task::spawn_blocking`.
 
+#[cfg(not(target_os = "linux"))]
+use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant};
+
+#[cfg(not(target_os = "linux"))]
+use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System};
 
 use crate::error::AppError;
 use crate::redact;
@@ -144,10 +150,15 @@ const WAITING_CHUNKS: usize = 64;
 const MAX_STDERR: usize = 1024 * 1024;
 
 /// The most memory that git gets in a bounded run, and each program that it
-/// starts by itself; only on Linux. Git 2.55 takes 0.8 GB at most to find a million
+/// starts by itself. Git 2.55 takes 0.8 GB at most to find a million
 /// files gone, and 2.4 GB for four million, which make the largest index that is
 /// compared.
 const MAX_GIT_MEMORY: u64 = 4 * 1024 * 1024 * 1024;
+
+/// How often a [`Watch`] looks. Most runs end before the first time, and git
+/// takes some 300 MB in this time when it takes all that it can get.
+#[cfg(not(target_os = "linux"))]
+const WATCH_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Windows `CREATE_NO_WINDOW` process-creation flag: a console
 /// subprocess spawned by the GUI must not flash a console window.
@@ -503,7 +514,7 @@ struct Collected<'each> {
     max_stdout: Option<usize>,
     /// The most of standard error that is kept, its end; `None` keeps all of it.
     max_stderr: Option<usize>,
-    /// The most memory that git gets, where the system bounds it.
+    /// The most memory that git gets, and each program that it starts.
     max_memory: Option<u64>,
     /// Git wrote more than `max_stdout`, or `each` wants no more.
     cut: bool,
@@ -579,9 +590,12 @@ fn execute(
     let mut child = command
         .spawn()
         .map_err(|e| AppError::Git(format!("failed to spawn `git {name}`: {e}")))?;
+    #[cfg(target_os = "linux")]
     if let Some(most) = collected.max_memory {
         limit_memory(&child, most);
     }
+    #[cfg(not(target_os = "linux"))]
+    let mut watch = collected.max_memory.map(|most| Watch::of(&child, most));
 
     let (tx, rx) = mpsc::sync_channel(WAITING_CHUNKS);
     if let Err(e) = start_pipe_threads(&mut child, stdin, tx, &mut collected) {
@@ -616,6 +630,21 @@ fn execute(
             break child
                 .wait()
                 .map_err(|e| AppError::Git(format!("failed to wait on `git {name}`: {e}")))?;
+        }
+        #[cfg(not(target_os = "linux"))]
+        if let Some(watch) = &mut watch
+            && watch.sees_too_much()
+        {
+            // Without the grace of a timeout, in which it would take more.
+            tree_kill::kill(&mut child);
+            child
+                .wait()
+                .inspect_err(|error| tracing::warn!(command = %name, %error, "reaping git failed"))
+                .ok();
+            return Err(AppError::Git(format!(
+                "`git {name}` needed more than {} MiB of memory",
+                watch.most / (1024 * 1024)
+            )));
         }
         let now = Instant::now();
         if now >= deadline {
@@ -674,43 +703,95 @@ fn execute(
 /// Bounds the memory that `git` can take, for a repository that nobody trusts.
 ///
 /// This is a second lock: what makes git large is counted before git is asked.
-/// Only Linux lets another process set it, and std starts none with a limit
-/// without `unsafe`. So git runs for a moment without it, in which it has not
-/// come to the repository. `RLIMIT_DATA` counts what git allocates, and not the
-/// packs that it maps, which may be many times larger.
-#[cfg_attr(
-    not(target_os = "linux"),
-    expect(
-        clippy::missing_const_for_fn,
-        reason = "the Linux arm makes a system call"
-    )
-)]
-fn limit_memory(
-    #[cfg_attr(
-        not(target_os = "linux"),
-        expect(unused_variables, reason = "only Linux limits another process")
-    )]
-    git: &Child,
-    #[cfg_attr(
-        not(target_os = "linux"),
-        expect(unused_variables, reason = "only Linux limits another process")
-    )]
+/// Linux lets another process set it, and std starts none with a limit without
+/// `unsafe`. So git runs for a moment without it, in which it has not come to the
+/// repository. `RLIMIT_DATA` counts what git allocates, and not the packs that it
+/// maps, which may be many times larger.
+#[cfg(target_os = "linux")]
+fn limit_memory(git: &Child, most: u64) {
+    use rustix::process::{Pid, Resource, Rlimit, getrlimit, prlimit};
+    // Git has ours, and a lower one stays.
+    let ours = getrlimit(Resource::Data);
+    let lower = |limit: Option<u64>| Some(limit.map_or(most, |limit| limit.min(most)));
+    let limit = Rlimit {
+        current: lower(ours.current),
+        maximum: lower(ours.maximum),
+    };
+    let set = prlimit(Some(Pid::from_child(git)), Resource::Data, limit);
+    if let Err(error) = set {
+        tracing::debug!(%error, "the memory of a git was not limited");
+    }
+}
+
+/// Bounds the memory that a git can take where the system does not do it for
+/// another process: see `limit_memory` on Linux. Windows would by a job object,
+/// which needs `unsafe`.
+///
+/// It looks at git and at whatever that started, because the `git` on Windows'
+/// `PATH` can be a small program that starts the real one.
+#[cfg(not(target_os = "linux"))]
+struct Watch {
+    git: Pid,
     most: u64,
-) {
-    #[cfg(target_os = "linux")]
-    {
-        use rustix::process::{Pid, Resource, Rlimit, getrlimit, prlimit};
-        // Git has ours, and a lower one stays.
-        let ours = getrlimit(Resource::Data);
-        let lower = |limit: Option<u64>| Some(limit.map_or(most, |limit| limit.min(most)));
-        let limit = Rlimit {
-            current: lower(ours.current),
-            maximum: lower(ours.maximum),
-        };
-        let set = prlimit(Some(Pid::from_child(git)), Resource::Data, limit);
-        if let Err(error) = set {
-            tracing::debug!(%error, "the memory of a git was not limited");
+    /// `None` when the system does not say what runs.
+    system: Option<System>,
+    next: Instant,
+}
+
+#[cfg(not(target_os = "linux"))]
+impl Watch {
+    fn of(git: &Child, most: u64) -> Self {
+        Self {
+            git: Pid::from_u32(git.id()),
+            most,
+            system: None,
+            next: Instant::now() + WATCH_INTERVAL,
         }
+    }
+
+    /// Whether one of them has more than it may, if it is time to look.
+    fn sees_too_much(&mut self) -> bool {
+        if Instant::now() < self.next {
+            return false;
+        }
+        if self.system.is_none() {
+            self.system = System::new()
+                .inspect_err(|error| tracing::debug!(%error, "the memory of a git is not watched"))
+                .ok();
+        }
+        let sees_too_much = self.system.as_mut().is_some_and(|system| {
+            system.refresh_processes_specifics(
+                ProcessesToUpdate::All,
+                true,
+                ProcessRefreshKind::nothing().with_memory(),
+            );
+            let mut looked_at = HashSet::from([self.git]);
+            let mut is_new = true;
+            while is_new {
+                is_new = false;
+                for (pid, process) in system.processes() {
+                    let is_below = process.parent().is_some_and(|it| looked_at.contains(&it));
+                    is_new |= is_below && looked_at.insert(*pid);
+                }
+            }
+            let mut looked_at = looked_at.iter().filter_map(|pid| system.process(*pid));
+            looked_at.any(|process| allocated(process) > self.most)
+        });
+        // The look takes its time too.
+        self.next = Instant::now() + WATCH_INTERVAL;
+        sees_too_much
+    }
+}
+
+/// What `process` allocated: not the packs that it maps, where the system tells
+/// the two apart.
+#[cfg(not(target_os = "linux"))]
+fn allocated(process: &Process) -> u64 {
+    if cfg!(windows) {
+        // Its private bytes, whether or not they are in memory.
+        process.virtual_memory()
+    } else {
+        process.memory()
     }
 }
 
@@ -1299,6 +1380,30 @@ mod tests {
         assert_eq!(words, ["Max", "data", "size", &most, &most, "bytes"]);
         let plain = run(&args, READ_TIMEOUT).unwrap().stdout;
         assert_ne!(plain, limits.as_bytes(), "only a bounded one");
+    }
+
+    /// The program that takes it is one that git started, as the real git is one
+    /// that Windows' small one starts.
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn test_a_bounded_git_that_takes_more_memory_than_that_is_stopped() {
+        let repo = TempRepo::new("memory");
+        // 40 MB in the shell, and a few in git.
+        let hold = r"alias.hold=!x=$(head -c 40000000 /dev/zero | tr '\0' a); sleep 5; echo ${#x}";
+        let args = args_in(repo.root(), &["-c", hold, "hold"]);
+        let run_with = |max_memory| {
+            let collected = Collected {
+                max_memory: Some(max_memory),
+                ..Collected::default()
+            };
+            execute(&args, None, READ_TIMEOUT, Env::Also(&[]), collected)
+        };
+        let whole = run_with(MAX_GIT_MEMORY).unwrap().output;
+        assert_eq!(whole.stdout_trimmed(), "40000000", "the control");
+        let at = Instant::now();
+        let why = run_with(30_000_000).unwrap_err().to_string();
+        assert!(why.contains("of memory"), "{why}");
+        assert!(at.elapsed() < Duration::from_secs(5), "{:?}", at.elapsed());
     }
 
     /// What stopped git comes after its warnings, however many there are.

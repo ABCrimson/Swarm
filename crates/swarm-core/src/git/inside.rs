@@ -3,8 +3,8 @@
 //! The worktree is an agent's, and the names come from its repository or from
 //! a client, so a name must not be able to lead out: not by `..`, not as an
 //! absolute path, and not through a symbolic link or a junction, also when a
-//! directory is swapped for one while it is looked at. [`find`] is the only way
-//! to open a file of a worktree for a reader.
+//! directory is swapped for one while it is looked at. [`Known::find`] is the only
+//! way to open a file of a worktree for a reader.
 //!
 //! **On Unix** each part is opened from the directory that is already open
 //! (`openat` with `O_NOFOLLOW`). A directory that is swapped for a link after
@@ -26,6 +26,8 @@
 //! file by it. A repository can hold a file whose own name is `ENV~1`, and git
 //! then reads `.env` in its place. So a part with a `~` counts only when its
 //! directory lists it under that name; otherwise nothing of that name is there.
+//! The list is kept for the next name in that directory, and made again when the
+//! directory was written to since.
 //!
 //! **A name of git's is bytes.** On Unix so is a name of the file system, and
 //! each is looked at by its bytes. Windows has no name for bytes that are not
@@ -39,6 +41,8 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+
+use system::Listings;
 
 /// The most that [`Known`] keeps from one name to the next, in bytes.
 const MAX_KNOWN: usize = 64 * 1024 * 1024;
@@ -80,27 +84,6 @@ impl From<io::Error> for Blocked {
     }
 }
 
-/// Looks at `rel`, a path with `/` between its parts, below `root` and opens it
-/// when it is a regular file. After `until` it looks no further.
-///
-/// `root` must be canonical ([`Path::canonicalize`]): on Windows that makes it
-/// verbatim (`\\?\C:\…`), and only a verbatim path has no device names (`NUL`,
-/// `CON.txt`).
-///
-/// U+FFFD in `rel` stands for bytes that were lost when a name was decoded, so
-/// the name could open another file, and is refused.
-pub(super) fn find(root: &Path, rel: &str, until: Instant) -> Result<Found, Blocked> {
-    if rel.contains(char::REPLACEMENT_CHARACTER) {
-        return Err(Blocked::Name);
-    }
-    find_bytes(root, rel.as_bytes(), until)
-}
-
-/// [`find`], by the bytes that git has for the name.
-pub(super) fn find_bytes(root: &Path, rel: &[u8], until: Instant) -> Result<Found, Blocked> {
-    find_after(root, rel, until, &|| {})
-}
-
 /// What was seen of the directories of one worktree, each looked at once.
 ///
 /// It is kept as a tree, so that thousands of directories in one another take no
@@ -119,6 +102,8 @@ pub(super) struct Known {
     /// goes the same way.
     last: Vec<u8>,
     passed: Vec<Step>,
+    /// For [`Self::find`].
+    listings: Listings,
 }
 
 /// A path that a name of git's goes through.
@@ -170,8 +155,12 @@ pub(super) enum Way<'rel> {
 }
 
 impl Known {
-    /// Nothing is known yet of the worktree at the canonical `root`, and after
-    /// `until` nothing more is looked at.
+    /// Nothing is known yet of the worktree at `root`, and after `until` nothing
+    /// more is looked at.
+    ///
+    /// `root` must be canonical ([`Path::canonicalize`]): on Windows that makes it
+    /// verbatim (`\\?\C:\…`), and only a verbatim path has no device names (`NUL`,
+    /// `CON.txt`).
     pub(super) fn of(root: PathBuf, until: Instant) -> Self {
         Self {
             root,
@@ -180,7 +169,36 @@ impl Known {
             held: 0,
             last: Vec::new(),
             passed: Vec::new(),
+            listings: Listings::default(),
         }
+    }
+
+    /// Looks at `rel`, a path with `/` between its parts, below the worktree and
+    /// opens it when it is a regular file. Each part is looked at now, whatever is
+    /// known of it.
+    ///
+    /// U+FFFD in `rel` stands for bytes that were lost when a name was decoded, so
+    /// the name could open another file, and is refused.
+    pub(super) fn find(&mut self, rel: &str) -> Result<Found, Blocked> {
+        if rel.contains(char::REPLACEMENT_CHARACTER) {
+            return Err(Blocked::Name);
+        }
+        self.find_bytes(rel.as_bytes())
+    }
+
+    /// [`Self::find`], by the bytes that git has for the name.
+    pub(super) fn find_bytes(&mut self, rel: &[u8]) -> Result<Found, Blocked> {
+        self.find_after(rel, &|| {})
+    }
+
+    /// [`Self::find_bytes`], with `between` called once at the moment at which a
+    /// swapped directory would matter most: see the two ways in the module's doc.
+    fn find_after(&mut self, rel: &[u8], between: &dyn Fn()) -> Result<Found, Blocked> {
+        let parts = rel.split(|&byte| byte == b'/').map(as_name);
+        let mut above: Vec<Part<'_>> = parts.collect::<Option<_>>().ok_or(Blocked::Name)?;
+        let last = above.pop().ok_or(Blocked::Name)?;
+        let listings = &mut self.listings;
+        system::find(&self.root, &above, last, self.until, listings, between)
     }
 
     /// The way to `rel`, found without following a link. It ends at the first
@@ -295,7 +313,7 @@ impl Known {
 }
 
 /// The first directory above `rel` that is a link; `known` keeps what was
-/// looked at. A name that [`find`] refuses is not looked at, and has none; nor
+/// looked at. A name that [`Known::find`] refuses is not looked at, and has none; nor
 /// has one that only a short name leads to. Fails as [`Known::way`] does.
 pub(super) fn link_above<'rel>(
     rel: &'rel [u8],
@@ -318,14 +336,14 @@ pub(super) fn in_time(until: Instant) -> io::Result<()> {
 /// The path of `rel` below the canonical `root`. By joining one text to the
 /// other: on Windows a verbatim path that is joined with another path is taken
 /// apart again for each part of that.
-fn below(root: &Path, rel: &[u8]) -> PathBuf {
+pub(super) fn below(root: &Path, rel: &[u8]) -> PathBuf {
     let mut path = root.as_os_str().to_owned();
     system::push(&mut path, rel);
     path.into()
 }
 
 /// Whether this system has no name `part`, or it is none of a single file.
-/// `root` joined with a name that is a path of its own (`\\host\share`) would
+/// The root joined with a name that is a path of its own (`\\host\share`) would
 /// leave the worktree, and on Windows reach the network. The last part need only
 /// be text there: git looks at no more than the file itself.
 fn has_no_name(part: &[u8], is_directory: bool) -> bool {
@@ -432,20 +450,6 @@ fn is_windows_name(part: &str) -> bool {
         && !part.eq_ignore_ascii_case("git~1")
 }
 
-/// [`find_bytes`], with `between` called once at the moment at which a swapped
-/// directory would matter most: see the two ways in the module's doc.
-fn find_after(
-    root: &Path,
-    rel: &[u8],
-    until: Instant,
-    between: &dyn Fn(),
-) -> Result<Found, Blocked> {
-    let parts = rel.split(|&byte| byte == b'/').map(as_name);
-    let mut above: Vec<Part<'_>> = parts.collect::<Option<_>>().ok_or(Blocked::Name)?;
-    let last = above.pop().ok_or(Blocked::Name)?;
-    system::find(root, &above, last, until, between)
-}
-
 /// The path of the first `parts` for a message: `.` for the worktree itself.
 fn at(parts: &[Part<'_>]) -> String {
     if parts.is_empty() {
@@ -474,6 +478,10 @@ mod system {
 
     use super::{Blocked, File, Found, Instant, Part, Path, at, io, walks_on};
 
+    /// Nothing: no file has a second name here that a listing would tell.
+    #[derive(Debug, Default)]
+    pub(super) struct Listings {}
+
     const DIRECTORY: OFlags = OFlags::RDONLY
         .union(OFlags::DIRECTORY)
         .union(OFlags::NOFOLLOW)
@@ -499,6 +507,7 @@ mod system {
         above: &[Part<'_>],
         last: Part<'_>,
         until: Instant,
+        _: &mut Listings,
         between: &dyn Fn(),
     ) -> Result<Found, Blocked> {
         let mut dir = match openat(CWD, root, DIRECTORY, Mode::empty()) {
@@ -570,14 +579,61 @@ mod system {
 
 #[cfg(windows)]
 mod system {
-    use std::ffi::OsString;
+    use std::collections::{HashMap, HashSet};
+    use std::ffi::{OsStr, OsString};
     use std::os::windows::fs::OpenOptionsExt;
     use std::path::PathBuf;
+    use std::time::SystemTime;
 
     use super::{
-        Blocked, File, Found, Instant, Part, Path, at, folded, fs, io, may_be_short_name,
-        tildes_in, walks_on,
+        Blocked, File, Found, Instant, MAX_KNOWN, Part, Path, at, folded, fs, io,
+        may_be_short_name, tildes_in, walks_on,
     };
+
+    /// By its path, what [`tildes_in`] said of each directory that a name with a
+    /// `~` led to, and when the directory was last written to before that.
+    #[derive(Debug, Default)]
+    pub(super) struct Listings {
+        of: HashMap<OsString, (SystemTime, HashSet<String>)>,
+        /// How much `of` takes, in bytes.
+        held: usize,
+        /// How many listings were made.
+        #[cfg(test)]
+        pub(super) made: usize,
+    }
+
+    impl Listings {
+        /// Whether the directory `dir`, which was last `written` to then, lists
+        /// `name`. Thousands of names can lead to one directory with thousands of
+        /// files, so it is not listed for each.
+        fn has(
+            &mut self,
+            dir: &OsStr,
+            written: SystemTime,
+            name: &str,
+            until: Instant,
+        ) -> io::Result<bool> {
+            if let Some((then, names)) = self.of.get(dir)
+                && *then == written
+            {
+                return Ok(names.contains(&folded(name)));
+            }
+            let names = tildes_in(Path::new(dir), until)?;
+            #[cfg(test)]
+            {
+                self.made += 1;
+            }
+            let is_there = names.contains(&folded(name));
+            if self.held > MAX_KNOWN {
+                self.of.clear();
+                self.held = 0;
+            }
+            let sizes = names.iter().map(|name| name.len() + size_of::<String>());
+            self.held += dir.len() + sizes.sum::<usize>();
+            self.of.insert(dir.to_owned(), (written, names));
+            Ok(is_there)
+        }
+    }
 
     /// Windows `FILE_FLAG_OPEN_REPARSE_POINT`: a link is opened as itself.
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
@@ -604,11 +660,12 @@ mod system {
         above: &[Part<'_>],
         last: Part<'_>,
         until: Instant,
+        listings: &mut Listings,
         between: &dyn Fn(),
     ) -> Result<Found, Blocked> {
         // A worktree that is gone does not make its files deleted ones.
         fs::symlink_metadata(root)?;
-        let Some(path) = leads_to(root, above, last, until)? else {
+        let Some(path) = leads_to(root, above, last, until, listings)? else {
             return Ok(Found::Gone);
         };
         let looked_at = fs::symlink_metadata(&path);
@@ -635,7 +692,7 @@ mod system {
             },
             Err(error) => gone(error)?,
         };
-        let still_there = leads_to(root, above, last, until)?;
+        let still_there = leads_to(root, above, last, until, listings)?;
         Ok(still_there.map_or(Found::Gone, |_| found))
     }
 
@@ -647,25 +704,25 @@ mod system {
         above: &[Part<'_>],
         last: Part<'_>,
         until: Instant,
+        listings: &mut Listings,
     ) -> Result<Option<PathBuf>, Blocked> {
         let mut path = root.as_os_str().to_owned();
         for (depth, part) in above.iter().copied().chain([last]).enumerate() {
             walks_on(until)?;
-            let dir = Path::new(&path);
-            match fs::symlink_metadata(dir) {
+            let meta = match fs::symlink_metadata(&path) {
                 Ok(meta) if meta.is_symlink() => {
                     return Err(Blocked::BehindLink {
                         at: at(&above[..depth]),
                     });
                 }
-                Ok(_) => {}
+                Ok(meta) => meta,
                 // Nothing is below it, however many parts follow.
                 Err(error) => return gone(error).map(|_| None),
-            }
+            };
             if may_be_short_name(part.as_bytes()).is_some() {
-                match tildes_in(dir, until) {
-                    Ok(names) if names.contains(&folded(part)) => {}
-                    Ok(_) => return Ok(None),
+                match listings.has(&path, meta.modified()?, part, until) {
+                    Ok(true) => {}
+                    Ok(false) => return Ok(None),
                     Err(error) if error.kind() == io::ErrorKind::TimedOut => {
                         return Err(Blocked::Late);
                     }
@@ -709,9 +766,9 @@ mod tests {
         Instant::now() + Duration::from_mins(1)
     }
 
-    /// [`find`], with time enough.
+    /// [`Known::find`], with time enough and nothing known.
     fn seen(root: &Path, rel: &str) -> Result<Found, Blocked> {
-        find(root, rel, soon())
+        Known::of(root.to_owned(), soon()).find(rel)
     }
 
     /// [`super::link_above`], as text.
@@ -905,6 +962,30 @@ mod tests {
         }
     }
 
+    /// Every look at a name with a `~` needs the list of its directory, which can
+    /// have thousands of files, and as many such names.
+    #[cfg(windows)]
+    #[test]
+    fn test_a_directory_is_listed_once_for_all_its_names_with_a_tilde() {
+        let (root, _guard) = tree("inside-tildes");
+        let names: Vec<String> = (0..50).map(|name| format!("dir/{name}~")).collect();
+        for name in &names {
+            write_file(&root, name, "tilde\n");
+        }
+        let mut known = Known::of(root.clone(), soon());
+        for name in &names {
+            assert_eq!(text(known.find(name)), "tilde\n");
+        }
+        assert_eq!(known.listings.made, 1);
+        // What came and went since is seen.
+        assert_eq!(text(known.find("dir/new~")), "gone");
+        write_file(&root, "dir/new~", "tilde\n");
+        std::fs::remove_file(root.join(&names[0])).unwrap();
+        assert_eq!(text(known.find("dir/new~")), "tilde\n");
+        assert_eq!(text(known.find(&names[0])), "gone");
+        assert_eq!(known.listings.made, 2);
+    }
+
     /// A small index can have names with thousands of parts, so no more is looked
     /// at and kept than is there.
     #[test]
@@ -975,7 +1056,7 @@ mod tests {
     #[test]
     fn test_nothing_is_looked_at_after_the_end() {
         let (root, _guard) = tree("inside-late");
-        let late = |rel| find(&root, rel, Instant::now());
+        let late = |rel| Known::of(root.clone(), Instant::now()).find(rel);
         assert!(matches!(late("dir/a.txt"), Err(Blocked::Late)));
         assert!(matches!(late("none/a.txt"), Err(Blocked::Late)));
         let mut known = Known::of(root.clone(), Instant::now());
@@ -993,7 +1074,7 @@ mod tests {
         std::fs::create_dir(at(b"d\xff")).unwrap();
         std::fs::write(at(b"d\xff/f"), "bytes\n").unwrap();
         link_dir(&root.join("dir"), &at(b"l\xff"));
-        let see = |rel| text(find_bytes(&root, rel, soon()));
+        let see = |rel| text(Known::of(root.clone(), soon()).find_bytes(rel));
         assert_eq!(see(b"d\xff/f"), "bytes\n");
         assert_eq!(see(b"d\xfe/f"), "gone");
         assert_eq!(see(b"l\xff/a.txt"), "behind l\u{FFFD}");
@@ -1011,17 +1092,14 @@ mod tests {
     fn test_a_name_that_is_not_utf8_is_not_looked_at() {
         let (root, _guard) = tree("inside-bytes");
         write_file(&root, "d\u{ff}/f", "another\n");
-        let mut known = Known::of(root.clone(), soon());
+        let mut known = Known::of(root, soon());
         for (name, at) in [
             (&b"d\xff/f"[..], &b"d\xff"[..]),
             (b"dir/k\xff", b"dir/k\xff"),
             (b"none/d/k\xff/f", b"none/d/k\xff"),
         ] {
             assert!(matches!(known.way(name).unwrap(), Way::NoName(no) if no == at));
-            assert!(matches!(
-                find_bytes(&root, name, soon()),
-                Err(Blocked::Name)
-            ));
+            assert!(matches!(known.find_bytes(name), Err(Blocked::Name)));
         }
         assert_eq!(known.len(), 2, "`dir` and `none`");
     }
@@ -1036,7 +1114,8 @@ mod tests {
             std::fs::rename(root.join("dir"), root.join("was")).unwrap();
             link_dir(&out, &root.join("dir"));
         };
-        let seen = text(find_after(&root, b"dir/a.txt", soon(), &swap));
+        let mut known = Known::of(root.clone(), soon());
+        let seen = text(known.find_after(b"dir/a.txt", &swap));
         assert!(
             ["inside\n", "behind dir"].contains(&seen.as_str()),
             "{seen}"

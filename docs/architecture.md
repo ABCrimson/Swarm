@@ -448,8 +448,14 @@ git directory.
 - **Names are counted before git holds them.** Six small trees can stand for 10^12 files, by a folder of a
   sparse index or by the base, and git runs out of memory over them. So their names are listed first in a
   stream (`git ls-tree -r -z --name-only`), which keeps nothing, and is stopped at 512 MiB of index entries.
-  Git may allocate no more than 256 MiB in one piece, beside what the index needs (`GIT_ALLOC_LIMIT`), and on
-  Linux a git of these reads has 4 GiB of memory (`RLIMIT_DATA`), five times what it takes for a million files.
+  Git may allocate no more than 256 MiB in one piece, beside what the index needs (`GIT_ALLOC_LIMIT`). The count
+  alone is not enough: a repository can hold two objects of one name, git does not check which it has, and may
+  list the one and expand the other. So a git of these reads gets 4 GiB of memory, five times what it takes for a
+  million files: on Linux by `RLIMIT_DATA`, elsewhere by a look at it four times a second, which stops it.
+- **What is too large does not take the rest along.** Git needs a whole file in memory to convert its line ends,
+  and gives up over one that is over its limit. Then the files of that size are taken out of the private index
+  and named under `notCompared`. When the comparison itself fails, or takes more than half of the time that is
+  left, the next one looks only for files that were renamed as they are, and the last one opens no file.
 - **The copied index goes without its list of trees.** Git takes a directory listed there for unchanged,
   whatever its entries say, and the list is the agent's to write.
 - **No other repository in the worktree is looked into.** To compare a submodule git opens the `.git` in its
@@ -460,11 +466,13 @@ git directory.
   `notCompared` unless the folder is empty. Git for Windows before 2.55 also goes where the `.git` file of an
   untracked folder leads, and has no switch against it. It is not asked for untracked files, and with it
   every list is `truncated` and says why (`whyTruncated`). What git then calls deleted is looked for, so a file
-  that only left the index is not told as gone.
+  that only left the index is not told as gone. One that left it and is ignored is told so with every git: ignored
+  files are not looked at.
 - **The repository's commit-graph is not read.** Git believes what that file says of the tree of a commit
   without looking at the commit, so it could give the base another tree.
 - **Git never opens the worktree's file for the text that is shown.** `git/inside.rs` opens it without
-  following a link anywhere in its path, and git gets its bytes on standard input. On
+  following a link anywhere in its path, and git gets its bytes on standard input. What a sparse checkout leaves
+  out is not there to be opened: its patch is made of the object that the index has, which git compared. On
   Windows a short name (`ENV~1`) does not find the file it belongs to. A client's path is only compared with
   what git listed.
 - **What Ship would refuse is named and not shown** (the deny list above, for both names of a renamed file). If
@@ -483,12 +491,12 @@ Not covered:
   and the storage of references that it names (`core.worktree`, `extensions.refStorage`), and a link in the
   place of any of them.
 - Git believes the repository's objects. An overwritten object of a folder of the base can hide a change.
-- A tracked file or a submodule that the index marks "skip worktree" and that is not on the disk counts as
-  unchanged, as in every sparse checkout. The mark is the agent's to set.
+- A tracked file or a submodule that the index marks "skip worktree" and that is not on the disk is taken for
+  what the index has for it, as in every sparse checkout, and not for gone. The mark is the agent's to set.
 - On Windows a symbolic link in the worktree can lead to a directory of another machine, if the user may make
   one. Git goes through it for an untracked folder whose `.git` is one or names a path through one.
-- Git can be kept at work for the 60 s that a read may last, and only Linux bounds how much memory it takes
-  altogether.
+- Git can be kept at work for the 60 s that a read may last. Outside Linux it can have more than its 4 GiB for
+  the moment until it is looked at again.
 - A program that runs at the same time can swap a directory for a link while git runs, or put a folder with a
   `.git` in the place of a file after the private index was refreshed. Git then goes there.
 - A secret under a plain name is shown when it is a copy of or a hard link to a denied file, when it was

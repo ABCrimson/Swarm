@@ -70,8 +70,17 @@
 //! takes it almost no memory, and is stopped when they are too many. That is so
 //! for the folders of a sparse index ([`Sealed::unfold`]) and for the base
 //! ([`super::changes`]). An object can be a short description of a very large
-//! one, so git may allocate only so much in one piece (`GIT_ALLOC_LIMIT`), and on
-//! Linux only so much altogether ([`super::cli`]).
+//! one, so git may allocate only so much in one piece (`GIT_ALLOC_LIMIT`).
+//!
+//! The count is not the last word. A repository can hold two objects of one name,
+//! and git takes the one that it comes to first and does not check it against its
+//! name: what it lists can be another tree than the one it expands. So whatever
+//! git reads, it gets only so much memory altogether ([`super::cli`]).
+//!
+//! A file of the worktree can be too large for one piece as well. Git needs it
+//! whole when it has to convert its line ends, and gives up otherwise, with every
+//! other file untold. So such files are taken out of the copy then, and
+//! [`Sealed::too_large`] says which.
 //!
 //! What this does not cover:
 //!
@@ -86,15 +95,15 @@
 //!   commit and its first tree are what their names say, and not the trees below.
 //!   An object that was overwritten can hide a change.
 //! - A file or a submodule that the index marks "skip worktree" and that is not
-//!   on the disk is no change, as in every sparse checkout.
+//!   on the disk is what the index has for it, and is not gone, as in every sparse
+//!   checkout.
 //! - A symbolic link in the worktree can lead to a directory of another machine.
 //!   Windows lets not everybody make one. Git goes through it for the repository
 //!   of a folder that it does not know, when the `.git` there is one or names a
 //!   path through one.
 //! - Git can be kept at work for as long as a read may last: by thousands of
 //!   files that it compares to find a renamed one, or by folders without a file
-//!   that hold one another. How much memory it takes altogether is bounded on
-//!   Linux only.
+//!   that hold one another.
 //! - Something that runs at the same time can swap a directory for a link while
 //!   git runs, or put a folder with a `.git` in the place of a file between the
 //!   refresh and a later run, which then goes there.
@@ -105,7 +114,7 @@
 //!   untracked cache, can make git crash. That is an error of the read; the
 //!   crash is the git process's and not this one's.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fmt::Display;
 use std::fs::{self, DirBuilder, File, FileType};
@@ -143,7 +152,7 @@ const COPY_PIECE: u64 = 1024 * 1024;
 /// The most that git may allocate in one piece, beside what it needs for the
 /// index: an object of the repository, or a file of the worktree. A few
 /// kilobytes can stand for an object of any size.
-const MAX_PIECE: u64 = 256 * 1024 * 1024;
+pub(super) const MAX_PIECE: u64 = 256 * 1024 * 1024;
 
 /// How many times its own size git may allocate for the index in one piece. It
 /// takes a third more than the size of one in version 2, and in version 4 an
@@ -253,6 +262,11 @@ pub(super) struct Sealed {
     submodules: Vec<Submodule>,
     replaced: Vec<String>,
     nameless: Vec<String>,
+    too_large: BTreeSet<String>,
+    /// Whether the executable bit of a file is one of git's modes here.
+    trusts_mode: bool,
+    /// The most that git may allocate in one piece.
+    piece: u64,
     /// The environment of every run, but for the repository's objects.
     env: Vec<(&'static str, OsString)>,
     /// The repository's objects, as `GIT_ALTERNATE_OBJECT_DIRECTORIES` takes them.
@@ -344,7 +358,8 @@ pub(super) struct Submodule {
 
 impl Sealed {
     /// A private git directory for one read of `worktree`; everything after it
-    /// ends by `until`.
+    /// ends by `until`. Beside what the index needs, git may allocate no more than
+    /// `max_piece` in one piece.
     ///
     /// # Errors
     ///
@@ -354,8 +369,12 @@ impl Sealed {
     /// * [`AppError::GitTimeout`]: `until` came first.
     /// * [`AppError::Git`]: git could not read the repository, or the private
     ///   directory could not be made.
-    pub(super) fn open(worktree: &Path, until: Instant) -> Result<Self, AppError> {
-        let (mut sealed, astray) = Self::assemble(worktree, until)?;
+    pub(super) fn open_within(
+        worktree: &Path,
+        until: Instant,
+        max_piece: u64,
+    ) -> Result<Self, AppError> {
+        let (mut sealed, astray) = Self::assemble(worktree, until, max_piece)?;
         sealed.leave_out(astray)?;
         sealed.settle(MAX_REFRESH)?;
         Ok(sealed)
@@ -381,7 +400,9 @@ impl Sealed {
         if folders.is_empty() {
             return Ok(());
         }
-        // A folder whose tree is not there stands for nothing, for git too.
+        // A folder whose tree is not there stands for nothing, for git too. What
+        // is there is listed whatever type it has: another object of its name can
+        // give that one, and git goes on to the tree when it comes to need it.
         let oids: String = folders.iter().flat_map(|(_, oid)| [oid, "\n"]).collect();
         let ask = ["cat-file", "--batch-check=%(objecttype)"];
         let most = folders.len().saturating_mul(MAX_OBJECT_NAME);
@@ -389,14 +410,15 @@ impl Sealed {
         if kinds.cut || !kinds.output.success() {
             return Err(unfinished("cat-file", &kinds));
         }
-        // One tree of all the folders, each with its number for a name.
+        // One tree of all the folders, each with its number for a name, in the
+        // order in which git will read them.
         let kinds = kinds.output.stdout.split(|&byte| byte == b'\n');
         let list: Vec<String> = folders
             .iter()
             .zip(kinds)
             .enumerate()
-            .filter(|(_, (_, kind))| *kind == b"tree")
-            .map(|(at, ((_, oid), _))| format!("040000 tree {oid}\t{at}\0"))
+            .filter(|(_, (_, kind))| !kind.ends_with(b" missing"))
+            .map(|(at, ((_, oid), _))| format!("040000 tree {oid}\t{at:010}\0"))
             .collect();
         let make = ["mktree", "-z", "--missing"];
         let made = self.run(&make, Some(list.concat().as_bytes()), MAX_OBJECT_NAME)?;
@@ -486,17 +508,10 @@ impl Sealed {
     /// repository in the worktree: see the module's doc. It is an error when the
     /// refresh says more than `max_refresh` bytes.
     fn settle(&mut self, max_refresh: usize) -> Result<(), AppError> {
-        // Looks also at a file that is marked "assume unchanged", and writes one
-        // index that has every entry. Exit status 1 is an entry that differs or
-        // is unmerged. Anything else would leave changes hidden.
-        let refresh = [
-            "update-index",
-            "--ignore-submodules",
-            "--no-split-index",
-            "--force-write-index",
-            "--really-refresh",
-        ];
-        let refreshed = self.run(&refresh, None, max_refresh)?;
+        let mut refreshed = self.refresh(max_refresh)?;
+        if is_over_limit(&refreshed) && self.leave_out_large()? {
+            refreshed = self.refresh(max_refresh)?;
+        }
         if refreshed.cut {
             return Err(too_many());
         }
@@ -505,6 +520,7 @@ impl Sealed {
         }
         let listed = self.set_marks()?;
 
+        let mut known = Known::of(self.root.clone(), self.until);
         let mut gone = Vec::new();
         // An unmerged one has an entry for each side.
         let of_one = |(one, _): &(Vec<u8>, _), (next, _): &(Vec<u8>, _)| one == next;
@@ -513,7 +529,7 @@ impl Sealed {
                 continue;
             };
             self.in_time()?;
-            let is_empty = match inside::find_bytes(&self.root, path, self.until) {
+            let is_empty = match known.find_bytes(path) {
                 Ok(Found::Directory { is_empty }) => is_empty,
                 // Nobody knows what is there.
                 Err(Blocked::Name | Blocked::Io(_)) => false,
@@ -559,6 +575,54 @@ impl Sealed {
             .flat_map(|path| path.iter().copied().chain([0]))
             .collect();
         self.take_out(&paths)
+    }
+
+    /// Looks at every file of the copied index, also at one that is marked "assume
+    /// unchanged", and writes one index that has every entry. Exit status 1 is an
+    /// entry that differs or is unmerged. Anything else would leave changes hidden.
+    fn refresh(&self, max_refresh: usize) -> Result<Bounded, AppError> {
+        let refresh = [
+            "update-index",
+            "--ignore-submodules",
+            "--no-split-index",
+            "--force-write-index",
+            "--really-refresh",
+        ];
+        self.run(&refresh, None, max_refresh)
+    }
+
+    /// Takes the files out of the copied index that git cannot hold in one piece,
+    /// and keeps their paths. `false` when there is none.
+    fn leave_out_large(&mut self) -> Result<bool, AppError> {
+        let mut paths = Vec::new();
+        let mut too_large = BTreeSet::new();
+        let mut held = Room::new(MAX_HELD);
+        let list = [&UNSEEN[..], &["ls-files", "-z"]].concat();
+        let listed = self.stream(&list, &mut |path| {
+            self.in_time()?;
+            // No link leads to it: such names are out of the index by now.
+            let is_large = fs::symlink_metadata(inside::below(&self.root, path))
+                .is_ok_and(|meta| meta.is_file() && meta.len() >= self.piece);
+            if !is_large {
+                return Ok(());
+            }
+            if !held.has_name(2 * path.len()) {
+                return Err(too_many());
+            }
+            paths.extend_from_slice(path);
+            paths.push(0);
+            too_large.insert(String::from_utf8_lossy(path).into_owned());
+            Ok(())
+        })?;
+        if !listed.output.success() {
+            return Err(refused("ls-files", &listed.output));
+        }
+        if too_large.is_empty() {
+            return Ok(false);
+        }
+        self.take_out(&paths)?;
+        self.too_large = too_large;
+        Ok(true)
     }
 
     /// An error once the time of the read is over.
@@ -638,9 +702,25 @@ impl Sealed {
         &self.nameless
     }
 
-    /// Everything of [`Self::open`] but what git does to the copied index, and
-    /// the names in that index which git must not follow.
-    fn assemble(worktree: &Path, until: Instant) -> Result<(Self, Astray), AppError> {
+    /// The files, by path and lossy UTF-8, that git was not given because it would
+    /// have needed one of them whole and may not have so much. Git takes them for
+    /// deleted, or for new.
+    pub(super) const fn too_large(&self) -> &BTreeSet<String> {
+        &self.too_large
+    }
+
+    /// Whether the executable bit of a file is one of git's modes here.
+    pub(super) const fn trusts_mode(&self) -> bool {
+        self.trusts_mode
+    }
+
+    /// Everything of [`Self::open_within`] but what git does to the copied index,
+    /// and the names in that index which git must not follow.
+    fn assemble(
+        worktree: &Path,
+        until: Instant,
+        max_piece: u64,
+    ) -> Result<(Self, Astray), AppError> {
         let location = locate(worktree)?;
         let root = location.toplevel.canonicalize()?;
         let mut astray = Astray::of(root.clone(), until);
@@ -663,7 +743,7 @@ impl Sealed {
             copy_info(&location.common_dir, dir, name)?;
         }
         let index_bytes = copy_index(&location.git_dir, dir, sha256, until, &mut astray)?;
-        let most = MAX_PIECE + INDEX_IN_MEMORY * index_bytes;
+        let piece = max_piece + INDEX_IN_MEMORY * index_bytes;
 
         let mut env = vec![
             ("GIT_DIR", dir.into()),
@@ -675,7 +755,7 @@ impl Sealed {
             ("GIT_LITERAL_PATHSPECS", "1".into()),
             ("GIT_NO_REPLACE_OBJECTS", "1".into()),
             ("GIT_PAGER", "cat".into()),
-            ("GIT_ALLOC_LIMIT", most.to_string().into()),
+            ("GIT_ALLOC_LIMIT", piece.to_string().into()),
         ];
         env.extend(no_fetch());
         let sealed = Self {
@@ -688,6 +768,9 @@ impl Sealed {
             submodules: Vec::new(),
             replaced: Vec::new(),
             nameless: Vec::new(),
+            too_large: BTreeSet::new(),
+            trusts_mode: !settings.contains(&("fileMode", "false".to_owned())),
+            piece,
             env,
             kept_away: Vec::new(),
             until,
@@ -749,13 +832,15 @@ impl Sealed {
         let mut args = args.to_vec();
         let mut env = self.env.clone();
         let is_kept_away = command == "diff" && !self.kept_away.is_empty();
+        // Behind the subcommand, which a setting can stand before.
+        let options = 1 + args.iter().position(|&arg| arg == command).unwrap_or(0);
         if command == "diff" {
-            args.insert(1, "--ignore-submodules=dirty");
+            args.insert(options, "--ignore-submodules=dirty");
         }
         if is_kept_away {
             env.push(("GIT_LITERAL_PATHSPECS", "0".into()));
             if cfg!(windows) {
-                args.insert(1, "--stdin");
+                args.insert(options, "--stdin");
             }
         }
         if command == "check-ignore" {
@@ -827,11 +912,6 @@ impl Sealed {
         self.until.saturating_duration_since(Instant::now())
     }
 
-    /// The end of the read.
-    pub(super) const fn until(&self) -> Instant {
-        self.until
-    }
-
     /// Forgets the copied index: the next `update-index --add` makes one of its
     /// own entries only.
     pub(super) fn forget_index(&self) -> Result<(), AppError> {
@@ -851,8 +931,8 @@ impl Sealed {
         Ok(())
     }
 
-    /// The worktree's canonical root, for `inside::find`. On Windows it is
-    /// verbatim, and no path for git.
+    /// The worktree's canonical root, for [`Known`]. On Windows it is verbatim,
+    /// and no path for git.
     pub(super) fn root(&self) -> &Path {
         &self.root
     }
@@ -991,6 +1071,14 @@ pub(super) fn may_list_others() -> bool {
 
 fn lists_in_place(git: &GitCapability) -> bool {
     matches!(git, GitCapability::Available { version } if *version >= LISTS_IN_PLACE)
+}
+
+/// Whether git failed because it may not have as much in one piece as it needed:
+/// `fatal: attempting to allocate <bytes> over limit <bytes>`.
+fn is_over_limit(ran: &Bounded) -> bool {
+    let says =
+        |line: &str| line.contains("attempting to allocate ") && line.contains(" over limit ");
+    !ran.cut && !ran.output.success() && ran.output.raw_stderr().lines().any(says)
 }
 
 /// Whether `git update-index` left out a path that it was given.
@@ -1397,13 +1485,20 @@ mod tests {
     use crate::git::test_support::{TempRepo, arm, bytes_below, git_in, link_dir, write_file};
     use crate::test_support::temp_dir;
 
+    impl Sealed {
+        /// As a read of a thread opens it.
+        fn open(worktree: &Path, until: Instant) -> Result<Self, AppError> {
+            Self::open_within(worktree, until, MAX_PIECE)
+        }
+    }
+
     fn soon() -> Instant {
         Instant::now() + SCAN_TIMEOUT
     }
 
     /// The time of the copied index, before anything of git's rewrote it.
     fn private_index_time(worktree: &Path) -> SystemTime {
-        let (sealed, _) = Sealed::assemble(worktree, soon()).unwrap();
+        let (sealed, _) = Sealed::assemble(worktree, soon(), MAX_PIECE).unwrap();
         let copy = fs::metadata(sealed.dir().join("index")).unwrap();
         copy.modified().unwrap()
     }
@@ -1993,7 +2088,7 @@ mod tests {
     fn test_that_a_name_is_out_of_the_index_is_looked_at() {
         let repo = TempRepo::new("still-there");
         let blob = repo.git(&["rev-parse", "HEAD:README.md"]).stdout_trimmed();
-        let (sealed, _) = Sealed::assemble(repo.root(), soon()).unwrap();
+        let (sealed, _) = Sealed::assemble(repo.root(), soon(), MAX_PIECE).unwrap();
         let put = |names: [&str; 3]| {
             let mut index = b"DIRC\0\0\0\x02\0\0\0\x03".to_vec();
             index.extend(names.iter().flat_map(|name| index_entry(name, &blob)));
@@ -2062,7 +2157,7 @@ mod tests {
         assert_matches!(read(soon()), Ok(None));
         assert_matches!(read(Instant::now()), Err(AppError::GitTimeout { .. }));
 
-        let (mut sealed, _) = Sealed::assemble(repo.root(), soon()).unwrap();
+        let (mut sealed, _) = Sealed::assemble(repo.root(), soon(), MAX_PIECE).unwrap();
         assert!(sealed.in_time().is_ok());
         sealed.until = Instant::now();
         assert_matches!(sealed.in_time(), Err(AppError::GitTimeout { .. }));
@@ -2089,7 +2184,7 @@ mod tests {
     fn test_a_refresh_that_failed_or_was_cut_is_no_answer() {
         let repo = TempRepo::new("refresh");
         repo.write("README.md", "changed\n");
-        let sealed = || Sealed::assemble(repo.root(), soon()).unwrap().0;
+        let sealed = || Sealed::assemble(repo.root(), soon(), MAX_PIECE).unwrap().0;
         assert!(sealed().settle(MAX_REFRESH).is_ok());
         assert_matches!(sealed().settle(5), Err(AppError::ThreadRead(why)) if why == TOO_MANY);
         let mut locked = sealed();
@@ -2459,7 +2554,7 @@ mod tests {
         };
         replace("d/e");
         let names = || {
-            let (mut before, astray) = Sealed::assemble(repo.root(), soon()).unwrap();
+            let (mut before, astray) = Sealed::assemble(repo.root(), soon(), MAX_PIECE).unwrap();
             before.leave_out(astray).unwrap();
             let before = says(&before, &["ls-files"]);
             let sealed = Sealed::open(repo.root(), soon()).unwrap();
@@ -2517,7 +2612,7 @@ mod tests {
         let commit = repo.git(&["rev-parse", "HEAD"]).stdout_trimmed();
         let link = format!("160000,{commit},sub");
         repo.git(&["update-index", "--add", "--cacheinfo", &link]);
-        let (sealed, _) = Sealed::assemble(repo.root(), soon()).unwrap();
+        let (sealed, _) = Sealed::assemble(repo.root(), soon(), MAX_PIECE).unwrap();
         let index = sealed.dir().join("index");
         let then = SystemTime::now() - Duration::from_hours(1);
         let file = File::options().write(true).open(&index).unwrap();
