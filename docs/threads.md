@@ -288,6 +288,27 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
   wrote the link. It is drawn there without an `href`, so that a middle click or a drag cannot take the window to the
   page either. In a browser it opens a new tab. Words that do not say where a link leads are followed by its address.
 
+## A Thread That Began Before The Loaded Log
+
+The shared log holds the newest events of all threads. A thread whose beginning is not among them has a reader of its
+own (`ThreadHistory` in `history.ts`), which pages back through `worker_events` and hears the live events.
+
+- **An event that the log holds is on the page, or the page says that something is missing there.** The reader keeps the
+  spans of the log's seqs in which it holds every event of the thread. Only a proof adds one: a page, for the seqs that
+  this one call looked through and no others; live events that follow each other without a jump; and what the shared
+  log has loaded. What lies between two spans is a gap. The next read asks for it, and one that could not be read is a
+  tear, until the next jump, the next visit, "Load Earlier Turns" or "Read It Again" asks again. So nothing has to
+  remember that a jump was heard while a read was under way.
+- **A page answers only for its own call.** `asOfSeq` counts for the call without `beforeSeq` that brought it. Taken from
+  a later call, further down, it would vouch for events that no call has looked at.
+- **What is shown is never older than the shared log.** `ThreadHistory.over` takes in what the shared log holds in the same
+  render, before any read, so a thread that is opened again shows how it went on while the read waits, and after it
+  failed. While the reader holds nothing that the shared log lacks, the shared recording itself is shown.
+- **What is held is never let go while the thread is open,** also when the shared log is read again and comes back with
+  less, so no turn leaves the screen. The pages of the last eight threads are kept for the next visit.
+- **`useThreadTurns.generated.test.tsx` holds all of this against a plain model,** over generated logs, dropped events,
+  visits, failures and page borders. A failure names its case, and the same number makes the same case again.
+
 ## Two Frames
 
 `App` holds the classic view and the threads as two frames, each in an `<Activity>`, and shows one. The threads and

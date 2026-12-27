@@ -30,7 +30,7 @@ let mine: readonly DomainEvent[] = [];
 const page = (events: readonly DomainEvent[], nextBefore: number | null): WorkerEventsPage => ({
   events,
   nextBefore,
-  asOfSeq: 0,
+  asOfSeq: log.at(-1)?.seq ?? 0,
 });
 /** The swarm-wide log from `seq` on, with more before it. */
 const from = (seq: number, earlier = true): FeedState => {
@@ -90,10 +90,14 @@ describe("useThreadTurns, a thread that began before the loaded log", () => {
     invoke
       .mockResolvedValueOnce(page(mine.slice(-4), mine.at(-4)?.seq ?? null))
       .mockResolvedValueOnce(page(mine.slice(0, -4), null));
-    const { result } = renderHook(() => useThreadTurns(ME));
+    const { result, rerender } = renderHook(() => useThreadTurns(ME));
     expect(result.current.loadingEarlier).toBe(true);
     await waitFor(() => expect(result.current.loadingEarlier).toBe(false));
     expect(result.current.earlier).toBe(true);
+    // Somebody else loads more of the shared log.
+    feed.state = { ...from(last(3)), loadingEarlier: true };
+    rerender();
+    expect(result.current.loadingEarlier).toBe(false);
 
     act(() => result.current.loadEarlier());
     await waitFor(() => expect(result.current.earlier).toBe(false));
@@ -172,6 +176,66 @@ describe("useThreadTurns, a thread that began before the loaded log", () => {
       expect(args).toMatchObject({ workerId: ME, afterSeq: expect.any(Number) });
   });
 
+  it.each(["waits", "fails"])(
+    "shows at once what the shared log has when the thread is opened again, also while the read %s",
+    async (how) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const whole = log;
+      const [end] = mine.slice(-twoTurns());
+      const start = mine.findIndex(({ seq }) => seq === end?.seq);
+      // The first turn runs when the thread is left.
+      log = whole.filter(({ seq }) => seq < (end?.seq ?? 0));
+      const early = log.filter((event) => workerOf(event) === ME);
+      const share = (): FeedState => from(early.at(-3)?.seq ?? 0);
+      feed.state = share();
+      invoke.mockImplementation(pagesOf(start - 4));
+      const { result, rerender } = renderHook(({ id }) => useThreadTurns(id), {
+        initialProps: { id: ME },
+      });
+      await waitFor(() => expect(result.current.loadingEarlier).toBe(false));
+      expect(result.current.recording).not.toBe(feed.state?.recording);
+      expect(result.current.turns.map(({ id, turn }) => [id, turn.endSeq])).toEqual([
+        [FIRST, null],
+      ]);
+
+      rerender({ id: THREADS.harmonics.id });
+      log = whole;
+      feed.state = share();
+      const { promise: never } = Promise.withResolvers<never>();
+      invoke.mockImplementation(() =>
+        how === "waits" ? never : Promise.reject("Event Log: disk I/O error"),
+      );
+      rerender({ id: ME });
+      const isWhole = () => {
+        expect(result.current.turns.map(({ id }) => id)).toEqual(idsIn(mine));
+        expect(result.current.turns[0]?.turn.endSeq).toBe(end?.seq);
+        const [first] = result.current.recording?.log ?? [];
+        expect(first?.seq).toBe(mine[4]?.seq);
+      };
+      isWhole();
+      await waitFor(() => expect(invoke).toHaveBeenCalled());
+      await act(() => new Promise((resolve) => setTimeout(resolve, 400)));
+      isWhole();
+      expect(result.current.torn).toBe(false);
+    },
+  );
+
+  it("keeps every turn when the shared log is read again and comes back shorter", async () => {
+    feed.state = from(last(twoTurns()));
+    invoke.mockRejectedValue("Event Log: disk I/O error");
+    const { result, rerender } = renderHook(() => useThreadTurns(ME));
+    await waitFor(() => expect(result.current.earlierError).not.toBeNull());
+    const ids = result.current.turns.map(({ id }) => id);
+    expect(ids).toEqual(idsIn(mine));
+    feed.state = { ...from(0), status: "loading", recording: null, earlier: null };
+    rerender();
+    expect(result.current.turns.map(({ id }) => id)).toEqual(ids);
+    feed.state = from(last(3));
+    rerender();
+    expect(result.current.turns.map(({ id }) => id)).toEqual(ids);
+    expect(result.current.earlier).toBe(true);
+  });
+
   it("keeps the pages of the last eight threads and no more", async () => {
     invoke.mockImplementation(pagesOf(6));
     const open = async (id: string) => {
@@ -185,6 +249,11 @@ describe("useThreadTurns, a thread that began before the loaded log", () => {
     await open(ME);
     for (const id of others.slice(1)) await open(id);
     expect(await open(ME)).toBe(true);
+    // Those that the shared log holds from their beginning have no pages, and push nobody out.
+    const shared = feed.state;
+    feed.state = from(0, false);
+    for (const id of others) renderHook(() => useThreadTurns(`${id}-whole`)).unmount();
+    feed.state = shared;
     // The one that was open longest ago goes, not the one that was read first.
     await open(crypto.randomUUID());
     expect(await open(ME)).toBe(true);

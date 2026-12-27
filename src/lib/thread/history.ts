@@ -2,10 +2,11 @@
 // part. It reads `worker_events` from the newest page down, while the live events of the thread
 // arrive after them.
 //
-// The seam: the subscription starts before the first page is asked for, and a page names the
-// newest event it had seen. What both bring is folded once, because the fold skips a seq it has.
-// A jump in the live seqs may hide an event of this thread, so what came after the last seq that
-// is sure is read again.
+// What is held is known as spans of the log's seqs, in which no event of the thread is missing.
+// Only what proves that adds one: a page, for the seqs that this one call looked through; live
+// events that follow each other without a jump; and what the swarm-wide recording has loaded.
+// Between two spans is a gap. It is read, and until it is, the recording says that something is
+// missing there. Nothing that is held is ever let go, so no turn leaves the screen.
 
 import * as z from "zod";
 import { type DomainEvent, DomainEventSchema } from "#lib/event-bus";
@@ -13,7 +14,7 @@ import { getLastSeq } from "#lib/event-cursor";
 import { errorMessage } from "#lib/is-error";
 import { appLog, isPersisted } from "#lib/recorder/feed";
 import { fields } from "#lib/recorder/payload";
-import { LogFold, type Recording } from "#lib/recorder/recording";
+import { LogFold, type Recording, search } from "#lib/recorder/recording";
 import { invoke } from "#lib/tauri";
 
 /** At most this often a live thread is folded into a new recording. */
@@ -84,8 +85,11 @@ const appHistory: HistorySource = {
 };
 
 export interface HistoryState {
-  /** `unsupported`: the server is too old, and the swarm-wide log is all there is. */
-  readonly status: "loading" | "ready" | "failed" | "unsupported";
+  /**
+   * `idle`: nobody asked for more than the shared recording. `unsupported`: the server is too old,
+   * and the swarm-wide log is all there is.
+   */
+  readonly status: "idle" | "loading" | "ready" | "failed" | "unsupported";
   readonly error: string | null;
   readonly recording: Recording | null;
   /** From this seq on every event of the thread is here; null when none is missing before it. */
@@ -96,8 +100,8 @@ export interface HistoryState {
   readonly earlierError: string | null;
 }
 
-const LOADING: HistoryState = {
-  status: "loading",
+const IDLE: HistoryState = {
+  status: "idle",
   error: null,
   recording: null,
   from: null,
@@ -112,27 +116,237 @@ function sleep(ms: number): Promise<void> {
   return promise;
 }
 
+/** The seqs after `after` and up to `to`: a stretch that is held whole, or one that is missing. */
+interface Span {
+  readonly after: number;
+  readonly to: number;
+}
+
+/** `spans` and `more` as one list, in order, no two of which touch. */
+function joined(spans: readonly Span[], more: readonly Span[]): Span[] {
+  const all: Span[] = [];
+  for (const { after, to } of [...spans, ...more].sort((a, b) => a.after - b.after)) {
+    const last = all.at(-1);
+    if (last === undefined || after > last.to) all.push({ after, to });
+    else if (to > last.to) all[all.length - 1] = { after: last.after, to };
+  }
+  return all;
+}
+
+/** What is missing between `spans`, which are in order. */
+const gapsIn = (spans: readonly Span[]): Span[] =>
+  spans.slice(1).map(({ after }, i) => ({ after: spans[i]?.to ?? after, to: after }));
+
+/** What of `span` is in none of `spans`, which are in order. */
+function without(span: Span, spans: readonly Span[]): Span[] {
+  const left: Span[] = [];
+  let { after } = span;
+  for (const known of spans) {
+    if (known.after > after) left.push({ after, to: Math.min(known.after, span.to) });
+    after = Math.max(after, known.to);
+  }
+  left.push({ after, to: span.to });
+  return left.filter(({ after, to }) => to > after);
+}
+
+/** Where `recording` holds everything that the log holds. */
+function spansOf({ log, earlier, tears }: Recording): Span[] {
+  const [first] = log;
+  if (first === undefined) return [];
+  const whole = {
+    after: earlier ? first.seq - 1 : -1,
+    to: log.seqAt(Number.POSITIVE_INFINITY),
+  };
+  return without(
+    whole,
+    tears.map(({ fromSeq, toSeq }) => ({ after: fromSeq, to: toSeq - 1 })),
+  );
+}
+
+/** Whether a page brought the result of a tool only in part. */
+const isCut = ({ payload }: DomainEvent): boolean => fields(payload).truncated === true;
+
+/** The events of one thread that are here, the spans in which none of them is missing, and their fold. */
+class Held {
+  #rows: DomainEvent[] = [];
+  #spans: readonly Span[] = [];
+  #fold = new LogFold();
+  /** How many of the rows are folded. */
+  #folded = 0;
+  /** The seqs of the rows right before which something is missing. */
+  #breaks: readonly number[] = [];
+  #last: { readonly version: number; readonly recording: Recording } | null = null;
+  /** Counts the changes among the rows that were here, after which all of them are folded anew. */
+  edits = 0;
+  /** Counts the changes that a recording shows. */
+  version = 0;
+
+  get spans(): readonly Span[] {
+    return this.#spans;
+  }
+
+  get isEmpty(): boolean {
+    return this.#rows.length === 0;
+  }
+
+  /** Where the lowest span begins: -1 at the thread's first event, infinity while nothing is known. */
+  get after(): number {
+    return this.#spans[0]?.after ?? Number.POSITIVE_INFINITY;
+  }
+
+  /** Where the highest span ends. */
+  get to(): number {
+    return this.#spans.at(-1)?.to ?? -1;
+  }
+
+  /** The seq of the last event. */
+  get last(): number {
+    return this.#rows.at(-1)?.seq ?? -1;
+  }
+
+  /** From this seq on a tear tells of all that is missing; null when that is from the thread's beginning. */
+  get from(): number | null {
+    // A tear stands between two events, or behind the last one.
+    const [first] = this.#rows;
+    const gap = first && gapsIn(this.#spans).findLast(({ to }) => to < first.seq);
+    const after = gap?.to ?? this.after;
+    return after === -1 ? null : after + 1;
+  }
+
+  /** Whether something is missing behind the last event. */
+  get #isTorn(): boolean {
+    return gapsIn(this.#spans).some(({ after }) => after >= this.last);
+  }
+
+  /** Whether it goes back before the seq after `after`, with an event there or to the thread's beginning. */
+  goesBelow(after: number): boolean {
+    const [first] = this.#rows;
+    return this.after < after && (this.after === -1 || (first !== undefined && first.seq <= after));
+  }
+
+  /** The rows from the `count`th on. */
+  rowsFrom(count: number): readonly DomainEvent[] {
+    return this.#rows.slice(count);
+  }
+
+  get length(): number {
+    return this.#rows.length;
+  }
+
+  /** The same events in the same spans, not folded. */
+  copy(): Held {
+    const copy = new Held();
+    copy.#rows = this.#rows.slice();
+    copy.#spans = this.#spans;
+    copy.#breaks = this.#breaks;
+    copy.edits = this.edits;
+    return copy;
+  }
+
+  /** Adds `rows`, in the order of their seqs, and `spans`, in which they are all there is of the thread. */
+  take(rows: readonly DomainEvent[], spans: readonly Span[]): void {
+    const { last, length } = this;
+    const told = `${this.from} ${this.#isTorn}`;
+    const older = rows.filter((row) => {
+      if (row.seq > last) return false;
+      const here = this.#rows[search(length, (i) => (this.#rows[i]?.seq ?? 0) < row.seq)];
+      return here?.seq !== row.seq || (isCut(here) && !isCut(row));
+    });
+    if (older.length > 0) {
+      const bySeq = new Map([...this.#rows, ...older].map((row) => [row.seq, row]));
+      this.#rows = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+    }
+    for (const row of rows) if (row.seq > last) this.#rows.push(row);
+    this.#spans = joined(this.#spans, spans);
+
+    const breaks = gapsIn(this.#spans).flatMap(({ after }) => {
+      const before = search(this.length, (i) => (this.#rows[i]?.seq ?? 0) <= after);
+      return before === 0 ? [] : (this.#rows[before]?.seq ?? []);
+    });
+    const isSame = breaks.filter((seq) => seq <= last).join() === this.#breaks.join();
+    this.#breaks = breaks;
+    if (older.length > 0 || !isSame) {
+      this.edits += 1;
+      this.#fold = new LogFold();
+      this.#folded = 0;
+    }
+    if (
+      !isSame ||
+      older.length > 0 ||
+      length !== this.length ||
+      told !== `${this.from} ${this.#isTorn}`
+    )
+      this.version += 1;
+  }
+
+  /** Folds what is not folded yet, yielding between slices of `size` events. */
+  *folding(size = Number.POSITIVE_INFINITY): Generator<void, void> {
+    for (let left = size; ; left -= 1) {
+      const row = this.#rows[this.#folded];
+      if (row === undefined) return;
+      if (left === 0) {
+        left = size;
+        yield;
+        // What came meanwhile may have changed what is next.
+        continue;
+      }
+      this.#fold.append([row], this.#breaks.includes(row.seq));
+      this.#folded += 1;
+    }
+  }
+
+  /** The recording of it all, `clock` being the newest time known. */
+  snapshot(clock: number): Recording {
+    if (this.#last?.version === this.version && clock < this.#fold.silenceAt)
+      return this.#last.recording;
+    for (const _ of this.folding());
+    const recording = this.#fold.snapshot(clock, {
+      torn: this.#isTorn,
+      earlier: this.from !== null,
+    });
+    this.#last = { version: this.version, recording };
+    return recording;
+  }
+}
+
+/** Live events that follow each other without a jump: a span, and what of it is the thread's. */
+interface Run {
+  readonly after: number;
+  to: number;
+  readonly rows: DomainEvent[];
+}
+
+/** What {@link ThreadHistory.over} answered last, and of what. */
+interface View {
+  readonly shared: Recording | null;
+  readonly state: HistoryState;
+  readonly held: Held;
+  readonly version: number;
+  readonly seen: HistoryState;
+}
+
 export class ThreadHistory {
   readonly #thread: string;
   readonly #source: HistorySource;
   readonly #listeners = new Set<() => void>();
-  #state = LOADING;
+  #state = IDLE;
   #run: AbortController | null = null;
-  /** What is read so far, and where the next page down begins; both outlive a pause. */
-  #fold: LogFold | null = null;
-  #before: number | null = null;
-  /** Every event of the thread up to this seq was read or heard. */
-  #through = 0;
-  /** How far down is read without being asked again: {@link reach}. */
-  #floor = Number.POSITIVE_INFINITY;
-  /** A page on the way down failed: the next one is read when somebody asks, not with every event. */
-  #stalled = false;
-  #woken = Promise.withResolvers<void>();
-  #live: DomainEvent[] = [];
+  /** What was read, heard and taken from the shared recording. With a page of its own it outlives a pause. */
+  #held = new Held();
+  #hasPages = false;
+  /** Where the shared recording is whole, and where one that was here before it was. */
+  #shared: readonly Span[] = [];
+  #joined: readonly Span[] = [];
+  #view: View | null = null;
+  /** What was heard and is not among what is held yet. The last one goes on. */
+  #runs: Run[] = [];
   #heard = 0;
   #clock = 0;
-  #missed = false;
-  #wanted = false;
+  #woken = Promise.withResolvers<void>();
+  /** Whether what is missing is to be read. After a failure that waits for the next reason to ask. */
+  #isDue = false;
+  /** Whether events before the first one here are asked for. */
+  #isWanted = false;
 
   constructor(thread: string, source: HistorySource = appHistory) {
     this.#thread = thread;
@@ -141,49 +355,88 @@ export class ThreadHistory {
 
   readonly getState = (): HistoryState => this.#state;
 
+  /** Whether it would be missed by nobody. */
+  get isBare(): boolean {
+    return !this.#hasPages && this.#listeners.size === 0;
+  }
+
   /**
-   * Reads while somebody listens. The last one to leave pauses it, and the next one to come
-   * goes on from the pages that are here, as after a gap.
+   * The state with all that the swarm-wide recording `shared` holds of the thread: the recording
+   * is `shared` itself while nothing is held that it lacks. It reads nothing, and answers the same
+   * until something changes, so a render may ask.
    */
-  readonly subscribe = (listener: () => void): (() => void) => {
+  readonly over = (shared: Recording | null): HistoryState => {
+    if (shared !== null && shared !== this.#view?.shared) this.#join(shared);
+    const state = this.#state;
+    const held = this.#held;
+    const { version } = held;
+    const was = this.#view;
+    if (
+      was?.shared === shared &&
+      was.state === state &&
+      was.held === held &&
+      was.version === version
+    )
+      return was.seen;
+    const isOwn = shared === null ? this.#hasPages || !held.isEmpty : this.#adds(shared);
+    const seen = isOwn
+      ? {
+          ...state,
+          recording: held.snapshot(Math.max(this.#clock, shared?.now ?? 0)),
+          from: held.from,
+          earlier: held.from !== null,
+        }
+      : { ...state, recording: shared };
+    this.#view = { shared, state, held, version, seen };
+    return seen;
+  };
+
+  /** Listens without reading. The last one to leave pauses the reading. */
+  readonly watch = (listener: () => void): (() => void) => {
     this.#listeners.add(listener);
-    if (this.#run === null) this.#start();
     return () => {
       this.#listeners.delete(listener);
-      if (this.#listeners.size > 0) return;
-      this.#run?.abort();
-      this.#run = null;
+      if (this.#listeners.size === 0) this.#pause();
     };
   };
 
-  /** Reads the thread again from its newest page. */
+  /** Reads while somebody listens, and goes on after a pause from what is here. */
+  readonly subscribe = (listener: () => void): (() => void) => {
+    const leave = this.watch(listener);
+    if (this.#run === null) this.#start();
+    return leave;
+  };
+
+  /**
+   * Starts reading when the shared recording, which begins at the seq `first`, `lacks` the
+   * thread's beginning, or goes on with it, and reads on until it goes back further than that.
+   */
+  readonly reach = (first: number | null, lacks: boolean): void => {
+    if (this.#run === null) {
+      if (lacks || this.#hasPages) this.#start();
+      return;
+    }
+    if (this.#state.status !== "ready" || this.#isWanted || first === null) return;
+    if (this.#held.after > -1 && !this.#held.goesBelow(first - 1)) this.#want();
+  };
+
+  /** Asks again for what could not be read. */
   readonly retry = (): void => {
-    this.#fold = null;
-    if (this.#listeners.size === 0) return;
-    this.#start();
-    this.#set(this.#state);
+    if (this.#run !== null) this.#start();
   };
 
-  /** Reads down to `seq`, in as many pages as that takes. */
-  readonly reach = (seq: number): void => {
-    this.#floor = Math.min(this.#floor, seq);
-    this.#stalled = false;
-    if (this.#isAbove()) this.#woken.resolve();
-  };
-
-  /** The page before the first one here; after a failed start the first page is read again. */
+  /** The page before the first event here; after a failed start the first page is read again. */
   readonly loadEarlier = (): void => {
     if (this.#state.status === "failed") this.retry();
-    if (!this.#state.earlier || this.#wanted) return;
-    this.#wanted = true;
-    this.#stalled = false;
-    this.#set({ ...this.#state, loadingEarlier: true, earlierError: null });
-    this.#woken.resolve();
+    if (this.#state.status !== "ready" || !this.#state.earlier || this.#isWanted) return;
+    this.#want();
   };
 
-  /** Whether pages down to the floor are still to be read. */
-  #isAbove(): boolean {
-    return !this.#stalled && this.#before !== null && this.#before > this.#floor;
+  #want(): void {
+    this.#isWanted = true;
+    this.#isDue ||= this.#missing().length > 0;
+    this.#set({ ...this.#state, loadingEarlier: true, earlierError: null });
+    this.#woken.resolve();
   }
 
   #set(state: HistoryState): void {
@@ -195,19 +448,21 @@ export class ThreadHistory {
     this.#run?.abort();
     const run = new AbortController();
     this.#run = run;
-    this.#live = [];
-    this.#missed = this.#fold !== null;
-    this.#wanted = false;
-    this.#stalled = false;
+    // One tick for both, so that no event falls between them.
     this.#heard = this.#source.head();
-    this.#woken = Promise.withResolvers();
-    if (this.#missed) this.#woken.resolve();
-    this.#state = this.#fold === null ? LOADING : { ...this.#state, loadingEarlier: false };
     const unsubscribe = this.#source.subscribe((event) => this.#hear(event));
+    this.#runs = [{ after: this.#heard, to: this.#heard, rows: [] }];
+    this.#isDue = true;
+    this.#isWanted = false;
+    this.#woken = Promise.withResolvers();
+    if (this.#hasPages) this.#woken.resolve();
     run.signal.addEventListener("abort", () => {
       unsubscribe();
       this.#woken.resolve();
     });
+    this.#set(
+      this.#hasPages ? { ...this.#state, loadingEarlier: false } : { ...IDLE, status: "loading" },
+    );
     void this.#follow(run.signal).catch((error: unknown) => {
       if (run.signal.aborted) return;
       run.abort();
@@ -215,131 +470,236 @@ export class ThreadHistory {
     });
   }
 
+  #pause(): void {
+    this.#run?.abort();
+    this.#run = null;
+    this.#shared = [];
+    this.#view = null;
+    if (this.#hasPages) return;
+    this.#held = new Held();
+    this.#joined = [];
+    this.#state = IDLE;
+  }
+
   #hear(event: DomainEvent): void {
-    if (event.seq <= this.#heard) return;
-    if (this.#heard > 0 && event.seq > this.#heard + 1) this.#missed = true;
-    this.#heard = event.seq;
+    const { seq } = event;
+    if (seq <= this.#heard) return;
+    let run = this.#runs.at(-1);
+    if (run === undefined || seq > this.#heard + 1) {
+      run = { after: seq - 1, to: seq, rows: [] };
+      this.#runs.push(run);
+      this.#isDue = true;
+    }
+    run.to = seq;
+    this.#heard = seq;
     this.#clock = Math.max(this.#clock, event.ts);
-    // The server's own rule for whose event it is: an envelope's origin is not it.
-    const mine = Reflect.get(fields(event.payload), "workerId") === this.#thread;
-    if (mine && isPersisted(event)) this.#live.push(event);
-    if (this.#live.length > 0 || this.#missed) this.#woken.resolve();
+    if (this.#isMine(event) && isPersisted(event)) run.rows.push(event);
+    if (run.rows.length > 0 || this.#isDue) this.#woken.resolve();
+  }
+
+  /** The server's own rule for whose event it is: an envelope's origin is not it. */
+  #isMine({ payload }: DomainEvent): boolean {
+    return fields(payload).workerId === this.#thread;
+  }
+
+  /** Takes in what `shared` holds of the thread and was not looked at before. */
+  #join(shared: Recording): void {
+    this.#shared = spansOf(shared);
+    const spans = this.#shared.flatMap((span) => without(span, this.#joined));
+    if (spans.length === 0) return;
+    this.#joined = joined(this.#joined, spans);
+    const rows = spans.flatMap(({ after, to }) =>
+      shared.log
+        .between(after + 1, to)
+        .filter((event) => this.#isMine(event))
+        .toArray(),
+    );
+    this.#held.take(rows, spans);
+  }
+
+  /** Whether something is held that `shared` lacks. */
+  #adds({ tears }: Recording): boolean {
+    const [lowest] = this.#shared;
+    return (
+      this.#held.goesBelow(lowest?.after ?? Number.POSITIVE_INFINITY) ||
+      this.#held.last > (this.#shared.at(-1)?.to ?? -1) ||
+      (this.#hasPages &&
+        tears.some(({ fromSeq, toSeq }) =>
+          this.#held.spans.some(({ after, to }) => after < toSeq - 1 && to > fromSeq),
+        ))
+    );
+  }
+
+  /** What is missing between the seqs that are held, that were heard, and `more`. */
+  #missing(more: readonly Span[] = []): Span[] {
+    const runs = this.#runs.filter((run) => this.#tells(run));
+    return gapsIn(joined(this.#held.spans, [...runs, ...more]));
+  }
+
+  /** Whether what lies between `run` and a page above it is missing, and not just earlier. */
+  #tells({ rows, to }: Run): boolean {
+    return rows.length > 0 || to > this.#held.after;
+  }
+
+  /** Takes in what was heard: `all` of it, or only what follows on what is held. */
+  #settle(all: boolean): void {
+    this.#runs = this.#runs.filter((run) => {
+      if (!all && run.after > this.#held.to) return true;
+      if (this.#tells(run)) this.#held.take(run.rows, [run]);
+      return false;
+    });
+    if (this.#runs.length === 0) this.#runs.push({ after: this.#heard, to: this.#heard, rows: [] });
   }
 
   /**
-   * The newest page before `before` that holds anything: a page that ran out of time may be
-   * empty. Null from a server that cannot read one thread, which ends the reading.
+   * One call, and the span that it proves: without `before` up to the newest event that was in
+   * the log, which held everything that had been heard. Ends the reading at a server that cannot
+   * read one thread.
    */
-  async #page(
+  async #ask(
     signal: AbortSignal,
     before?: number,
     ...after: [seq?: number]
-  ): Promise<WorkerEventsPage | null> {
-    const [last = -1] = after;
-    for (let from = before; ; ) {
-      const page = await this.#source.read(this.#thread, from, ...after);
-      signal.throwIfAborted();
-      if (page === null) {
-        this.#run?.abort();
-        this.#set({ ...LOADING, status: "unsupported" });
-        return null;
+  ): Promise<{ readonly events: readonly DomainEvent[]; readonly span: Span }> {
+    const heard = this.#heard;
+    const page = await this.#source.read(this.#thread, before, ...after);
+    signal.throwIfAborted();
+    if (page === null) {
+      this.#run?.abort();
+      this.#set({ ...IDLE, status: "unsupported" });
+      throw signal.reason;
+    }
+    const { events, nextBefore, asOfSeq } = page;
+    return {
+      events,
+      span: {
+        after: Math.max(after[0] ?? -1, (nextBefore ?? 0) - 1),
+        to: before === undefined ? Math.max(asOfSeq, heard, events.at(-1)?.seq ?? -1) : before - 1,
+      },
+    };
+  }
+
+  /** Adds what was read. What was held stays as it is until the whole is folded anew. */
+  async #take(
+    events: readonly DomainEvent[],
+    spans: readonly Span[],
+    signal: AbortSignal,
+  ): Promise<void> {
+    for (;;) {
+      const held = this.#held;
+      const { edits, length } = held;
+      const next = held.copy();
+      next.take(events, spans);
+      if (next.edits === edits) {
+        held.take(events, spans);
+        return;
       }
-      const { events, nextBefore } = page;
-      if (events.length > 0 || nextBefore === null || nextBefore <= last + 1) return page;
-      from = nextBefore;
+      for (const _ of next.folding(SLICE_EVENTS)) {
+        await sleep(0);
+        signal.throwIfAborted();
+      }
+      if (held.edits !== edits) continue;
+      next.take(held.rowsFrom(length), held.spans);
+      this.#held = next;
+      return;
     }
   }
 
-  /** Everything after the seq `last`, read from the newest page down. */
-  async #since(
-    last: number,
-    signal: AbortSignal,
-  ): Promise<Pick<WorkerEventsPage, "events" | "asOfSeq"> | null> {
-    const pages: (readonly DomainEvent[])[] = [];
-    let asOfSeq = 0;
-    for (let before: number | undefined; ; ) {
-      const page = await this.#page(signal, before, last);
-      if (page === null) return null;
-      pages.unshift(page.events);
-      asOfSeq ||= page.asOfSeq;
-      const { nextBefore } = page;
-      if (nextBefore === null || nextBefore <= last + 1) return { events: pages.flat(), asOfSeq };
-      before = nextBefore;
+  /**
+   * Reads the first page, or what came since and what else is missing, from the newest down, and
+   * takes in what was heard. Nothing of it is shown before it reaches what is held.
+   */
+  async #close(signal: AbortSignal): Promise<void> {
+    if (!this.#isDue) {
+      this.#settle(true);
+      return;
     }
+    this.#isDue = false;
+    const events: (readonly DomainEvent[])[] = [];
+    const spans: Span[] = [];
+    let failed = false;
+    try {
+      let page = this.#hasPages
+        ? await this.#ask(signal, undefined, this.#missing()[0]?.after ?? this.#held.to)
+        : await this.#ask(signal);
+      for (;;) {
+        events.unshift(page.events);
+        spans.push(page.span);
+        const { after } = page.span;
+        const gaps = this.#missing(spans);
+        const next = gaps.findLast(({ to }) => to <= after);
+        if (next === undefined) break;
+        page = await this.#ask(signal, next.to + 1, gaps[0]?.after);
+      }
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!this.#hasPages && spans.length === 0) throw error;
+      console.error("thread history: could not read the events a live gap may hide", error);
+      failed = true;
+    }
+    await this.#take(events.flat(), spans, signal);
+    this.#hasPages = true;
+    // Behind a place that could not be read, what was heard is shown all the same.
+    this.#settle(failed);
+  }
+
+  /** Reads down to an event before the first one here; why that failed, or null. */
+  async #down(signal: AbortSignal): Promise<string | null> {
+    const events: (readonly DomainEvent[])[] = [];
+    const { after: start } = this.#held;
+    let after = start;
+    let failed: string | null = null;
+    try {
+      // A page that ran out of time may be empty.
+      while (after > -1 && events.every((page) => page.length === 0)) {
+        const page = await this.#ask(signal, after + 1);
+        events.unshift(page.events);
+        ({ after } = page.span);
+      }
+    } catch (error) {
+      signal.throwIfAborted();
+      failed = errorMessage(error);
+    }
+    await this.#take(events.flat(), [{ after, to: start }], signal);
+    return failed;
+  }
+
+  async #publish(signal: AbortSignal, earlierError = this.#state.earlierError): Promise<void> {
+    for (const _ of this.#held.folding(SLICE_EVENTS)) {
+      await sleep(0);
+      signal.throwIfAborted();
+    }
+    const { from } = this.#held;
+    this.#set({
+      ...this.#state,
+      status: "ready",
+      recording: this.#held.snapshot(this.#clock),
+      from,
+      earlier: from !== null,
+      loadingEarlier: this.#isWanted,
+      earlierError,
+    });
   }
 
   async #follow(signal: AbortSignal): Promise<void> {
-    const fold = this.#fold ?? new LogFold();
-    let torn = false;
-    const publish = (more: Partial<HistoryState> = {}) => {
-      const from = this.#before;
-      const earlier = from !== null;
-      const recording = fold.snapshot(this.#clock, { torn, earlier });
-      this.#set({ ...this.#state, status: "ready", recording, from, earlier, ...more });
-    };
-    if (this.#fold === null) {
-      const newest = await this.#page(signal);
-      if (newest === null) return;
-      fold.append(newest.events);
-      this.#fold = fold;
-      this.#before = newest.nextBefore;
-      this.#through = newest.asOfSeq;
-      publish();
+    if (!this.#hasPages) {
+      const lowest = this.#shared[0]?.after ?? Number.POSITIVE_INFINITY;
+      await this.#close(signal);
+      this.#isWanted = !this.#held.goesBelow(lowest);
+      if (this.#isWanted) this.#woken.resolve();
+      await this.#publish(signal);
     }
-    if (this.#isAbove()) this.#woken.resolve();
-
     for (;;) {
       await this.#woken.promise;
       signal.throwIfAborted();
       this.#woken = Promise.withResolvers();
-      const live = this.#live.splice(0);
-      let through = Math.max(this.#through, this.#heard);
-      if (this.#missed) {
-        this.#missed = false;
-        try {
-          const since = await this.#since(Math.max(this.#through, fold.lastSeq), signal);
-          if (since === null) return;
-          // It begins where the last read that came did, so what one failed to bring is here too.
-          fold.append(since.events);
-          through = Math.max(through, since.asOfSeq);
-          torn = false;
-        } catch (error) {
-          signal.throwIfAborted();
-          console.error("thread history: could not read the events a live gap may hide", error);
-          torn = true;
-          through = this.#through;
-        }
+      await this.#close(signal);
+      let earlierError: string | null | undefined;
+      if (this.#isWanted) {
+        earlierError = await this.#down(signal);
+        this.#isWanted = false;
       }
-      this.#through = through;
-      fold.append(live, torn);
-      torn &&= live.length === 0;
-      const done: { loadingEarlier?: false; earlierError?: string | null } = {};
-      if (this.#before !== null && (this.#wanted || this.#isAbove())) {
-        const older: (readonly DomainEvent[])[] = [];
-        let before: number | null = this.#before;
-        done.earlierError = null;
-        try {
-          do {
-            const page = await this.#page(signal, before);
-            if (page === null) return;
-            older.unshift(page.events);
-            before = page.nextBefore;
-          } while (before !== null && before > this.#floor);
-        } catch (error) {
-          signal.throwIfAborted();
-          done.earlierError = errorMessage(error);
-          this.#stalled = true;
-        }
-        // Once for all pages: each time everything is folded again.
-        for (const _ of fold.prepend(older.flat(), SLICE_EVENTS)) {
-          await sleep(0);
-          signal.throwIfAborted();
-        }
-        this.#before = before;
-        this.#wanted = false;
-        done.loadingEarlier = false;
-      }
-      publish(done);
+      await this.#publish(signal, earlierError);
       await sleep(PUBLISH_EVERY_MS);
       signal.throwIfAborted();
     }

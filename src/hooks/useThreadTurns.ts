@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { useRecorderFeed } from "#hooks/useRecorderFeed";
 import { appLog } from "#lib/recorder/feed";
 import { foldLog, type Recording, tornAfter } from "#lib/recorder/recording";
-import { type HistoryState, ThreadHistory } from "#lib/thread/history";
+import { ThreadHistory } from "#lib/thread/history";
 import { type ThreadTurn, turnsOf } from "#lib/thread/turns";
 import { type AgentTranscript, useAgentTranscript } from "#store/agent-sessions";
 import { type AnswerState, decisionsIn, useAnswers } from "#store/answers";
@@ -11,8 +11,8 @@ import { tailOf, useHeardThread } from "#store/heard-turns";
 export interface ThreadTurns {
   readonly turns: readonly ThreadTurn[];
   /**
-   * What the turns are made of: the swarm-wide recording, or this thread's own when that one
-   * lacks its beginning. The own one goes back at least as far as the other.
+   * What the turns are made of: the swarm-wide recording, or this thread's own where that one
+   * lacks something of it. The own one holds all of the thread that the other does.
    */
   readonly recording: Recording | null;
   /** Whether turns before the first one here may exist and can be loaded. */
@@ -43,23 +43,19 @@ interface Built {
 }
 
 const NONE: readonly ThreadTurn[] = [];
-const nobody = () => () => {};
-const nothing = (): HistoryState | null => null;
 
 /** The readers of the threads that were open last, the newest at the end. */
 const readers = new Map<string, ThreadHistory>();
 const MAX_READERS = 8;
 
 /**
- * The reader of `thread`, made when the swarm-wide log `lacks` its beginning. It outlives the
- * tile that shows the thread, or whoever comes back would have to load every page again; without
- * a listener it pauses.
+ * The reader of `thread`. One that read pages of its own outlives the tile that shows the thread,
+ * or whoever comes back would have to load them again; without a listener it pauses.
  */
-function readerOf(thread: string, lacks: boolean): ThreadHistory | null {
-  const known = readers.get(thread);
-  if (known === undefined && !lacks) return null;
-  const reader = known ?? new ThreadHistory(thread);
+function readerOf(thread: string): ThreadHistory {
+  const reader = readers.get(thread) ?? new ThreadHistory(thread);
   readers.delete(thread);
+  for (const [id, one] of readers) if (one.isBare) readers.delete(id);
   readers.set(thread, reader);
   const [oldest] = readers.keys();
   if (readers.size > MAX_READERS && oldest !== undefined) readers.delete(oldest);
@@ -100,29 +96,23 @@ export function useThreadTurns(thread: string): ThreadTurns {
   const spawnOf = (of: Recording | null) => of?.lanes.get(thread)?.spawn ?? null;
   const lacks =
     state.recording !== null && state.earlier !== null && spawnOf(state.recording) === null;
-  // Its own reader starts when the swarm-wide log lacks the thread's beginning, and goes on when
-  // the shared log catches up: the turns it brought do not leave.
-  const history = readerOf(thread, lacks);
-  const read = useSyncExternalStore(history?.subscribe ?? nobody, history?.getState ?? nothing);
+  // All that the shared log ever held of the thread while it was open, and what its own reader
+  // brought: a turn that is on the screen stays, whichever of the two is read anew or fails.
+  const history = readerOf(thread);
+  const read = useSyncExternalStore(history.watch, () => history.over(state.recording));
   const [oldest] = state.recording?.log ?? [];
   const first = oldest?.seq ?? null;
-  useEffect(() => {
-    if (first !== null) history?.reach(first);
-  }, [history, first]);
-  // What the shared log holds stands until the thread's own reader has read as far down, or turns
-  // that are on the screen would leave it. From a server that cannot read one thread, and when the
-  // reading failed, the shared log is all there is.
-  const isReady = read?.status === "ready";
-  const reaches = first === null || (read?.from ?? 0) <= first;
-  const mine = isReady && reaches ? read : null;
+  // It reads when the shared log lacks the thread's beginning, and goes on when that catches up.
+  useEffect(() => history.reach(first, lacks), [history, first, lacks]);
   /** The thread for which the shared log was asked too, as its own reader brought too little: why is old news then. */
   const [passed, setPassed] = useState<string | null>(null);
 
-  const recording = mine?.recording ?? state.recording;
+  const { recording } = read;
+  const isOwn = recording !== state.recording;
   const from = {
     thread,
     recording,
-    unread: mine === null && (recording === null || state.status === "failed"),
+    unread: read.status !== "ready" && (state.recording === null || state.status === "failed"),
     transcript: useAgentTranscript(thread),
     heard: useHeardThread(thread),
     answers: useAnswers((s) => s.answers),
@@ -134,23 +124,20 @@ export function useThreadTurns(thread: string): ThreadTurns {
   if (current !== known) setKnown(current);
 
   const spawn = spawnOf(recording);
-  const { earlier, loadingEarlier, earlierError } = mine ?? {
-    ...state,
-    earlier: state.earlier !== null,
-  };
+  const why = state.earlierError ?? (passed === thread ? null : (read.error ?? read.earlierError));
   return {
     turns: current.turns,
     recording,
-    earlier: earlier && spawn === null,
+    earlier: (isOwn ? read.earlier : state.earlier !== null) && spawn === null,
     loadingEarlier:
-      loadingEarlier ||
-      read?.status === "loading" ||
-      (mine === null && isReady && read.earlierError === null),
-    earlierError:
-      earlierError ?? (passed === thread ? null : (read?.error ?? read?.earlierError ?? null)),
+      read.status === "loading" ||
+      read.loadingEarlier ||
+      (lacks && read.status === "idle") ||
+      (!isOwn && state.loadingEarlier),
+    earlierError: isOwn && read.status === "ready" ? read.earlierError : why,
     loadEarlier: () => {
-      history?.loadEarlier();
-      if (mine !== null) return;
+      history.loadEarlier();
+      if (isOwn && read.status === "ready") return;
       setPassed(thread);
       loadEarlier();
     },
@@ -160,7 +147,7 @@ export function useThreadTurns(thread: string): ThreadTurns {
     torn: recording !== null && tornAfter(recording, spawn ?? -1),
     retry: () => {
       retry();
-      history?.retry();
+      history.retry();
     },
   };
 }
