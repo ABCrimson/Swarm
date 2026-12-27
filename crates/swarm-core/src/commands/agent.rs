@@ -246,11 +246,14 @@ async fn in_a_folder(
             config.cwd = cwd;
             Ok((config, true))
         }
+        // The names as they are: whoever draws the message escapes it, and a path that was
+        // escaped here as well could be neither read nor copied.
         Ok(cwd) => Err(format!(
-            "No Folder Was Named, And The Home Folder Is Not An Absolute, Existing One: {cwd:?}"
+            "No Folder Was Named, And The Home Folder Is Not An Absolute, Existing One: \"{cwd}\""
         )),
         Err(name) => Err(format!(
-            "No Folder Was Named, And The Name Of The Home Folder Is Not Text: {name:?}"
+            "No Folder Was Named, And The Name Of The Home Folder Is Not Text: \"{}\"",
+            name.display()
         )),
     }
 }
@@ -1377,10 +1380,12 @@ mod tests {
                 "no home",
             )))
         };
-        let gone = dir.join("gone");
+        // The path as it is, on Windows and where a backslash is a letter of a name.
+        let gone = dir.join(r"far\gone");
+        let quoted = format!("\"{}\"", gone.display());
         let homes: [(&str, Result<PathBuf, AppError>); 3] = [
             ("no home", homeless()),
-            ("gone", Ok(gone)),
+            (&quoted, Ok(gone)),
             ("relative", Ok(PathBuf::from("relative"))),
         ];
         for (words, home) in homes {
