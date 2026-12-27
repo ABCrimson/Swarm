@@ -144,13 +144,14 @@
     pre {
       white-space: pre;
     }
+  }
 
-    .exact-line {
-      padding: 0;
+  /* Opened, each line has its number, as in the card: nothing else tells a new line from a row that is wrapped. */
+  .rail-ask:not([data-open]) .exact-line {
+    padding: 0;
 
-      &::before {
-        content: none;
-      }
+    &::before {
+      content: none;
     }
   }
 

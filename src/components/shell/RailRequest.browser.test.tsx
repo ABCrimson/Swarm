@@ -172,6 +172,28 @@ it("is not read to its end while it is closed, by a key or by a script", async (
   await expect.element(page.getByRole("button", { name: "Read 5 Lines" })).toBeVisible();
 });
 
+it("tells a new line of an opened text from a row that is only wrapped", async () => {
+  mount("pnpm test # the build is clean after that, so a\nrm -rf ~/work is not needed any more");
+  await expect.element(deny).toHaveAttribute("aria-disabled", live);
+  const lines = [...host.querySelectorAll(".exact-line")];
+  /** Where the text of a line stands in it, and whether its number stands before that. */
+  const drawn = () =>
+    lines.map((line) => {
+      const range = document.createRange();
+      if (line.firstChild !== null) range.selectNode(line.firstChild);
+      const { content, width } = getComputedStyle(line, "::before");
+      return {
+        isNumbered: content === "counter(line)" && Number.parseFloat(width) > 0,
+        aside: Math.round(range.getBoundingClientRect().left - line.getBoundingClientRect().left),
+        rows: Math.round(line.getBoundingClientRect().height / 20),
+      };
+    });
+  // One line of it stands there, and has all of the room.
+  expect(drawn()).toEqual([1, 1].map((rows) => ({ isNumbered: false, aside: 0, rows })));
+  await page.getByRole("button", { name: "Read 2 Lines" }).click();
+  expect(drawn()).toEqual([2, 2].map((rows) => ({ isNumbered: true, aside: 32, rows })));
+});
+
 it("is held again when it is closed after it was read", async () => {
   mount(LONG);
   await expect.element(deny).toHaveAttribute("aria-disabled", live);
