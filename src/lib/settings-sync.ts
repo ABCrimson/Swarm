@@ -91,9 +91,6 @@ function createAgentConcurrencySync(store: Store) {
      * settings, and a swarmd page starts from defaults every load). A
      * backend value the field cannot show (11 to 16) is overwritten by
      * pushing the field's value, so the two never silently disagree.
-     * From a config file that is damaged the backend took no cap either, so
-     * the field shows the default, unpushed: a push would replace the file.
-     * After any other failed read nobody knows, and the field stays.
      */
     async reconcile(): Promise<void> {
       if (reconciling || !hasTransport()) return;
@@ -103,7 +100,9 @@ function createAgentConcurrencySync(store: Store) {
         backend = (await readConfig("agent_concurrency", BackendAgentConcurrency)) ?? backend;
       } catch (err) {
         console.warn("useSettingsBridge: could not read agent_concurrency", err);
-        // "It Is Not A JSON Object" or "It Is Empty" (`read_file`, crates/swarm-core/src/config.rs).
+        // From a damaged file ("It Is Not A JSON Object", "It Is Empty": `read_file` in
+        // crates/swarm-core/src/config.rs) the backend took no cap either, so the field shows the
+        // default, unpushed: a push would replace the file. After any other failure nobody knows.
         if (!String(err).includes(": It Is ")) return;
       }
       // The user already changed the cap while the read was in flight.
