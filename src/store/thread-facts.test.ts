@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readConfig, writeConfig } from "#lib/tauri";
 import { NO_FACTS } from "#lib/thread/threads";
+import { installPageLocks } from "#test/page-locks";
 
 vi.mock("#lib/tauri", async (original) => ({
   ...(await original<typeof import("#lib/tauri")>()),
@@ -162,12 +163,221 @@ describe("useThreadFacts", () => {
         { ...NO_FACTS, title: i === 0 ? "Named" : null, pinned: i === 1, changedAt: i + 1 },
       ]),
     );
+    // Nor one that a later version may have named in its own way.
+    Object.assign(Object(server), { "row-3": { title: { text: "Named" } }, "row-4": "Named" });
     const { update } = await openWindow();
     update(A, { pinned: true });
     await written();
     const ids = Object.keys(Object(server));
     expect(ids).toHaveLength(2000);
-    expect(ids).toEqual(expect.arrayContaining([A, "row-0", "row-1", "row-2099"]));
+    expect(ids).toEqual(
+      expect.arrayContaining([A, "row-0", "row-1", "row-3", "row-4", "row-2099"]),
+    );
     expect(ids).not.toContain("row-2");
+  });
+
+  it("leaves what it cannot read as it was, whatever else it writes there", async () => {
+    const odd = { title: { text: "Tides", by: "person" }, pinned: 1, settledAt: "2026-12-26" };
+    server = { [A]: { ...odd, seenSeq: 1 } };
+    const { markSeen } = await openWindow();
+    markSeen(A, 5, NOW);
+    await written();
+    expect(rowOf(A)).toEqual({ ...odd, seenSeq: 5, seenAt: NOW, changedAt: NOW + 400 });
+  });
+
+  it.each([["v9:tides|pinned"], [null], [["Tides"]]])(
+    "never writes over a row that it cannot read: %j",
+    async (row) => {
+      server = { [A]: row, b: { title: "Kept" } };
+      const { markSeen, now, update } = await openWindow();
+      markSeen(A, 5, NOW);
+      await written();
+      expect(writeConfig).not.toHaveBeenCalled();
+      update("b", { pinned: true });
+      await written();
+      expect(server).toMatchObject({ [A]: row, b: { title: "Kept", pinned: true } });
+      expect(now()).toMatchObject({ status: "ready" });
+      expect(now().facts.get(A)?.seenSeq).toBe(5);
+      // It waits for a row that can be read, and does not ask for one without end.
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
+  it("reads and writes under one lock", async () => {
+    const { hold } = installPageLocks();
+    const { update } = await openWindow();
+    const giveBack = await hold("swarm-thread-facts");
+    vi.mocked(readConfig).mockClear();
+    update(A, { title: "Tides" });
+    await written();
+    expect(readConfig).not.toHaveBeenCalled();
+    server = { [A]: { title: "Theirs", pinned: true } };
+    giveBack();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(rowOf(A)).toMatchObject({ title: "Tides", pinned: true });
+  });
+
+  it("never writes over a list where it expects rows by thread", async () => {
+    server = [{ title: "From a later version" }];
+    const { status, update } = await openWindow();
+    expect(status).toBe("failed");
+    update(A, { pinned: true });
+    await written();
+    expect(server).toEqual([{ title: "From a later version" }]);
+  });
+
+  it("keeps and sends what is changed while a save is on its way, and nothing twice", async () => {
+    const { now, update } = await openWindow();
+    const taken = Promise.withResolvers<void>();
+    vi.mocked(writeConfig).mockImplementationOnce(async (_, value) => {
+      await taken.promise;
+      server = structuredClone(value);
+    });
+    update(A, { title: "Tides" });
+    await written();
+    update(A, { pinned: true });
+    taken.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(now().facts.get(A)).toMatchObject({ title: "Tides", pinned: true });
+    // Another window names it before the second save.
+    server = { [A]: { ...Object(rowOf(A)), title: "Theirs" } };
+    await written();
+    expect(rowOf(A)).toMatchObject({ title: "Theirs", pinned: true });
+  });
+
+  it("shows what was saved, and not what a slower read says that began before", async () => {
+    const { load, now, update } = await openWindow();
+    const slow = Promise.withResolvers<never>();
+    vi.mocked(readConfig).mockImplementationOnce(() => slow.promise);
+    const reading = load();
+    update(A, { pinned: true });
+    await written();
+    slow.resolve(null as never);
+    await reading;
+    expect(now().facts.get(A)?.pinned).toBe(true);
+    const late = Promise.withResolvers<never>();
+    vi.mocked(readConfig).mockImplementationOnce(() => late.promise);
+    const failing = load();
+    await load();
+    late.reject(new Error("No Connection"));
+    await failing;
+    expect(now().status).toBe("ready");
+  });
+
+  it("never sets the time of a change back, nor when a thread was seen", async () => {
+    const seen = { seenSeq: 50, seenAt: NOW + 5000, changedAt: NOW + 9000 };
+    const { markSeen } = await openWindow();
+    server = { [A]: seen };
+    markSeen(A, 20, NOW);
+    await written();
+    expect(rowOf(A)).toEqual(seen);
+  });
+
+  it("moves what was seen forward again once an undo was saved", async () => {
+    const { markSeen, update } = await openWindow();
+    markSeen(A, 10, NOW);
+    await written();
+    const undo = update(A, { seenSeq: 20 });
+    await written();
+    undo();
+    await written();
+    expect(rowOf(A)).toMatchObject({ seenSeq: 10 });
+    server = { [A]: { ...Object(rowOf(A)), seenSeq: 30 } };
+    markSeen(A, 25, NOW);
+    await written();
+    expect(rowOf(A)).toMatchObject({ seenSeq: 30 });
+  });
+});
+
+describe("an undo", () => {
+  it("changes nothing on the server when the facts could not be read", async () => {
+    server = { [A]: { title: "Kept", pinned: true, seenSeq: 30 } };
+    vi.mocked(readConfig).mockRejectedValueOnce(new Error("No Connection"));
+    const { now, status, update } = await openWindow();
+    expect(status).toBe("failed");
+    update(A, { title: "X", pinned: true, settledAt: NOW })();
+    expect(now().facts.get(A)).toMatchObject({ title: null, pinned: false, settledAt: null });
+    await written();
+    expect(server).toEqual({ [A]: { title: "Kept", pinned: true, seenSeq: 30 } });
+    expect(now().facts.get(A)).toMatchObject({ title: "Kept", pinned: true });
+  });
+
+  it("sends nothing when its change was not sent, and shows what the server holds", async () => {
+    const one = await openWindow();
+    server = { [A]: { title: "Named" } };
+    one.update(A, { title: "Oops" })();
+    await written();
+    expect(server).toEqual({ [A]: { title: "Named" } });
+    expect(one.now().facts.get(A)?.title).toBe("Named");
+    expect(writeConfig).not.toHaveBeenCalled();
+  });
+
+  it("gives back what the server held when the change was saved, readable or not", async () => {
+    server = { [A]: { title: "T1" } };
+    const { update } = await openWindow();
+    const theirs = { title: { text: "T2" }, pinned: true };
+    server = { [A]: theirs };
+    const undo = update(A, { title: "T3", settledAt: NOW });
+    await written();
+    expect(rowOf(A)).toMatchObject({ title: "T3", settledAt: NOW });
+    undo();
+    await written();
+    expect(rowOf(A)).toEqual({ ...theirs, changedAt: NOW + 800 });
+  });
+
+  it("sets what was seen back only where its change was sent", async () => {
+    const { markSeen, update } = await openWindow();
+    server = { [A]: { seenSeq: 30, seenAt: NOW } };
+    markSeen(A, 10, NOW);
+    update(A, { seenSeq: 20 })();
+    await written();
+    expect(rowOf(A)).toMatchObject({ seenSeq: 30 });
+  });
+
+  it("gives back one change after the other, also when both were saved at once", async () => {
+    server = { [A]: { title: "Theirs" } };
+    const { now, update } = await openWindow();
+    const first = update(A, { title: "One" });
+    const second = update(A, { title: "Two" });
+    await written();
+    second();
+    expect(now().facts.get(A)?.title).toBe("One");
+    first();
+    expect(now().facts.get(A)?.title).toBe("Theirs");
+    await written();
+    expect(rowOf(A)).toMatchObject({ title: "Theirs" });
+  });
+
+  it("is not lost while its change is on its way", async () => {
+    server = { [A]: { title: "Named", seenSeq: 3 } };
+    const { now, update } = await openWindow();
+    const taken = Promise.withResolvers<void>();
+    vi.mocked(writeConfig).mockImplementationOnce(async (_, value) => {
+      await taken.promise;
+      server = structuredClone(value);
+    });
+    const undo = update(A, { title: "Oops", seenSeq: 9 });
+    await written();
+    undo();
+    expect(now().facts.get(A)).toMatchObject({ title: "Named", seenSeq: 3 });
+    taken.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(rowOf(A)).toMatchObject({ title: "Oops", seenSeq: 9 });
+    expect(now().facts.get(A)).toMatchObject({ title: "Named", seenSeq: 3 });
+    await written();
+    expect(rowOf(A)).toMatchObject({ title: "Named", seenSeq: 3 });
+  });
+
+  it("sends nothing when the save of its change failed", async () => {
+    server = { [A]: { title: "Named" } };
+    const { now, update } = await openWindow();
+    vi.mocked(writeConfig).mockRejectedValueOnce(new Error("No Connection"));
+    const undo = update(A, { title: "Oops" });
+    await written();
+    server = { [A]: { title: "Named Again" } };
+    undo();
+    await written();
+    expect(server).toEqual({ [A]: { title: "Named Again" } });
+    expect(now()).toMatchObject({ status: "ready" });
   });
 });
