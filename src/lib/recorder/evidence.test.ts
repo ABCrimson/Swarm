@@ -584,6 +584,26 @@ describe("what the log and a chat say where one id names several calls", () => {
     expect(states(...asked)).toEqual(["notRun", "requested", "requested"]);
   });
 
+  // The real Codex (0.181.0-alpha.18 on Windows, 2026-12-27) ran the first unasked and asked twice about the other,
+  // of which it had listed one call by then. Swarm declined both questions.
+  it("does not say that a command never ran because another one was asked about twice", () => {
+    const ask = (id: string) => asks(id, "commandExecution", LS);
+    const both = [calls({ command: "sleep 9" }), calls(LS), ask("0"), refused("0"), ask("1")];
+    expect(states(...both)).toEqual(["began", "held"]);
+    const over = [...both, refused("1")];
+    expect(states(...over)[0]).toBe("began");
+    const declined = [back(LS, "declined"), calls(LS), back(LS, "declined")];
+    expect(states(...over, ...declined)).toEqual(["began", "notRun", "notRun"]);
+    const ran = back({ command: "sleep 9" }, "completed");
+    expect(states(...over, ...declined, ran)).toEqual(["ran", "notRun", "notRun"]);
+  });
+
+  it("does not say that a patch never ran while the one that does the same is asked about again", () => {
+    const retry = (id: string) => asks(id, "fileChange", { ...A, reason: "Retry?" });
+    const failed = [calls(A), retry("0"), calls(A), deny("0"), back(A, "declined"), retry("1")];
+    expect(states(...failed)).toEqual(["held", "requested"]);
+  });
+
   it("does not know which of two that do the same was declined, unless one of them was denied", () => {
     for (const what of [LS, A]) {
       const ask = (id: string) => asks(id, toolOf(what), what);

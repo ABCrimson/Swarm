@@ -207,8 +207,9 @@ export const patchesMeant = (
  * provider asks about one that waits, so it is one that had no result when it was asked, if there is any, is of the
  * kind that is asked about, names no other command than the question, and is not among those that an earlier question
  * was about (`taken`, by seq), unless this one asks again; of several the newest. One that began later is never it,
- * nor is one that was `denied` where another is left: it never began, and nobody asks about it again. Where several
- * are left this is a guess, so it only says what became of a call: what Allow would allow is in the question itself.
+ * nor is one that was `denied` where another is left that may be meant: it never began. One that names the same command
+ * stands before one that was not denied, though: of two that do the same the second can ask before it is listed. Where
+ * several are left this is a guess, so it only says what became of a call: what Allow would allow is in the question.
  */
 export function namedCall<T extends Nameable>(
   calls: readonly T[],
@@ -220,9 +221,9 @@ export function namedCall<T extends Nameable>(
   const before = calls.filter((call) => call.id === id && call.seq < seq && isOfKind(call, tool));
   const open = before.filter(({ endSeq }) => endSeq === null || endSeq > seq);
   const left = open.filter((call) => !denied.has(call.seq));
-  const among = [left, open, before].find((some) => some.length > 0) ?? [];
-  const alike = among.filter((call) => mayBeResultOf(call.input, input));
-  const fits = alike.length > 0 ? alike : among;
+  const alike = (some: readonly T[]) => some.filter((call) => mayBeResultOf(call.input, input));
+  const by = [alike(left), alike(open), left, open, alike(before), before];
+  const fits = by.find((some) => some.length > 0) ?? [];
   const again = isAgain(input);
   return fits.findLast((call) => taken.has(call.seq) === again) ?? fits.at(-1);
 }

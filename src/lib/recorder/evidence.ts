@@ -169,8 +169,9 @@ const ONLY_READS: ReadonlySet<string> = new Set(["Read", "Glob", "Grep", "WebFet
 /** How Claude Code names a tool of an MCP server, which writes its own results. */
 const OF_A_SERVER = "mcp__";
 
-/** What is known of a call that Codex can have answered for with `declined`. */
+/** What is known of a call that Codex can have answered for with `declined`. An open question hides what one before it said. */
 const COMES_BACK_DECLINED: ReadonlySet<QuestionState | null> = new Set([
+  "open",
   "denied",
   "untold",
   "retried",

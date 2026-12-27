@@ -794,8 +794,8 @@ model service can give one id to several calls, also in one turn. A result belon
 the id and no result yet: the newest that names the same command or the same whole changes, else the newest that names
 no other command and no other files (a Codex result names its own), else one that is not here. A question belongs to
 the call it names among those that had begun, of which one about a patch means no command, nor the other way round:
-one that still waited when it was asked before one that was over, and one that was not denied before one that was,
-then one with the command it names, then one that no earlier question was about (a retry outside the sandbox asks
+one that still waited when it was asked before one that was over, then one with the command it names, then one that was
+not denied before one that was, then one that no earlier question was about (a retry outside the sandbox asks
 about the same one again), then the newest. A Codex question is never about a later call; Claude Code can ask before
 its call is in the log, so there a call that comes later stands before one that was over. The threads, the Recorder
 and the chat join them in the same way (`namedCall` and `openCall` in `src/lib/recorder/payload.ts`, `callOfResult` in
