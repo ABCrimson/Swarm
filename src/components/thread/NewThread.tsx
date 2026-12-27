@@ -164,17 +164,24 @@ export function NewThread({
 
   const [saved, setSaved] = useState<Saved>();
   const [project, setProject] = useState<string | null>();
+  /**
+   * Whether the folder stands: a person chose it, or a thread or the place names it. The saved folder
+   * and the home folder only stand in for that of a thread, and a thread says its own a moment after
+   * it began.
+   */
+  const [isSettled, setSettled] = useState(false);
   /** Why the folder that was used last is not known. The home folder is not taken for it: a person chooses. */
   let unread: string | null = null;
-  // Decided once, as soon as it can be: a thread that is heard meanwhile must not change the folder.
-  if (project === undefined) {
+  // Settled once, as soon as it can be: a thread that is heard later must not change the folder.
+  if (!isSettled && start?.state !== "starting") {
     const known = place.project ?? (from === undefined ? null : projectOf(from));
-    const first =
-      known ?? (status === "loading" ? null : (lastFolder(rows) ?? saved?.root ?? null));
-    if (first !== null) setProject(first);
-    else if (status !== "loading" && saved !== undefined) {
-      unread = saved.why ?? (status === "failed" ? (logWhy ?? "") : null);
-      if (unread === null) setProject(null);
+    const first = known ?? (status === "loading" ? null : lastFolder(rows));
+    if (first !== null) {
+      setProject(first);
+      setSettled(true);
+    } else if (project === undefined && status !== "loading" && saved !== undefined) {
+      unread = saved.why ?? (saved.root === null && status === "failed" ? (logWhy ?? "") : null);
+      if (unread === null) setProject(saved.root);
     }
   }
   const [folders, setFolders] = useState<ReadonlyMap<string, Folder>>(new Map());
@@ -242,6 +249,7 @@ export function NewThread({
 
   const choose = (path: string | null): void => {
     setProject(path);
+    setSettled(true);
     setAsking(false);
     setPickerWhy(null);
   };

@@ -244,6 +244,44 @@ describe("NewThread", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  /** The threads, of which the one heard last works in `folder`; null is a thread that has not said it yet. */
+  const lastIn = (folder: string | null): Threads => {
+    const [last] = [...rows.values()].toSorted((a, b) => b.lastSeq - a.lastSeq);
+    if (last === undefined) throw new Error("The fixture has no thread");
+    return {
+      ...none,
+      rows: new Map([[last.id, { ...last, repoRoot: folder, worktreePath: null }]]),
+    };
+  };
+
+  it.each([
+    ["the home folder", null, "Home Folder"],
+    ["the saved folder", "/dev/tern", "tern"],
+  ])(
+    "takes the folder of the first thread once it is known, in place of %s, and then stays with it",
+    async (_, saved, before) => {
+      vi.mocked(readConfig).mockResolvedValue(saved);
+      const { rerender } = await show();
+      const folder = screen.getByRole("combobox", { name: "Folder" });
+      rerender(page(lastIn(null)));
+      expect(folder).toHaveDisplayValue(before);
+      rerender(page(lastIn("/dev/atlas")));
+      expect(folder).toHaveDisplayValue("atlas");
+      rerender(page(lastIn("/dev/other")));
+      expect(folder).toHaveDisplayValue("atlas");
+    },
+  );
+
+  it("leaves the folder that a person chose, the home folder too", async () => {
+    const user = userEvent.setup();
+    vi.mocked(readConfig).mockResolvedValue("/dev/tern");
+    const { rerender } = await show();
+    const folder = screen.getByRole("combobox", { name: "Folder" });
+    await user.selectOptions(folder, "Home Folder");
+    rerender(page(lastIn("/dev/atlas")));
+    expect(folder).toHaveDisplayValue("Home Folder");
+  });
+
   it("knows the folder that is chosen, also when another one answers after it", async () => {
     let late = (_: string): void => {};
     vi.mocked(validateRepoRoot).mockImplementation((path) =>
