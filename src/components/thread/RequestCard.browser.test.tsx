@@ -14,7 +14,7 @@ import { ThreadTile } from "#components/thread/ThreadTile";
 import type { PermissionRequest } from "#lib/recorder/recording";
 import { agentPermissionRespond } from "#lib/tauri";
 import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
-import { useAnswers } from "#store/answers";
+import { type AnswerState, useAnswers } from "#store/answers";
 import { useCompose } from "#store/compose";
 import { withFingers } from "#test/finger.browser";
 import { threadRecording } from "#test/threads-fixture";
@@ -190,6 +190,26 @@ describe("RequestCard in a browser", () => {
       if (by === "Enter") expect(document.activeElement).toBe(button);
     },
   );
+
+  it("has the colour of a failure for an answer that failed, and not for one whose reply was lost", async () => {
+    const colorOf = (state: AnswerState): string => {
+      useAnswers.setState({ answers: new Map([[request.seq, state]]) });
+      mount();
+      const said = getComputedStyle(page.getByRole("alert").element()).color;
+      root.unmount();
+      host.remove();
+      return said;
+    };
+    const failed = colorOf({ state: "failed", message: "Not Sent" });
+    const lost = colorOf({ state: "unknown", decision: "allow" });
+    mount();
+    const tokenOf = (name: string): string => {
+      host.style.color = `var(${name})`;
+      return getComputedStyle(host).color;
+    };
+    expect(failed).toBe(tokenOf("--color-rose"));
+    expect(lost).toBe(tokenOf("--color-fg-bright"));
+  });
 
   it("does not take a last line that a clip hides for one that was seen", async () => {
     // The window ends in the middle of the card: the well's end is there and nobody can see it.

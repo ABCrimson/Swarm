@@ -1400,7 +1400,7 @@
   }
 
   /* Nobody knows whether it failed, so it is not in the colour of a failure. */
-  :is(.ask-failed > p, .rail-ask-failed, .refused)[data-doubt] {
+  :is(.ask-failed p, .rail-ask-failed, .refused)[data-doubt] {
     color: var(--color-fg-bright);
   }
 
