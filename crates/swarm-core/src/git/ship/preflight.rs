@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use super::commit::{StagingMode, deletions, size_basis, staging_candidates};
 use super::deny::{self, SkippedFile};
+use super::seal::{self, Seal, UnpushedCommit};
 use super::status::{self, DiffStat, NUMSTAT_ARGS, StatusSnapshot};
 use super::{
     NOT_A_WORKTREE, PRIMARY_CHECKOUT, ShipError, git, is_protected_branch, many_push_urls,
@@ -64,6 +65,22 @@ pub struct ShipPreflight {
     pub can_ship: bool,
     /// Title Case reasons shipping is refused.
     pub blockers: Vec<String>,
+    /// The commit checked out; `None` on a branch without one.
+    pub head_sha: Option<String>,
+    /// The digest of what a commit in `mode` would hold. A caller that shows the
+    /// changes *after* it has this gives it back as
+    /// [`CommitRequest::expected_seal`](super::CommitRequest::expected_seal).
+    pub seal: String,
+    /// What the commit takes away beside the files that are not skipped: a
+    /// removal that is staged is committed whatever the deny list says of the
+    /// name (`git rm --cached .env`, the old name of a file that was renamed into
+    /// one that is skipped).
+    pub gone: Vec<String>,
+    /// The newest commits that a push would send, because no ref of `origin` has
+    /// them, also those older than the worktree.
+    pub unpushed: Vec<UnpushedCommit>,
+    /// Whether more wait.
+    pub unpushed_more: bool,
 }
 
 /// Computes the ship preflight for `id`, evaluated for staging `mode`
@@ -84,6 +101,11 @@ pub struct ShipPreflight {
 ///   [`super::worktree_info_for_worker`].
 /// * [`super::ShipErrorKind::Unknown`] / [`super::ShipErrorKind::Timeout`]
 ///   — `git status` itself failed (e.g. the worktree was deleted).
+/// * [`super::ShipErrorKind::Unknown`] — a repository inside the worktree
+///   leads git to another machine (`status::stays_on_this_machine`).
+/// * [`super::ShipErrorKind::Unknown`] / [`super::ShipErrorKind::Timeout`]
+///   — the seal could not be taken, or the commits that wait to be pushed
+///   could not be listed.
 /// * [`super::ShipErrorKind::Unknown`] / [`super::ShipErrorKind::Timeout`]
 ///   — with no upstream, the commit count since the base commit failed
 ///   (e.g. that commit no longer exists).
@@ -123,6 +145,7 @@ pub fn preflight(
         Err(_) => blockers.extend([NOT_A_WORKTREE.to_owned(), PRIMARY_CHECKOUT.to_owned()]),
     }
 
+    status::stays_on_this_machine(wt)?;
     let snapshot = StatusSnapshot::read(wt)?;
 
     let branch = snapshot.head.clone().unwrap_or_else(|| {
@@ -196,6 +219,16 @@ pub fn preflight(
         size_basis(mode),
     )?;
     let diff_stat = preview_diff_stat(wt, mode, &snapshot, &survivors, &skipped, &untracked);
+    let sealed = seal::sealed_paths(&snapshot, &survivors);
+    let gone = seal::gone(&snapshot)
+        .difference(&sealed)
+        .map(|&path| path.to_owned())
+        .collect();
+    let seal = Seal::take(wt, &snapshot, mode, &sealed)?.to_string();
+    let (unpushed, unpushed_more) = match &snapshot.oid {
+        Some(oid) => seal::unpushed(wt, oid)?,
+        None => (Vec::new(), false),
+    };
 
     Ok(ShipPreflight {
         worker_id: id,
@@ -214,6 +247,11 @@ pub fn preflight(
         diff_stat,
         can_ship: blockers.is_empty(),
         blockers,
+        head_sha: snapshot.oid,
+        seal,
+        gone,
+        unpushed,
+        unpushed_more,
     })
 }
 

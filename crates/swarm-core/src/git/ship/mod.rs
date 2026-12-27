@@ -45,8 +45,20 @@
 //! again right before `git commit` runs. A deletion is never denied, so
 //! a ship can remove a tracked secret. Honest scope: the list governs
 //! what [`stage_and_commit`] commits — commits the agent made on its
-//! own are pushed as they are — and a process that stages a file in
-//! the worktree between that final check and `git commit` is not seen.
+//! own are pushed as they are, and [`preflight()`] lists them with what the
+//! list finds in them — and a process that stages a file in the worktree
+//! between that final check and `git commit` is seen only after it: see
+//! below.
+//!
+//! # What was shown
+//!
+//! An agent can write a file between a look at the changes and the press of
+//! the button. So [`preflight()`] answers a seal (`seal`), the digest of what
+//! the commit would hold, and [`stage_and_commit`] refuses once it no longer
+//! holds ([`ShipErrorKind::Changed`]); [`push`] does the same with the branch
+//! and its tip ([`Expected`]). What still comes in between, by a hook or while
+//! `git commit` runs, is told by [`CommitOutcome::as_shown`]. A caller that
+//! gives neither ships what is there, as one of an older version does.
 //!
 //! Every public function here except [`worktree_info_for_worker`] (a
 //! pure registry read) blocks on `git`; async callers run them inside
@@ -57,6 +69,7 @@ mod deny;
 mod error;
 mod preflight;
 mod push;
+mod seal;
 mod status;
 #[cfg(test)]
 mod tests;
@@ -70,7 +83,10 @@ pub(in crate::git) use self::deny::{MAX_STAGED_FILE_BYTES, withheld};
 use self::error::app_error_output;
 pub use self::error::{ShipError, ShipErrorKind, ShipRemedy};
 pub use self::preflight::{ShipPreflight, preflight};
-pub use self::push::{PushOutcome, compare_url, compare_url_with_record, push, recorded_push};
+pub use self::push::{
+    Expected, PushOutcome, compare_url, compare_url_with_record, push, recorded_push,
+};
+pub use self::seal::UnpushedCommit;
 pub use self::status::DiffStat;
 use super::cli::{self, GitOutput, READ_TIMEOUT, args_in};
 use super::repo;
@@ -145,9 +161,19 @@ pub fn worktree_info_for_worker(
 
 // ── git plumbing (argv vectors, `-C`-scoped) ─────────────────────────
 
-/// Runs `git -C <worktree> args…`.
+/// Argv for a question to the repository: `args` in `worktree`, with every
+/// object as it is. Git otherwise shows what `git replace` names in place of an
+/// object, while a push sends the object itself and a commit stands on it.
+fn reads(worktree: &Path, args: &[&str]) -> Vec<String> {
+    args_in(
+        worktree,
+        &[&["-c", "core.useReplaceRefs=false"], args].concat(),
+    )
+}
+
+/// Runs `git -C <worktree> args…` as a question ([`reads`]).
 fn git(worktree: &Path, args: &[&str], timeout: Duration) -> Result<GitOutput, AppError> {
-    cli::run(&args_in(worktree, args), timeout)
+    cli::run(&reads(worktree, args), timeout)
 }
 
 /// stdout of a successful single-value query (a branch name, a URL),

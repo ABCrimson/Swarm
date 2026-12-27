@@ -3,12 +3,15 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
+use super::{git, reads};
 use crate::error::AppError;
-use crate::git::cli::{self, SCAN_TIMEOUT, args_in};
+use crate::git::cli::{self, SCAN_TIMEOUT};
+use crate::git::inside::{Known, Way, below};
 
 /// Files larger than this (5 MiB) are never committed.
 pub(in crate::git) const MAX_STAGED_FILE_BYTES: u64 = 5 * 1024 * 1024;
@@ -19,6 +22,10 @@ const OVERSIZED: &str = "Larger Than 5 MB";
 /// The reason a path over [`MAX_STAGED_FILE_BYTES`] is skipped with:
 /// [`OVERSIZED`] as Ship says it.
 const OVERSIZED_REASON: &str = "Skipped — Larger Than 5 MB";
+
+/// The reason a path is skipped with that only opens another file: see
+/// [`opens_another_file`].
+const ANOTHER_FILE_REASON: &str = "Skipped — Another File's Short Name";
 
 /// Which bytes the size limit measures — always the ones the commit
 /// would contain.
@@ -68,7 +75,8 @@ fn is_claude_settings_json(rel_path: &str) -> bool {
 ///   state and its `.backup`); a `credentials` or `credentials.toml`
 ///   directly under a `.cargo` directory; or `secret` anywhere in the
 ///   full relative path (so `config/secrets/api.yaml` is caught although
-///   its basename looks innocuous). A heuristic: a file it misses ships,
+///   its basename looks innocuous), unless it goes on as an ordinary word
+///   ([`names_a_secret`]). A heuristic: a file it misses ships,
 ///   and a file it catches wrongly is listed as skipped for the user to
 ///   commit by hand. A name alone cannot tell an `.npmrc` or `.pypirc`
 ///   holding a token from one holding only registry settings, so those
@@ -116,8 +124,21 @@ fn name_cause(rel_path: &str, is_untracked: bool) -> Option<&'static str> {
         || CREDENTIAL_NAMES.contains(&basename)
         || basename.contains(".tfstate")
         || (parent == Some(".cargo") && matches!(basename, "credentials" | "credentials.toml"))
-        || path.contains("secret");
+        || names_a_secret(&path);
     looks_like_credential.then_some("Looks Like A Credential")
+}
+
+/// How the ordinary words go on that begin with `secret`: secretary, secretion,
+/// secretive, secretory.
+const WORDS_AFTER_SECRET: [&str; 4] = ["ar", "ion", "ive", "or"];
+
+/// Whether `secret` stands in `path`, in lower case, otherwise than as the
+/// beginning of an ordinary word.
+fn names_a_secret(path: &str) -> bool {
+    path.match_indices("secret").any(|(at, secret)| {
+        let rest = &path[at + secret.len()..];
+        !WORDS_AFTER_SECRET.iter().any(|end| rest.starts_with(end))
+    })
 }
 
 /// [`name_cause`] as the reason a ship skips the path with.
@@ -178,10 +199,7 @@ fn index_blob_sizes(
     if paths.is_empty() {
         return Ok(HashMap::new());
     }
-    let listing = cli::run(
-        &args_in(worktree, &["ls-files", "--stage", "-z"]),
-        SCAN_TIMEOUT,
-    )?;
+    let listing = git(worktree, &["ls-files", "--stage", "-z"], SCAN_TIMEOUT)?;
     if !listing.success() {
         return Err(AppError::Git(format!(
             "`git ls-files --stage` failed: {}",
@@ -219,7 +237,7 @@ fn index_blob_sizes(
     let oids: HashSet<&str> = entries.iter().map(|(_, oid)| oid.as_str()).collect();
     let stdin: String = oids.iter().flat_map(|oid| [*oid, "\n"]).collect();
     let checked = cli::run_with_stdin(
-        &args_in(
+        &reads(
             worktree,
             &["cat-file", "--batch-check=%(objectname) %(objectsize)"],
         ),
@@ -258,9 +276,34 @@ fn index_blob_sizes(
     Ok(size_of_path)
 }
 
+/// Whether `path` opens a file of another name, whose short name one of its
+/// parts is: on Windows `ENV~1` opens `.env`, and git would commit the text of
+/// that one under it. A name that opens nothing is a deletion, or a file that
+/// only the index has. `known` is made for the first name that can be one.
+fn opens_another_file(
+    worktree: &Path,
+    path: &str,
+    known: &mut Option<(PathBuf, Known)>,
+) -> Result<bool, AppError> {
+    if !cfg!(windows) || !path.contains('~') {
+        return Ok(false);
+    }
+    let (root, known) = match known {
+        Some(known) => known,
+        None => {
+            let root = worktree.canonicalize()?;
+            let until = Instant::now() + SCAN_TIMEOUT;
+            known.insert((root.clone(), Known::of(root, until)))
+        }
+    };
+    Ok(matches!(known.way(path.as_bytes())?, Way::ShortName { .. })
+        && fs::symlink_metadata(below(root, path.as_bytes())).is_ok())
+}
+
 /// Splits `candidates` into the paths that may be committed and the
 /// ones the deny list keeps out. A candidate counts as untracked when
-/// it is in `untracked`. A candidate in `deletions` always survives: a
+/// it is in `untracked`. A name that opens another file is denied first
+/// ([`opens_another_file`]). A candidate in `deletions` survives otherwise: a
 /// deletion adds no bytes, and denying it would keep a tracked secret in
 /// the tree instead of out of it. The other names are screened first (see
 /// [`name_cause`]); a surviving path is denied when the bytes the
@@ -274,8 +317,9 @@ fn index_blob_sizes(
 ///
 /// # Errors
 ///
-/// [`AppError`] from measuring index blobs ([`SizeBasis::Index`]);
-/// never for [`SizeBasis::WorkingCopy`].
+/// [`AppError`] from measuring index blobs ([`SizeBasis::Index`]), and on
+/// Windows from looking at a name with a `~` when the worktree is gone or the
+/// time is over.
 pub(super) fn partition(
     worktree: &Path,
     candidates: Vec<String>,
@@ -286,8 +330,22 @@ pub(super) fn partition(
     let mut survivors = Vec::new();
     let mut skipped = Vec::new();
     let mut unmeasured = Vec::new();
+    let mut known = None;
     for path in candidates {
-        if deletions.contains(path.as_str()) {
+        let is_deletion = deletions.contains(path.as_str());
+        // Before the deletions: with `core.fscache` git calls the file deleted
+        // whose name opens another one. What the index alone decides is read
+        // from no file.
+        if !(is_deletion && basis == SizeBasis::Index)
+            && opens_another_file(worktree, &path, &mut known)?
+        {
+            skipped.push(SkippedFile {
+                path,
+                reason: ANOTHER_FILE_REASON.to_owned(),
+            });
+            continue;
+        }
+        if is_deletion {
             survivors.push(path);
             continue;
         }
@@ -330,6 +388,34 @@ pub(super) fn partition(
 mod tests {
     use super::*;
     use crate::git::test_support::TempRepo;
+
+    #[test]
+    fn test_an_ordinary_word_that_begins_with_secret_is_no_credential() {
+        for path in [
+            "src/secretary.ts",
+            "docs/Secretariat.md",
+            "secretion.csv",
+            "a/secretive.rs",
+            "secretory/cell.txt",
+        ] {
+            assert_eq!(name_cause(path, false), None, "{path}");
+        }
+        for path in [
+            "clientsecret.json",
+            "secretkey.txt",
+            "config/secrets/api.yaml",
+            "secretary/secret.txt",
+            "SECRET",
+            "my-secret",
+            "secret_ary.txt",
+        ] {
+            assert_eq!(
+                name_cause(path, false),
+                Some("Looks Like A Credential"),
+                "{path}"
+            );
+        }
+    }
 
     /// A reader gets the cause alone, and Ship's own sentence is made of it.
     #[test]

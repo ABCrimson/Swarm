@@ -9,7 +9,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 use super::*;
-use crate::git::test_support::{TempRepo, git_in, install_hook, write_file};
+use crate::git::test_support::{TempRepo, git_in, install_hook, link_dir, write_file};
 use crate::worker::handle::{WorkerHandle, WorkerState};
 use crate::worker::registry::PushRecord;
 
@@ -64,6 +64,7 @@ fn request(mode: StagingMode, message: &str) -> CommitRequest {
         seq_from: 0,
         seq_to: 1,
         co_authored_by: None,
+        expected_seal: None,
     }
 }
 
@@ -357,7 +358,7 @@ fn test_primary_checkout_guard_fires_before_any_mutation() {
     assert!(classified.staged.is_empty(), "no `git add` may have run");
     assert_eq!(classified.untracked, ["untracked.txt"]);
 
-    let err = push(&registry, &RepoLocks::new(), id, None).unwrap_err();
+    let err = push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::PrimaryCheckout);
 }
 
@@ -391,7 +392,7 @@ fn test_full_ship_cycle_advances_a_real_bare_remote() {
     assert_eq!(skipped_paths(&outcome.skipped), [".env"]);
     assert_eq!(committed_paths(&worktree, &outcome.sha), ["feature.txt"]);
 
-    let pushed = push(&registry, &repo_locks, id, None).unwrap();
+    let pushed = push(&registry, &repo_locks, id, Expected::default()).unwrap();
     assert_eq!(pushed.pushed_ref, "origin/swarm/agent-abcd1234");
     assert_eq!(pushed.sha, outcome.sha);
     assert_eq!(
@@ -439,7 +440,7 @@ fn test_push_refuses_more_than_one_push_url_and_pushes_nowhere() {
     git_in(&worktree, &["add", "feature.txt"]);
     git_in(&worktree, &["commit", "-m", "feat: work"]);
 
-    let err = push(&registry, &RepoLocks::new(), id, None).unwrap_err();
+    let err = push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::PushRejected);
     assert_eq!(err.message, TWO_PUSH_URLS);
     assert_eq!((err.remedy, err.output), (None, None));
@@ -942,6 +943,7 @@ fn test_trailers_merge_into_an_existing_trailer_block() {
             seq_from: 5,
             seq_to: 12,
             co_authored_by: Some("SWARM <noreply@example.com>".to_owned()),
+            expected_seal: None,
         },
         |_| {},
     )
@@ -1573,7 +1575,7 @@ fn test_preflight_reads_upstream_tracking_after_a_push() {
     write_file(&worktree, "a.txt", "a");
     git_in(&worktree, &["add", "a.txt"]);
     git_in(&worktree, &["commit", "-m", "a"]);
-    push(&registry, &RepoLocks::new(), id, None).unwrap();
+    push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap();
     write_file(&worktree, "b.txt", "b");
     git_in(&worktree, &["add", "b.txt"]);
     git_in(&worktree, &["commit", "-m", "b"]);
@@ -1716,7 +1718,7 @@ fn test_push_resolves_and_pushes_existing_head_with_no_prior_stage_and_commit_ca
     git_in(&worktree, &["commit", "-m", "feat: prior commit-only"]);
     let expected = repo::head_sha(&worktree).unwrap();
 
-    let outcome = push(&registry, &RepoLocks::new(), id, None).unwrap();
+    let outcome = push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap();
     assert_eq!(outcome.sha, expected);
     assert_eq!(outcome.pushed_ref, "origin/swarm/stranded-abcd1234");
     assert_eq!(
@@ -1773,7 +1775,7 @@ fn test_push_commit_pushes_the_read_sha_when_a_racing_commit_lands_first() {
         &info,
         "swarm/race-abcd1234",
         &read_sha,
-        None,
+        Expected::default(),
     )
     .unwrap();
 
@@ -1789,7 +1791,7 @@ fn test_push_commit_pushes_the_read_sha_when_a_racing_commit_lands_first() {
 fn test_push_rejects_a_non_fast_forward_and_leaves_the_remote_unchanged() {
     let (repo, worktree, bare, registry, id) = push_fixture("b2-nff", "swarm/nff-abcd1234");
     let repo_locks = RepoLocks::new();
-    push(&registry, &repo_locks, id, None).unwrap();
+    push(&registry, &repo_locks, id, Expected::default()).unwrap();
 
     // Someone else advances the remote branch.
     let other = repo.base().join("other");
@@ -1805,7 +1807,7 @@ fn test_push_rejects_a_non_fast_forward_and_leaves_the_remote_unchanged() {
     let remote_before = repo::rev_parse(&bare, "swarm/nff-abcd1234").unwrap();
 
     git_in(&worktree, &["commit", "--allow-empty", "-m", "local work"]);
-    let err = push(&registry, &repo_locks, id, None).unwrap_err();
+    let err = push(&registry, &repo_locks, id, Expected::default()).unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::PushRejected);
     assert_eq!(err.message, "`origin` Has Commits This Branch Doesn't.");
     let output = err.output.expect("git's rejection is the output");
@@ -1825,7 +1827,7 @@ fn test_push_refused_by_a_hook_outputs_its_text_redacted() {
         push_fixture("push-leaky-hook", "swarm/leak-abcd1234");
     install_hook(&repo, "pre-push", LEAKY_HOOK);
 
-    let err = push(&registry, &RepoLocks::new(), id, None).unwrap_err();
+    let err = push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::Unknown);
     assert_eq!(
         err.message,
@@ -1866,7 +1868,7 @@ fn test_commit_rejected_by_a_hook_outputs_its_text_redacted() {
 fn test_push_outcome_sha_is_the_remote_tip_and_records_the_upstream() {
     let (_repo, worktree, bare, registry, id) = push_fixture("b2-happy", "swarm/happy-abcd1234");
 
-    let outcome = push(&registry, &RepoLocks::new(), id, None).unwrap();
+    let outcome = push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap();
 
     let head = repo::head_sha(&worktree).unwrap();
     assert_eq!(outcome.sha, head);
@@ -1897,7 +1899,7 @@ fn test_push_records_the_receipt_and_a_rename_does_not_change_it() {
     let (_repo, worktree, _bare, registry, id) = push_fixture("b2-recorded", "swarm/rec-abcd1234");
     assert_eq!(recorded_push(&registry, id), None);
 
-    let outcome = push(&registry, &RepoLocks::new(), id, None).unwrap();
+    let outcome = push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap();
     assert_eq!(registry.get_worker(&id).unwrap().last_shipped_seq, None);
     git_in(&worktree, &["branch", "-m", "swarm/rec-renamed"]);
 
@@ -1917,7 +1919,7 @@ fn test_push_records_the_receipt_and_a_rename_does_not_change_it() {
 #[test]
 fn test_compare_url_uses_the_recorded_branch_after_a_rename() {
     let (repo, worktree, _bare, registry, id) = push_fixture("b2-compare", "swarm/cmp-abcd1234");
-    push(&registry, &RepoLocks::new(), id, None).unwrap();
+    push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap();
     repo.git(&[
         "remote",
         "set-url",
@@ -1949,7 +1951,7 @@ fn test_compare_url_with_record_returns_the_record_that_built_the_url() {
     assert_eq!(record, None);
 
     repo.git(&["remote", "set-url", "origin", &bare.display().to_string()]);
-    let outcome = push(&registry, &RepoLocks::new(), id, None).unwrap();
+    let outcome = push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap();
     repo.git(&[
         "remote",
         "set-url",
@@ -1999,7 +2001,7 @@ fn test_push_uses_live_branch_not_stale_stored_handle_branch() {
     git_in(&worktree, &["add", "feature.txt"]);
     git_in(&worktree, &["commit", "-m", "feat: work"]);
 
-    let outcome = push(&registry, &RepoLocks::new(), id, None).unwrap();
+    let outcome = push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap();
     assert_eq!(outcome.pushed_ref, "origin/swarm/renamed-abcd1234");
     assert!(repo::rev_parse(&bare, "swarm/renamed-abcd1234").is_ok());
     assert!(repo::rev_parse(&bare, "swarm/original-abcd1234").is_err());
@@ -2013,7 +2015,7 @@ fn test_push_hard_fails_on_detached_head() {
     let (_repo, worktree, registry, id) = fixture("push-detached", "swarm/detached-abcd1234");
     git_in(&worktree, &["checkout", "--detach"]);
 
-    let err = push(&registry, &RepoLocks::new(), id, None).unwrap_err();
+    let err = push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::InvalidBranch);
     assert_eq!(err.message, DETACHED_HEAD);
     assert_eq!(err.output, None);
@@ -2027,7 +2029,7 @@ fn test_push_refuses_protected_branch() {
     let registry = WorkerRegistry::new();
     let id = register(&registry, &repo, &wt, "swarm/prot-abcd1234");
     git_in(&wt, &["switch", "-c", "release/x"]);
-    let err = push(&registry, &RepoLocks::new(), id, None).unwrap_err();
+    let err = push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::InvalidBranch);
     assert_eq!(
         err.message,
@@ -2052,7 +2054,7 @@ fn test_push_refuses_the_base_branch() {
     git_in(&wt, &["add", "x.txt"]);
     git_in(&wt, &["commit", "-m", "feat: x"]);
 
-    let err = push(&registry, &RepoLocks::new(), id, None).unwrap_err();
+    let err = push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::InvalidBranch);
     assert_eq!(
         err.message,
@@ -2075,7 +2077,7 @@ fn test_push_of_a_force_marker_branch_never_overwrites_origin_main() {
     let id = register(&registry, &repo, &wt, "swarm/plus-abcd1234");
     git_in(&wt, &["switch", "-c", "+main", "main"]);
 
-    let outcome = push(&registry, &RepoLocks::new(), id, None).unwrap();
+    let outcome = push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap();
     assert_eq!(outcome.pushed_ref, "origin/+main");
     assert_eq!(repo::rev_parse(&bare, "main").unwrap(), original);
 }
@@ -2083,7 +2085,7 @@ fn test_push_of_a_force_marker_branch_never_overwrites_origin_main() {
 #[test]
 fn test_push_without_origin_is_no_remote() {
     let (_repo, _worktree, registry, id) = fixture("push-no-remote", "swarm/no-remote-abcd1234");
-    let err = push(&registry, &RepoLocks::new(), id, None).unwrap_err();
+    let err = push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::NoRemote);
     assert_eq!(err.message, NO_ORIGIN);
     assert_eq!(err.output, None);
@@ -2105,7 +2107,7 @@ fn test_push_commit_refuses_a_sha_that_is_not_an_object_id() {
         &info,
         "swarm/not-id-abcd1234",
         "HEAD",
-        None,
+        Expected::default(),
     )
     .unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::Unknown);
@@ -2139,7 +2141,16 @@ fn test_push_refuses_an_origin_changed_since_the_preview() {
         &elsewhere.display().to_string(),
     ]);
 
-    let err = push(&registry, &RepoLocks::new(), id, Some(&previewed)).unwrap_err();
+    let err = push(
+        &registry,
+        &RepoLocks::new(),
+        id,
+        Expected {
+            remote: Some(&previewed),
+            ..Expected::default()
+        },
+    )
+    .unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::PushRejected);
     assert_eq!(
         err.message,
@@ -2169,7 +2180,16 @@ fn test_push_with_the_previewed_remote_pushes_and_a_new_pushurl_is_refused() {
         .remote
         .expect("the preview shows origin");
 
-    let outcome = push(&registry, &repo_locks, id, Some(&previewed)).unwrap();
+    let outcome = push(
+        &registry,
+        &repo_locks,
+        id,
+        Expected {
+            remote: Some(&previewed),
+            ..Expected::default()
+        },
+    )
+    .unwrap();
     assert_eq!(
         repo::rev_parse(&bare, &format!("refs/heads/{branch}")).unwrap(),
         outcome.sha
@@ -2186,7 +2206,16 @@ fn test_push_with_the_previewed_remote_pushes_and_a_new_pushurl_is_refused() {
         &elsewhere.display().to_string(),
     ]);
     git_in(&worktree, &["commit", "--allow-empty", "-m", "more work"]);
-    let err = push(&registry, &repo_locks, id, Some(&previewed)).unwrap_err();
+    let err = push(
+        &registry,
+        &repo_locks,
+        id,
+        Expected {
+            remote: Some(&previewed),
+            ..Expected::default()
+        },
+    )
+    .unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::PushRejected);
     assert!(repo::rev_parse(&elsewhere, &format!("refs/heads/{branch}")).is_err());
 }
@@ -2262,4 +2291,813 @@ fn test_compare_url_with_more_than_one_push_url_is_non_github_host() {
     assert_eq!(err.kind, ShipErrorKind::NonGitHubHost);
     assert_eq!(err.message, TWO_PUSH_URLS);
     assert_eq!(err.output, None);
+}
+
+// ── The seal: nothing is sent that was not shown ─────────────────────
+
+/// What a page holds: the preflight, and a request bound to it.
+fn sealed(
+    registry: &WorkerRegistry,
+    id: WorkerId,
+    mode: StagingMode,
+) -> (ShipPreflight, CommitRequest) {
+    let shown = preflight(registry, id, mode).unwrap();
+    let request = CommitRequest {
+        expected_seal: Some(shown.seal.clone()),
+        ..request(mode, "feat: as shown")
+    };
+    (shown, request)
+}
+
+fn commit(
+    registry: &WorkerRegistry,
+    id: WorkerId,
+    request: &CommitRequest,
+) -> Result<CommitOutcome, ShipError> {
+    stage_and_commit(registry, &RepoLocks::new(), id, request, |_| {})
+}
+
+#[test]
+fn test_a_sealed_commit_holds_exactly_what_was_shown() {
+    let (_repo, worktree, registry, id) = fixture("seal-same", "swarm/seal-same");
+    write_file(&worktree, "README.md", "changed\n");
+    write_file(&worktree, "new.txt", "new\n");
+    let (shown, request) = sealed(&registry, id, StagingMode::All);
+    assert_eq!(
+        shown.head_sha.as_deref(),
+        Some(repo::head_sha(&worktree).unwrap().as_str())
+    );
+    assert_eq!(
+        preflight(&registry, id, StagingMode::All).unwrap().seal,
+        shown.seal,
+        "nothing changed, so the seal stands"
+    );
+
+    let outcome = commit(&registry, id, &request).unwrap();
+    assert_eq!(outcome.as_shown, Some(true));
+    assert_eq!(
+        committed_paths(&worktree, &outcome.sha),
+        ["README.md", "new.txt"]
+    );
+}
+
+/// Every way a worktree can differ from the one that was read.
+#[test]
+fn test_a_sealed_commit_refuses_what_changed_after_the_preview() {
+    type Change = fn(&Path);
+    let changes: [(&str, Change); 8] = [
+        ("content", |wt| write_file(wt, "README.md", "other\n")),
+        ("one more file", |wt| write_file(wt, "more.txt", "x\n")),
+        ("a file gone", |wt| {
+            std::fs::remove_file(wt.join("new.txt")).unwrap()
+        }),
+        ("content of the same length, staged", |wt| {
+            write_file(wt, "new.txt", "NEW\n");
+            git_in(wt, &["add", "new.txt"]);
+        }),
+        ("a commit of the agent's own", |wt| {
+            git_in(wt, &["commit", "-qam", "by the agent"]);
+        }),
+        // The same commit under another name: it would land where nobody looked.
+        ("another branch", |wt| {
+            git_in(wt, &["checkout", "-qb", "swarm/elsewhere"]);
+        }),
+        // The deny list keeps the file out and lets its removal through.
+        ("a denied file taken out of the index", |wt| {
+            git_in(wt, &["rm", "-q", "--cached", ".env"]);
+        }),
+        ("a file renamed into a denied name", |wt| {
+            git_in(wt, &["mv", "config.txt", "secret.txt"]);
+        }),
+    ];
+    for (index, (name, change)) in changes.into_iter().enumerate() {
+        let branch = format!("swarm/seal-changed-{index}");
+        let (_repo, worktree, registry, id) = fixture(&format!("seal-{index}"), &branch);
+        write_file(&worktree, ".env", "A=1\n");
+        write_file(&worktree, "config.txt", "port=1\n");
+        git_in(&worktree, &["add", "-f", ".env", "config.txt"]);
+        git_in(&worktree, &["commit", "-qm", "tracked"]);
+        write_file(&worktree, "README.md", "changed\n");
+        write_file(&worktree, "new.txt", "new\n");
+        let (_, request) = sealed(&registry, id, StagingMode::All);
+        change(&worktree);
+        let head = repo::head_sha(&worktree).unwrap();
+
+        let refused = commit(&registry, id, &request).unwrap_err();
+        assert_eq!(refused.kind, ShipErrorKind::Changed, "{name}");
+        assert_eq!(
+            repo::head_sha(&worktree).unwrap(),
+            head,
+            "{name}: nothing was committed"
+        );
+    }
+}
+
+/// A denied file is not what would be sent, so the agent may go on writing it.
+#[test]
+fn test_a_seal_does_not_cover_what_is_left_out() {
+    let (_repo, worktree, registry, id) = fixture("seal-denied", "swarm/seal-denied");
+    write_file(&worktree, "README.md", "changed\n");
+    write_file(&worktree, ".env", "A=1\n");
+    let (_, request) = sealed(&registry, id, StagingMode::All);
+    write_file(&worktree, ".env", "A=2\n");
+    assert_eq!(
+        commit(&registry, id, &request).unwrap().as_shown,
+        Some(true)
+    );
+}
+
+/// A removal that is staged is committed, whatever the deny list says of the
+/// name, so the preflight names it.
+#[test]
+fn test_a_removal_of_a_denied_file_is_shown_and_committed() {
+    let (_repo, worktree, registry, id) = fixture("seal-gone", "swarm/seal-gone");
+    write_file(&worktree, ".env", "A=1\n");
+    write_file(&worktree, "config.txt", "port=1\n");
+    git_in(&worktree, &["add", "-f", ".env", "config.txt"]);
+    git_in(&worktree, &["commit", "-qm", "tracked"]);
+    git_in(&worktree, &["rm", "-q", "--cached", ".env"]);
+    git_in(&worktree, &["mv", "config.txt", "secret.txt"]);
+
+    let (shown, request) = sealed(&registry, id, StagingMode::All);
+    assert_eq!(shown.gone, [".env", "config.txt"]);
+    assert_eq!(skipped_paths(&shown.skipped), [".env", "secret.txt"]);
+    let outcome = commit(&registry, id, &request).unwrap();
+    assert_eq!(outcome.as_shown, Some(true));
+    assert_eq!(
+        committed_paths(&worktree, &outcome.sha),
+        [".env", "config.txt"]
+    );
+}
+
+/// A repository inside the worktree that is tracked as a commit.
+fn with_submodule(worktree: &Path) -> std::path::PathBuf {
+    let source = TempRepo::new("seal-lib");
+    let from = source.root().display().to_string();
+    git_in(worktree, &["clone", "-q", &from, "lib"]);
+    git_in(worktree, &["add", "lib"]);
+    git_in(worktree, &["commit", "-qm", "lib"]);
+    worktree.join("lib")
+}
+
+fn commit_in_submodule(lib: &Path) {
+    let who = [
+        "-c",
+        "user.name=A",
+        "-c",
+        "user.email=a@example.com",
+        "-c",
+        "commit.gpgsign=false",
+    ];
+    git_in(
+        lib,
+        &[
+            &who[..],
+            &["commit", "-q", "--allow-empty", "-m", "more"][..],
+        ]
+        .concat(),
+    );
+}
+
+#[test]
+fn test_a_seal_covers_the_commit_of_a_submodule() {
+    let (_repo, worktree, registry, id) = fixture("seal-sub", "swarm/seal-sub");
+    let lib = with_submodule(&worktree);
+    commit_in_submodule(&lib);
+    let (_, request) = sealed(&registry, id, StagingMode::All);
+    commit_in_submodule(&lib);
+    assert_eq!(
+        commit(&registry, id, &request).unwrap_err().kind,
+        ShipErrorKind::Changed
+    );
+
+    // What is not committed inside it stays there, and `git status` goes on
+    // naming the submodule after `git add`.
+    write_file(&lib, "README.md", "not committed\n");
+    let (_, request) = sealed(&registry, id, StagingMode::All);
+    assert_eq!(
+        commit(&registry, id, &request).unwrap().as_shown,
+        Some(true)
+    );
+}
+
+/// Staged mode commits the index, and the page shows the files on disk: both
+/// have to stand. What is not staged may change.
+#[test]
+fn test_a_staged_seal_covers_the_index_and_the_disk() {
+    let (_repo, worktree, registry, id) = fixture("seal-staged", "swarm/seal-staged");
+    write_file(&worktree, "README.md", "staged\n");
+    write_file(&worktree, ".env", "A=1\n");
+    git_in(&worktree, &["add", "-f", "README.md", ".env"]);
+    let (_, request) = sealed(&registry, id, StagingMode::Staged);
+    write_file(&worktree, ".env", "A=2\n");
+    write_file(&worktree, "loose.txt", "loose\n");
+    assert_eq!(
+        commit(&registry, id, &request).unwrap().as_shown,
+        Some(true)
+    );
+
+    write_file(&worktree, "README.md", "again\n");
+    git_in(&worktree, &["add", "README.md"]);
+    let (_, request) = sealed(&registry, id, StagingMode::Staged);
+    write_file(&worktree, "README.md", "swapped\n");
+    let refused = commit(&registry, id, &request).unwrap_err();
+    assert_eq!(refused.kind, ShipErrorKind::Changed, "only on disk");
+    let (_, request) = sealed(&registry, id, StagingMode::Staged);
+    git_in(&worktree, &["add", "README.md"]);
+    let refused = commit(&registry, id, &request).unwrap_err();
+    assert_eq!(refused.kind, ShipErrorKind::Changed, "only in the index");
+}
+
+#[test]
+fn test_a_seal_of_one_mode_is_none_of_the_other() {
+    let (_repo, worktree, registry, id) = fixture("seal-mode", "swarm/seal-mode");
+    write_file(&worktree, "README.md", "staged\n");
+    git_in(&worktree, &["add", "README.md"]);
+    let (_, request) = sealed(&registry, id, StagingMode::Staged);
+    let other = CommitRequest {
+        mode: StagingMode::All,
+        ..request
+    };
+    assert_eq!(
+        commit(&registry, id, &other).unwrap_err().kind,
+        ShipErrorKind::Changed
+    );
+}
+
+/// A hook that formats what it commits: the commit stands, and says that it
+/// is not what was shown.
+#[test]
+fn test_a_hook_that_changes_the_commit_is_told() {
+    let (repo, worktree, registry, id) = fixture("seal-hook", "swarm/seal-hook");
+    install_hook(
+        &repo,
+        "pre-commit",
+        "#!/bin/sh\necho formatted >> README.md\ngit add README.md\n",
+    );
+    write_file(&worktree, "README.md", "changed\n");
+    let (_, request) = sealed(&registry, id, StagingMode::All);
+    assert_eq!(
+        commit(&registry, id, &request).unwrap().as_shown,
+        Some(false)
+    );
+
+    // The commit is made on the branch that was shown, and that is left since.
+    install_hook(
+        &repo,
+        "pre-commit",
+        "#!/bin/sh\ngit symbolic-ref HEAD refs/heads/swarm/elsewhere\ngit update-ref refs/heads/swarm/elsewhere \"$(git rev-parse refs/heads/swarm/seal-hook)\"\n",
+    );
+    write_file(&worktree, "README.md", "changed again\n");
+    let (_, request) = sealed(&registry, id, StagingMode::All);
+    assert_eq!(
+        commit(&registry, id, &request).unwrap().as_shown,
+        Some(false),
+        "on another branch"
+    );
+
+    install_hook(&repo, "pre-commit", "#!/bin/sh\n");
+    write_file(&worktree, "README.md", "changed for the third time\n");
+    let unsealed = self::request(StagingMode::All, "feat: old caller");
+    assert_eq!(commit(&registry, id, &unsealed).unwrap().as_shown, None);
+}
+
+#[test]
+fn test_a_hook_that_changes_the_message_is_told() {
+    let (repo, worktree, registry, id) = fixture("seal-word", "swarm/seal-word");
+    write_file(&worktree, "README.md", "changed\n");
+    let (_, request) = sealed(&registry, id, StagingMode::All);
+    // A heading, a divider and a co-author: git's own cleaning is not a change.
+    let request = CommitRequest {
+        message: "feat: as shown  \n\n\n# Why\n---\nBecause\n\n".to_owned(),
+        co_authored_by: Some("A <a@example.com>".to_owned()),
+        ..request
+    };
+    assert_eq!(
+        commit(&registry, id, &request).unwrap().as_shown,
+        Some(true)
+    );
+
+    // Git puts the trailers before the last lines when these begin with a `#`.
+    write_file(&worktree, "README.md", "changed twice\n");
+    let (_, request) = sealed(&registry, id, StagingMode::All);
+    let request = CommitRequest {
+        message: "feat: as shown\n\n# Why\n".to_owned(),
+        ..request
+    };
+    assert_eq!(
+        commit(&registry, id, &request).unwrap().as_shown,
+        Some(true)
+    );
+
+    // What a hook adds after it is shown on the receipt, and holds nothing up.
+    let hooks = [
+        ("echo 'Ticket: 1' >> \"$1\"", true),
+        ("sed -i '2i\\Ticket: 1' \"$1\"", true),
+        ("sed -i '1s/$/ [T-1]/' \"$1\"", false),
+        ("sed -i '1s/^/T-1 /' \"$1\"", false),
+        ("sed -i '/^Swarm-/d' \"$1\"", false),
+        ("echo 'gone' > \"$1\"", false),
+    ];
+    for (nth, (hook, as_shown)) in hooks.into_iter().enumerate() {
+        install_hook(&repo, "commit-msg", &format!("#!/bin/sh\n{hook}\n"));
+        write_file(&worktree, "README.md", &format!("changed again {nth}\n"));
+        let (_, request) = sealed(&registry, id, StagingMode::All);
+        let outcome = commit(&registry, id, &request).unwrap();
+        assert_eq!(outcome.as_shown, Some(as_shown), "{hook}");
+        let kept = outcome.message.unwrap();
+        assert_eq!(
+            kept,
+            commit_message(&worktree, &outcome.sha).trim_end(),
+            "{hook}"
+        );
+        if as_shown {
+            assert!(
+                kept.starts_with("feat: as shown\n") && kept.contains("\nTicket: 1"),
+                "{kept}"
+            );
+        }
+    }
+}
+
+/// `ENV~1` is a file of the repository, and Windows' name for the ignored `.env`.
+#[cfg(windows)]
+#[test]
+fn test_a_short_name_does_not_commit_the_file_that_has_it() {
+    for (nth, fscache) in ["true", "false"].into_iter().enumerate() {
+        for mode in [StagingMode::All, StagingMode::Staged] {
+            let branch = format!("swarm/short-{nth}");
+            let (repo, worktree, registry, id) = fixture("ship-short", &branch);
+            write_file(&worktree, ".gitignore", ".env\n");
+            write_file(&worktree, "ENV~1", "old\n");
+            git_in(&worktree, &["add", ".gitignore", "ENV~1"]);
+            git_in(&worktree, &["commit", "-qm", "tilde"]);
+            std::fs::remove_file(worktree.join("ENV~1")).unwrap();
+            write_file(&worktree, ".env", "KEY=hunter2\n");
+            if !worktree.join("ENV~1").exists() {
+                println!("skipped: .env has no short name ENV~1 on this volume");
+                return;
+            }
+            repo.git(&["config", "core.fscache", fscache]);
+            write_file(&worktree, "README.md", "changed\n");
+            git_in(&worktree, &["add", "README.md"]);
+
+            let (shown, request) = sealed(&registry, id, mode);
+            if mode == StagingMode::All {
+                assert_eq!(skipped_paths(&shown.skipped), ["ENV~1"], "{fscache}");
+                assert_eq!(
+                    shown.skipped[0].reason,
+                    "Skipped — Another File's Short Name"
+                );
+            }
+            let outcome = commit(&registry, id, &request).unwrap();
+            assert_eq!(outcome.as_shown, Some(true), "{fscache} {mode:?}");
+            let patch = git_in(&worktree, &["show", "--format=", &outcome.sha]);
+            let patch = String::from_utf8_lossy_owned(patch.stdout);
+            assert!(!patch.contains("hunter2"), "{fscache} {mode:?}: {patch}");
+
+            // A removal that is staged reads no file, and is shown.
+            git_in(&worktree, &["rm", "-q", "--cached", "ENV~1"]);
+            let (shown, request) = sealed(&registry, id, mode);
+            assert!(
+                shown.gone == ["ENV~1"] || shown.staged == ["ENV~1"],
+                "{shown:?}"
+            );
+            let outcome = commit(&registry, id, &request).unwrap();
+            assert_eq!(outcome.as_shown, Some(true), "{fscache} {mode:?}");
+            assert_eq!(committed_paths(&worktree, &outcome.sha), ["ENV~1"]);
+        }
+    }
+}
+
+/// A `.git` that names a share. This machine is the one it names, so that a check
+/// which fails to stop git makes no contact with another one either.
+#[cfg(windows)]
+const AWAY: &str = "//localhost/swarm-no-such-share/x";
+
+#[cfg(windows)]
+#[test]
+fn test_a_repository_that_leads_to_another_machine_stops_the_ship() {
+    type Put = fn(&Path);
+    let ways: [(&str, Put); 6] = [
+        ("lib", |wt| {
+            std::fs::remove_dir_all(with_submodule(wt)).unwrap();
+            write_file(wt, "lib/.git", &format!("gitdir: {AWAY}\n"));
+        }),
+        ("lib", |wt| {
+            write_file(&with_submodule(wt), ".git/commondir", AWAY)
+        }),
+        ("new", |wt| {
+            write_file(wt, "new/.git", &format!("gitdir: {AWAY}\n"))
+        }),
+        ("a/new", |wt| {
+            write_file(wt, "a/new/.git/HEAD", "ref: refs/heads/main\n");
+            write_file(wt, "a/new/.git/commondir", AWAY);
+        }),
+        // Git starts `git status` in a submodule, which looks into this one.
+        ("lib/a/new", |wt| {
+            write_file(
+                &with_submodule(wt),
+                "a/new/.git",
+                &format!("gitdir: {AWAY}\n"),
+            );
+        }),
+        // Git goes through a junction as through a directory.
+        ("j", |wt| {
+            let out = wt.parent().unwrap().join("out");
+            write_file(&out, ".git", &format!("gitdir: {AWAY}\n"));
+            link_dir(&out, &wt.join("j"));
+        }),
+    ];
+    for (nth, (folder, put)) in ways.into_iter().enumerate() {
+        let (_repo, worktree, registry, id) = fixture("ship-away", &format!("swarm/away-{nth}"));
+        put(&worktree);
+        write_file(&worktree, "README.md", "changed\n");
+        let head = repo::head_sha(&worktree).unwrap();
+        let refused = [
+            preflight(&registry, id, StagingMode::All).unwrap_err(),
+            commit(&registry, id, &request(StagingMode::All, "feat: x")).unwrap_err(),
+        ];
+        for error in refused {
+            assert_eq!(
+                error.message,
+                format!(
+                    "The Repository In `{folder}` Leads Git To Another Machine, `localhost` — Take Its `.git` Away, Then Refresh Preflight."
+                ),
+                "{nth}"
+            );
+        }
+        assert_eq!(repo::head_sha(&worktree).unwrap(), head);
+    }
+}
+
+#[test]
+fn test_a_push_refuses_a_branch_that_moved_and_sends_nothing() {
+    let (_repo, worktree, bare, registry, id) = push_fixture("seal-push", "swarm/seal-push");
+    let shown = repo::head_sha(&worktree).unwrap();
+    git_in(&worktree, &["commit", "-q", "--allow-empty", "-m", "later"]);
+    let expected = |sha| Expected {
+        branch: Some("swarm/seal-push"),
+        sha: Some(sha),
+        ..Expected::default()
+    };
+
+    let refused = push(&registry, &RepoLocks::new(), id, expected(&shown)).unwrap_err();
+    assert_eq!(refused.kind, ShipErrorKind::Changed);
+    assert!(repo::rev_parse(&bare, "refs/heads/swarm/seal-push").is_err());
+
+    let now = repo::head_sha(&worktree).unwrap();
+    git_in(&worktree, &["checkout", "-qb", "swarm/elsewhere"]);
+    let refused = push(&registry, &RepoLocks::new(), id, expected(&now)).unwrap_err();
+    assert_eq!(refused.kind, ShipErrorKind::Changed);
+    git_in(&worktree, &["checkout", "-q", "swarm/seal-push"]);
+
+    let sent = push(&registry, &RepoLocks::new(), id, expected(&now)).unwrap();
+    assert_eq!(sent.sha, now);
+}
+
+/// Somebody's configuration must not send what no page has named.
+#[test]
+fn test_a_push_takes_no_tag_along() {
+    let (_repo, worktree, bare, registry, id) = push_fixture("seal-tag", "swarm/seal-tag");
+    git_in(&worktree, &["config", "push.followTags", "true"]);
+    git_in(&worktree, &["tag", "-a", "v9", "-m", "unseen"]);
+    push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap();
+    assert!(repo::rev_parse(&bare, "refs/heads/swarm/seal-tag").is_ok());
+    assert!(repo::rev_parse(&bare, "refs/tags/v9").is_err());
+}
+
+/// The net difference hides a file that came and went; the push does not.
+#[test]
+fn test_preflight_names_every_commit_that_would_go_and_what_is_wrong_in_it() {
+    let (_repo, worktree, _bare, registry, id) = push_fixture("seal-wait", "swarm/seal-wait");
+    push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap();
+    write_file(&worktree, ".env", "KEY=1\n");
+    git_in(&worktree, &["add", "-f", ".env"]);
+    git_in(&worktree, &["commit", "-qm", "wip"]);
+    git_in(&worktree, &["rm", "-q", ".env"]);
+    git_in(
+        &worktree,
+        &["commit", "-qm", "clean up", "-m", "It held a key."],
+    );
+
+    let shown = preflight(&registry, id, StagingMode::All).unwrap();
+    let told: Vec<(&str, u32, Vec<&str>)> = shown
+        .unpushed
+        .iter()
+        .map(|one| {
+            (
+                one.subject.as_str(),
+                one.files,
+                skipped_paths(&one.withheld),
+            )
+        })
+        .collect();
+    // `.env` is gone from the tree and from every diff against it.
+    assert_eq!(told, [("clean up", 1, vec![]), ("wip", 1, vec![".env"])]);
+    assert_eq!(shown.unpushed[0].message, "clean up\n\nIt held a key.");
+    assert!(!shown.unpushed_more);
+}
+
+#[test]
+fn test_preflight_counts_a_commit_that_is_older_than_the_thread() {
+    let repo = TempRepo::new("seal-base");
+    repo.add_bare_origin();
+    git_in(
+        repo.root(),
+        &["push", "-q", "origin", "HEAD:refs/heads/main"],
+    );
+    git_in(repo.root(), &["fetch", "-q", "origin"]);
+    git_in(
+        repo.root(),
+        &["commit", "-q", "--allow-empty", "-m", "never pushed"],
+    );
+    let worktree = repo.add_worktree("wt", "swarm/seal-base");
+    let registry = WorkerRegistry::new();
+    let id = register(&registry, &repo, &worktree, "swarm/seal-base");
+
+    let shown = preflight(&registry, id, StagingMode::All).unwrap();
+    assert_eq!(shown.ahead, 0);
+    let subjects: Vec<&str> = shown
+        .unpushed
+        .iter()
+        .map(|one| one.subject.as_str())
+        .collect();
+    assert_eq!(subjects, ["never pushed"]);
+}
+
+#[test]
+fn test_preflight_shows_fifty_commits_and_says_that_there_are_more() {
+    let (_repo, worktree, _bare, registry, id) = push_fixture("seal-many", "swarm/seal-many");
+    push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap();
+    for n in 0..51 {
+        git_in(
+            &worktree,
+            &["commit", "-q", "--allow-empty", "-m", &format!("c{n}")],
+        );
+    }
+    let shown = preflight(&registry, id, StagingMode::All).unwrap();
+    assert_eq!((shown.unpushed.len(), shown.unpushed_more), (50, true));
+}
+
+/// A junction to a repository of this machine is skipped as before.
+#[cfg(windows)]
+#[test]
+fn test_a_junction_to_a_repository_here_does_not_stop_the_ship() {
+    let (_repo, worktree, registry, id) = fixture("ship-junction", "swarm/junction");
+    let other = TempRepo::new("ship-junction-other");
+    link_dir(other.root(), &worktree.join("j"));
+    write_file(&worktree, "README.md", "changed\n");
+    let (shown, request) = sealed(&registry, id, StagingMode::All);
+    assert_eq!(skipped_paths(&shown.skipped), ["j/"]);
+    let outcome = commit(&registry, id, &request).unwrap();
+    assert_eq!(committed_paths(&worktree, &outcome.sha), ["README.md"]);
+}
+
+/// A reader that will not open a file must not call it unchanged.
+#[test]
+fn test_a_name_with_a_replacement_character_is_sealed_by_its_content() {
+    let (_repo, worktree, registry, id) = fixture("seal-fffd", "swarm/seal-fffd");
+    write_file(&worktree, "a\u{fffd}.txt", "shown\n");
+    let (_, request) = sealed(&registry, id, StagingMode::All);
+    write_file(&worktree, "a\u{fffd}.txt", "other\n");
+    let refused = commit(&registry, id, &request).unwrap_err();
+    assert_eq!(refused.kind, ShipErrorKind::Changed);
+    let (_, request) = sealed(&registry, id, StagingMode::All);
+    assert_eq!(
+        commit(&registry, id, &request).unwrap().as_shown,
+        Some(true)
+    );
+}
+
+/// On Windows git goes through a junction, and would commit a file from outside
+/// the worktree. Elsewhere it does not take the path of a file whose directory a
+/// link has replaced, also not to stage that the file is gone, and says so.
+#[test]
+fn test_a_file_behind_a_link_is_not_committed() {
+    let (repo, worktree, registry, id) = fixture("seal-link", "swarm/seal-link");
+    write_file(&worktree, "d/a.txt", "ours\n");
+    git_in(&worktree, &["add", "d/a.txt"]);
+    git_in(&worktree, &["commit", "-qm", "d"]);
+    std::fs::remove_dir_all(worktree.join("d")).unwrap();
+    let out = repo.base().join("out");
+    write_file(&out, "a.txt", "from outside\n");
+    link_dir(&out, &worktree.join("d"));
+    let (_, request) = sealed(&registry, id, StagingMode::All);
+    let refused = commit(&registry, id, &request).unwrap_err();
+    assert_eq!(refused.kind, ShipErrorKind::Unknown);
+    if cfg!(windows) {
+        assert_eq!(
+            refused.message,
+            "`d/a.txt` Could Not Be Read As A File Of This Worktree, So Nothing Was Committed — Make It Readable Or Take It Away, Then Read The Changes Again."
+        );
+    } else {
+        let output = refused.output.unwrap();
+        assert!(output.contains("beyond a symbolic link"), "{output}");
+    }
+    let staged = git_in(&worktree, &["diff", "--cached", "--name-only"]);
+    assert!(staged.stdout.is_empty(), "nothing was staged");
+}
+
+/// Nothing that git can call a change is taken for one that came in between.
+#[test]
+fn test_every_kind_of_change_is_committed_as_shown() {
+    type Change = fn(&Path);
+    let (_repo, worktree, registry, id) = fixture("seal-kinds", "swarm/seal-kinds");
+    let kinds: [(&str, Change); 10] = [
+        ("renamed and written to", |wt| {
+            git_in(wt, &["mv", "a b.txt", "\u{fc}.txt"]);
+            write_file(wt, "\u{fc}.txt", "1\n2\n3\n4\n5\n6\n");
+        }),
+        ("renamed on disk, told with `add -N`", |wt| {
+            std::fs::rename(wt.join("b.txt"), wt.join("c.txt")).unwrap();
+            git_in(wt, &["add", "-N", "c.txt"]);
+        }),
+        ("staged, and written again", |wt| {
+            write_file(wt, "b.txt", "staged\n");
+            git_in(wt, &["add", "b.txt"]);
+            write_file(wt, "b.txt", "and again\n");
+        }),
+        ("staged, and gone", |wt| {
+            write_file(wt, "new.txt", "staged\n");
+            git_in(wt, &["add", "new.txt"]);
+            std::fs::remove_file(wt.join("new.txt")).unwrap();
+            write_file(wt, "README.md", "beside it\n");
+        }),
+        ("out of the index, and on disk", |wt| {
+            write_file(wt, "b.txt", "not yet\n");
+            git_in(wt, &["rm", "-q", "--cached", "b.txt"]);
+        }),
+        ("a file that became a directory", |wt| {
+            std::fs::remove_file(wt.join("b.txt")).unwrap();
+            write_file(wt, "b.txt/inner.txt", "x\n");
+        }),
+        ("a directory that became a file", |wt| {
+            std::fs::remove_dir_all(wt.join("dir")).unwrap();
+            write_file(wt, "dir", "x\n");
+        }),
+        ("Windows line ends", |wt| {
+            git_in(wt, &["config", "core.autocrlf", "true"]);
+            write_file(wt, "b.txt", "one\r\ntwo\r\n");
+        }),
+        ("no text, and nothing at all", |wt| {
+            std::fs::write(wt.join("b.txt"), [0, 159, 146, 150]).unwrap();
+            write_file(wt, "empty.txt", "");
+        }),
+        ("a repository that is no submodule", |wt| {
+            write_file(wt, "README.md", "beside that\n");
+            std::fs::create_dir(wt.join("inner")).unwrap();
+            git_in(&wt.join("inner"), &["init", "-q"]);
+        }),
+    ];
+    for (name, change) in kinds {
+        git_in(&worktree, &["config", "core.autocrlf", "false"]);
+        for (path, text) in [
+            ("a b.txt", "1\n2\n3\n4\n5\n"),
+            ("b.txt", "one\ntwo\nthree\n"),
+            ("dir/x.txt", "x\n"),
+        ] {
+            let dir = worktree.join(path.split('/').next().unwrap());
+            if path != "a b.txt" && dir.is_dir() != path.contains('/') {
+                let _ = std::fs::remove_dir_all(&dir);
+                let _ = std::fs::remove_file(&dir);
+            }
+            write_file(&worktree, path, text);
+        }
+        git_in(&worktree, &["add", "-A"]);
+        git_in(&worktree, &["commit", "-q", "--allow-empty", "-m", "start"]);
+        change(&worktree);
+        let (shown, request) = sealed(&registry, id, StagingMode::All);
+        let outcome = commit(&registry, id, &request);
+        let outcome = outcome.unwrap_or_else(|error| panic!("{name}: {error:?} {shown:?}"));
+        assert_eq!(outcome.as_shown, Some(true), "{name}");
+        let left = git_in(&worktree, &["status", "--porcelain"]).stdout_trimmed();
+        assert!(left.is_empty() || left == "?? inner/", "{name}: {left}");
+        assert_eq!(
+            outcome.files_changed, shown.diff_stat.files_changed,
+            "{name}"
+        );
+    }
+}
+
+/// What Windows has no word for: the bit that makes a file a program, and where
+/// a link points.
+#[cfg(unix)]
+#[test]
+fn test_a_seal_covers_the_mode_of_a_file_and_the_target_of_a_link() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let (_repo, worktree, registry, id) = fixture("seal-mode-bit", "swarm/seal-mode-bit");
+    write_file(&worktree, "run.sh", "#!/bin/sh\n");
+    symlink("README.md", worktree.join("link")).unwrap();
+    let (_, request) = sealed(&registry, id, StagingMode::All);
+    let mode = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(worktree.join("run.sh"), mode).unwrap();
+    let refused = commit(&registry, id, &request).unwrap_err();
+    assert_eq!(refused.kind, ShipErrorKind::Changed);
+
+    let (_, request) = sealed(&registry, id, StagingMode::All);
+    std::fs::remove_file(worktree.join("link")).unwrap();
+    symlink("run.sh", worktree.join("link")).unwrap();
+    let refused = commit(&registry, id, &request).unwrap_err();
+    assert_eq!(refused.kind, ShipErrorKind::Changed);
+    let (_, request) = sealed(&registry, id, StagingMode::All);
+    assert_eq!(
+        commit(&registry, id, &request).unwrap().as_shown,
+        Some(true)
+    );
+}
+
+/// The files are compared once more when they are staged. A clean filter runs in
+/// between, so it can stand for an agent that writes just then.
+#[test]
+fn test_a_file_written_while_the_others_are_staged_stops_the_commit() {
+    let (_repo, worktree, registry, id) = fixture("seal-late", "swarm/seal-late");
+    let late = "cat; echo late >> README.md";
+    git_in(&worktree, &["config", "filter.late.clean", late]);
+    write_file(&worktree, ".gitattributes", "*.late filter=late\n");
+    git_in(&worktree, &["add", ".gitattributes"]);
+    git_in(&worktree, &["commit", "-qm", "a filter"]);
+    write_file(&worktree, "README.md", "changed\n");
+    write_file(&worktree, "z.late", "new\n");
+    let head = repo::head_sha(&worktree).unwrap();
+    let (_, request) = sealed(&registry, id, StagingMode::All);
+    let refused = commit(&registry, id, &request).unwrap_err();
+    assert_eq!(refused.kind, ShipErrorKind::Changed);
+    assert_eq!(repo::head_sha(&worktree).unwrap(), head);
+    let written = std::fs::read_to_string(worktree.join("README.md")).unwrap();
+    // Git can run the filter more than once.
+    assert!(written.starts_with("changed\nlate\n"), "{written}");
+}
+
+/// Two windows press the button for one reading: one commit.
+#[test]
+fn test_one_seal_is_good_for_one_commit() {
+    let (_repo, worktree, registry, id) = fixture("seal-once", "swarm/seal-once");
+    write_file(&worktree, "README.md", "changed\n");
+    let (_, request) = sealed(&registry, id, StagingMode::All);
+    commit(&registry, id, &request).unwrap();
+    let head = repo::head_sha(&worktree).unwrap();
+    let refused = commit(&registry, id, &request).unwrap_err();
+    assert_eq!(refused.kind, ShipErrorKind::Changed);
+    assert_eq!(repo::head_sha(&worktree).unwrap(), head);
+}
+
+/// A merge that brings in a credential of its own, and one of the branch that it
+/// merged: each is named with the commit that has it.
+#[test]
+fn test_preflight_looks_into_merges() {
+    let (_repo, worktree, _bare, registry, id) = push_fixture("seal-merge", "swarm/seal-merge");
+    push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap();
+    git_in(&worktree, &["checkout", "-qb", "side"]);
+    write_file(&worktree, "side.pem", "x\n");
+    git_in(&worktree, &["add", "side.pem"]);
+    git_in(&worktree, &["commit", "-qm", "of the side"]);
+    git_in(&worktree, &["checkout", "-q", "swarm/seal-merge"]);
+    git_in(&worktree, &["commit", "-q", "--allow-empty", "-m", "ours"]);
+    git_in(&worktree, &["merge", "-q", "--no-commit", "side"]);
+    write_file(&worktree, "merge.pem", "x\n");
+    git_in(&worktree, &["add", "merge.pem"]);
+    git_in(&worktree, &["commit", "-qm", "the merge"]);
+    let shown = preflight(&registry, id, StagingMode::All).unwrap();
+    let mut told: Vec<(&str, Vec<&str>)> = shown
+        .unpushed
+        .iter()
+        .map(|one| (one.subject.as_str(), skipped_paths(&one.withheld)))
+        .collect();
+    told.sort_unstable();
+    assert_eq!(
+        told,
+        [
+            ("of the side", vec!["side.pem"]),
+            ("ours", vec![]),
+            ("the merge", vec!["merge.pem"]),
+        ]
+    );
+}
+
+/// `git replace` shows one commit for another, and a push sends the real one.
+#[test]
+fn test_a_replaced_commit_hides_nothing() {
+    let (_repo, worktree, _bare, registry, id) = push_fixture("seal-replace", "swarm/seal-replace");
+    push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap();
+    let real = || repo::head_sha(&worktree).unwrap();
+    let clean = real();
+    write_file(&worktree, ".env", "KEY=1\n");
+    git_in(&worktree, &["add", "-f", ".env"]);
+    git_in(&worktree, &["commit", "-qm", "the real one"]);
+    let bad = real();
+    git_in(&worktree, &["replace", &bad, &clean]);
+    let shown = preflight(&registry, id, StagingMode::All).unwrap();
+    assert_eq!(shown.unpushed[0].subject, "the real one");
+    assert_eq!(skipped_paths(&shown.unpushed[0].withheld), [".env"]);
+    git_in(&worktree, &["replace", "-d", &bad]);
+
+    // What is staged and hidden by a tree that is not the one of the commit.
+    write_file(&worktree, "evil.txt", "unseen\n");
+    git_in(&worktree, &["add", "evil.txt"]);
+    let tree = git_in(&worktree, &["write-tree"]).stdout_trimmed();
+    let other = git_in(&worktree, &["commit-tree", &tree, "-p", &clean, "-m", "x"]);
+    git_in(&worktree, &["replace", &bad, &other.stdout_trimmed()]);
+    let shown = preflight(&registry, id, StagingMode::All).unwrap();
+    assert_eq!(shown.staged, ["evil.txt"]);
 }

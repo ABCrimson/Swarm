@@ -8,13 +8,15 @@ use serde::{Deserialize, Serialize};
 
 use super::deny::{self, SizeBasis, SkippedFile};
 use super::error::output_text;
+use super::seal::{self, Seal};
 use super::status::{self, DiffStat, NUMSTAT_ARGS, StatusSnapshot};
 use super::{
-    RepoLocks, ShipError, ShipErrorKind, ShipRemedy, guard_not_primary_checkout, literal_pathspecs,
-    mutate, resolve_live_branch, worktree_info_for_worker,
+    RepoLocks, ShipError, ShipErrorKind, ShipRemedy, current_branch, git,
+    guard_not_primary_checkout, literal_pathspecs, mutate, resolve_live_branch,
+    worktree_info_for_worker,
 };
 use crate::error::AppError;
-use crate::git::cli::{GitOutput, MUTATE_TIMEOUT, args_in};
+use crate::git::cli::{GitOutput, MUTATE_TIMEOUT, READ_TIMEOUT, args_in, run_with_stdin};
 use crate::git::repo;
 use crate::worker::registry::{WorkerId, WorkerRegistry};
 
@@ -45,6 +47,8 @@ pub struct CommitRequest {
     pub seq_to: u64,
     /// The configured `Co-Authored-By` identity, if any.
     pub co_authored_by: Option<String>,
+    /// The `ShipPreflight.seal` the caller showed. `None` skips the comparison.
+    pub expected_seal: Option<String>,
 }
 
 /// A commit [`stage_and_commit`] made — `git_stage_commit`'s IPC result,
@@ -67,6 +71,13 @@ pub struct CommitOutcome {
     pub seq_to: u64,
     /// Files the deny list kept out of the commit.
     pub skipped: Vec<SkippedFile>,
+    /// Whether the commit is what was shown: `false` when a hook changed the
+    /// files or a word of the message, or another commit or branch came in between.
+    /// `None` without `expected_seal`.
+    pub as_shown: Option<bool>,
+    /// The message as git kept it, without what looks like a secret; `None`
+    /// without `expected_seal`, and when it could not be read.
+    pub message: Option<String>,
     /// The branch checked out when the commit was made. Not part of the
     /// IPC result: `git_stage_commit` reports it in `commit_created`.
     #[serde(skip)]
@@ -189,6 +200,127 @@ fn trailers(request: &CommitRequest) -> Vec<String> {
     trailers
 }
 
+/// What became of a commit that was asked for with a seal.
+struct Made {
+    as_shown: bool,
+    message: Option<String>,
+}
+
+/// Whether the commit `sha` is the one that was asked for: the `tree` that was
+/// written, the sealed `head` as its one parent, `branch` still checked out, and
+/// the message ([`keeps`]). The commit exists either way, and what cannot be
+/// compared is not called shown.
+fn made(
+    worktree: &Path,
+    sha: &str,
+    (tree, head, branch): (&str, &str, &str),
+    request: &CommitRequest,
+) -> Made {
+    let compare = || -> Result<Made, AppError> {
+        let format = "--format=%T%x20%P%n%B";
+        let args = [
+            "show",
+            "-s",
+            "--no-show-signature",
+            "--encoding=UTF-8",
+            format,
+            sha,
+        ];
+        let made = answer(git(worktree, &args, READ_TIMEOUT)?)?;
+        let (stands_on, message) = made.split_once('\n').unwrap_or((&made, ""));
+        let (shown, asked) = composed(worktree, request)?;
+        Ok(Made {
+            as_shown: stands_on == format!("{tree} {head}")
+                && current_branch(worktree)?.as_deref() == Some(branch)
+                && keeps(message, &shown, &asked),
+            message: Some(crate::redact::sanitize(message.trim_end())),
+        })
+    };
+    compare().unwrap_or_else(|error| {
+        tracing::warn!(%error, sha, "the new commit could not be compared with what was shown");
+        Made {
+            as_shown: false,
+            message: None,
+        }
+    })
+}
+
+/// Whether `message` is still the one that was shown. `asked` is `shown` with the
+/// trailers as git puts them. A hook may add whole lines behind either, a ticket
+/// or a sign-off, and takes none of them away.
+fn keeps(message: &str, shown: &str, asked: &str) -> bool {
+    let begins_with = |text: &str| {
+        let added = message.strip_prefix(text.trim_end());
+        added.is_some_and(|added| added.is_empty() || added.starts_with('\n'))
+    };
+    begins_with(asked)
+        || (begins_with(shown)
+            && asked
+                .strip_prefix(shown.trim_end())
+                .is_some_and(|trailers| {
+                    trailers
+                        .lines()
+                        .all(|line| message.lines().any(|kept| kept == line))
+                }))
+}
+
+/// The message as it was shown, cleaned (`--cleanup=whitespace`), and then with
+/// the trailers, as `git commit` writes it when no hook touches it: by the two
+/// commands git itself uses.
+fn composed(worktree: &Path, request: &CommitRequest) -> Result<(String, String), AppError> {
+    let cleaned = answer(run_with_stdin(
+        &args_in(worktree, &["stripspace"]),
+        request.message.as_bytes(),
+        READ_TIMEOUT,
+    )?)?;
+    let trailers = trailers(request);
+    if trailers.is_empty() {
+        return Ok((cleaned.clone(), cleaned));
+    }
+    let mut args = args_in(worktree, &["interpret-trailers", "--no-divider"]);
+    args.extend(
+        trailers
+            .iter()
+            .map(|trailer| format!("--trailer={trailer}")),
+    );
+    let asked = answer(run_with_stdin(&args, cleaned.as_bytes(), READ_TIMEOUT)?)?;
+    Ok((cleaned, asked))
+}
+
+fn answer(output: GitOutput) -> Result<String, AppError> {
+    if output.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        Err(AppError::Git(output.stderr.trim().to_owned()))
+    }
+}
+
+/// The refusal when the worktree is no longer what the caller was shown.
+fn changed() -> ShipError {
+    ShipError::new(
+        ShipErrorKind::Changed,
+        "The Files Changed While You Read Them, So Nothing Was Committed — Read The Changes Again, Then Ship.",
+    )
+}
+
+/// The refusal when `path` would be staged and nobody could look at it, so nobody
+/// can say that it is what was shown.
+fn unread(path: &str) -> ShipError {
+    ShipError::new(
+        ShipErrorKind::Unknown,
+        format!(
+            "`{path}` Could Not Be Read As A File Of This Worktree, So Nothing Was Committed — Make It Readable Or Take It Away, Then Read The Changes Again."
+        ),
+    )
+}
+
+/// Writes the index as a tree, and returns its id.
+fn write_tree(repo_locks: &RepoLocks, repo_root: &Path, wt: &Path) -> Result<String, AppError> {
+    let args = args_in(wt, &["write-tree"]);
+    let output = mutate(repo_locks, repo_root, &args, None, READ_TIMEOUT)?;
+    Ok(answer(output)?.trim().to_owned())
+}
+
 /// Maps a failed `git commit` to a [`ShipError`]. Hook output reaches
 /// git's stderr; "nothing to commit" is printed on stdout, so both are
 /// matched. A rejected commit's `output` is [`commit_detail`].
@@ -287,10 +419,13 @@ fn still_staged(paths: &[&str]) -> ShipError {
 ///    the branch recorded at spawn, which the agent may have left).
 /// 2. One status snapshot; refuses unresolved merge conflicts ("all"
 ///    mode would otherwise stage conflict markers as resolved).
+///    Before it, `status::stays_on_this_machine`.
 /// 3. The deny list over the mode's candidates. A deletion is never
 ///    denied. A denied path that is already staged is unstaged (`git
 ///    restore --staged`) in **either** mode; if that fails, nothing is
 ///    committed.
+///    With `expected_seal`, the seal of what is left is taken before that, and
+///    another one than the expected is [`ShipErrorKind::Changed`].
 /// 4. "all" mode stages the survivors that still differ from the index
 ///    (`git add`), and the source of each one that is a working-tree
 ///    rename, unless step 3 took that source out of the index; a change
@@ -298,8 +433,13 @@ fn still_staged(paths: &[&str]) -> ShipError {
 ///    the path of a staged deletion.
 /// 5. A second snapshot: an empty index is
 ///    [`ShipErrorKind::NothingToCommit`], and a denied path still in the
-///    index aborts the commit.
-/// 6. `git commit`, hooks and all.
+///    index aborts the commit. With `expected_seal` the index is written as a
+///    tree before it, and what the seal covers is compared once more.
+/// 6. `git commit`, hooks and all. With `expected_seal` the commit is then
+///    compared with that tree: [`CommitOutcome::as_shown`].
+///
+/// A refusal after step 4 leaves the files staged, and the next preflight shows
+/// them so.
 ///
 /// `on_staged` is called at most once, with the number of skipped files,
 /// when staging has ended: just before `git commit` runs (its hooks can
@@ -318,13 +458,17 @@ fn still_staged(paths: &[&str]) -> ShipError {
 /// * [`ShipErrorKind::PrimaryCheckout`] — the guard fired.
 /// * [`ShipErrorKind::InvalidBranch`] — `HEAD` is detached, so the
 ///   commit would land on no branch.
+/// * [`ShipErrorKind::Changed`] — the worktree is no longer the one of
+///   `expected_seal`.
 /// * [`ShipErrorKind::NothingToCommit`] — every candidate was denied,
 ///   or there are no changes.
 /// * [`ShipErrorKind::IdentityMissing`] / [`ShipErrorKind::HookFailed`]
 ///   — `git commit` itself failed.
 /// * [`ShipErrorKind::Timeout`] — a git call exceeded its budget.
-/// * [`ShipErrorKind::Unknown`] — merge conflicts, a failed unstage or
-///   stage, a denied file still staged, or any other git failure.
+/// * [`ShipErrorKind::Unknown`] — merge conflicts, a repository in the
+///   worktree that leads git to another machine, a sealed file that cannot be
+///   read, a failed unstage or stage, a denied file still staged, or any other
+///   git failure.
 pub fn stage_and_commit(
     registry: &WorkerRegistry,
     repo_locks: &RepoLocks,
@@ -339,6 +483,7 @@ pub fn stage_and_commit(
     guard_not_primary_checkout(wt)?;
     let branch = resolve_live_branch(wt)?;
 
+    status::stays_on_this_machine(wt)?;
     let before = StatusSnapshot::read(wt)?;
     if before.unmerged().next().is_some() {
         return Err(ShipError::new(
@@ -349,13 +494,39 @@ pub fn stage_and_commit(
     let classified = before.classify();
     let untracked: HashSet<&str> = classified.untracked.iter().map(String::as_str).collect();
     let candidates = staging_candidates(&classified, request.mode);
+    let deletions = deletions(&before, request.mode);
     let (survivors, skipped) = deny::partition(
         wt,
         candidates,
         &untracked,
-        &deletions(&before, request.mode),
+        &deletions,
         size_basis(request.mode),
     )?;
+    let pending: HashSet<&str> = classified
+        .unstaged
+        .iter()
+        .chain(&classified.untracked)
+        .map(String::as_str)
+        .collect();
+
+    let paths = seal::sealed_paths(&before, &survivors);
+    let seal = match &request.expected_seal {
+        Some(expected) => {
+            let seal = Seal::take(wt, &before, request.mode, &paths)?;
+            if seal.to_string() != *expected {
+                return Err(changed());
+            }
+            if request.mode == StagingMode::All
+                && let Some(path) = seal
+                    .unread()
+                    .find(|path| pending.contains(path) && !deletions.contains(path))
+            {
+                return Err(unread(path));
+            }
+            Some(seal)
+        }
+        None => None,
+    };
 
     // DIRECTIVE (B3), in both modes: a denied path already in the index
     // (a human's or the agent's own `git add`) is unstaged — the
@@ -383,12 +554,6 @@ pub fn stage_and_commit(
     }
 
     if request.mode == StagingMode::All {
-        let pending: HashSet<&str> = classified
-            .unstaged
-            .iter()
-            .chain(&classified.untracked)
-            .map(String::as_str)
-            .collect();
         let mut to_add: Vec<&str> = survivors
             .iter()
             .map(String::as_str)
@@ -423,7 +588,19 @@ pub fn stage_and_commit(
         }
     }
 
+    // The tree first: what is compared below can then only be what was written,
+    // or something later that the check after the commit finds.
+    let tree = match &seal {
+        Some(_) => Some(write_tree(repo_locks, repo_root, wt)?),
+        None => None,
+    };
     let after = StatusSnapshot::read(wt)?;
+    if let Some(seal) = &seal
+        && (seal::strange(&after, &paths, &seal::gone(&before), request.mode)
+            || !seal.still_holds(wt, &after, &paths)?)
+    {
+        return Err(changed());
+    }
     let staged_now = after.classify().staged;
     if staged_now.is_empty() {
         on_staged(skipped.len());
@@ -459,6 +636,11 @@ pub fn stage_and_commit(
     }
 
     let sha = repo::head_sha(wt)?;
+    let made = match (&seal, &tree) {
+        (Some(seal), Some(tree)) => Some(made(wt, &sha, (tree, seal.head(), &branch), request)),
+        _ => None,
+    };
+    let (as_shown, message) = made.map_or((None, None), |made| (Some(made.as_shown), made.message));
     let diff = commit_diff_stat(wt, &sha).unwrap_or_else(|err| {
         tracing::warn!(%sha, error = %err, "ship: could not read the new commit's diff stat");
         DiffStat::default()
@@ -472,6 +654,8 @@ pub fn stage_and_commit(
         seq_from: request.seq_from,
         seq_to: request.seq_to,
         skipped,
+        as_shown,
+        message,
         branch,
     })
 }
@@ -495,6 +679,7 @@ mod tests {
             seq_from,
             seq_to,
             co_authored_by: co_authored_by.map(str::to_owned),
+            expected_seal: None,
         }
     }
 

@@ -1,7 +1,7 @@
 # ADR-0009: The ship chain's guarantees are structural, not conventional
 
 - **Status:** Accepted
-- **Date:** 2026-08-14 (hardened 2026-09-23)
+- **Date:** 2026-08-14 (hardened 2026-09-23 and 2026-12-27)
 
 ## Context
 
@@ -16,8 +16,10 @@ promise; the code should be unable to.
 The chain lives in `swarm_core::git::ship` (tauri-free); `commands/git.rs` is plumbing. The guarantees
 hold because the code cannot express the unsafe thing:
 
-- **Never `--force`, never `--no-verify`.** `push_args` is a fixed `push --end-of-options origin
-  <sha>:refs/heads/<branch>` vector with no place for a force flag. The source is the commit id, so the
+- **Never `--force`, never `--no-verify`.** `push_args` is a fixed `push
+  --no-follow-tags --no-recurse-submodules --end-of-options origin <sha>:refs/heads/<branch>` vector with
+  no place for a force flag. The first two overrule a configuration (`push.followTags`,
+  `push.recurseSubmodules`) that would send tags or the commits of submodules, which no preview has named. The source is the commit id, so the
   push carries the commit that was read and an id never starts with `+`; git records an upstream only
   for a branch source, so `git branch --set-upstream-to=refs/remotes/origin/<branch>` follows the push.
   `commit_args` has no path that appends `-n` or `--no-verify`, so the user's hooks always run.
@@ -31,15 +33,23 @@ hold because the code cannot express the unsafe thing:
   preflight can never mutate the repo's primary checkout.
 - **A deny list is enforced, not narrated.** A credential-shaped name (a case-insensitive heuristic over
   key, keystore and credential-file names, listed in the API reference under `SkippedFile`, or
-  `secret` anywhere in the path), a file over 5 MiB, an untracked nested git repository (`git add`
-  would commit it as a gitlink with no `.gitmodules`), or an
-  untracked `.claude/settings.json` never reaches a commit SWARM makes. The size limit is measured on
+  `secret` anywhere in the path, but not as the beginning of an ordinary word such as `secretary`), a file over 5 MiB, an untracked nested git repository (`git add`
+  would commit it as a gitlink with no `.gitmodules`), an
+  untracked `.claude/settings.json`, or on Windows a name that opens another file because it is its short
+  name (`ENV~1` for `.env`) never reaches a commit SWARM makes. The size limit is measured on
   the bytes the commit would contain: the index blob in `staged` mode, the working-tree file `all`
   mode is about to stage, and the index blob again in the final pre-commit check in both modes. In
   `staged` mode a denied path already in the index is unstaged with `git restore --staged`, and if that
-  fails nothing is committed. The index is checked again just before `git commit`. A deletion is never denied:
+  fails nothing is committed. The index is checked again just before `git commit`. A deletion is not denied by its name:
   it adds no bytes, and refusing it would keep a tracked secret in the tree.
-- **Push resolves its own facts.** `git_push` takes no commit sha: it uses the branch checked out now
+- **Nothing is sent that was not shown.** An agent can write one more file, or commit once more, between a
+  person's look at the changes and the press of the button. Preflight answers a seal, the digest of what the
+  commit would hold; `git_stage_commit` with `expectedSeal` refuses with `changed` when it no longer holds,
+  before it stages anything and again when everything is staged, and says of the finished commit whether it is
+  what was shown (`asShown`), because a hook runs last. The seal is an optional comparison and never an input, so an older client
+  works as it did.
+- **Push resolves its own facts.** `git_push` takes no sha to send. `expectedBranch` and `expectedSha` are
+  compared with the branch checked out now and its tip, and only refuse. It uses the branch checked out now
   (never the stored branch a rename would make stale), refuses a detached `HEAD`, resolves the sha
   from that branch's tip and pushes that exact commit, so a commit that lands on the branch meanwhile
   is not pushed and the receipt's `sha` is what the remote received. It therefore also works with no
@@ -63,8 +73,13 @@ hold because the code cannot express the unsafe thing:
 
 - `last_shipped_*` is in memory only; after a restart the seq range falls back to the worker's
   `worktree_created` row.
-- The deny list governs what SWARM commits. Commits the agent made itself are pushed as they are, and
-  a process that stages a file between the final check and `git commit` is not seen.
+- The deny list governs what SWARM commits. Commits the agent made itself are pushed as they are. They are
+  listed in the preflight (`unpushed`) with what the deny list finds in each, also in one whose file a later
+  commit took away, so that the page need not offer a push that sends a credential; the command itself does not refuse it.
+- A process that stages a file between the final check and `git commit` is not stopped. With a seal it is told
+  afterwards: `asShown` is `false`, so that a page shows the commit before it pushes it.
+- The seal compares the files before a clean filter. A filter that the repository's configuration names, and
+  that changes between the look and the button, is not noticed.
 - The frontend waits 30 s for the receipt (`SHIP_SETTLED_TIMEOUT_MS`), counted from when the final call
   resolves, so the wait never competes with the backend's 600 s commit and push budgets. When it expires
   the flow shows Awaiting Confirmation and reconciles from the persisted ship events, bounded by
@@ -76,5 +91,5 @@ See [Ship Chain](../architecture.md#ship-chain).
 
 The 5 MiB size guard is not absolute. The final check measures the index before `git commit` runs, and
 a pre-commit hook runs inside `git commit`, so a hook can `git add` a file the guard never measured.
-The guard holds for what SWARM stages, before hooks run. The statement above that a process staging a
-file between the final check and `git commit` is not seen includes such hooks.
+The guard holds for what SWARM stages, before hooks run. The statement above about a process that stages a
+file between the final check and `git commit` includes such hooks.
