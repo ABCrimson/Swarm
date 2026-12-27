@@ -1,7 +1,7 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { useAtomValue } from "jotai";
 import { useEffect, useEffectEvent, useState } from "react";
-import { matchesBinding } from "#lib/keybindings";
+import { isBound } from "#lib/keybindings";
 import { type ShellKey, shellKey } from "#lib/thread/keys";
 import { keybindingsAtom } from "#store/ui";
 
@@ -21,7 +21,7 @@ export function useShellKeys(onKey: (key: ShellKey) => boolean): boolean {
   const [numbered, setNumbered] = useState(false);
   const bindings = useAtomValue(keybindingsAtom);
   const act = useEffectEvent((event: KeyboardEvent): boolean => {
-    if (Object.values(bindings).some((binding) => matchesBinding(event, binding))) return false;
+    if (isBound(event, bindings)) return false;
     const typing = event.target instanceof Element && event.target.closest(TYPED_IN) !== null;
     const mac = navigator.userAgent.includes("Mac");
     const key = shellKey(event, { desktop: isTauri(), mac, typing });

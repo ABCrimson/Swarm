@@ -99,6 +99,25 @@ describe("railGroups", () => {
     expect(shownIds(groups, new Set(["settled"]))).toEqual(["a", "b", "c"]);
   });
 
+  it("folds a sub-agent that a person put away, until it asks or a person opens it", () => {
+    const under = { parent: "p" };
+    const settled = { settledAt: NOW + 1 };
+    const failed = { ...under, status: { kind: "failed", since: NOW, turn } } as const;
+    const all = [
+      rowOf("p", "idle", { children: ["a", "b", "c"] }),
+      rowOf("a", "idle", under, settled),
+      rowOf("b", "failed", failed, { snoozedUntil: NOW + 1000, seenSeq: ended }),
+      rowOf("c", "idle", under),
+    ];
+    const family = (view: Partial<RailView> = {}, rows = all) =>
+      groupsOf(rows, view)[0]?.families[0];
+    expect(family()).toMatchObject({ under: ["c"], more: ["b", "a"] });
+    expect(family({ onScreen: new Set(["a"]) })).toMatchObject({ under: ["a", "c"], more: ["b"] });
+    expect(family({ opened: new Set(["p"]) })).toMatchObject({ more: [], fewer: true });
+    const asks = all.map((row) => (row.id === "a" ? rowOf("a", "needs_you", under, settled) : row));
+    expect(family({}, asks)).toMatchObject({ under: ["a", "c"], more: ["b"] });
+  });
+
   it("puts a pinned thread first in its group, and never before one that needs you", () => {
     const pinned = { pinned: true };
     expect(

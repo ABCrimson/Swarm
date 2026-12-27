@@ -230,11 +230,15 @@ export function railGroups(
   const familyOf = (id: string): RailFamily => {
     const members = (families.get(id) ?? []).filter((one) => one !== id);
     const all = opened.has(id);
+    const isAway = (one: string): boolean => {
+      const row = rows.get(one);
+      return row !== undefined && awayAs(row, withAllUnder(one, rows), now) !== null;
+    };
     const loud = (one: string): boolean =>
-      onScreen.has(one) || LOUD.has(rows.get(one)?.status.kind ?? "");
-    // The first quiet ones fill what the loud ones leave of three.
+      onScreen.has(one) || (LOUD.has(rows.get(one)?.status.kind ?? "") && !isAway(one));
+    // The first quiet ones fill what the loud ones leave of three. One that a person put away fills nothing.
     const room = Math.max(0, SHOWN_UNDER - members.filter(loud).length);
-    const fill = new Set(members.filter((one) => !loud(one)).slice(0, room));
+    const fill = new Set(members.filter((one) => !loud(one) && !isAway(one)).slice(0, room));
     const shows = (one: string): boolean => all || loud(one) || fill.has(one);
     const under = members.filter(shows);
     return {

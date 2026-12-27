@@ -144,7 +144,8 @@ export function RailRow({
   const known = !unread && (!unheard || family !== status.kind);
   const tab = tabbable ? 0 : -1;
   return (
-    <li>
+    // The field of a title is no row, and the digits count it as one.
+    <li data-row={id}>
       {onRenamed !== undefined ? (
         <TitleField title={row.title} onDone={onRenamed} />
       ) : (

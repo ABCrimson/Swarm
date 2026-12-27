@@ -12,14 +12,15 @@ import { RailFoot } from "#components/shell/RailFoot";
 import { RailRequest } from "#components/shell/RailRequest";
 import { ageOf, RailRow } from "#components/shell/RailRow";
 import { type MenuAct, type ThreadAct, ThreadMenu } from "#components/shell/ThreadMenu";
+import { ARMING_DELAY_MS } from "#hooks/useArmed";
 import { useNow } from "#hooks/useNow";
 import { useSteadyList } from "#hooks/useSteadyList";
 import type { Threads } from "#hooks/useThreads";
 import { escapeForDisplay } from "#lib/display-escape";
-import { formatBinding } from "#lib/keybindings";
+import { formatBinding, isBound } from "#lib/keybindings";
 import type { PermissionRequest } from "#lib/recorder/recording";
 import { rename } from "#lib/thread/actions";
-import { type RowKey, rowKey } from "#lib/thread/keys";
+import { rowKey } from "#lib/thread/keys";
 import {
   isOpen,
   projectNames,
@@ -46,6 +47,37 @@ function Clock({ children }: { readonly children: React.ReactNode }): React.Reac
   return <Now value={useNow(TICK_MS)}>{children}</Now>;
 }
 
+/** When a row got the focus that no person put there. */
+const cameAt = new WeakMap<HTMLElement, number>();
+
+/** Whether a press on `row` may have been meant for what had the focus before it. One that comes too early begins the wait again. */
+function isTooEarly(row: HTMLElement): boolean {
+  const at = cameAt.get(row);
+  if (at === undefined || performance.now() - at >= ARMING_DELAY_MS) return false;
+  cameAt.set(row, performance.now());
+  return true;
+}
+
+/** Brings `block` whole into the list. Whether it had to move: then nobody has read it where it is. */
+function bringsIntoSight(block: Element): boolean {
+  const { top } = block.getBoundingClientRect();
+  block.scrollIntoView({ block: "nearest" });
+  return Math.abs(block.getBoundingClientRect().top - top) > 1;
+}
+
+/** A key that is still down types nothing into what has the focus next, until any other press. */
+function muteWhileDown({ code }: KeyboardEvent): void {
+  const down = new AbortController();
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.repeat && event.code === code) event.preventDefault();
+      else down.abort();
+    },
+    { signal: down.signal, capture: true },
+  );
+}
+
 /**
  * Focuses a button of the rail and brings it into sight. WebKit scrolls to what
  * was focused a moment later, and to whatever has the focus by then: an Enter
@@ -58,13 +90,14 @@ function focusInSight(target: HTMLElement | null | undefined): void {
 
 /**
  * Puts the focus on the rail's one Tab stop, or on its first button while it has no rows; `still` scrolls
- * nothing. The text of a question takes the focus too, and stands before the rows under it.
+ * nothing. Nobody chose that row, so A and D answer nothing there for a while (`isTooEarly`). The text of a question takes the focus too, and stands before the rows under it.
  */
 export function focusRail(rail: Element | null | undefined, still = false): void {
   // Two lookups: one selector for both would find whichever stands first.
   const target =
     rail?.querySelector<HTMLElement>('[data-thread][tabindex="0"]') ??
     rail?.querySelector("button");
+  if (target && target !== document.activeElement) cameAt.set(target, performance.now());
   if (still) target?.focus({ preventScroll: true });
   else focusInSight(target);
 }
@@ -157,6 +190,7 @@ function Thread({
   row,
   view: { isRenamed, ...view },
   ask,
+  still,
   onOpen,
   onMenu,
   onRenamed,
@@ -165,6 +199,8 @@ function Thread({
   readonly row: ThreadRow;
   readonly view: RowView;
   readonly ask: PermissionRequest | undefined;
+  /** A menu hangs on a row of the list. */
+  readonly still: boolean;
   readonly onOpen: (id: string) => void;
   readonly onMenu: (id: string, source: HTMLElement, held: boolean) => void;
   readonly onRenamed: (row: ThreadRow, typed: string | null, stay: boolean) => void;
@@ -187,6 +223,7 @@ function Thread({
           thread={row}
           request={ask}
           over={row.status.kind !== "needs_you" || row.status.request.seq !== ask.seq}
+          still={still}
         />
       )}
       {children}
@@ -231,7 +268,7 @@ export function Rail({
   const { status, rows, order, retry } = threads;
   const { dense, byProject } = useAtomValue(frameAtom);
   const setPalette = useSetAtom(commandPaletteOpenAtom);
-  const { commandPalette } = useAtomValue(keybindingsAtom);
+  const bindings = useAtomValue(keybindingsAtom);
   const isUnsaved = useThreadFacts((s) => s.status === "failed");
   const listRef = useRef<HTMLDivElement>(null);
   // The row that had the focus last is the Tab stop; opening a thread from elsewhere makes it that one.
@@ -291,15 +328,16 @@ export function Rail({
     }
   }, [groups, order, renaming]);
 
-  const act = (row: ThreadRow, key: RowKey | MenuAct): void => {
-    if (key === "allow" || key === "deny") {
-      const block = listRef.current?.querySelector(`[data-rail-ask="${row.id}"]`);
-      const button = block?.querySelector<HTMLElement>(`[data-answer="${key}"]`);
+  const answer = (row: ThreadRow, which: "allow" | "deny"): void => {
+    const block = listRef.current?.querySelector(`[data-rail-ask="${row.id}"]`);
+    if (!block) {
+      if (row.status.kind === "needs_you") onAsk(row.id);
+    } else if (!bringsIntoSight(block)) {
       // One gate for the key and for the button: a click that no pointer began.
-      if (button) button.click();
-      else if (row.status.kind === "needs_you") onAsk(row.id);
-      return;
+      block.querySelector<HTMLElement>(`[data-answer="${which}"]`)?.click();
     }
+  };
+  const act = (row: ThreadRow, key: MenuAct): void => {
     letGo();
     if (key === "rename") setRenaming(row.id);
     else onAct(row, key);
@@ -310,14 +348,18 @@ export function Rail({
       event.preventDefault();
       return;
     }
-    const row = rows.get(threadOf(event.target) ?? "");
-    const key = row === undefined ? null : rowKey(event.nativeEvent);
+    const { target, nativeEvent } = event;
+    if (isBound(nativeEvent, bindings)) return;
+    const row = rows.get(threadOf(target) ?? "");
+    const key = row === undefined ? null : rowKey(nativeEvent);
     if (row === undefined || key === null) {
       onRowsKeyDown(event);
       return;
     }
     event.preventDefault();
-    act(row, key);
+    muteWhileDown(nativeEvent);
+    if (key !== "allow" && key !== "deny") act(row, key);
+    else if (target instanceof HTMLElement && !isTooEarly(target)) answer(row, key);
   };
   const unfold = (key: string): void => {
     letGo();
@@ -366,6 +408,7 @@ export function Rail({
           isRenamed: renaming === id,
         }}
         ask={asks.find(({ worker }) => worker === id)}
+        still={menu !== null}
         onOpen={onOpen}
         onMenu={openMenu}
         onRenamed={renamed}
@@ -406,7 +449,7 @@ export function Rail({
     );
   };
   const hanging = menu === null ? undefined : rows.get(menu.id);
-  const shortcut = formatBinding(commandPalette);
+  const shortcut = formatBinding(bindings.commandPalette);
 
   return (
     <nav className="rail" aria-label="Threads">

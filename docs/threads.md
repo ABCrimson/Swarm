@@ -60,9 +60,15 @@ stopped, new, idle, ended. A new state needs a place in both.
 
 An answer runs a command, and the buttons of a new question can appear under a pointer that is already on its way
 down. So every answer of this view goes through one gate, `useAnswerGate`, which the card in the thread (`RequestCard`)
-and the block under a row of the list (`RailRequest`) share. The keys A and D click the button and have no rule of
-their own. A press counts only when all that applies to it holds. The cases named here are the card's; those of the list
-are in `RailRequest.browser.test.tsx`:
+and the block under a row of the list (`RailRequest`) share. The keys A and D click the button, and have two rules of
+their own, because a key names no button that somebody saw (`Rail.browser.test.tsx`):
+
+- **On a row that got the focus by itself they answer nothing for 500 ms** (`cameAt`), and a press that comes too early
+  begins that again. A row that leaves hands its focus to the next one that asks, whose question has stood there long
+  enough for every other rule.
+- **A question that is not whole in the list is brought there first,** and the press answers nothing. So Deny too refuses
+  only what is on the screen.
+A press counts only when all that applies to it holds. The cases named here are the card's; those of the list are in `RailRequest.browser.test.tsx`:
 
 | Rule | Where | What holds it |
 | --- | --- | --- |
@@ -368,12 +374,16 @@ that was done twice cannot.
 - **Settling ends no process.** It changes where a row stands. A thread that works, asks or has a message in its queue
   cannot be settled, and the notice says why. A turn that begins or ends later in it, or in one that it started, brings
   it back. A snoozed thread wakes for less: a question, or a turn that failed since, and else when its time comes.
+- **A sub-agent that a person put away goes into the line "N More" of its parent,** also when there is room for it, and
+  comes out when it asks or fails anew. It has no place under Settled or Snoozed, which hold whole families.
 - **A thread is seen when it is left,** or when the window is hidden, and not when it is opened: a row that changed its
   place at the press would move the next one under the pointer.
 - **The list stands still while a pointer is at work in it** (`useSteadyList`): 1.5 s after a move, 0.5 s after a press,
   and for as long as a button is down, a menu is open, a title is changed or the digits show. A question that was
   answered keeps its room meanwhile, and only a thread that is gone leaves. What the rows say goes on. A test that
   hovers sees the old order, and has to move the pointer out first.
+- **A question keeps its height while a menu is open.** The menu hangs on a row under it and may lie over it: a line that
+  said so would push the row and the menu away, and go again (`still` in `RailRequest`).
 - **What a person did to the list ends that hold at once** (`letGo`), so a row that was settled goes.
 - **Settling, snoozing, pinning and renaming each have an undo,** in the notice and with Ctrl+Z. The notice stands for
   5 s, and for as long as the pointer or the focus is on it. A newer one takes its place, and the older undo is gone.
@@ -388,8 +398,9 @@ that was done twice cannot.
 | A, D | On a row | Presses Allow Once or Deny of its question |
 | S, P, Z, F2 | On a row | Settles, pins, snoozes until tomorrow, renames |
 
-Command does what Ctrl does. No key is heard under a dialog or a menu, a key that is held down is one press, and a key
-that a person gave to a shortcut of the app is that shortcut's (`useShellKeys`). On a Mac, Option with a letter or a
+Command does what Ctrl does. No key is heard under a dialog or a menu, a key that is held down is one press, also when
+it leads into the box of another thread (`muteWhileDown`), and a key that a person gave to a shortcut of the app is that
+shortcut's (`isBound`). On a Mac, Option with a letter or a
 digit types a character, so in a text field Alt+N and the digits are the text's.
 
 ## The Page That Starts A Thread

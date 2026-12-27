@@ -59,11 +59,14 @@ export function RailRequest({
   thread,
   request,
   over = false,
+  still = false,
 }: {
   readonly thread: ThreadRow;
   readonly request: PermissionRequest;
   /** The thread does not ask it any more; the list that stands still keeps its room (`useSteadyList`). */
   readonly over?: boolean;
+  /** A menu hangs on a row of the list, and moves with it: what the block says of being covered takes no room. */
+  readonly still?: boolean;
 }): React.ReactElement {
   const blockRef = useRef<HTMLElement>(null);
   const wellRef = useRef<HTMLElement>(null);
@@ -147,12 +150,18 @@ export function RailRequest({
     return isToOpen ? `Read ${count} To Allow` : hold;
   };
   const said = words();
-  const why = isPartHidden && !gone ? "Part Of The Request Is Hidden" : said;
+  const isCovered = isPartHidden && !gone;
+  const why = isCovered ? "Part Of The Request Is Hidden" : said;
   /**
    * Seen, and not only heard: all but what the button beside Allow says already. The room of an opened text's
    * is kept while there is nothing to say, because a block that changes its size is unarmed again.
    */
-  const isPlain = opened || gone || unread !== null || isWritten || (why !== "" && !isToOpen);
+  const isPlain =
+    opened ||
+    gone ||
+    unread !== null ||
+    isWritten ||
+    ((isCovered && !still ? why : said) !== "" && !isToOpen);
   const describes = [folderUnsaid && folderId, folded.length > 0 && foldedId, holdId]
     .filter(Boolean)
     .join(" ");

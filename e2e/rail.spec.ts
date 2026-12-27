@@ -205,9 +205,12 @@ test.describe("The list", () => {
     await page.keyboard.press("Enter");
     const menu = page.getByRole("menu");
     await expect(menu).toBeVisible();
+    // The shell's own keys are not heard under it.
+    await page.keyboard.press("Control+j");
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
     await expect(button).toHaveAccessibleName("Thread Menu");
+    await expect(page.locator("[data-tile]")).toHaveCount(0);
     await row.click({ button: "right" });
     await menu.getByRole("menuitem", { name: "Kill" }).click();
     await expect(page.getByRole("alertdialog")).toBeVisible();

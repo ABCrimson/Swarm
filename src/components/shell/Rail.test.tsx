@@ -4,13 +4,14 @@ import { createStore, Provider } from "jotai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Rail } from "#components/shell/Rail";
 import type { Threads } from "#hooks/useThreads";
+import { DEFAULT_KEYBINDINGS } from "#lib/keybindings";
 import { agentPermissionRespond } from "#lib/tauri";
 import { NO_FACTS, railOrder, type ThreadRow, threadsOf } from "#lib/thread/threads";
 import { useNotices } from "#store/notices";
 import { frameAtom } from "#store/places";
 import { useThreadFacts } from "#store/thread-facts";
 import type { Worker } from "#store/types";
-import { commandPaletteOpenAtom } from "#store/ui";
+import { commandPaletteOpenAtom, keybindingsAtom } from "#store/ui";
 import { installIntersectionObserver } from "#test/intersection-observer";
 import "#test/top-layer-shim";
 import { NOW, THREADS, threadRecording } from "#test/threads-fixture";
@@ -350,6 +351,48 @@ describe("Rail", () => {
     await user.keyboard("s{Enter}");
     expect(useThreadFacts.getState().facts.get(id)?.title).toBe("Tides");
     expect(screen.getByRole("region", { name: "Working" })).toContainElement(rowOf(id));
+  });
+
+  it("leaves a key to the shortcut that a person gave it to", async () => {
+    const user = userEvent.setup();
+    store.set(keybindingsAtom, { ...store.get(keybindingsAtom), commandPalette: "f2" });
+    show();
+    rowOf(THREADS.hebrew.id).focus();
+    await user.keyboard("{F2}");
+    expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull();
+    store.set(keybindingsAtom, DEFAULT_KEYBINDINGS);
+    await user.keyboard("{F2}");
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveFocus();
+  });
+
+  it("stands still while a menu is open and while the digits show, and follows after", async () => {
+    const user = userEvent.setup();
+    const moved = changed({ [THREADS.hebrew.id]: { ...idle, family: "working" } });
+    const shown = () => rowsShown().map((row) => row.dataset["thread"]);
+    const { rerender } = show();
+    const before = shown();
+    fireEvent.contextMenu(rowOf(THREADS.tides.id));
+    await screen.findByRole("menu");
+    rerender(view(moved));
+    expect(shown()).toEqual(before);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(shown()).not.toEqual(before));
+    rerender(view());
+    expect(shown()).toEqual(before);
+    rerender(view(ready, null, true));
+    rerender(view(moved, null, true));
+    expect(shown()).toEqual(before);
+    rerender(view(moved));
+    expect(shown()).not.toEqual(before);
+  });
+
+  it("lets a row go at once that a key put away, also under a pointer that just moved", () => {
+    const { rerender } = show();
+    const { id } = THREADS.hebrew;
+    fireEvent.pointerMove(rail().querySelector(".rail-list") ?? rail());
+    fireEvent.keyDown(rowOf(id), { key: "s" });
+    rerender(view(changed({ [id]: { facts: { ...NO_FACTS, settledAt: NOW } } })));
+    expect(rail().querySelector(`[data-thread="${id}"]`)).toBeNull();
   });
 
   it("numbers the first nine rows while Alt is held", () => {

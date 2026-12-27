@@ -165,8 +165,8 @@ export function ThreadShell(): React.ReactElement {
         return true;
       case "open": {
         // The rows as they are drawn, and not those of the first page.
-        const drawn = frameRef.current?.querySelectorAll(".rail-list [data-thread]");
-        const id = drawn?.[key.place]?.getAttribute("data-thread");
+        const drawn = frameRef.current?.querySelectorAll(".rail-list [data-row]");
+        const id = drawn?.[key.place]?.getAttribute("data-row");
         if (id == null) return false;
         ask(id);
         return true;

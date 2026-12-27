@@ -121,6 +121,30 @@ describe("ThreadShell by the keyboard", () => {
     expect(document.querySelector(".row-digit")).toBeNull();
   });
 
+  it("opens the thread beside a digit also while a title above it is being changed", async () => {
+    const user = userEvent.setup();
+    show();
+    const [first, , third] = document.querySelectorAll<HTMLElement>("[data-thread]");
+    first?.focus();
+    await user.keyboard("{F2}");
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveFocus();
+    fireEvent.keyDown(document.body, { key: "3", code: "Digit3", altKey: true });
+    expect(place()).toEqual({ kind: "thread", id: third?.dataset["thread"] });
+  });
+
+  it("types nothing into the next thread for a key that is still down", () => {
+    show();
+    open(hebrew.id);
+    rowOf(hebrew.id).focus();
+    fireEvent.keyDown(rowOf(hebrew.id), { key: "s", code: "KeyS" });
+    expect(place()).toEqual({ kind: "thread", id: backfill.id });
+    const box = within(screen.getByRole("main")).getByRole("textbox", { name: "Message" });
+    const typed = (repeat: boolean) => fireEvent.keyDown(box, { key: "s", code: "KeyS", repeat });
+    expect([typed(true), typed(true)]).toEqual([false, false]);
+    // Pressed anew it is a letter, and so it stays while it is held.
+    expect([typed(false), typed(true)]).toEqual([true, true]);
+  });
+
   it("opens New Thread with Alt+N, and no key of the shell works under a dialog", async () => {
     show();
     const dialog = document.createElement("dialog");
@@ -397,6 +421,50 @@ describe("ThreadShell and what is put away", () => {
     expect(place()).toEqual({ kind: "thread", id: tides.id });
     cleanup();
     expect(the.useThreadFacts.getState().facts.size).toBe(0);
+  });
+
+  it("has seen the open thread when the window is hidden", () => {
+    show();
+    open(hebrew.id);
+    const state = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    fireEvent(document, new Event("visibilitychange"));
+    state.mockRestore();
+    expect(factsOf(hebrew.id)?.seenSeq).toBeGreaterThan(0);
+  });
+
+  it("has not seen a thread after which a part of the log is missing", () => {
+    const tear = { from: NOW, to: NOW, fromSeq: 1e6, toSeq: 1e6 };
+    feed.state = { ...ready, recording: { ...recording, tears: [tear] } };
+    show();
+    const row = [...document.querySelectorAll<HTMLElement>("[data-thread]")].find((one) =>
+      one.textContent.endsWith("Not Read"),
+    );
+    const id = row?.dataset["thread"] ?? "";
+    open(id);
+    expect(place()).toEqual({ kind: "thread", id });
+    open(hebrew.id);
+    expect(factsOf(id)).toBeUndefined();
+  });
+
+  it("keeps its line for as long as the pointer or the focus is on it", async () => {
+    vi.useFakeTimers({ now: NOW });
+    const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    show();
+    fireEvent.keyDown(rowOf(tides.id), { key: "p" });
+    const undo = () => screen.queryByRole("button", { name: "Undo" });
+    const line = document.querySelector(".notice");
+    if (line === null) throw new Error("No line");
+    fireEvent.pointerEnter(line);
+    await wait(the.NOTICE_MS * 2);
+    expect(undo()).not.toBeNull();
+    fireEvent.pointerLeave(line);
+    act(() => undo()?.focus());
+    await wait(the.NOTICE_MS * 2);
+    act(() => undo()?.blur());
+    await wait(the.NOTICE_MS - 1);
+    expect(undo()).not.toBeNull();
+    await wait(1);
+    expect(undo()).toBeNull();
   });
 
   it("copies the folder and says so, and says it in the dialog when the clipboard refuses", async () => {
