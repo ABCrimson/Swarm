@@ -31,9 +31,19 @@
 //!   index and perhaps a file's content. Every read removes the ones that are
 //!   over an hour old ([`sweep`]).
 //!
-//! What this does not cover: git follows the worktree's `.git` file and the
-//! `objects/info/alternates` of the repository to wherever they lead, and reads
-//! the files that its configuration includes, as every git command there does.
+//! Git does not check the names in an index that it loads, and compares the
+//! files that they lead to, on Windows also those of another machine. So an
+//! index with a name that leads out of the worktree is refused before git sees
+//! it ([`index_file`]).
+//!
+//! What this does not cover:
+//!
+//! - Git follows the worktree's `.git` file and the `objects/info/alternates` of
+//!   the repository to wherever they lead, and reads the files that its
+//!   configuration includes, as every git command there does.
+//! - On Windows git goes through a junction as through a directory. A patch of
+//!   git's own can then show a file that is outside the worktree, so a reader
+//!   shows none of a path that [`super::inside`] does not let it look at.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -541,7 +551,14 @@ fn configuration(
     for (key, value) in settings {
         lines.push(format!("{key} = {}", config_value(value)?));
     }
-    lines.extend(["[protocol]".to_owned(), "allow = never".to_owned()]);
+    lines.extend([
+        "[protocol]".to_owned(),
+        "allow = never".to_owned(),
+        // With more than two, git takes the entries from where an extension of
+        // the index says they are, which `index_file` does not look at.
+        "[index]".to_owned(),
+        "threads = 1".to_owned(),
+    ]);
     if sha256 {
         lines.extend([
             "[extensions]".to_owned(),
@@ -572,10 +589,24 @@ fn quoted(text: &str) -> String {
     format!("\"{escaped}\"")
 }
 
+/// Opens the file `path` of the repository, if there is one. A link is not
+/// followed, though git itself would.
+fn open_unfollowed(path: &Path) -> Result<Option<(File, u64)>, AppError> {
+    absent_is_fine(open_regular(path)).map_err(|error| {
+        let is_link = fs::symlink_metadata(path).is_ok_and(|meta| meta.is_symlink());
+        let why = if is_link {
+            "it is a link, which is not followed".to_owned()
+        } else {
+            error.to_string()
+        };
+        AppError::Git(format!("{} was not opened: {why}", path.display()))
+    })
+}
+
 /// Copies `info/<name>` of the repository, if it is there.
 fn copy_info(common_dir: &Path, dir: &Path, name: &str) -> Result<(), AppError> {
     let from = common_dir.join("info").join(name);
-    let Some((mut file, _)) = absent_is_fine(open_regular(&from))? else {
+    let Some((mut file, _)) = open_unfollowed(&from)? else {
         return Ok(());
     };
     let bytes = read_at_most(&mut file, MAX_INFO)?
@@ -591,23 +622,39 @@ fn copy_index(git_dir: &Path, dir: &Path, sha256: bool, until: Instant) -> Resul
     if !copy_aged(&index, &copy, until)? {
         return Ok(());
     }
-    let copy = File::open(copy)?;
-    let bytes = copy.metadata()?.len();
-    let oid_len = if sha256 { 32 } else { 20 };
-    let shared = index_file::shared_part(BufReader::new(copy), bytes, oid_len)
-        .map_err(|why| AppError::Git(format!("{} is not a git index: {why}", index.display())))?;
-    let Some(shared) = shared else {
+    let Some(shared) = shared_part(&copy, &index, sha256)? else {
         return Ok(());
     };
     let name = format!("sharedindex.{shared}");
     let from = git_dir.join(&name);
-    if !copy_aged(&from, &dir.join(name), until)? {
+    let copy = dir.join(name);
+    if !copy_aged(&from, &copy, until)? {
         return Err(AppError::Git(format!(
             "{} is missing, which the index is a part of",
             from.display()
         )));
     }
-    Ok(())
+    // Its entries have names too.
+    match shared_part(&copy, &from, sha256)? {
+        None => Ok(()),
+        Some(_) => Err(AppError::Git(format!(
+            "{} is no shared part: it is split itself",
+            from.display()
+        ))),
+    }
+}
+
+/// [`index_file::shared_part`] of `copy`, a copy of the index file `original`.
+fn shared_part(copy: &Path, original: &Path, sha256: bool) -> Result<Option<String>, AppError> {
+    let copy = File::open(copy)?;
+    let bytes = copy.metadata()?.len();
+    let oid_len = if sha256 { 32 } else { 20 };
+    index_file::shared_part(BufReader::new(copy), bytes, oid_len).map_err(|why| {
+        AppError::Git(format!(
+            "{} is not a git index that can be read: {why}",
+            original.display()
+        ))
+    })
 }
 
 /// Copies the index file `from` to `to` and gives the copy the age of the
@@ -617,7 +664,7 @@ fn copy_index(git_dir: &Path, dir: &Path, sha256: bool, until: Instant) -> Resul
 /// than the index. A copy with today's time would hide a file that was changed
 /// in the second in which the index was written.
 fn copy_aged(from: &Path, to: &Path, until: Instant) -> Result<bool, AppError> {
-    let Some((mut file, bytes)) = absent_is_fine(open_regular(from))? else {
+    let Some((mut file, bytes)) = open_unfollowed(from)? else {
         return Ok(false);
     };
     let too_large = || AppError::Git(format!("{} is too large to be copied", from.display()));
@@ -1038,6 +1085,152 @@ mod tests {
             Sealed::open(&wt, soon()),
             Err(AppError::Git(reason)) if reason.contains("is not a git index")
         );
+    }
+
+    /// An index of version 2 with one entry of its own for `path`, and no
+    /// checksum, which git does not look at.
+    fn index_of(path: &str, blob: &str) -> Vec<u8> {
+        let mut index = b"DIRC\0\0\0\x02\0\0\0\x01".to_vec();
+        index.extend(index_entry(path, blob));
+        index.extend([0; 20]);
+        index
+    }
+
+    /// The entry of a plain file, with a first byte that is not zero.
+    fn index_entry(path: &str, blob: &str) -> Vec<u8> {
+        let mut entry = vec![1];
+        entry.resize(24, 0);
+        entry.extend(0o100_644_u32.to_be_bytes());
+        entry.resize(40, 0);
+        let oid = (0..blob.len()).step_by(2);
+        entry.extend(oid.map(|at| u8::from_str_radix(&blob[at..at + 2], 16).unwrap()));
+        entry.extend(u16::try_from(path.len()).unwrap().to_be_bytes());
+        entry.extend(path.bytes());
+        entry.resize((entry.len() + 1).next_multiple_of(8), 0);
+        entry
+    }
+
+    /// Git compares whatever file an entry of the index names, also one outside
+    /// the worktree, and on Windows one of another machine.
+    #[test]
+    fn test_an_index_that_names_a_file_outside_the_worktree_is_no_answer() {
+        let repo = TempRepo::new("outside");
+        write_file(repo.base(), "secret.txt", "SECRET\n");
+        let blob = repo.git(&["rev-parse", "HEAD:README.md"]).stdout_trimmed();
+        let index = repo.root().join(".git/index");
+        let absolute = repo.base().join("secret.txt").display().to_string();
+        for name in ["../secret.txt", &absolute] {
+            fs::write(&index, index_of(name, &blob)).unwrap();
+            let plain = String::from_utf8(repo.git(&["diff"]).stdout).unwrap();
+            assert!(plain.contains("+SECRET"), "the control: {plain}");
+            assert_matches!(
+                Sealed::open(repo.root(), soon()),
+                Err(AppError::Git(reason)) if reason.contains("leads out"),
+                "{name}"
+            );
+        }
+
+        // The same in the shared part of a split index.
+        repo.git(&["read-tree", "HEAD"]);
+        repo.git(&["update-index", "--split-index"]);
+        let which = ["rev-parse", "--path-format=absolute", "--shared-index-path"];
+        let shared = PathBuf::from(repo.git(&which).stdout_trimmed());
+        assert!(Sealed::open(repo.root(), soon()).is_ok());
+        fs::write(&shared, index_of("../secret.txt", &blob)).unwrap();
+        assert_matches!(
+            Sealed::open(repo.root(), soon()),
+            Err(AppError::Git(reason)) if reason.contains("leads out")
+        );
+    }
+
+    /// A large index can say where its entries are for a git that reads them
+    /// with several threads (`IEOT`), and it can say something else there than
+    /// it has. Git must read the entries that were checked.
+    #[test]
+    fn test_a_large_index_has_no_other_entries_for_git_than_for_us() {
+        /// Enough for four threads, by git's own count.
+        const ENTRIES: usize = 40_000;
+        let repo = TempRepo::new("two-lists");
+        write_file(repo.base(), "secret.txt", "SECRET\n");
+        let blob = repo.git(&["rev-parse", "HEAD:README.md"]).stdout_trimmed();
+        repo.git(&["config", "index.threads", "2"]);
+        let list: Vec<String> = (0..ENTRIES)
+            .map(|at| format!("100644 {blob}\td{:03}/{at:05}\n", at / 100))
+            .collect();
+        let add = args_in(repo.root(), &["update-index", "--index-info"]);
+        let added = cli::run_with_stdin(&add, list.concat().as_bytes(), CREATE_TIMEOUT).unwrap();
+        assert!(added.success(), "{}", added.stderr);
+        // Writes the list of trees, which has room for an entry.
+        repo.git(&["write-tree"]);
+
+        // Unix looks for `z` itself before it goes up from there.
+        fs::create_dir(repo.root().join("z")).unwrap();
+        let path = repo.root().join(".git/index");
+        let mut index = fs::read(&path).unwrap();
+        let find = |index: &[u8], signature: &[u8]| {
+            let at = index.windows(4).rposition(|four| four == signature);
+            at.expect("the extension is written")
+        };
+        let hidden = find(&index, b"TREE") + 8;
+        let entry = index_entry("z/../../secret.txt", &blob);
+        index[hidden..hidden + entry.len()].copy_from_slice(&entry);
+        // A size, a version, and for each of two blocks its place and its length.
+        let blocks = find(&index, b"IEOT") + 4;
+        let number =
+            |index: &[u8], at: usize| u32::from_be_bytes(index[at..at + 4].try_into().unwrap());
+        assert_eq!(number(&index, blocks), 4 + 2 * 8, "two blocks");
+        let first = number(&index, blocks + 12) + number(&index, blocks + 20) - 1;
+        for (at, value) in [(12, first), (16, u32::try_from(hidden).unwrap()), (20, 1)] {
+            index[blocks + at..blocks + at + 4].copy_from_slice(&value.to_be_bytes());
+        }
+        fs::write(&path, &index).unwrap();
+
+        let changed = ["diff", "--diff-filter=M"];
+        let threads = [&["-c", "index.threads=4"][..], &changed].concat();
+        let plain = String::from_utf8(repo.git(&threads).stdout).unwrap();
+        assert!(plain.contains("+SECRET"), "the control: {plain}");
+        let sealed = Sealed::open(repo.root(), soon()).unwrap();
+        assert_eq!(says(&sealed, &changed), "");
+        // Git's own default, though its documentation names another one.
+        assert_eq!(says(&sealed, &["config", "index.threads"]), "1");
+    }
+
+    /// Only a regular file is copied, and nothing that is none makes a read
+    /// wait: a pipe would, for a writer that never comes.
+    #[cfg(unix)]
+    #[test]
+    fn test_an_index_that_is_a_link_or_a_pipe_is_refused_at_once() {
+        let repo = TempRepo::new("no-file");
+        repo.git(&["update-index", "--split-index"]);
+        let which = ["rev-parse", "--path-format=absolute", "--shared-index-path"];
+        let shared = PathBuf::from(repo.git(&which).stdout_trimmed());
+        for part in [shared.with_file_name("index"), shared] {
+            let aside = part.with_extension("aside");
+            fs::rename(&part, &aside).unwrap();
+            let refuses = |what: &str| {
+                let (send, opened) = std::sync::mpsc::channel();
+                let root = repo.root().to_path_buf();
+                std::thread::spawn(move || send.send(Sealed::open(&root, soon()).map(drop)));
+                let opened = opened
+                    .recv_timeout(READ_TIMEOUT)
+                    .unwrap_or_else(|_| panic!("{} waits", part.display()));
+                assert_matches!(
+                    opened,
+                    Err(AppError::Git(reason)) if reason.contains(what),
+                    "{}", part.display()
+                );
+                fs::remove_file(&part).unwrap();
+            };
+            // Git itself reads through the link.
+            std::os::unix::fs::symlink(&aside, &part).unwrap();
+            assert_eq!(repo.git(&["ls-files"]).stdout_trimmed(), "README.md");
+            refuses("it is a link, which is not followed");
+            let made = std::process::Command::new("mkfifo").arg(&part).status();
+            assert!(made.unwrap().success());
+            refuses("is not a regular file");
+            fs::rename(&aside, &part).unwrap();
+        }
+        assert!(Sealed::open(repo.root(), soon()).is_ok());
     }
 
     #[test]
