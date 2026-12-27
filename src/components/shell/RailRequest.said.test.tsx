@@ -59,7 +59,7 @@ const wordsOf = (elements: Iterable<Element>): string[] =>
  * purpose. "Also Sent" is asked for below. One that the card gets one day
  * belongs here only after somebody decided so.
  */
-const NOT_NAMED = ["Why It Asks", "Worktree", "Asked", "Also Sent"];
+const NOT_NAMED = ["Trust Tier", "Worktree", "Asked", "Also Sent"];
 
 /** What the card says of the request beside its lines. The title a row and the lines say in their own words. */
 function remarksIn(card: Element): string[] {
@@ -142,12 +142,16 @@ it.each<[string, string, Record<string, unknown>, string | null]>([
 
   expect(linesIn(card).length).toBeGreaterThan(0);
   const lines = linesIn(block);
-  // The rail has the provider's reason among them, and says of the agent's whose it is.
-  const drawn = isCodex
-    ? lines
-    : lines.map((line) => line.replace(/^The Agent's (?=reason: )/, ""));
+  // The rail has why it is asked among them, last. Codex has it in the input, where it is a field to the card.
+  const label = isCodex
+    ? "Reason Given (Codex Does Not Say Whose Words These Are): "
+    : "Why It Asks: ";
+  const drawn = isCodex ? lines.map((line) => line.replace(label, "reason: ")) : lines;
   expect(linesIn(card).filter((line) => !drawn.includes(line))).toEqual([]);
-  expect(lines.some((line) => line.startsWith("reason: "))).toBe(reason !== null);
+  expect(lines.some((line) => line.startsWith(label))).toBe(reason !== null);
+  // Every word of a label is Swarm's, and is drawn as one.
+  const labelled = wordsOf(block.querySelectorAll(".exact-label"));
+  expect(labelled.includes(label)).toBe(reason !== null);
   const { description } = fields(input);
   const all = `${lines.join("\n")}\n${seenIn(block)}`;
   // The agent's own remark is left out, and never what the provider says in the same words.

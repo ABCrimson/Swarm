@@ -3,6 +3,7 @@
 import { Fragment, type RefObject } from "react";
 import { CodeText, MAX_MARKED_RUNS } from "#components/ui/CodeText";
 import { type SpelledText, spellInvisibleInCode } from "#lib/display-escape";
+import type { ExactLine } from "#lib/thread/ask";
 import { directionRuns } from "#lib/thread/bidi";
 
 /** The longest flag, with its value, that is kept on one line, where the line has room for it. */
@@ -42,10 +43,13 @@ function keptIn(line: string): { readonly start: number; readonly end: number }[
   });
 }
 
-/** `lines` with what is invisible spelled, each cut into the pieces that are kept whole and the rest. */
-function piecesOf(lines: readonly string[]): readonly (readonly Piece[])[] {
+/** A part of a line: Swarm's own words, or the pieces of a recorded text. */
+type Drawn = { readonly label: string } | { readonly pieces: readonly Piece[] };
+
+/** The texts of `lines` with what is invisible spelled, each cut into the pieces that are kept whole and the rest. */
+function drawnOf(lines: readonly ExactLine[]): readonly (readonly Drawn[])[] {
   let marks = MAX_MARKED_RUNS;
-  return lines.map((line) => {
+  const piecesOf = (line: string): readonly Piece[] => {
     const spelled = spellInvisibleInCode(line);
     const pieces: Piece[] = [];
     let run = 0;
@@ -77,7 +81,10 @@ function piecesOf(lines: readonly string[]): readonly (readonly Piece[])[] {
     }
     cut(spelled.text.length, false);
     return pieces;
-  });
+  };
+  return lines.map(({ parts }) =>
+    parts.map((part) => ("label" in part ? part : { pieces: piecesOf(part.text) })),
+  );
 }
 
 function ExactPiece({ parts, kept }: Piece): React.ReactNode {
@@ -104,18 +111,30 @@ const BLOCK_LINES = 100;
  */
 const LAID_OUT_BLOCKS = 2;
 
-/** All of what is asked for, a numbered line for each of its own. */
+/**
+ * A part of a line. What Swarm says is a `term` to a screen reader too, which no text of a request can be.
+ */
+function ExactPart({ part }: { readonly part: Drawn }): React.ReactNode {
+  if ("label" in part) return <dfn className="exact-label">{part.label}</dfn>;
+  // biome-ignore lint/suspicious/noArrayIndexKey: a piece has no other name, and the pieces of one text do not move
+  return part.pieces.map((piece, index) => <ExactPiece key={index} {...piece} />);
+}
+
+/**
+ * All of what is asked for, a numbered line for each of its own. A line under the first one of a field, or of the
+ * reason, begins further in than a label does (shell.css).
+ */
 export function ExactText({
   lines,
   startRef,
 }: {
-  readonly lines: readonly string[];
+  readonly lines: readonly ExactLine[];
   /** Over the first line. */
   readonly startRef: RefObject<HTMLDivElement | null>;
 }): React.ReactElement {
-  const pieces = piecesOf(lines);
-  const blocks = Array.from({ length: Math.ceil(pieces.length / BLOCK_LINES) }, (_, index) =>
-    pieces.slice(index * BLOCK_LINES, (index + 1) * BLOCK_LINES),
+  const drawn = drawnOf(lines);
+  const blocks = Array.from({ length: Math.ceil(drawn.length / BLOCK_LINES) }, (_, index) =>
+    drawn.slice(index * BLOCK_LINES, (index + 1) * BLOCK_LINES),
   );
   return (
     <pre>
@@ -133,12 +152,12 @@ export function ExactText({
             >
               {block.map((line, at) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: as above
-                <span key={at} className="exact-line">
-                  {line.map((piece, place) => (
+                <span key={at} className="exact-line" data-of={lines[before + at]?.of}>
+                  {line.map((part, place) => (
                     // biome-ignore lint/suspicious/noArrayIndexKey: as above
-                    <ExactPiece key={place} {...piece} />
+                    <ExactPart key={place} part={part} />
                   ))}
-                  {before + at < pieces.length - 1 ? "\n" : ""}
+                  {before + at < drawn.length - 1 ? "\n" : ""}
                   {before + at === 0 && (
                     <span ref={startRef} className="exact-start">
                       <i />

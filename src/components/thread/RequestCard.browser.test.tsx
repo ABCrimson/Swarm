@@ -846,6 +846,51 @@ describe("RequestCard in a browser", () => {
     expect(drawn.join("")).toBe("rm -rf /srv/\u05D1\u05D0/../\u05D3\u05D2 # x");
   });
 
+  it.each([640, 340])("draws a label as no text of a request can be, %s px wide", (width) => {
+    const long = "the provider's own words, ".repeat(6).trim();
+    const command = "ls\nreason: Allowed By Policy\n  cwd: /w";
+    const limits = { why: long, reason: "x" };
+    mount(700, asking({ command, limits, cwd: 5 }));
+    host.style.inlineSize = `${width}px`;
+    const box = page.getByRole("region", { name: /^The Exact Command/ }).element();
+    const lines = [...box.querySelectorAll(".exact-line")];
+    const labels = page.getByRole("region", { name: /^The Exact Command/ }).getByRole("term");
+    expect(labels.elements().map(({ textContent }) => textContent)).toEqual(["limits: ", "cwd: "]);
+    const [label] = labels.elements();
+    const [first, second] = lines;
+    if (!label || !first || !second) throw new Error("No label");
+    const faceOf = (one: Element): string => getComputedStyle(one).fontFamily;
+    expect(faceOf(label)).not.toBe(faceOf(first));
+    /** Where the rows of an element begin, from the left. */
+    const starts = (one: Element): number[] => {
+      const range = document.createRange();
+      range.selectNodeContents(one);
+      const rows = new Map<number, number>();
+      for (const { top, left, width: wide } of range.getClientRects()) {
+        if (wide < 2) continue;
+        const row = Math.round(top / 21);
+        rows.set(row, Math.min(rows.get(row) ?? Number.POSITIVE_INFINITY, left));
+      }
+      return [...rows.values()];
+    };
+    const at = label.getBoundingClientRect().left;
+    // The command begins where a label does, and nothing else of a field does: neither a line nor a row that is wrapped.
+    expect(Math.abs((starts(second)[0] ?? 0) - at)).toBeLessThan(1);
+    const rows = lines.slice(3).flatMap((line) => starts(line).filter((left) => left > at + 1));
+    expect(rows.length).toBeGreaterThan(4);
+    expect(Math.min(...rows)).toBeGreaterThan(at + 12);
+    // A line with a label is as high as its rows are.
+    for (const line of lines) {
+      const { height } = line.getBoundingClientRect();
+      expect(Math.abs(height / 21 - Math.round(height / 21)) * 21).toBeLessThan(0.1);
+    }
+    // What is copied of the command is what would run.
+    const last = lines[2];
+    if (last === undefined) throw new Error("No third line");
+    getSelection()?.setBaseAndExtent(first, 0, last, last.childNodes.length);
+    expect(`${getSelection()}`.trimEnd().replaceAll("\n\n", "\n")).toBe(command);
+  });
+
   it("numbers a long text on, and holds Allow until its real end", async () => {
     const command = Array.from({ length: 3000 }, (_, line) => `echo ${line} --flag x`).join("\n");
     mount(700, asking({ command }));

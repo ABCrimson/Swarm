@@ -153,6 +153,10 @@
     &::before {
       content: none;
     }
+
+    > .exact-label {
+      margin-inline-start: 0;
+    }
   }
 
   .rail-exact-text {

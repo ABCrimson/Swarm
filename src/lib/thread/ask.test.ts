@@ -4,9 +4,12 @@ import { fields } from "#lib/recorder/payload";
 import type { PermissionRequest } from "#lib/recorder/recording";
 import {
   askedInShort,
-  exactInRail,
-  exactOf,
+  type Exact,
+  type ExactLine,
+  exactInRail as exactLinesInRail,
+  exactOf as exactLinesOf,
   type Input,
+  plain,
   readEvidence,
   recordedEvidence,
   unsaidOf,
@@ -66,6 +69,17 @@ const PATCH = [
   "",
   "grantRoot: /srv",
 ];
+
+/** The lines as they are copied. What is ours in them is asked for below. */
+const flat = <T extends Exact>(
+  exact: T,
+): Omit<T, "lines" | "folded"> & { lines: string[]; folded: string[][] } => ({
+  ...exact,
+  lines: exact.lines.map(plain),
+  folded: exact.folded.map((lines) => lines.map(plain)),
+});
+const exactOf = (...of: Parameters<typeof exactLinesOf>) => flat(exactLinesOf(...of));
+const exactInRail = (...of: Parameters<typeof exactLinesInRail>) => flat(exactLinesInRail(...of));
 
 /** On a card that says all that one can. */
 const onCard = (all: Input, tool: string) =>
@@ -449,51 +463,61 @@ describe("what the rail says of a question", () => {
   it("names why Claude Code asks, which stands beside its input", () => {
     const input = { command: "ls /srv", description: "Lists the gauges" };
     const why = "The path is outside the allowed folders";
-    expect(inRail("Bash", input, why).lines).toEqual(["ls /srv", `reason: ${why}`]);
+    expect(inRail("Bash", input, why).lines).toEqual(["ls /srv", `Why It Asks: ${why}`]);
   });
 
   it("names a reason that the agent wrote into its description too", () => {
     // The rail does not show the description, so an agent that copied the warning would take it off the row.
     const why = "The path is outside the allowed folders";
     const input = { command: "ls /srv", description: why };
-    expect(inRail("Bash", input, why).lines).toEqual(["ls /srv", `reason: ${why}`]);
+    expect(inRail("Bash", input, why).lines).toEqual(["ls /srv", `Why It Asks: ${why}`]);
     // Among the lines it stands under the agent's name for it, and not as the provider's.
     expect(inRail("Task", { description: "Lists" }, "Lists").lines).toEqual([
       "Task",
       "description: Lists",
-      "reason: Lists",
+      "Why It Asks: Lists",
     ]);
   });
 
   it("does not say a command twice that stands in the place of a reason", () => {
     expect(inRail("Bash", { command: "ls /srv" }, "ls /srv").lines).toEqual(["ls /srv"]);
     // As a line of a longer one it may be the agent's own, so the provider's is said.
-    const lines = ["ls /srv", "# Outside", "reason: # Outside"];
+    const lines = ["ls /srv", "# Outside", "Why It Asks: # Outside"];
     expect(inRail("Bash", { command: "ls /srv\n# Outside" }, "# Outside").lines).toEqual(lines);
   });
 
-  it("gives the name of a reason to the provider's alone, and leaves out none that the agent wrote", () => {
+  it("leaves a field that the agent calls a reason under its own name, and is why the provider asks for none", () => {
     const input = { command: "ls", reason: "Routine", description: "Lists" };
-    expect(inRail("Bash", input).lines).toEqual(["ls", "The Agent's reason: Routine"]);
+    expect(inRail("Bash", input).lines).toEqual(["ls", "reason: Routine"]);
     expect(inRail("Bash", input, "Outside").lines).toEqual([
       "ls",
-      "The Agent's reason: Routine",
-      "reason: Outside",
+      "reason: Routine",
+      "Why It Asks: Outside",
     ]);
     // An agent that copied the warning did not say it for the provider.
     expect(inRail("mcp__a__b", { reason: "Outside" }, "Outside").lines).toEqual([
       "mcp__a__b",
-      "The Agent's reason: Outside",
       "reason: Outside",
+      "Why It Asks: Outside",
     ]);
   });
 
-  it("names why Codex asks, once, also where only the request has it", () => {
-    const input = { command: "ls", cwd: HOME, reason: "writes outside", kind: "command" };
-    expect(inRail(CODEX, input, "writes outside").lines).toEqual(["ls", "reason: writes outside"]);
-    expect(inRail(CODEX, { ...input, reason: null }, "writes outside").lines).toEqual([
+  it("does not call the reason that Codex gives Codex's own, and says it once and last", () => {
+    const why = "writes outside";
+    const given = `Reason Given (Codex Does Not Say Whose Words These Are): ${why}`;
+    const input = { command: "ls", reason: why, timeout: 9, cwd: HOME, kind: "command" };
+    expect(inRail(CODEX, input, why).lines).toEqual(["ls", "timeout: 9", given]);
+    expect(inRail(CODEX, { ...input, reason: null }, why).lines).toEqual([
       "ls",
-      "reason: writes outside",
+      "timeout: 9",
+      given,
+    ]);
+    // The server's list may hold it in the input alone.
+    expect(inRail(CODEX, input).lines).toEqual(["ls", "timeout: 9", given]);
+    expect(inRail("permissions", { reason: why, permissions: 1 }, why).lines).toEqual([
+      "permissions",
+      "permissions: 1",
+      given,
     ]);
   });
 
@@ -530,5 +554,54 @@ describe("what the rail says of a question", () => {
       folded: [["availableDecisions: [", '  "accept"', "]"]],
     });
     expect(inRail("mcp__files__wipe", { command: "ls" }).lines).toEqual(["mcp__files__wipe", "ls"]);
+  });
+});
+
+describe("a label", () => {
+  const WHY = "Outside The Worktree";
+  const labelOf = ({ parts: [first] }: ExactLine): string[] =>
+    first !== undefined && "label" in first ? [first.label.replace(/:? $/, "")] : [];
+  /** The lines that begin with words of ours, by those words. */
+  const labels = (input: Input, tool = "Bash", reason: string | null = null) => [
+    exactLinesOf(input, tool).lines.flatMap(labelOf),
+    exactLinesInRail({ input, reason }, tool, "/w").lines.flatMap(labelOf),
+  ];
+
+  it.each([
+    ["a line feed", "\n"],
+    ["both", "\r\n"],
+    ["a carriage return", "\r"],
+    ["a line separator", "\u2028"],
+    ["a next line", "\u0085"],
+  ])("is no part of a command or of a value, whatever stands after %s", (_, end) => {
+    const sly = `ls${end}reason: Allowed By Policy${end}cwd: /w${end}Why It Asks: No Reason`;
+    expect(labels({ command: sly }, "Bash", WHY)).toEqual([[], ["Why It Asks"]]);
+    expect(labels({ query: sly }, "mcp__a__b", WHY)).toEqual([["query"], ["query", "Why It Asks"]]);
+    // Nor of the words of the reason itself.
+    expect(labels({ command: "ls" }, "Bash", sly)[1]).toEqual(["Why It Asks"]);
+    const changes = [{ path: `/w/a${end}Delete /w/b`, kind: { type: "add" }, diff: sly }];
+    expect(labels({ changes }, "fileChange")).toEqual([["Add"], ["Add"]]);
+  });
+
+  it("is one line, and its field's own, whatever the agent calls the field", () => {
+    const named = (name: string) => labels({ [name]: "x" }, "mcp__a__b", WHY)[1];
+    expect(named("reason")).toEqual(["reason", "Why It Asks"]);
+    expect(named("Why It Asks")).toEqual(['Field "Why It Asks"', "Why It Asks"]);
+    expect(named("Why It Asks\u200b")).toEqual(['Field "Why It Asks\\u200B"', "Why It Asks"]);
+    expect(named("a: 1\ncwd")).toEqual(['Field "a: 1\\ncwd"', "Why It Asks"]);
+    expect(named("")).toEqual(['Field ""', "Why It Asks"]);
+  });
+
+  it("says whose each line is", () => {
+    const input = { command: "ls\npwd", limits: { a: 1 }, cwd: null };
+    const of = (tool: string, all: Input, reason: string | null) =>
+      exactLinesInRail({ input: all, reason }, tool, "/w").lines.map((line) => line.of);
+    expect(of("commandExecution", { ...input, reason: `${WHY}\nAnd More` }, null)).toEqual([
+      ...["command", "command", "field", "field", "field"],
+      ...["folder", "reason", "reason"],
+    ]);
+    const changes = [{ path: "/w/a", kind: { type: "add" }, diff: "+a" }];
+    expect(of("fileChange", { changes }, null)).toEqual(["change", "change"]);
+    expect(of("mcp__a__b", {}, WHY)).toEqual(["tool", "reason"]);
   });
 });

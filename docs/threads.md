@@ -108,9 +108,14 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
   command its directory and its description, which is a remark of the agent's and stands as "The Agent's Description",
   and beside a request of Codex's the reason. To every other tool a description is input to act on, so all of its
   fields are lines, those that are null too. Codex alone writes null for what it leaves out.
-- **"It Says" is the provider's word alone** (`reasonOf`): what Claude Code sends beside the input, or the reason in a
-  request of Codex's own. Whatever Claude Code's agent writes into the input of a tool, under any name, is no reason to
-  allow it, and the card and the rail never show it as one.
+- **"It Says", and "Why It Asks" in the rail, are Claude Code's word alone** (`reasonOf`): what it sends beside the
+  input. Whatever its agent writes into the input of a tool, under any name, is no reason to allow it, and the card and
+  the rail never show it as one. Codex gives a reason in the input, and it may be what the model wrote to justify
+  leaving the sandbox. So it is "Reason Given", with "Codex Does Not Say Whose Words These Are" beside it.
+- **A label is never text.** The lines are what an agent wrote, line breaks and all, so a line of a command can read
+  `cwd: /w`. What Swarm says in a line is a part of its own (`ExactPart`): it is drawn in the face of the interface, it
+  is a `term` to a screen reader, and every other row of its field begins further in. The name of a field comes from the
+  agent too. It is one line, and in quotes unless it is a plain word, so that no field is called "Why It Asks".
 - **A denial can say why, and an allowance never does.** "Say Why" opens a box over the answers, only for Claude Code:
   Codex takes no words with an answer, and Swarm refuses a note for it. No key in the box answers anything. The box
   moves the buttons, or takes its room from what is asked, so the card holds them as it does when anything else moves.

@@ -11,9 +11,9 @@ import { pluralize } from "#lib/format";
 import { clock } from "#lib/recorder/clock";
 import { titled } from "#lib/recorder/marks";
 import { fields, text } from "#lib/recorder/payload";
-import { CODEX_ASKS, type PermissionRequest } from "#lib/recorder/recording";
+import { CODEX_ASKS, type PermissionRequest, WHOSE_WORDS } from "#lib/recorder/recording";
 import { providerName } from "#lib/recorder/words";
-import { askedFor, type CardSays, exactOf, SHELLS } from "#lib/thread/ask";
+import { askedFor, type CardSays, exactOf, plain, SHELLS } from "#lib/thread/ask";
 import { directionRuns } from "#lib/thread/bidi";
 import type { ThreadRow } from "#lib/thread/threads";
 import { remaining } from "#lib/thread/words";
@@ -200,7 +200,8 @@ export function RequestCard({
   const count = lines.length === 1 ? "1 Line" : `${lines.length} Lines`;
   // What the lines leave out beside a command or a patch is said here, from where they leave it out.
   const isBeside = what !== "Request";
-  const why = isBeside && CODEX_ASKS.has(request.tool) ? text(reason) : null;
+  const isCodex = CODEX_ASKS.has(request.tool);
+  const why = isBeside && isCodex ? text(reason) : null;
   const said = new Set([all.reason, why].filter((one) => one !== null));
   const remark = isBeside && isShell ? text(description) : null;
   // The words of the provider are its own also where the agent has them too.
@@ -271,10 +272,11 @@ export function RequestCard({
           )}
         </p>
         {(said.size > 0 || agentSays !== null) && (
-          <FewLines name="What It Says" className="ask-words">
+          <FewLines name={isCodex ? "Reason Given" : "What It Says"} className="ask-words">
             {[...said].map((words) => (
               <p key={words} className="ask-says">
-                It Says: <bdi>{escapeForDisplay(words)}</bdi>
+                {isCodex ? `Reason Given (${WHOSE_WORDS})` : "It Says"}:{" "}
+                <bdi>{escapeForDisplay(words)}</bdi>
               </p>
             ))}
             {agentSays !== null && (
@@ -304,7 +306,7 @@ export function RequestCard({
           </section>
         </div>
         <dl className="ask-facts">
-          {thread.tier !== null && <Fact name="Why It Asks">Trust Tier {titled(thread.tier)}</Fact>}
+          {thread.tier !== null && <Fact name="Trust Tier">{titled(thread.tier)}</Fact>}
           {place !== null && (
             <Fact name="Worktree">
               <code dir="ltr">
@@ -328,7 +330,9 @@ export function RequestCard({
             </Fact>
           )}
         </dl>
-        {unfolded && <Output name="Fields For Programs" value={folded.flat().join("\n")} />}
+        {unfolded && (
+          <Output name="Fields For Programs" value={folded.flat().map(plain).join("\n")} />
+        )}
       </div>
       <div className="ask-foot">
         {(unread !== null || unsent !== null) && (

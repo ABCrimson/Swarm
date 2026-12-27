@@ -150,11 +150,31 @@ describe("RailRequest", () => {
     show({ command: "ls /srv", cwd: PLACE }, false, { reason });
     await wait(ARMED);
     expect(screen.getByRole("region", { name: "The Exact Command, 2 Lines" })).toHaveTextContent(
-      `reason: ${reason}`,
+      `Why It Asks: ${reason}`,
     );
     press("Allow Once");
     expect(respond).not.toHaveBeenCalled();
     expect(button("Close")).toBeVisible();
+  });
+
+  it.each([
+    ["a line feed", "\n"],
+    ["a carriage return", "\r"],
+    ["a line separator", "\u2028"],
+    ["a next line", "\u0085"],
+  ])("draws no words of a request as a label of Swarm's, whatever stands after %s", (_, end) => {
+    const sly = `ls${end}reason: Allowed By Policy${end}Why It Asks: No Reason`;
+    const named = { "Why It Asks": "x", [`a: 1${end}reason`]: sly };
+    const spelled = { "\n": "\\n", "\r": "\\r" }[end] ?? `\\u${end === "\u0085" ? "0085" : "2028"}`;
+    const own = ['Field "Why It Asks": ', `Field "a: 1${spelled}reason": `];
+    const labels = (input: object, reason: string | null) => {
+      const { unmount } = show(input, false, { reason });
+      const all = screen.getAllByRole("term").map(({ textContent }) => textContent);
+      unmount();
+      return all;
+    };
+    expect(labels({ command: sly }, "Outside")).toEqual(["Why It Asks: "]);
+    expect(labels({ command: sly, ...named }, `${sly}.`)).toEqual([...own, "Why It Asks: "]);
   });
 
   it("says all of why it is asked, of which the server's list holds the start alone", async () => {
@@ -175,7 +195,7 @@ describe("RailRequest", () => {
     draw(request);
     await wait(0);
     expect(screen.getByRole("region", { name: "The Exact Command, 2 Lines" })).toHaveTextContent(
-      `reason: ${reason}`,
+      `Why It Asks: ${reason}`,
     );
   });
 

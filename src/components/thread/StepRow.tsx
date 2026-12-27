@@ -16,7 +16,7 @@ import {
   type ToolCall,
 } from "#lib/recorder/recording";
 import { callLine } from "#lib/recorder/words";
-import { exactOf } from "#lib/thread/ask";
+import { exactOf, plain } from "#lib/thread/ask";
 import { holdLine } from "#lib/thread/hold";
 import { readTarget, type StepKind, type TurnItem } from "#lib/thread/turns";
 import { endedWords, took } from "#lib/thread/words";
@@ -219,9 +219,9 @@ function resultText(content: unknown): string {
 }
 
 const given = (input: unknown, tool: string): string =>
-  exactOf(typeof input === "object" && input !== null ? { ...input } : { input }, tool).lines.join(
-    "\n",
-  );
+  exactOf(typeof input === "object" && input !== null ? { ...input } : { input }, tool)
+    .lines.map(plain)
+    .join("\n");
 
 /** Of a call in a turn or a thread that is over: nothing says how far it came. */
 const NO_RESULT = "No Result Recorded";

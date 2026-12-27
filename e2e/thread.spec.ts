@@ -665,7 +665,7 @@ test.describe("Measures of Threads", () => {
         await expect(tile.getByRole("button", { name })).toBeInViewport({ ratio: 1 });
       }
       // Each fact can be read: it has the width of its own words, or of a dozen letters of them.
-      await expect(tile.getByText("Trust Tier Standard")).toBeVisible();
+      await expect(tile.locator(".ask-facts").getByText("Standard")).toBeVisible();
       const facts = await tile.locator(".ask-facts dd").evaluateAll((all) =>
         all.map((fact) => {
           const words = document.createRange();

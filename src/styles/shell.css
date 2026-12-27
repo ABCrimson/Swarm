@@ -1437,6 +1437,17 @@
     contain-intrinsic-block-size: auto calc(var(--lines) * 1lh);
   }
 
+  /* Words of Swarm's in a line, in the face of the interface, which no recorded text has. The line
+     height keeps them from making the row higher. */
+  .exact-label {
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    font-style: normal;
+    font-weight: 500;
+    line-height: 0;
+    unicode-bidi: isolate;
+  }
+
   .exact-line {
     --numbers: max(18px, var(--digits) * 7px);
     position: relative;
@@ -1444,6 +1455,15 @@
     min-height: 1lh;
     padding-inline-start: calc(var(--numbers) + 14px);
     counter-increment: line;
+
+    /* A label hangs over the edge that every other row of its field begins at. */
+    &:is([data-of="field"], [data-of="reason"]) {
+      padding-inline-start: calc(var(--numbers) + 28px);
+
+      > .exact-label {
+        margin-inline-start: -14px;
+      }
+    }
 
     &::before {
       position: absolute;

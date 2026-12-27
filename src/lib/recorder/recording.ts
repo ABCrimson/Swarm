@@ -849,13 +849,18 @@ function tokensOf(usage: unknown): { total: number; running: boolean } | null {
 }
 
 /**
- * Why the provider asks. Claude Code says it beside the input, and only that is its own word: what a tool's input
+ * Why it is asked. Claude Code says it beside the input, and only that is its own word: what a tool's input
  * holds is the agent's, whatever the field is called. Codex says nothing there, and its own approvals have a
- * reason in the input. A log of 0.14.1 or older may hold the agent's description of its call as the message.
+ * reason in the input, which is not told as Codex's word: it is why Codex tries again or asks at all, or else what
+ * the model wrote to justify leaving the sandbox, and nothing in the request says which (`WHOSE_WORDS`). A log of
+ * 0.14.1 or older may hold the agent's description of its call as the message.
  */
 export function reasonOf(tool: string, input: unknown, message: string | null): string | null {
   return message ?? (CODEX_ASKS.has(tool) ? text(fields(input).reason) : null);
 }
+
+/** What stands beside a reason that Codex gives, wherever it is shown. */
+export const WHOSE_WORDS = "Codex Does Not Say Whose Words These Are";
 
 /** What the agent says of the call it asks for, or a tool is told: never why the provider asks. */
 export const descriptionOf = (input: unknown): string | null => text(fields(input).description);
