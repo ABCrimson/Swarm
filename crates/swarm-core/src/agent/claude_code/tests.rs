@@ -1120,8 +1120,13 @@ async fn interactive_permission_allow_round_trips_to_the_cli() {
     assert_eq!(ask["turnId"], turn);
     assert_eq!(ask["tool"], "Write");
     assert_eq!(
-        ask["message"], "probe1.txt",
-        "the live Write ask has no decision_reason or title: its description is the message"
+        ask.get("message"),
+        None,
+        "the live Write ask gives a description only, which is no reason"
+    );
+    assert_eq!(
+        ask["input"]["file_path"], r"C:\probe\cwd-perm\probe1.txt",
+        "what it is about is in the input"
     );
 
     let listed = snapshot(session.as_ref()).open_permissions.remove(0);
@@ -3760,7 +3765,7 @@ fn an_odd_model_entry_drops_only_itself_but_a_mistyped_field_the_adapter_acts_on
 }
 
 #[test]
-fn an_ask_shows_its_reason_else_its_title_else_its_description() {
+fn an_ask_shows_its_reason_else_its_title_and_never_its_description() {
     let ask = |fields: Value| -> wire::CanUseTool {
         let mut request = json!({ "tool_name": "Write", "tool_use_id": "toolu_1", "input": {} });
         request
@@ -3788,12 +3793,7 @@ fn an_ask_shows_its_reason_else_its_title_else_its_description() {
             .as_deref(),
         Some("Claude wants to write probe.txt")
     );
-    assert_eq!(
-        ask(json!({ "description": "probe.txt" }))
-            .message()
-            .as_deref(),
-        Some("probe.txt")
-    );
+    assert_eq!(ask(json!({ "description": "probe.txt" })).message(), None);
     assert_eq!(ask(json!({})).message(), None);
     assert!(!ask(json!({})).requires_user_interaction);
     assert!(ask(json!({ "requires_user_interaction": true })).requires_user_interaction);

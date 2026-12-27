@@ -11,6 +11,7 @@ import { recordedStates } from "#lib/recorder/evidence";
 import type { LogSource } from "#lib/recorder/feed";
 import { keyOf, markOf, titled } from "#lib/recorder/marks";
 import {
+  descriptionOf,
   type Moment,
   modelAt,
   partlyLoaded,
@@ -189,7 +190,12 @@ function fieldsOf(
     if (request !== undefined) {
       const { quote } = askLine(recording, request);
       if (quote !== null) fields.push(["Asked", <code key="asked">{quote}</code>]);
-      if (request.reason !== null) fields.push(["Reason", escapeForDisplay(request.reason)]);
+      const { reason } = request;
+      const description = descriptionOf(request.input);
+      if (reason !== null) fields.push(["Reason", escapeForDisplay(reason)]);
+      if (description !== null && description !== reason) {
+        fields.push(["Description", escapeForDisplay(description)]);
+      }
       const waiting = deck.store.getState().present.waiting.has(request.seq);
       fields.push(["Answer", answerWords(recording, request, waiting)]);
     }

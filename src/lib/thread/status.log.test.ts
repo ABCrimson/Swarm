@@ -167,7 +167,8 @@ describe("a question", () => {
     // Codex's adapter sends no message: its reason is in the input (`codex/reader.rs`).
     expect(reasonOf({ input, message: null })).toBe(why);
     expect(reasonOf({ message: "Not On The List" })).toBe("Not On The List");
-    expect(reasonOf({ input: { command: "ls", description: "Look" } })).toBe("Look");
+    // The agent's own words on its command are no reason that the provider gives.
+    expect(reasonOf({ input: { command: "ls", description: "Look" } })).toBeNull();
     expect(reasonOf({})).toBeNull();
   });
 

@@ -848,11 +848,16 @@ function tokensOf(usage: unknown): { total: number; running: boolean } | null {
     : null;
 }
 
-/** Why a request is made: Codex says it in the input, and Claude Code beside it or as a description. */
+/**
+ * Why the provider asks: Codex says it in the input, and Claude Code beside it. A log of 0.14.1 or older may
+ * hold the agent's description of its call there.
+ */
 export function reasonOf(input: unknown, message: string | null): string | null {
-  const { reason, description } = fields(input);
-  return text(reason) ?? message ?? text(description);
+  return text(fields(input).reason) ?? message;
 }
+
+/** What the agent says of the call it asks for, or a tool is told: never why the provider asks. */
+export const descriptionOf = (input: unknown): string | null => text(fields(input).description);
 
 /** What the result of a call says of the question that held it up, or would have. */
 export function requestOutcome(failed: boolean, content: unknown): RequestOutcome {
