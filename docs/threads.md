@@ -78,6 +78,8 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
   While the half second runs, Allow and Deny are `aria-disabled`, and so is Allow while its last line is away: they keep
   their place in the Tab order. Tab scrolls Allow into view, that line with it (`scroll-mt-7`), and that moves its row.
   Allow is `disabled` only until what it would run has been read.
+  A transcript lower than about 105 px at a phone's width, or 90 px in a wide window, can leave the last line a few
+  pixels under its upper edge at the very end: Allow then waits, and is live after a short scroll back up.
 - **A held button of the card is `aria-disabled`, never `disabled`.** A disabled button loses the focus and hears no press, and
   a press on a held Allow has work to do.
 - **An answer belongs to the `seq` of the question's event.** The provider's request id does not name a question:
