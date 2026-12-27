@@ -71,6 +71,20 @@ describe("a command on one line", () => {
     },
   );
 
+  // An agent writes it, and its row is drawn again and again: no length of blanks may hold the page.
+  it.each([
+    ["before it", (blanks: string) => `${blanks}ls\nmake`],
+    ["in it", (blanks: string) => `ls${blanks}x \\\nmake`],
+    ["behind it", (blanks: string) => `ls${blanks};\nmake`],
+    ["in a remark with a break", (blanks: string) => `#${blanks}\rls\nmake`],
+    ["in an option", (blanks: string) => `set${blanks}-e${blanks};\nmake`],
+    ["in a value", (blanks: string) => `export${blanks}A=1${blanks};\nmake`],
+  ])("is quick with a hundred thousand blanks %s", (_, command) => {
+    const start = performance.now();
+    expect(said(command(" ".repeat(100_000)))[1]).toBe(1);
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
   it("finds it inside the shell that Codex names", () => {
     expect(said("/bin/bash -lc 'set -e\nmake all'", "commandExecution")).toEqual(["make all", 1]);
   });

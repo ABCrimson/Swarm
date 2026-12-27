@@ -128,13 +128,28 @@ export function callLine(name: string, input: unknown, root: string | null): Lin
   );
 }
 
+const isBlank = (letter: string | undefined): boolean => letter === " " || letter === "\t";
+
+/** Where the blanks at the end of `text` begin. A pattern would look for them at every blank there is. */
+function endOf(text: string): number {
+  let end = text.length;
+  while (isBlank(text[end - 1])) end -= 1;
+  return end;
+}
+
 /**
- * A line of a script that runs nothing: blank, a remark, a shell option, or a variable's plain
- * value. One that may run something besides, by a `;` or a `$(`, is none, nor is one with a break
- * in it that is not a newline.
+ * A line of a script, without the blanks around it, that runs nothing: none, a remark, a shell
+ * option, or a variable's plain value. One that may run something besides, by a `;` or a `$(`, is
+ * none, nor is one with a break in it that is not a newline.
  */
-const RUNS_NOTHING =
-  /^[ \t]*(?:\\|#.*|set(?:[ \t]+[-+]?\w+)+|export[ \t]+\w+=[\w./:@%+,-]*)?[ \t]*\r?$/;
+const RUNS_NOTHING = /^(?:\\|#.*|set(?:[ \t]+[-+]?\w+)+|export[ \t]+\w+=[\w./:@%+,-]*)?$/;
+
+function runsNothing(one: string): boolean {
+  const text = one.replace(/\r$/, "");
+  let start = 0;
+  while (isBlank(text[start])) start += 1;
+  return RUNS_NOTHING.test(text.slice(start, Math.max(start, endOf(text))));
+}
 
 /**
  * What a tool call does, for a row of one line: of a command of several the first that runs
@@ -148,12 +163,13 @@ export function callRow(
 ): Line & { readonly more: number } {
   const { verb, object } = describeCall(name, input, root);
   const lines = verb === "Running" ? object.replace(/\n$/, "").split("\n") : [];
-  const first = lines.find((one) => !RUNS_NOTHING.test(one)) ?? lines.find((one) => one.trim());
+  const first = lines.find((one) => !runsNothing(one)) ?? lines.find((one) => one.trim());
   if (first === undefined) return { ...callLine(name, input, root), more: 0 };
   const more = lines.length - 1;
   // Without the end of a line of Windows', and the backslash that goes on on the next line.
   const whole = first.replace(/\r$/, "");
-  const shown = more === 0 ? whole : whole.replace(/[ \t]+\\$/, "");
+  const goesOn = more > 0 && whole.endsWith("\\") && isBlank(whole.at(-2));
+  const shown = goesOn ? whole.slice(0, endOf(whole.slice(0, -1))) : whole;
   return { ...line(verb, escapeForDisplay(shown), true), more };
 }
 
