@@ -27,6 +27,9 @@ const turn = found(
     .find(({ outcome }) => outcome === "failed"),
 );
 const ended = turn.endSeq ?? turn.lastSeq;
+const request = found([...recording.requests.values()].at(-1));
+/** What a thread is itself that stands where it stands for its sub-agent. */
+const rests = { status: { kind: "idle" as const, since: NOW } };
 
 function rowOf(
   id: string,
@@ -37,9 +40,11 @@ function rowOf(
   const status =
     kind === "failed"
       ? { kind, since: NOW, turn }
-      : kind === "working"
-        ? { kind, since: NOW, sinceKnown: true, turn: null, call: null }
-        : { kind: "idle" as const, since: NOW };
+      : kind === "needs_you"
+        ? { kind, since: NOW, request: { ...request, worker: id }, deadline: null }
+        : kind === "working"
+          ? { kind, since: NOW, sinceKnown: true, turn: null, call: null }
+          : { kind: "idle" as const, since: NOW };
   return {
     id,
     title: id,
@@ -108,7 +113,7 @@ describe("railGroups", () => {
   it("shows three sub-agents, first those that need you or are open, and the others in one line", () => {
     const under = { parent: "p" };
     const all = [
-      rowOf("p", "needs_you", { children: ["asks", "works", "rests", "naps", "dreams"] }),
+      rowOf("p", "needs_you", { ...rests, children: ["asks", "works", "rests", "naps", "dreams"] }),
       rowOf("asks", "needs_you", { ...under, status: { kind: "failed", since: NOW, turn } }),
       rowOf("works", "working", under),
       ...["rests", "naps", "dreams"].map((id) => rowOf(id, "idle", under)),
@@ -145,16 +150,16 @@ describe("railGroups", () => {
   });
 
   it("asks once: not for a thread that stands in a tile, nor for a chat's own question", () => {
-    const request = found([...recording.requests.values()].at(-1));
     const status = { kind: "needs_you" as const, since: NOW, request, deadline: null };
     const all = [
       rowOf("a", "needs_you", { status }),
       rowOf("b", "needs_you", { status, kind: "chat" }),
+      rowOf("c", "needs_you", { status, kind: "terminal" }),
     ];
     const asks = (view: Partial<RailView>) =>
       groupsOf(all, view).flatMap(({ families }) => families.map((family) => family.asks.length));
-    expect(asks({})).toEqual([1, 0]);
-    expect(asks({ onScreen: new Set(["a"]) })).toEqual([0, 0]);
+    expect(asks({})).toEqual([1, 0, 0]);
+    expect(asks({ onScreen: new Set(["a"]) })).toEqual([0, 0, 0]);
   });
 
   it("groups by project in the order of their names, whoever works", () => {
@@ -193,22 +198,70 @@ describe("railGroups", () => {
 describe("a thread that sleeps", () => {
   const until = { snoozedUntil: NOW + 1000 };
 
+  /** Whether `row` sleeps, with `under` in the list beside it. */
+  const asleep = (row: ThreadRow, now = NOW, ...under: readonly ThreadRow[]) =>
+    isAsleep(row, new Map([row, ...under].map((one) => [one.id, one])), now);
+  /** A turn that failed `later` than the one of the fixture. */
+  const failed = (later: number) => ({
+    kind: "failed" as const,
+    since: NOW + later,
+    turn: { ...turn, endSeq: ended + later },
+  });
+
   it("wakes for a question, for a turn that failed since, and when its time has come", () => {
-    expect(isAsleep(rowOf("a", "idle", {}, until), NOW)).toBe(true);
-    expect(isAsleep(rowOf("a", "working", {}, until), NOW)).toBe(true);
-    expect(isAsleep(rowOf("a", "finished", {}, until), NOW)).toBe(true);
-    expect(isAsleep(rowOf("a", "needs_you", {}, until), NOW)).toBe(false);
-    expect(isAsleep(rowOf("a", "failed", {}, until), NOW)).toBe(false);
-    expect(isAsleep(rowOf("a", "failed", {}, { ...until, seenSeq: ended }), NOW)).toBe(true);
-    expect(isAsleep(rowOf("a", "idle", {}, until), NOW + 1000)).toBe(false);
-    expect(isAsleep(rowOf("a"), NOW)).toBe(false);
+    expect(asleep(rowOf("a", "idle", {}, until))).toBe(true);
+    expect(asleep(rowOf("a", "working", {}, until))).toBe(true);
+    expect(asleep(rowOf("a", "finished", {}, until))).toBe(true);
+    expect(asleep(rowOf("a", "needs_you", {}, until))).toBe(false);
+    expect(asleep(rowOf("a", "failed", {}, until))).toBe(false);
+    expect(asleep(rowOf("a", "failed", {}, { ...until, seenSeq: ended }))).toBe(true);
+    expect(asleep(rowOf("a", "idle", {}, until), NOW + 1000)).toBe(false);
+    expect(asleep(rowOf("a"))).toBe(false);
   });
 
   it("wakes for a sub-agent that failed, though its own limit was seen before", () => {
     const status = { kind: "limited" as const, since: NOW, turn, resetsAt: null };
     const seen = { ...until, seenSeq: ended };
-    expect(isAsleep(rowOf("a", "limited", { status }, seen), NOW)).toBe(true);
-    expect(isAsleep(rowOf("a", "failed", { status }, seen), NOW)).toBe(false);
+    const child = (later: number) => rowOf("c", "failed", { parent: "a", status: failed(later) });
+    expect(asleep(rowOf("a", "limited", { status }, seen))).toBe(true);
+    expect(asleep(rowOf("a", "failed", { status }, seen), NOW, child(50))).toBe(false);
+    // One that had failed before does not keep it awake for ever.
+    expect(asleep(rowOf("a", "failed", { status }, seen), NOW, child(0))).toBe(true);
+    expect(asleep(rowOf("a", "failed", rests, seen), NOW, child(0))).toBe(true);
+    // Nor does one that a person put away.
+    const settled = rowOf(
+      "c",
+      "failed",
+      { parent: "a", status: failed(50) },
+      { settledAt: NOW + 50 },
+    );
+    expect(asleep(rowOf("a", "idle", {}, seen), NOW, settled)).toBe(true);
+  });
+
+  it("does not wake for one that stands beside it", () => {
+    const beside = rowOf("b", "needs_you");
+    expect(asleep(rowOf("a", "idle", {}, until), NOW, beside)).toBe(true);
+  });
+
+  it.each([
+    ["settled", { settledAt: NOW }],
+    ["snoozed", until],
+  ])("shows what comes up two levels under one that is %s", (_, facts) => {
+    const root = rowOf("root", "idle", { children: ["child"] }, facts);
+    const under = (grand: ThreadRow) => [
+      root,
+      rowOf("child", "idle", { parent: "root", children: ["grand"] }),
+      grand,
+    ];
+    const asking = rowOf("grand", "needs_you", { parent: "child" });
+    const groups = groupsOf(under(asking));
+    expect(groups.map(({ name }) => name)).toEqual(["Needs You"]);
+    expect(groups[0]?.families[0]).toMatchObject({ id: "root", asks: [{ worker: "grand" }] });
+    expect(shownIds(groups, new Set())).toEqual(["root", "grand", "child"]);
+    const broken = rowOf("grand", "failed", { parent: "child", status: failed(50) });
+    expect(drawn(under(broken))).toEqual([["Needs You", "root"]]);
+    const rows = new Map(under(broken).map((row) => [row.id, row]));
+    expect(nextNeeding(rows, railOrder(rows, []), null, NOW)).toBe("grand");
   });
 
   it("is looked at again when the next one wakes", () => {
@@ -232,12 +285,20 @@ describe("nextNeeding", () => {
       rowOf("p", "failed", { status: { kind: "idle", since: NOW } }),
       rowOf("c", "failed", { status: failed, parent: "p" }),
       rowOf("d"),
+      // Its failure was seen when what it stands under was put to sleep.
+      rowOf("q", "failed", rests, { snoozedUntil: NOW + 1, seenSeq: ended }),
+      rowOf("e", "failed", { status: failed, parent: "q" }),
+      rowOf("r", "failed", rests, { settledAt: NOW }),
+      rowOf("f", "failed", { status: failed, parent: "r" }),
     ];
     const rows = new Map(all.map((row) => [row.id, row]));
     const order = railOrder(rows, [...rows.keys()]);
     const next = (from: string | null) => nextNeeding(rows, order, from, NOW);
     expect([next(null), next("a"), next("c"), next("d")]).toEqual(["a", "c", "a", "a"]);
     expect(nextNeeding(new Map(), new Map(), null, NOW)).toBeNull();
+    const status = { kind: "limited" as const, since: NOW, turn, resetsAt: null };
+    const limited = new Map([["l", rowOf("l", "limited", { status })]]);
+    expect(nextNeeding(limited, railOrder(limited, []), null, NOW)).toBe("l");
   });
 });
 
@@ -259,8 +320,21 @@ describe("a list that is held", () => {
     expect(sameGroups(groups, left)).toBe(false);
   });
 
+  it("keeps the sub-agents of one that is gone, and counts what is left in a line", () => {
+    const working = (id: string) => rowOf(id, "working", { parent: "p" });
+    const under = ["a", "b", "c", "d"].map(working);
+    const all = [rowOf("p"), ...under, rowOf("x", "idle", {}, { settledAt: NOW })];
+    const put = rowOf("y", "idle", {}, { settledAt: NOW });
+    const groups = groupsOf([...all, put]);
+    const left = stillThere(groups, new Map([...under, put].map((row) => [row.id, row])));
+    expect(shownIds(left, new Set())).toEqual(["a", "b", "c"]);
+    expect(left[0]?.families.at(-1)).toEqual({ id: "c", under: [], more: ["d"], asks: [] });
+    expect(left.at(-1)?.name).toBe("Settled, 1");
+    const last = stillThere(groups, new Map([["d", working("d")]]));
+    expect(shownIds(last, new Set())).toEqual(["d"]);
+  });
+
   it("loses a sub-agent that is gone with its question, and tells the two lists apart", () => {
-    const request = found([...recording.requests.values()].at(-1));
     const under = { parent: "p" };
     const asking = (id: string, seq: number) =>
       rowOf(id, "needs_you", {
@@ -273,7 +347,13 @@ describe("a list that is held", () => {
         },
       });
     const quiet = ["d", "e"].map((id) => rowOf(id, "idle", under));
-    const all = [rowOf("p", "needs_you"), asking("a", 1), asking("b", 2), asking("c", 3), ...quiet];
+    const all = [
+      rowOf("p", "needs_you", rests),
+      asking("a", 1),
+      asking("b", 2),
+      asking("c", 3),
+      ...quiet,
+    ];
     const groups = groupsOf(all);
     const without = (...gone: readonly string[]) =>
       stillThere(

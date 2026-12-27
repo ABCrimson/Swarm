@@ -165,6 +165,26 @@ describe("useThreads", () => {
     expect(result.current.now).toBeGreaterThanOrEqual(NOW + 5000);
   });
 
+  it("goes back with a clock that was put right, so that who is put to sleep sleeps", () => {
+    const DAY = 86_400_000;
+    vi.setSystemTime(NOW + 3 * DAY);
+    const { result } = show();
+    expect(result.current.now).toBe(NOW + 3 * DAY);
+    vi.setSystemTime(NOW);
+    const asleep = { ...NO_FACTS, snoozedUntil: NOW + DAY };
+    act(() => useThreadFacts.setState({ facts: new Map([[THREADS.hebrew.id, asleep]]) }));
+    act(() => vi.advanceTimersByTime(1));
+    expect(result.current.now).toBeLessThan(NOW + 1000);
+  });
+
+  it("goes by this computer's clock, also where the log is ahead of it", () => {
+    vi.setSystemTime(NOW - 60_000);
+    const { result } = show();
+    expect(result.current.now).toBe(NOW - 60_000);
+    // What the log says is judged by the later of the two.
+    expect(kindOf(result.current, BACKFILL)).toBe("needs_you");
+  });
+
   it("says how many turns may run, as the server counted them last", () => {
     const { result } = show();
     expect(result.current.slots).toBeNull();

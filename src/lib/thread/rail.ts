@@ -2,8 +2,8 @@
 // thread with its sub-agents under it. Pure. `railOrder` (threads.ts) says who
 // comes first, and this only cuts its order into groups.
 
-import type { PermissionRequest } from "#lib/recorder/recording";
-import type { Section, ThreadRow } from "#lib/thread/threads";
+import type { PermissionRequest, Turn } from "#lib/recorder/recording";
+import { type Section, sectionOf, type ThreadRow } from "#lib/thread/threads";
 
 /** The states in which a thread waits for a person. A sub-agent in one is shown although nobody opened its parent. */
 const LOUD: ReadonlySet<string> = new Set(["needs_you", "failed", "limited"]);
@@ -35,21 +35,60 @@ export function projectNames(paths: Iterable<string>): ReadonlyMap<string, strin
 }
 
 /**
- * Whether a person put the thread to sleep and nothing has come up since. A
- * question wakes it, and so does a turn that failed after it was put to sleep;
- * work that goes on or ends well does not.
+ * The way from `id` up to the thread that it stands under: the furthest parent
+ * that has a row. Only itself when its parents go round in a ring.
  */
-export function isAsleep(row: ThreadRow, now: number): boolean {
-  const { facts, family, status } = row;
-  if (facts.snoozedUntil === null || now >= facts.snoozedUntil || family === "needs_you") {
-    return false;
+function wayUp(id: string, rows: ReadonlyMap<string, ThreadRow>): readonly string[] {
+  const way = new Set([id]);
+  for (let at = id; ; ) {
+    const parent = rows.get(at)?.parent ?? null;
+    if (parent === null || !rows.has(parent)) return [...way];
+    if (way.has(parent)) return [id];
+    way.add(parent);
+    at = parent;
   }
-  if ((status.kind === "failed" || status.kind === "limited") && status.kind === family) {
-    return (status.turn.endSeq ?? status.turn.lastSeq) <= facts.seenSeq;
-  }
-  // One of its sub-agents: which turn that was, its own row says.
-  return family !== "failed" && family !== "limited";
 }
+
+const rootOf = (id: string, rows: ReadonlyMap<string, ThreadRow>): string =>
+  wayUp(id, rows).at(-1) ?? id;
+
+/** A thread and all that stand under it. */
+const withAllUnder = (id: string, rows: ReadonlyMap<string, ThreadRow>): readonly ThreadRow[] =>
+  [...rows.values()].filter((one) => wayUp(one.id, rows).includes(id));
+
+/** Whether one of a family asks, or failed since: what a person put away has something new to say then. */
+const stirs = (family: readonly ThreadRow[], since: (turn: Turn, at: number) => boolean): boolean =>
+  family.some((one) => {
+    const { status } = one;
+    if (status.kind !== "failed" && status.kind !== "limited") return status.kind === "needs_you";
+    return sectionOf(one) !== "settled" && since(status.turn, status.since);
+  });
+
+/** What a person did with a thread, while nothing has come up since in it or in any that stands under it. */
+function awayAs(
+  row: ThreadRow,
+  family: readonly ThreadRow[],
+  now: number,
+): "settled" | "snoozed" | null {
+  const { settledAt, snoozedUntil, seenSeq } = row.facts;
+  if (sectionOf(row) === "settled") {
+    return stirs(family, (_, at) => at > (settledAt ?? 0)) ? null : "settled";
+  }
+  if (snoozedUntil === null || now >= snoozedUntil) return null;
+  return stirs(family, ({ endSeq, lastSeq }) => (endSeq ?? lastSeq) > seenSeq) ? null : "snoozed";
+}
+
+/**
+ * Whether a thread sleeps: a person put it to sleep and nothing has come up
+ * since, in it or in any that stands under it. A question wakes it, and so does
+ * a turn that failed after it was put to sleep; work that goes on or ends well
+ * does not. `now` is this computer's clock, by which it was put to sleep.
+ */
+export const isAsleep = (
+  row: ThreadRow,
+  rows: ReadonlyMap<string, ThreadRow>,
+  now: number,
+): boolean => awayAs(row, withAllUnder(row.id, rows), now) === "snoozed";
 
 /** The next time at which a sleeping thread wakes by itself. */
 export function nextWake(rows: Iterable<ThreadRow>, now: number): number | null {
@@ -74,7 +113,10 @@ export function nextNeeding(
 ): string | null {
   const needing = (order.get("needs_you") ?? []).filter((id) => {
     const row = rows.get(id);
-    return row !== undefined && LOUD.has(row.status.kind) && !isAsleep(row, now);
+    if (row === undefined || !LOUD.has(row.status.kind)) return false;
+    // It may be put away itself, or stand under one that is.
+    const root = rows.get(rootOf(id, rows)) ?? row;
+    return [row, root].every((one) => awayAs(one, withAllUnder(one.id, rows), now) === null);
   });
   const at = from === null ? -1 : needing.indexOf(from);
   return needing[at + 1] ?? needing[0] ?? null;
@@ -106,6 +148,11 @@ const NAMES: Readonly<Record<Section, string>> = {
   settled: "Settled",
 };
 
+const SNOOZED = "Snoozed";
+
+/** The one line of a group that is put away. */
+const counted = (name: string, of: readonly unknown[]): string => `${name}, ${of.length}`;
+
 /** A built-in chat's question is answered in that chat, and a plain terminal asks none. */
 const ANSWERED_ELSEWHERE: ReadonlySet<ThreadRow["kind"]> = new Set(["chat", "terminal"]);
 
@@ -113,19 +160,6 @@ const ANSWERED_ELSEWHERE: ReadonlySet<ThreadRow["kind"]> = new Set(["chat", "ter
 function askOf(row: ThreadRow | undefined): PermissionRequest | null {
   if (row?.status.kind !== "needs_you" || ANSWERED_ELSEWHERE.has(row.kind)) return null;
   return row.status.request;
-}
-
-/** The thread that `id` stands under: the furthest parent that has a row, or itself, also when its parents go round in a ring. */
-function rootOf(id: string, rows: ReadonlyMap<string, ThreadRow>): string {
-  const been = new Set<string>();
-  let at = id;
-  for (;;) {
-    been.add(at);
-    const parent = rows.get(at)?.parent ?? null;
-    if (parent === null || !rows.has(parent)) return at;
-    if (been.has(parent)) return id;
-    at = parent;
-  }
 }
 
 export interface RailView {
@@ -162,16 +196,19 @@ export function railGroups(
       ),
     };
   };
-  const asleep: ThreadRow[] = [];
-  const settled: ThreadRow[] = [];
-  const awake = new Map<Section, ThreadRow[]>();
+  const away = { settled: [] as ThreadRow[], snoozed: [] as ThreadRow[] };
+  const awake = new Map([...order.keys()].map((section) => [section, [] as ThreadRow[]]));
   for (const [section, ids] of order) {
     for (const id of ids) {
       const row = rows.get(id);
-      if (row === undefined || !families.has(id) || rootOf(id, rows) !== id) continue;
-      if (section === "settled") settled.push(row);
-      else if (isAsleep(row, now)) asleep.push(row);
-      else awake.set(section, [...(awake.get(section) ?? []), row]);
+      const family = families.get(id)?.flatMap((one) => rows.get(one) ?? []);
+      if (row === undefined || family === undefined) continue;
+      const how = awayAs(row, family, now);
+      // `order` knows of a thread's own sub-agents, and not of theirs.
+      const needs = family.some((one) => sectionOf(one) === "needs_you");
+      const into = (needs ? awake.get("needs_you") : undefined) ?? awake.get(section);
+      if (how !== null) away[how].push(row);
+      else into?.push(row);
     }
   }
   const group = (
@@ -181,7 +218,7 @@ export function railGroups(
     folds = false,
   ): RailGroup => ({
     key,
-    name: folds ? `${name}, ${of.length}` : name,
+    name: folds ? counted(name, of) : name,
     families: of.map(({ id }) => familyOf(id)),
     folds,
   });
@@ -190,17 +227,19 @@ export function railGroups(
     ...of.filter(({ facts }) => facts.pinned),
     ...of.filter(({ facts }) => !facts.pinned),
   ];
-  const sections = [...awake].map(([section, of]): [Section, ThreadRow[]] => [
-    section,
-    section === "needs_you" ? of : pinnedFirst(of),
-  ]);
+  const sections = [...awake]
+    .filter(([, of]) => of.length > 0)
+    .map(([section, of]): [Section, ThreadRow[]] => [
+      section,
+      section === "needs_you" ? of : pinnedFirst(of),
+    ]);
   const groups = byProject
     ? projectGroups(sections.flatMap(([, of]) => of)).map(({ key, name, of }) =>
         group(key, name, of),
       )
     : sections.map(([section, of]) => group(section, NAMES[section], of));
-  if (asleep.length > 0) groups.push(group("snoozed", "Snoozed", asleep, true));
-  if (settled.length > 0) groups.push(group("settled", NAMES.settled, settled, true));
+  if (away.snoozed.length > 0) groups.push(group("snoozed", SNOOZED, away.snoozed, true));
+  if (away.settled.length > 0) groups.push(group("settled", NAMES.settled, away.settled, true));
   return groups;
 }
 
@@ -236,26 +275,32 @@ export function shownIds(
   );
 }
 
-/** `groups` as they stood, without the threads that are gone. */
+/** `groups` as they stood, without the threads that are gone. Sub-agents stay when only their parent is. */
 export function stillThere(
   groups: readonly RailGroup[],
   rows: ReadonlyMap<string, ThreadRow>,
 ): readonly RailGroup[] {
   const there = (id: string): boolean => rows.has(id);
   return groups.flatMap((group) => {
-    const families = group.families.flatMap((family) =>
-      there(family.id)
-        ? [
-            {
-              ...family,
-              under: family.under.filter(there),
-              more: family.more.filter(there),
-              asks: family.asks.filter(({ worker }) => there(worker)),
-            },
-          ]
-        : [],
-    );
-    return families.length === 0 ? [] : [{ ...group, families }];
+    const families = group.families.flatMap((family): readonly RailFamily[] => {
+      const asks = family.asks.filter(({ worker }) => there(worker));
+      const under = family.under.filter(there);
+      const more = family.more.filter(there);
+      if (there(family.id)) return [{ ...family, under, more, asks }];
+      // Each that is shown stands for itself; the line for the others stays below the last.
+      const shown = under.length > 0 ? under : more;
+      return shown.map((id, at) => ({
+        id,
+        under: [],
+        more: shown === under && at === shown.length - 1 ? more : [],
+        asks: asks.filter(({ worker }) => worker === id),
+      }));
+    });
+    if (families.length === 0) return [];
+    const name = group.folds
+      ? counted(group.key === "snoozed" ? SNOOZED : NAMES.settled, families)
+      : group.name;
+    return [{ ...group, name, families }];
   });
 }
 

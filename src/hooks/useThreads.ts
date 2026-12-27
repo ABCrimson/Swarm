@@ -33,7 +33,7 @@ export interface Threads {
   readonly rows: ReadonlyMap<string, ThreadRow>;
   /** Every section, most urgent first; one without a thread is empty. */
   readonly order: ReadonlyMap<Section, readonly string[]>;
-  /** The time the rows were made for: it moves with the log, and when time alone changes a row. */
+  /** The time on this computer's clock, by which a thread sleeps. It moves when time alone changes a row. */
   readonly now: number;
   /** As the server counted them last; null when it never did. */
   readonly slots: TurnSlots | null;
@@ -61,6 +61,8 @@ interface Joined extends Pick<Threads, "rows" | "order"> {
 const NOTED_EVERY_MS = 60_000;
 /** The furthest a timer is set: a browser fires one of more than 24.8 days at once. */
 const FURTHEST_MS = 3_600_000;
+/** A timer may fire a moment early. A clock that is behind by more than this was put right. */
+const EARLY_MS = 1000;
 
 /** What runs in each live session, and what waits there, with the time that each began. */
 function liveOf(heard: Known["heard"]): Pick<ThreadSources, "running" | "queued"> {
@@ -173,6 +175,7 @@ export function useThreads(): Threads {
     answers: useAnswers((s) => s.answers),
     inChats: useAgentSessionStore(useShallow((s) => askedInChats(s.transcripts))),
     streamedAt: useStreamedAt(),
+    // The server's clock may be ahead of this one.
     now: Math.max(clock, recording?.now ?? 0),
   };
   const [known, setKnown] = useState(() => join(from));
@@ -183,16 +186,17 @@ export function useThreads(): Threads {
   const { now } = from;
   useEffect(() => {
     const statuses = [...rows.values()].map((row) => row.status);
-    const changes = [nextChange(statuses, now), nextWake(rows.values(), now)].filter(
+    const changes = [nextChange(statuses, now), nextWake(rows.values(), clock)].filter(
       (change) => change !== null,
     );
-    if (changes.length === 0) return;
-    const at = Math.min(...changes, now + FURTHEST_MS);
-    // A timer may fire a moment early, and `at` is what it was set for.
+    const putRight = clock - Date.now() > EARLY_MS;
+    if (changes.length === 0 && !putRight) return;
+    const at = putRight ? 0 : Math.min(...changes, clock + FURTHEST_MS);
+    // `at` is what the timer was set for, also when it fires early.
     const id = setTimeout(() => setClock(Math.max(at, Date.now())), at - Date.now());
     return () => clearTimeout(id);
-  }, [rows, now]);
+  }, [rows, now, clock]);
 
   const slots = useAgentSessionStore((s) => s.slots);
-  return { status, error, retry, rows, order, now, slots };
+  return { status, error, retry, rows, order, now: clock, slots };
 }
