@@ -178,12 +178,12 @@ const LINE_LETTERS = 240;
 export const begin = (line: string): string => line.slice(0, LINE_LETTERS).toWellFormed();
 /** Code, strong words, stressed words: a star in code, in a path or between numbers is none of them. */
 const MARKED =
-  /(`+)([^`]+)\1|\*\*(?=\S)([^*]+)(?<=\S)\*\*|(?<![\p{L}\p{N}*/.])\*(?=[\p{L}\p{N}])([^*]+)(?<=\S)\*(?![\p{L}\p{N}*/.])/gu;
+  /(`+)([^`]+)\1|(?<![\p{N}*/.])(\*{2,3})(?=[^\s*])([^*]+)(?<=[^\s/])\3(?![\p{N}*/]|\.[\p{L}\p{N}*/])|(?<![\p{L}\p{N}*/.])\*(?=[\p{L}\p{N}])([^*]+)(?<=\S)\*(?![\p{L}\p{N}*/.])/gu;
 /** A line without the marks of its strong words and its code, which have no look on it. */
 const unmarked = (line: string): string =>
   line.replaceAll(
     MARKED,
-    (_, _ticks: string, code?: string, strong?: string, stressed?: string) =>
+    (_, _ticks: string, code?: string, _stars?: string, strong?: string, stressed?: string) =>
       code ?? (strong ?? stressed ?? "").replaceAll(/`([^`]+)`/g, "$1"),
   );
 

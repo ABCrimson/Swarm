@@ -45,6 +45,10 @@ describe("eventWords", () => {
     ["2 * 3 * 4, src/*.ts, lib/*.ts and #12", "2 * 3 * 4, src/*.ts, lib/*.ts and #12"],
     ["Spread `f(**a)` into `g(**b)`", "Spread f(**a) into g(**b)"],
     ["**Read `a.ts` first**, then go", "Read a.ts first, then go"],
+    ["Look in src/**/test/**/x.ts now", "Look in src/**/test/**/x.ts now"],
+    ["Not **/node_modules/**, lib/** or a.**b**", "Not **/node_modules/**, lib/** or a.**b**"],
+    ["2**3**4 and 1.**2**", "2**3**4 and 1.**2**"],
+    ["***Very*** well, **bold**text and **/etc/hosts**.", "Very well, boldtext and /etc/hosts."],
     ["# Plan\n> ## Quoted\n* One\n\n---\n\n```ts\nlet a = 1;\n```", "Plan Quoted One let a = 1;"],
     ["| Page | Reads |\n|---|---:|\n| One | 1,204 |", "Page Reads One 1,204"],
   ])("takes the marks of Markdown away and nothing that was meant: %j", (text, words) => {
