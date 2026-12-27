@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createStore, Provider } from "jotai";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { Rail } from "#components/shell/Rail";
 import type { Threads } from "#hooks/useThreads";
 import { DEFAULT_KEYBINDINGS } from "#lib/keybindings";
@@ -609,13 +609,20 @@ describe("Rail", () => {
   });
 
   it("says when what was put away could not be read, and not that nothing was", () => {
+    onTestFinished(() => useThreadFacts.setState({ status: "ready", keeps: true }));
     useThreadFacts.setState({ status: "failed" });
     show();
+    const words = "Titles, Pins And What You Settled Could Not Be Read Or Saved.";
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "Titles, Pins And What You Settled Could Not Be Read Or Saved.",
+      `${words} What You Change Is Kept Here Until It Can Be Saved.`,
     );
-    // It is read and saved once the server is back, and that it is away is said over the list.
+    // The line about the server says why, and nothing is lost.
     loseServer(NOW);
     expect(screen.queryByRole("alert")).toBeNull();
+    // Unless this window alone holds it.
+    act(() => useThreadFacts.setState({ keeps: false }));
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      `${words} What You Change Lasts As Long As This Window.`,
+    );
   });
 });

@@ -276,6 +276,7 @@ export function Rail({
   const setPalette = useSetAtom(commandPaletteOpenAtom);
   const bindings = useAtomValue(keybindingsAtom);
   const saved = useThreadFacts((s) => s.status);
+  const keeps = useThreadFacts((s) => s.keeps);
   const isAway = useLostAt() !== null;
   const listRef = useRef<HTMLDivElement>(null);
   // The row that had the focus last is the Tab stop; opening a thread from elsewhere makes it that one.
@@ -512,11 +513,10 @@ export function Rail({
             No Answer Came. What You Named, Pinned Or Settled Last May Be Saved Already.
           </p>
         )}
-        {/* It is read and saved once the server is back. */}
-        {saved === "failed" && !isAway && (
+        {/* What this browser keeps is saved once the server is back. */}
+        {saved === "failed" && !(isAway && keeps) && (
           <p className="rail-note" role="alert">
-            Titles, Pins And What You Settled Could Not Be Read Or Saved. They Last As Long As This
-            Window.
+            {`Titles, Pins And What You Settled Could Not Be Read Or Saved. What You Change ${keeps ? "Is Kept Here Until It Can Be Saved" : "Lasts As Long As This Window"}.`}
           </p>
         )}
         {status === "loading" && <p className="rail-note">Reading The Log</p>}
