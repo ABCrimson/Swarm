@@ -691,6 +691,30 @@ describe("the record as a slider", () => {
     expect(Math.abs(scroller.scrollTop - scrollTop - 60)).toBeLessThan(1);
   });
 
+  it.each([40, 80, 120])(
+    "goes 40 px with a slow hand in a short thread, up and back, also in %s moves",
+    async (moves) => {
+      await page.viewport(390, 844);
+      await open(rowOf("invoice-pdf"));
+      const scroller = log();
+      // Every turn is drawn once, so that none gets another height under the hand.
+      scroller.scrollTop = -10_000;
+      await frames(12);
+      scroller.scrollTop = -20;
+      await frames(12);
+      const ratio = scroller.scrollHeight / scroller.clientHeight;
+      expect(ratio).toBeLessThan(2);
+      expect(scroller.scrollHeight - scroller.clientHeight).toBeGreaterThan(40 * ratio + 20);
+      const was = scroller.scrollTop;
+      point("pointerdown", 500);
+      for (let i = 1; i <= moves; i += 1) point("pointermove", 500 - (40 * i) / moves);
+      expect(Math.abs(was - scroller.scrollTop - 40 * ratio)).toBeLessThanOrEqual(1);
+      for (let i = moves; i >= 0; i -= 1) point("pointermove", 500 - (40 * i) / moves);
+      expect(Math.abs(scroller.scrollTop - was)).toBeLessThanOrEqual(1);
+      point("pointerup", 500);
+    },
+  );
+
   it("goes on with the hand past an answer that comes in the middle of a pull", async () => {
     await page.viewport(1440, 480);
     const thread = rowOf("tides");

@@ -233,6 +233,41 @@ describe("Spine", () => {
     expect(log.scrollTop).toBe(-5222);
   });
 
+  // Chromium rounds what is written to `scrollTop`, and WebKit cuts it off.
+  it.each([
+    ["rounds", Math.round],
+    ["cuts off", Math.trunc],
+  ])(
+    "goes with a slow hand in a short thread where the browser %s a part of a pixel",
+    (_, whole) => {
+      render(<Tile />);
+      const log = screen.getByRole("log");
+      const ratio = 1.4;
+      let top = 0;
+      Object.defineProperties(log, {
+        scrollHeight: { value: 1400 },
+        clientHeight: { value: 1000 },
+        scrollTop: {
+          get: () => top,
+          set: (to: number) => {
+            top = Math.max(-400, Math.min(0, whole(to)));
+          },
+        },
+      });
+      const finger = { pointerType: "touch", pointerId: 1, isPrimary: true, button: 0 };
+      const to = (clientY: number) => fireEvent.pointerMove(slider(), { ...finger, clientY });
+      for (const moves of [40, 80, 120]) {
+        top = -100;
+        fireEvent.pointerDown(slider(), { ...finger, clientY: 500 });
+        for (let i = 1; i <= moves; i += 1) to(500 - (40 * i) / moves);
+        expect(Math.abs(top + 100 + 40 * ratio)).toBeLessThanOrEqual(1);
+        for (let i = moves; i >= 0; i -= 1) to(500 - (40 * i) / moves);
+        expect(Math.abs(top + 100)).toBeLessThanOrEqual(1);
+        fireEvent.pointerUp(slider(), finger);
+      }
+    },
+  );
+
   it("takes a press for a pull from 4 px on", () => {
     render(<Tile />);
     const log = screen.getByRole("log");

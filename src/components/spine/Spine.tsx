@@ -47,7 +47,7 @@ interface Shown {
 /** A press that is not over. */
 interface Pull {
   readonly pointer: number;
-  /** Where it began, and then where the thread was last pulled to. */
+  /** Where it began, and then the place of the hand to which the thread has come. */
   y: number;
   moves: boolean;
 }
@@ -261,8 +261,12 @@ export function Spine({
             letGo(scroller);
             // 0 at the newest and negative above it: down is up to 0, as of a thumb. By the last move
             // and from where it stands: that number is another one after whatever grew below.
-            scroller.scrollTop += (by * scroller.scrollHeight) / scroller.clientHeight;
-            pull.y = y;
+            const was = scroller.scrollTop;
+            const ratio = scroller.scrollHeight / scroller.clientHeight;
+            scroller.scrollTop = was + by * ratio;
+            // It holds whole pixels, so the pull has come only as far as the thread went, and what is
+            // left counts with the next move.
+            pull.y += (scroller.scrollTop - was) / ratio;
           } else if (pointerType !== "touch" || shown !== null) show({ y: below(y) });
         }}
         onPointerUp={(event) => {
