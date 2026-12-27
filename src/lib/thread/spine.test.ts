@@ -339,6 +339,15 @@ describe("rowAt", () => {
     expect(rowAt(turns, -1)).toBeNull();
   });
 
+  it("finds the one row of a message that no turn answered, also for its end", () => {
+    const [one] = turns.filter(({ prompt }) => prompt?.seq != null);
+    if (one?.prompt?.seq == null) throw new Error("No message");
+    const turn = { ...one.turn, outcome: "open", endSeq: 9_999_999 } as const;
+    const unsent = { ...one, unstarted: "unsent", items: [], later: [], turn } as const;
+    expect(rowAt([unsent], 9_999_999)).toEqual({ turn: one.id, seq: one.prompt.seq });
+    expect(endingMark({ ...unsent, turn: { ...turn, end: 5 } })).toBeNull();
+  });
+
   it("finds a row that is drawn for how a turn began and how it ended", () => {
     let ends = 0;
     for (const one of turns) {

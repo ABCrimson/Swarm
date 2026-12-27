@@ -7,6 +7,7 @@ import "#test/browser-styles";
 import "#styles/shell.css";
 import "#styles/spine.css";
 import { createStore, Provider } from "jotai";
+import { Activity } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -92,19 +93,22 @@ const isInSight = (element: Element): boolean =>
   below(element) >= 0 && below(element) < log().clientHeight - 20;
 
 /** Draws `thread` in the tile that is there, and waits until its rows have their heights. */
-async function open(thread: ThreadRow): Promise<void> {
+async function open(thread: ThreadRow, mode: "visible" | "hidden" = "visible"): Promise<void> {
   flushSync(() =>
     root.render(
       <Provider store={store}>
-        <div data-frame="threads" data-depth="thread" className="shell">
-          <ThreadTile
-            {...{ thread, rows }}
-            onBack={() => {}}
-            onAct={() => {}}
-            onGoOn={() => {}}
-            onWorkers={() => {}}
-          />
-        </div>
+        {/* As behind the classic view (App.tsx). */}
+        <Activity mode={mode}>
+          <div data-frame="threads" data-depth="thread" className="shell">
+            <ThreadTile
+              {...{ thread, rows }}
+              onBack={() => {}}
+              onAct={() => {}}
+              onGoOn={() => {}}
+              onWorkers={() => {}}
+            />
+          </div>
+        </Activity>
       </Provider>,
     ),
   );
@@ -197,6 +201,43 @@ describe("where a thread opens", () => {
     await open(thread);
     await frames(12);
     expect(isInSight(find("[data-picked]"))).toBe(true);
+  });
+
+  it("is where the reader was, and not where the unseen part begins", async () => {
+    await page.viewport(1440, 400);
+    await open(rowOf("invoice-pdf"));
+    log().scrollTop = -20;
+    await frames(12);
+    const article = find(`[data-turn="${third.id}"]`);
+    const was = below(article);
+    await open(rowOf("harmonics"));
+    await open(left("invoice-pdf", first.turn.endSeq ?? 0));
+    await frames(12);
+    expect(isInSight(find(".new-since"))).toBe(false);
+    expect(Math.abs(below(find(`[data-turn="${third.id}"]`)) - was)).toBeLessThan(1.5);
+  });
+
+  it("is its end where it asks after a turn that is over, whatever is new", async () => {
+    await page.viewport(1440, 480);
+    const { status } = rowOf("backfill");
+    await open({ ...left("invoice-pdf", first.turn.endSeq ?? 0), status });
+    await frames(12);
+    expect(isInSight(find(".new-since"))).toBe(false);
+    expect(Math.abs(log().scrollTop)).toBeLessThan(1);
+  });
+
+  it("is decided once: the classic view gives the thread back as it was left", async () => {
+    await page.viewport(1440, 480);
+    const thread = left("invoice-pdf", first.turn.endSeq ?? 0);
+    await open(thread);
+    await frames(12);
+    expect(isInSight(find(".new-since"))).toBe(true);
+    log().scrollTop = 0;
+    await frames(4);
+    await open(thread, "hidden");
+    await open(thread);
+    await frames(12);
+    expect(Math.abs(log().scrollTop)).toBeLessThan(1);
   });
 
   it("is not the event that was looked at before the thread was left", async () => {
