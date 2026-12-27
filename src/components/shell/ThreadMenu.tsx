@@ -17,6 +17,7 @@ export function ThreadMenu({
   rows,
   source,
   held = false,
+  onRow = true,
   onAct,
   onClose,
 }: {
@@ -25,6 +26,8 @@ export function ThreadMenu({
   readonly rows: ReadonlyMap<string, ThreadRow>;
   readonly source: HTMLElement;
   readonly held?: boolean;
+  /** Whether it hangs on a row of the list: only there its keys do something. */
+  readonly onRow?: boolean;
   readonly onAct: (thread: ThreadRow, act: MenuAct) => void;
   readonly onClose: () => void;
 }): React.ReactElement {
@@ -33,6 +36,7 @@ export function ThreadMenu({
   const [now] = useState(Date.now);
   const { facts, id } = thread;
   const run = (act: MenuAct) => () => onAct(thread, act);
+  const key = (hint: string) => (onRow ? hint : undefined);
   const gone = worker === undefined ? "Its Process Has Ended" : undefined;
   return (
     <Menu
@@ -44,16 +48,16 @@ export function ThreadMenu({
         [
           {
             label: isPutAway(thread, rows) ? "Bring Back" : "Settle",
-            hint: "S",
+            hint: key("S"),
             run: run("settle"),
           },
           {
             label: isAsleep(thread, rows, now) ? "Wake" : "Snooze Until Tomorrow",
-            hint: "Z",
+            hint: key("Z"),
             run: run("snooze"),
           },
-          { label: facts.pinned ? "Unpin" : "Pin", hint: "P", run: run("pin") },
-          { label: "Rename", hint: "F2", run: run("rename") },
+          { label: facts.pinned ? "Unpin" : "Pin", hint: key("P"), run: run("pin") },
+          { label: "Rename", hint: key("F2"), run: run("rename") },
         ],
         [{ label: "Thread Details", run: run("details") }],
         [

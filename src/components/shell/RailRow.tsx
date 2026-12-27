@@ -64,10 +64,13 @@ export function TitleField({
       defaultValue={line}
       ref={takeOver}
       onBlur={({ currentTarget }) => end(currentTarget.value, false)}
-      onKeyDown={({ key, currentTarget, nativeEvent }) => {
+      onKeyDown={(event) => {
+        const { key, currentTarget, nativeEvent } = event;
         if (nativeEvent.isComposing || nativeEvent.keyCode === 229) return;
-        if (key === "Enter") end(currentTarget.value, true);
-        if (key === "Escape") end(line, true);
+        if (key !== "Enter" && key !== "Escape") return;
+        // The rest of this press goes to whatever has the focus next, and would click it.
+        event.preventDefault();
+        end(key === "Enter" ? currentTarget.value : line, true);
       }}
     />
   );

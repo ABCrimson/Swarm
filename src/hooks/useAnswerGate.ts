@@ -1,7 +1,7 @@
 // The one way to answer a question from the shell: the card and the rail share
 // it, and every key and button goes through it.
 
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useEffectEvent, useRef, useState } from "react";
 import { ARMING_DELAY_MS, useArmed } from "#hooks/useArmed";
 import { useRecorderFeed } from "#hooks/useRecorderFeed";
 import { useShownRows } from "#hooks/useShownRows";
@@ -21,6 +21,7 @@ import {
 import { isLogged } from "#lib/thread/live";
 import { isInView, readFromStart, readOn, readStart, readToEnd } from "#lib/thread/read-on";
 import { type AnswerState, nameOfQuestion, useAnswers } from "#store/answers";
+import { useNotices } from "#store/notices";
 
 /** Why Allow is held although all of the request is here, by where the line is that has to be seen. */
 const holdOf = (what: string, place: ReturnType<typeof useShownToEnd>["at"], to: string): string =>
@@ -271,8 +272,16 @@ export function useAnswerGate(
   }, [stuck, inView]);
   /** After a press on a held Allow, or an early one: Allow alone waits. */
   const held = usePause();
-  /** After an answer that failed: both wait. */
+  /** After an answer that failed, and once a notice went that may have lain over the block: both wait. */
   const rest = usePause();
+  const uncovered = useEffectEvent(rest.pause);
+  useEffect(
+    () =>
+      useNotices.subscribe((now, before) => {
+        if (now.notice === null && before.notice !== null) uncovered();
+      }),
+    [],
+  );
   const [told, setTold] = useState(false);
   /** What a press could have answered at the moment it began; null for a click whose beginning this block never saw. */
   const beganRef = useRef<{

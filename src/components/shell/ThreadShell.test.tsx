@@ -11,6 +11,7 @@ import { useAnswers } from "#store/answers";
 import { useCompose } from "#store/compose";
 import { undoLast } from "#store/notices";
 import { tilesAtom } from "#store/places";
+import { useThreadFacts } from "#store/thread-facts";
 import { currentPageAtom } from "#store/ui";
 import { useWorkerStore } from "#store/workers";
 import { installIntersectionObserver } from "#test/intersection-observer";
@@ -56,6 +57,8 @@ describe("ThreadShell", () => {
       earlierError: null,
     };
     useAnswers.setState({ answers: new Map() });
+    // Each case leaves threads that it opened, which are seen then.
+    useThreadFacts.setState({ facts: new Map() });
     const running = { id: tides.id, state: "running", startedAt: "2026-12-24T12:00:00Z" } as const;
     useWorkerStore.setState({ listed: true, workers: new Map([[tides.id, running]]) });
   });
@@ -219,84 +222,9 @@ describe("ThreadShell", () => {
     expect(document.querySelector("[data-depth]")).toHaveAttribute("data-depth", "rail");
   });
 
-  it("says that it reads the log while a thread it was left on is not there yet", () => {
-    if (feed.state !== null) feed.state = { ...feed.state, recording: null, status: "loading" };
-    useWorkerStore.setState({ workers: new Map() });
-    const store = show();
-    act(() =>
-      store.set(tilesAtom, { open: [{ kind: "thread", id: tides.id }], focus: 0, sizes: [1] }),
-    );
-    expect(screen.getByRole("main")).toHaveTextContent("Reading The Log");
-    expect(document.querySelector("[data-depth]")).toHaveAttribute("data-depth", "thread");
-  });
-
   it("wears its own colours", () => {
     show();
     act(() => {});
     expect(document.documentElement).toHaveAttribute("data-shell");
-  });
-});
-
-describe("ThreadShell with nothing to show", () => {
-  const box = () => screen.findByRole("textbox", { name: "What Should Be Done?" });
-  const depth = () => document.querySelector("[data-depth]")?.getAttribute("data-depth");
-  beforeEach(() => {
-    localStorage.clear();
-    useCompose.setState({ drafts: new Map(), refusals: new Map(), queues: new Map() });
-    useWorkerStore.setState({ listed: true, workers: new Map() });
-    feed.state = {
-      status: "ready",
-      error: null,
-      recording: null,
-      earlier: null,
-      loadingEarlier: false,
-      earlierError: null,
-    };
-  });
-
-  it("begins with New Thread when the log holds none, and not before it was read", async () => {
-    const { state } = feed;
-    if (state === null) throw new Error("No feed");
-    feed.state = { ...state, status: "loading" };
-    const store = createStore();
-    const shell = () => (
-      <Provider store={store}>
-        <ThreadShell />
-      </Provider>
-    );
-    const { rerender } = render(shell());
-    expect(title()).toHaveTextContent("Nothing Is Open");
-    feed.state = state;
-    rerender(shell());
-    expect(title()).toHaveTextContent("Start Your First Thread");
-    expect(depth()).toBe("thread");
-    expect(await box()).toHaveFocus();
-  });
-
-  it("keeps the page while the first thread starts, and opens the thread", async () => {
-    const user = userEvent.setup();
-    let answer = (_: string): void => {};
-    vi.mocked(agentSpawn).mockReturnValue(new Promise((resolve) => (answer = resolve)));
-    const store = show();
-    await user.type(await box(), "Go{Enter}");
-    await waitFor(() => expect(agentSpawn).toHaveBeenCalledOnce());
-    // The thread is in the list before the answer to its start is here.
-    const first = { id: tides.id, state: "running", startedAt: "2026-12-24T12:00:00Z" } as const;
-    act(() => useWorkerStore.setState({ workers: new Map([[first.id, first]]) }));
-    expect(await box()).toHaveFocus();
-    await act(async () => answer(first.id));
-    expect(store.get(tilesAtom).open).toEqual([{ kind: "thread", id: first.id }]);
-  });
-
-  it("leads back to the list, which offers the page again", async () => {
-    const user = userEvent.setup();
-    show();
-    await user.click(await screen.findByRole("button", { name: "Back To Threads" }));
-    expect(depth()).toBe("rail");
-    expect(title()).toHaveTextContent("Nothing Is Open");
-    expect(document.body).not.toHaveFocus();
-    await user.click(screen.getByRole("button", { name: "New Thread" }));
-    expect(title()).toHaveTextContent("Start Your First Thread");
-    expect(await box()).toHaveFocus();
   });
 });

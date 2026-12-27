@@ -489,7 +489,7 @@
   }
 
   @container tile (width >= 1120px) {
-    /* The line ends where the margin beside the column does (`.turn-margin`), and its facts stand
+    /* The head ends where the margin beside the column does (`.turn-margin`), and its facts stand
        over that margin. */
     .tile-head {
       max-width: calc(var(--axis) + var(--col) + 56px + 560px + 24px);
@@ -2038,6 +2038,11 @@
 
     .tile-head {
       padding: 0 16px 0 28px;
+
+      /* What is drawn of it ends where the padding begins. */
+      > [aria-haspopup="menu"] {
+        margin-inline-end: -8px;
+      }
     }
 
     /* To the window's edge. */

@@ -25,6 +25,7 @@ import {
   narrowWindowAtom,
   type PaletteCommand,
   selectedWorkerIdAtom,
+  shellCommandsAtom,
   sidebarCollapsedAtom,
 } from "#store/ui";
 import { useWorkerAgentStore } from "#store/worker-agents";
@@ -48,7 +49,7 @@ function toRecord(entry: FrecencyEntry): { frequency: number; lastUsed: number }
 /**
  * Global command palette (the remappable Command Palette binding,
  * Ctrl+K by default) built on `modern-cmdk`: navigation, the commands of the
- * frame on screen (`frameCommandsAtom`), worker spawn (a real backend spawn
+ * frame on screen (`frameCommandsAtom`, `shellCommandsAtom`), worker spawn (a real backend spawn
  * under the first free `Worker N` name), open and kill (a real backend kill,
  * asked first through `useRequestKill`), the graph/list view toggle and session
  * snapshots.
@@ -161,6 +162,8 @@ function PaletteBody({
 }): React.ReactElement {
   const setPage = useSetAtom(currentPageAtom);
   const frameCommands = useAtomValue(frameCommandsAtom);
+  const shell = useAtomValue(shellCommandsAtom);
+  const [ofShell] = useState(() => shell?.read() ?? []);
   const setSidebarCollapsed = useSetAtom(sidebarCollapsedAtom);
   const narrow = useAtomValue(narrowWindowAtom);
   const setSelectedWorkerId = useSetAtom(selectedWorkerIdAtom);
@@ -237,6 +240,7 @@ function PaletteBody({
       // The classic view stays on screen until the threads' chunk has loaded.
       action: () => startTransition(() => setPage("threads")),
     },
+    ...ofShell,
     ...frameCommands,
     // A narrow window shows the sidebar's icons alone, whatever the choice.
     ...(narrow

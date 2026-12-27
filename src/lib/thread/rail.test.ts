@@ -7,6 +7,7 @@ import {
   newestOf,
   nextNeeding,
   nextWake,
+  nextWithout,
   projectNames,
   type RailView,
   railGroups,
@@ -342,6 +343,27 @@ describe("nextNeeding", () => {
     const status = { kind: "limited" as const, since: NOW, turn, resetsAt: null };
     const limited = new Map([["l", rowOf("l", "limited", { status })]]);
     expect(nextNeeding(limited, railOrder(limited, []), null, NOW)).toBe("l");
+  });
+
+  it("leads past what is put away with a thread, and nowhere when that is all", () => {
+    const failed = { status: { kind: "failed" as const, since: NOW, turn } };
+    const all = [
+      rowOf("a", "failed", failed),
+      rowOf("p", "failed", failed),
+      rowOf("c", "failed", { ...failed, parent: "p" }),
+      rowOf("g", "failed", { ...failed, parent: "c" }),
+      rowOf("b", "failed", failed),
+    ];
+    const without = (away: string, some: readonly ThreadRow[]) => {
+      const rows = new Map(some.map((row) => [row.id, row]));
+      return nextWithout(rows, railOrder(rows, [...rows.keys()]), away, NOW);
+    };
+    expect(without("p", all)).toBe("b");
+    expect(without("p", all.slice(0, 4))).toBe("a");
+    expect(without("p", all.slice(1, 4))).toBeNull();
+    expect(without("a", all.slice(0, 1))).toBeNull();
+    // It needs nobody itself.
+    expect(without("d", [...all, rowOf("d")])).toBe("a");
   });
 });
 

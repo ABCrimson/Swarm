@@ -2,7 +2,7 @@
 // message behind it, a question and its answer, a turn that broke off, a log
 // that cannot be read. Over the real stores; only the feed is a stand-in.
 
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThreadTile } from "#components/thread/ThreadTile";
 import { useThreads } from "#hooks/useThreads";
@@ -118,7 +118,14 @@ function Thread(): React.ReactNode {
   return row === undefined ? null : (
     <>
       <output aria-label="State">{row.status.kind}</output>
-      <ThreadTile thread={row} onBack={() => {}} onGoOn={() => {}} onWorkers={() => {}} />
+      <ThreadTile
+        thread={row}
+        rows={new Map()}
+        onBack={() => {}}
+        onAct={() => {}}
+        onGoOn={() => {}}
+        onWorkers={() => {}}
+      />
     </>
   );
 }
@@ -1641,7 +1648,8 @@ describe("the tile while its thread lives", () => {
       expect(live).toEqual(["claude-sonnet-5-5From claude-opus-5-6, refusal"]);
       hear([...rows, settles(6, "A")]);
       rerender(<Thread />);
-      fireEvent.click(screen.getByRole("button", { expanded: false }));
+      const said = within(screen.getByRole("log"));
+      fireEvent.click(said.getByRole("button", { expanded: false }));
       expect(seen().map((row) => row.querySelector(".what")?.textContent)).toEqual(live);
       expect(seen()[0]?.querySelector(".verb")).toHaveTextContent("Moved To");
       // It is no step, and changed nothing.

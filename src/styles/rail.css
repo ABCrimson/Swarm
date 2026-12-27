@@ -130,6 +130,33 @@
     height: 48px;
   }
 
+  /* In a thread's header, in the place of its title. Where the line is short it takes all of it, and
+     what stands beside the title has left meanwhile. */
+  .tile-line > .row-rename {
+    flex: none;
+    width: min(100%, 480px);
+    height: 28px;
+    padding-inline: 8px;
+
+    + span {
+      margin-inline-start: auto;
+    }
+  }
+
+  @container tile (width >= 1120px) {
+    .tile-line > .row-rename {
+      width: var(--col);
+
+      + span {
+        margin-inline-start: 40px;
+      }
+    }
+  }
+
+  .tile-head > [aria-haspopup="menu"] > .icon {
+    stroke-width: 2.5;
+  }
+
   /* Sub-agents, on a line that leads down from their parent's mark. */
   .rail-under {
     margin-inline-start: 13px;
@@ -361,6 +388,7 @@
   }
 
   .details {
+    width: max-content;
     max-width: min(560px, calc(100vw - 32px));
     margin: auto;
     padding: 20px;
@@ -372,6 +400,18 @@
     color: var(--color-fg-bright);
     font-size: 13px;
     line-height: 20px;
+
+    > h2 {
+      margin-bottom: 8px;
+      font-size: 15px;
+      font-weight: 600;
+      overflow-wrap: anywhere;
+    }
+
+    > [role="alert"] {
+      margin-top: 8px;
+      color: var(--color-rose);
+    }
 
     dl > div {
       display: grid;
@@ -387,7 +427,7 @@
       overflow-wrap: anywhere;
     }
 
-    form {
+    > .details-acts {
       display: flex;
       justify-content: flex-end;
       gap: 8px;

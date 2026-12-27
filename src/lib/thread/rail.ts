@@ -153,6 +153,23 @@ export function nextNeeding(
   return needing[at + 1] ?? needing[0] ?? null;
 }
 
+/**
+ * The thread that needs you once `away` is put away. Null when none is left: what stands under
+ * `away` goes with it, and nobody is led there.
+ */
+export function nextWithout(
+  rows: ReadonlyMap<string, ThreadRow>,
+  order: ReadonlyMap<Section, readonly string[]>,
+  away: string,
+  now: number,
+): string | null {
+  const others = (order.get("needs_you") ?? []).filter(
+    (id) => id === away || !wayUp(id, rows).includes(away),
+  );
+  const next = nextNeeding(rows, new Map(order).set("needs_you", others), away, now);
+  return next === away ? null : next;
+}
+
 /** One thread with the sub-agents that are shown under it, and those that one line stands for. */
 export interface RailFamily {
   readonly id: string;

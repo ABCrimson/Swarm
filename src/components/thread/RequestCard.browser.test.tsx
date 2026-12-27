@@ -78,7 +78,14 @@ function drawShell(asked: PermissionRequest, kind: ThreadRow["kind"] = "agent"):
   const row = { ...thread, kind, status: { ...thread.status, request: asked } } as ThreadRow;
   draw(
     <div data-frame="threads" data-depth="thread" className="shell">
-      <ThreadTile thread={row} onBack={() => {}} onGoOn={() => {}} onWorkers={() => {}} />
+      <ThreadTile
+        thread={row}
+        rows={new Map()}
+        onBack={() => {}}
+        onAct={() => {}}
+        onGoOn={() => {}}
+        onWorkers={() => {}}
+      />
     </div>,
   );
 }

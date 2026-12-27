@@ -52,7 +52,11 @@ function rowOf(name: keyof typeof THREADS): ThreadRow {
 const onBack = vi.fn();
 const onWorkers = vi.fn();
 const view = (thread: ThreadRow) => (
-  <ThreadTile {...{ thread, onBack, onGoOn: vi.fn(), onWorkers }} />
+  <ThreadTile
+    {...{ thread, onBack, onGoOn: vi.fn(), onWorkers }}
+    rows={new Map()}
+    onAct={vi.fn()}
+  />
 );
 const command = () => screen.getByRole("region", { name: /^The Exact Command/ });
 
