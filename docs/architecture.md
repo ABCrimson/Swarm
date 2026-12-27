@@ -426,11 +426,24 @@ that may be a browser elsewhere. The repository is the agent's, and git obeys a 
 configuration and attributes can name programs (`core.fsmonitor`, a clean filter, a textconv, an external
 diff). A plain `git diff` runs the fsmonitor and the filters and writes the index, even with
 `GIT_OPTIONAL_LOCKS=0`, `--no-ext-diff` and `--no-textconv`. So this read does not run in the repository's
-git directory.
+git directory. It keeps five promises:
+
+1. Nothing of the repository is run.
+2. No file outside the worktree is read or told.
+3. No other machine is contacted.
+4. What was not compared is said, and never told as unchanged.
+5. The answer, which may be an error, comes within the limits of time and memory named below.
+
+They hold for every state of the worktree, the index, the refs and the repository's own configuration, but for
+what "Not covered" names, and for every object store in which one name stands for one object, whatever is
+missing from it. A store in which one name stands for two different objects is a forgery that git itself never
+notices: it takes the one that it comes to first. The ways to use one that are known are closed, and beyond them
+nothing is promised.
 
 - **A private git directory** (`git/sealed.rs`), made in the system's temp directory for each read and
   removed after it: its own configuration, copies of the worktree's index and of the repository's
-  `info/exclude` and `info/attributes`, and the repository's objects as an alternate that is only read. Only
+  `info/exclude` and `info/attributes`, and the repository's objects as an alternate. Git adds nothing there: an
+  object that it would write and that is there gets the time of now, it or its pack, and keeps its content. Only
   settings that say how files are compared are carried over from the user's and the repository's
   configuration (`core.autocrlf`, `core.ignoreCase` and the like), and `core.excludesFile` only when the
   user or the system sets it.
@@ -448,10 +461,13 @@ git directory.
 - **Names are counted before git holds them.** Six small trees can stand for 10^12 files, by a folder of a
   sparse index or by the base, and git runs out of memory over them. So their names are listed first in a
   stream (`git ls-tree -r -z --name-only`), which keeps nothing, and is stopped at 512 MiB of index entries.
-  Git may allocate no more than 256 MiB in one piece, beside what the index needs (`GIT_ALLOC_LIMIT`). The count
-  alone is not enough: a repository can hold two objects of one name, git does not check which it has, and may
-  list the one and expand the other. So a git of these reads gets 4 GiB of memory, five times what it takes for a
-  million files: on Linux by `RLIMIT_DATA`, elsewhere by a look at it four times a second, which stops it.
+  Git may allocate no more than 256 MiB in one piece, beside what the index needs (`GIT_ALLOC_LIMIT`). In a
+  store with two objects of one name git may list the one and expand the other, once it has looked for a missing
+  object or read that of a file in between. So a folder of the index whose tree is missing is cut out of the
+  copy before git loads it, and the copied index has no time (0) for a `diff`, which otherwise opens the files that
+  are as new as the index while it walks through the base. Whatever is left, a git of these reads gets 4 GiB of
+  memory, five times what it takes for a million files: on Linux by `RLIMIT_DATA`, elsewhere by a look at it four
+  times a second, which stops it.
 - **What is too large does not take the rest along.** Git needs a whole file in memory to convert its line ends,
   and gives up over one that is over its limit. Then the files of that size are taken out of the private index
   and named under `notCompared`. When the comparison itself fails, or takes more than half of the time that is
@@ -503,7 +519,7 @@ Not covered:
   renamed and more than half rewritten, when it was moved over a file that was there, or when the denied file
   was not in the commit the thread began at.
 - Ignored files are not listed. A file rewritten with the same length and its old modification time counts
-  as unchanged, as for `git status`.
+  as unchanged, as for `git status`. What is told of a file is what it was at some moment of the read.
 - On Windows a directory that is swapped for a link and back again within one open is not noticed.
 
 ### The Causal Record

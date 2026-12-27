@@ -36,7 +36,7 @@
 //! [`MAX_HELD`] is taken up by every name that the reader itself keeps.
 
 use std::collections::HashSet;
-use std::io::{self, BufRead, Read, Take};
+use std::io::{self, BufRead, Read, Seek, SeekFrom, Take, Write};
 use std::ops::Range;
 use std::path::is_separator;
 use std::time::Instant;
@@ -224,8 +224,48 @@ pub(super) fn has_one_of(
     Ok(has_one)
 }
 
+/// Writes the index `file`, for which all is as for [`read_through`], to `to`
+/// without the entries whose flags are at one of `cut`. It has all that git
+/// needs, in version 3, where every entry has its path in full: in version 4 one
+/// says how its path differs from that of the entry before it, which may be gone.
+/// Of the extensions it has none, because one of them can count the entries. It is
+/// an error when the file is a part of a split index, which says by a number too
+/// which entries of the other part it replaces.
+pub(super) fn copy_without(
+    cut: &HashSet<u64>,
+    file: impl BufRead,
+    bytes: u64,
+    oid_len: usize,
+    until: Instant,
+    mut to: impl Write + Seek,
+) -> io::Result<()> {
+    let mut count = 0_u32;
+    // The number of entries is not known yet.
+    to.write_all(b"DIRC\0\0\0\x03\0\0\0\0")?;
+    let room = &mut Room::new(MAX_WRITTEN);
+    let read = read_through(file, bytes, oid_len, until, room, |path, entry, start| {
+        if cut.contains(&entry.flags_at) {
+            return Ok(());
+        }
+        count += 1;
+        to.write_all(start)?;
+        to.write_all(path)?;
+        let size = start.len() + path.len();
+        // One to eight NULs, as in [`pass_entry`].
+        to.write_all(&[0; 8][..(size + 1).next_multiple_of(8) - size])
+    })?;
+    if read.shared.is_some() {
+        return Err(malformed("it is a part of another one"));
+    }
+    to.write_all(&[0; MAX_OID][..oid_len])?;
+    to.seek(SeekFrom::Start(8))?;
+    to.write_all(&count.to_be_bytes())?;
+    to.flush()
+}
+
 /// Reads the index `file`, which is `bytes` long, and gives every entry in it to
-/// `each`, with its path and its object id. It is an error when the file is no
+/// `each`, with its path and all that stands before that, where [`oid_in`] finds
+/// its object id. It is an error when the file is no
 /// index or when an entry's name is a [`wrong_name`]; `FileTooLarge` when its
 /// entries need more than the `room`; and `TimedOut` when it is not read by
 /// `until`. In a split index an entry that replaces one of the shared part has no
@@ -254,17 +294,17 @@ pub(super) fn read_through(
         return Err(malformed("its version is not known"));
     }
     let mut path = Vec::new();
-    let mut oid = [0; MAX_OID];
-    let oid = &mut oid[..oid_len];
+    let mut before_path = Vec::new();
     let mut is_nameless = false;
     for _ in 0..number(index)? {
         in_time(until)?;
-        let entry = pass_entry(index, content, version, oid, &mut path)?;
+        let start = &mut before_path;
+        let entry = pass_entry(index, content, version, oid_len, start, &mut path)?;
         if !room.has_entry(path.len()) {
             return Err(too_many("it stands for too many names"));
         }
         is_nameless |= path.is_empty();
-        each(&path, entry, oid)?;
+        each(&path, entry, &before_path)?;
     }
 
     let (mut shared, mut trees) = (None, None);
@@ -277,9 +317,10 @@ pub(super) fn read_through(
                 let rest = size
                     .checked_sub(oid_len as u64)
                     .ok_or_else(|| malformed("the name of its shared part is cut short"))?;
-                index.read_exact(oid)?;
+                let mut name = [0; MAX_OID];
+                index.read_exact(&mut name[..oid_len])?;
                 skip(index, rest)?;
-                shared = Some(hexadecimal(oid));
+                shared = Some(hexadecimal(&name[..oid_len]));
             }
             b"TREE" if trees.is_none() => {
                 skip(index, size)?;
@@ -301,30 +342,39 @@ pub(super) fn read_through(
     Ok(Extensions { shared, trees })
 }
 
+/// The object id in what stands `before_path` in an entry.
+pub(super) fn oid_in(before_path: &[u8], oid_len: usize) -> &[u8] {
+    &before_path[STAT..][..oid_len]
+}
+
 /// Passes over one entry of an index whose checksum starts at `content`, and
-/// leaves its object id in `oid`. `path` is that of the entry before it, with a
+/// leaves in `before_path` what stands before its path, but for the number that
+/// begins one in version 4. `path` is that of the entry before it, with a
 /// part of which the path starts in version 4, and becomes that of this one.
 fn pass_entry(
     index: &mut Take<impl BufRead>,
     content: u64,
     version: u32,
-    oid: &mut [u8],
+    oid_len: usize,
+    before_path: &mut Vec<u8>,
     path: &mut Vec<u8>,
 ) -> io::Result<Entry> {
-    let stat: [u8; STAT] = array(index)?;
-    index.read_exact(oid)?;
+    before_path.clear();
+    before_path.resize(STAT + oid_len, 0);
+    index.read_exact(before_path)?;
     // The times are four numbers, then come the device, the inode and the mode.
+    let stat = &before_path[..STAT];
     let mode = u32::from_be_bytes([stat[24], stat[25], stat[26], stat[27]]);
     let flags_at = content - index.limit();
     let flags = u16::from_be_bytes(array(index)?);
-    let mut size = STAT + oid.len() + 2;
+    before_path.extend(flags.to_be_bytes());
     let mut more = 0;
     if flags & EXTENDED != 0 {
         if version == 2 {
             return Err(malformed("an entry has flags of a later version"));
         }
         more = u16::from_be_bytes(array(index)?);
-        size += 2;
+        before_path.extend(more.to_be_bytes());
     }
     let kept = if version == 4 {
         usize::try_from(offset(index)?)
@@ -359,7 +409,7 @@ fn pass_entry(
     if version < 4 {
         // One to eight NULs make the size a multiple of eight; the first one
         // ended the path.
-        size += path.len() + 1;
+        let size = before_path.len() + path.len() + 1;
         skip(index, (size.next_multiple_of(8) - size) as u64)?;
     }
     Ok(entry)
@@ -657,6 +707,86 @@ mod tests {
             let said = git_in(&base, &["ls-files", "-v", "a.txt"]).stdout_trimmed();
             assert_eq!(said, "H a.txt", "the mark of the only other one is gone");
         }
+    }
+
+    /// What is left after any of the entries are cut out is an index of the others,
+    /// each as it was, whatever part of its path came from one that is gone.
+    #[test]
+    fn test_an_index_without_some_entries_has_the_others_as_they_were() {
+        let paths = ["d", "dir/a", "dir/abc/", "dir/abd", "e"];
+        for (version, oid_len) in [(2, SHA1), (3, SHA256), (4, SHA1), (4, SHA256)] {
+            let mut before = "";
+            let entries = paths.iter().zip(0_u8..).map(|(path, number)| {
+                let more = (version > 2 && number % 2 == 1).then_some(SKIP_WORKTREE);
+                let same = path.bytes().zip(before.bytes());
+                let same = same.take_while(|(one, other)| one == other).count();
+                let takes = u8::try_from(before.len() - same).unwrap();
+                before = path;
+                let mut entry = if version == 4 {
+                    let mut entry = entry(oid_len, &path[same..], more, Some(&[takes]));
+                    entry[STAT + oid_len + 1] = u8::try_from(path.len()).unwrap();
+                    entry
+                } else {
+                    entry(oid_len, path, more, None)
+                };
+                // So that each has an object id and times of its own.
+                entry[..STAT + oid_len].fill(number);
+                if path.ends_with('/') {
+                    entry[24..28].copy_from_slice(&SPARSE_FOLDER.to_be_bytes());
+                }
+                entry
+            });
+            let mut parts: Vec<Vec<u8>> = entries.collect();
+            parts.extend([extension(b"FSMN", b"counts"), extension(b"sdir", b"")]);
+            let whole = index(version, 5, oid_len, &parts);
+            let list = |index: &[u8]| {
+                let mut found = Vec::new();
+                let room = &mut Room::new(MAX_WRITTEN);
+                let bytes = index.len() as u64;
+                let read = super::read_through(
+                    index,
+                    bytes,
+                    oid_len,
+                    soon(),
+                    room,
+                    |path, entry, start| {
+                        found.push((path.to_vec(), start.to_vec(), entry.flags_at));
+                        Ok(())
+                    },
+                );
+                assert_eq!(read.unwrap().trees, None);
+                found
+            };
+            let all = list(&whole);
+            assert_eq!(all.len(), paths.len());
+            for chosen in 0_u32..1 << paths.len() {
+                let is_cut = |at: usize| chosen & (1 << at) != 0;
+                let cut = all.iter().enumerate().filter(|(at, _)| is_cut(*at));
+                let cut: HashSet<u64> = cut.map(|(_, entry)| entry.2).collect();
+                let mut without = io::Cursor::new(Vec::new());
+                let bytes = whole.len() as u64;
+                copy_without(&cut, &whole[..], bytes, oid_len, soon(), &mut without).unwrap();
+                let left = list(without.get_ref()).into_iter();
+                let left: Vec<_> = left.map(|(path, start, _)| (path, start)).collect();
+                let others = all.iter().filter(|entry| !cut.contains(&entry.2));
+                let others: Vec<_> = others
+                    .cloned()
+                    .map(|(path, start, _)| (path, start))
+                    .collect();
+                assert_eq!(left, others, "version {version} without {chosen:05b}");
+            }
+        }
+
+        let copy = |index: &[u8], until| {
+            let bytes = index.len() as u64;
+            let mut to = io::Cursor::new(Vec::new());
+            copy_without(&HashSet::new(), index, bytes, SHA1, until, &mut to)
+                .map_err(|why| why.kind())
+        };
+        let parts = [entry(SHA1, "a", None, None), extension(b"link", &[1; SHA1])];
+        let split = index(2, 1, SHA1, &parts);
+        assert_eq!(copy(&split, soon()), Err(io::ErrorKind::InvalidData));
+        assert_eq!(copy(&split, Instant::now()), Err(io::ErrorKind::TimedOut));
     }
 
     /// `path` in version 2, with `mode` and the side `stage` of a merge.

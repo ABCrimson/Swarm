@@ -1692,11 +1692,14 @@ fn not_shown(why: &str) -> AppError {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::time::SystemTime;
 
     use super::*;
     use crate::git::cli::{self, args_in};
     use crate::git::sealed::{NOT_A_WORKTREE, TOO_MANY};
-    use crate::git::test_support::{TempRepo, arm, bytes_below, git_in, link_dir, write_file};
+    use crate::git::test_support::{
+        TempRepo, arm, bytes_below, git_in, link_dir, oid_bytes, put_pack, write_file,
+    };
 
     struct Thread {
         repo: TempRepo,
@@ -2553,19 +2556,152 @@ mod tests {
 
     /// An index with no more than the entry of a folder, `z/`, that is `tree`.
     fn put_folded_index(t: &Thread, tree: &str) {
-        let mut index = b"DIRC\0\0\0\x03\0\0\0\x01".to_vec();
-        index.resize(12 + 24, 0);
-        index.extend(0o040_000_u32.to_be_bytes());
-        index.resize(12 + 40, 0);
-        let oid = (0..40).step_by(2);
-        index.extend(oid.map(|at| u8::from_str_radix(&tree[at..at + 2], 16).unwrap()));
-        // "More flags" and, of these, "skip worktree"; and a name of two bytes.
-        index.extend([0x40, 2, 0x40, 0]);
-        index.extend(b"z/\0\0\0\0\0\0");
+        put_index_of_folders(t, 3, &[("z/", tree)]);
+    }
+
+    /// An index of the `version` with no more than an entry for each of `folders`:
+    /// its name, with a `/` behind it, and its tree.
+    fn put_index_of_folders(t: &Thread, version: u8, folders: &[(&str, &str)]) {
+        let mut index = b"DIRC\0\0\0".to_vec();
+        index.push(version);
+        index.extend(u32::try_from(folders.len()).unwrap().to_be_bytes());
+        let mut before = "";
+        for (name, tree) in folders {
+            let start = index.len();
+            index.resize(start + 24, 0);
+            index.extend(0o040_000_u32.to_be_bytes());
+            index.resize(start + 40, 0);
+            index.extend(oid_bytes(tree));
+            // "More flags" and, of these, "skip worktree".
+            index.extend([0x40, u8::try_from(name.len()).unwrap(), 0x40, 0]);
+            if version == 4 {
+                // What the two names have in common is not written again.
+                let same = name.bytes().zip(before.bytes());
+                let same = same.take_while(|(one, other)| one == other).count();
+                index.push(u8::try_from(before.len() - same).unwrap());
+                index.extend(name[same..].bytes().chain([0]));
+                before = name;
+            } else {
+                index.extend(name.bytes());
+                let len = index.len() - start + 1;
+                index.resize(start + len.next_multiple_of(8), 0);
+            }
+        }
         index.extend(b"sdir\0\0\0\0");
         index.extend([0; 20]);
         let path = git_in(&t.wt, &["rev-parse", "--git-path", "index"]).stdout_trimmed();
         std::fs::write(t.wt.join(path), index).unwrap();
+    }
+
+    /// The tree with the one file `name`, which has the text of `a.txt`.
+    fn tree_of(t: &Thread, name: &str) -> String {
+        let blob = git_in(&t.wt, &["rev-parse", "HEAD:a.txt"]).stdout_trimmed();
+        let make = args_in(&t.wt, &["mktree"]);
+        let list = format!("100644 blob {blob}\t{name}\n");
+        let made = cli::run_with_stdin(&make, list.as_bytes(), READ_TIMEOUT).unwrap();
+        assert!(made.success(), "{}", made.stderr);
+        made.stdout_trimmed()
+    }
+
+    /// Two packs can have two trees of one name, and a git that looks for an
+    /// object that is missing begins anew with the newer pack. So no folder whose
+    /// tree is missing comes before git, which would then give the next one names
+    /// that nobody has looked at.
+    #[test]
+    fn test_git_meets_no_folder_of_the_index_whose_tree_is_missing() {
+        for version in [3, 4] {
+            let t = thread("folder-two-packs", &[("a.txt", "one\n")]);
+            let [first, seen, unseen] = ["first.txt", "seen.txt", "unseen.txt"];
+            let [first, seen, unseen] = [first, seen, unseen].map(|name| tree_of(&t, name));
+            let missing = "12".repeat(20);
+            let both = [(&*first, &*first), (&*seen, &*seen)];
+            put_pack(&t.wt, &both, Duration::from_hours(1));
+            put_pack(&t.wt, &[(&seen, &unseen)], Duration::from_mins(1));
+            // The names around the missing ones begin as these do.
+            let folders = [
+                ("fold/", &*first),
+                ("folder/", &missing),
+                ("folders/", &missing),
+                ("foldery/", &seen),
+                ("z/", &missing),
+            ];
+            put_index_of_folders(&t, version, &folders);
+            let until = Instant::now() + SCAN_TIMEOUT;
+            let sealed = Sealed::open_within(&t.wt, until, MAX_PIECE).unwrap();
+            let list = sealed.run(&["ls-files"], None, 10_000).unwrap().output;
+            assert_eq!(
+                list.stdout_trimmed(),
+                "fold/first.txt\nfoldery/seen.txt",
+                "version {version}: {}",
+                list.stderr
+            );
+        }
+    }
+
+    /// The same for the base: a file that is as new as the index is compared with
+    /// its object while git walks through the base, and the pack that this one is
+    /// in comes first from then on.
+    #[test]
+    fn test_no_file_is_read_while_the_base_is_walked_through() {
+        let next_year = SystemTime::now() + Duration::from_hours(365 * 24);
+        // The last second that an index can name.
+        let last = SystemTime::UNIX_EPOCH + Duration::from_secs(u32::MAX.into());
+        for time in [next_year, last] {
+            let mut t = thread("base-two-packs", &[("a.txt", "one\n")]);
+            // Git has to look at the object to know what to do with the line ends.
+            t.repo.git(&["config", "core.autocrlf", "true"]);
+            t.write("a.txt", "one\r\n");
+            // So that the index has its size; its object stays as it is.
+            git_in(&t.wt, &["add", "a.txt"]);
+            let file = File::options().write(true).open(t.wt.join("a.txt"));
+            file.unwrap().set_modified(time).unwrap();
+
+            let [seen, unseen] = ["seen.txt", "unseen.txt"].map(|name| tree_of(&t, name));
+            let blob = git_in(&t.wt, &["rev-parse", "HEAD:a.txt"]).stdout_trimmed();
+            let root = format!("100644 blob {blob}\ta.txt\n040000 tree {seen}\tz\n");
+            let make = args_in(&t.wt, &["mktree"]);
+            let root = cli::run_with_stdin(&make, root.as_bytes(), READ_TIMEOUT).unwrap();
+            let commit = ["commit-tree", "-m", "folder", &root.stdout_trimmed()];
+            t.base = git_in(&t.wt, &commit).stdout_trimmed();
+            put_pack(&t.wt, &[(&seen, &seen)], Duration::from_mins(1));
+            let both = [(&*blob, &*blob), (&*seen, &*unseen)];
+            put_pack(&t.wt, &both, Duration::from_hours(1));
+            assert_eq!(
+                t.lines(),
+                ["Added README.md +1 -0", "Deleted z/seen.txt +0 -1"],
+                "the file is of {time:?}"
+            );
+        }
+    }
+
+    /// Between the refresh and the comparison git looks at the size and the times
+    /// of a file, and whoever keeps both is told by the next read.
+    #[test]
+    fn test_a_file_that_changes_during_the_read_is_told() {
+        let t = thread("change-between", &[("a.txt", "one\n"), ("b.txt", "one\n")]);
+        let set_time = |name: &str, time| {
+            let file = File::options().write(true).open(t.wt.join(name));
+            file.unwrap().set_modified(time).unwrap();
+        };
+        let next_year = SystemTime::now() + Duration::from_hours(365 * 24);
+        set_time("b.txt", next_year);
+        let mut read = ThreadRead::open(&t.wt, &t.base, CAPS).unwrap();
+        let mut paths = || {
+            let compared = read.compare(true).unwrap();
+            let paths = compared.entries.into_iter().map(|entry| entry.path);
+            paths.collect::<Vec<_>>()
+        };
+        assert_eq!(paths(), [""; 0]);
+        t.write("a.txt", "two\n");
+        set_time("a.txt", next_year);
+        assert_eq!(paths(), ["a.txt"]);
+        t.write("b.txt", "two\n");
+        set_time("b.txt", next_year);
+        assert_eq!(
+            t.lines(),
+            ["Modified a.txt +1 -1", "Modified b.txt +1 -1"],
+            "the next read"
+        );
     }
 
     /// The same by a folder of a sparse index, which git replaces by all that is
@@ -2595,10 +2731,7 @@ mod tests {
     /// cannot be read. Git asks the packs first, does not check what they say, and
     /// goes on to the next object of the name when it cannot read one.
     fn put_lie(t: &Thread, oid: &str) {
-        let id: Vec<u8> = (0..40)
-            .step_by(2)
-            .map(|at| u8::from_str_radix(&oid[at..at + 2], 16).unwrap())
-            .collect();
+        let id = oid_bytes(oid);
         // A blob of 50 bytes, and no text that zlib takes.
         let mut pack = b"PACK\0\0\0\x02\0\0\0\x01\xB2\x03".to_vec();
         pack.extend([0xFF; 60]);
@@ -2679,13 +2812,8 @@ mod tests {
     fn test_a_folder_of_the_index_with_a_name_that_leads_out_is_no_answer() {
         let t = thread("folder-out", &[("a.txt", "one\n")]);
         let blob = git_in(&t.wt, &["rev-parse", "HEAD:a.txt"]).stdout_trimmed();
-        let bytes = |oid: &str| {
-            let at = (0..40).step_by(2);
-            at.map(|at| u8::from_str_radix(&oid[at..at + 2], 16).unwrap())
-                .collect::<Vec<u8>>()
-        };
         let put_tree = |mode: &str, name: &str, oid: &str| {
-            let tree = [format!("{mode} {name}\0").as_bytes(), &bytes(oid)].concat();
+            let tree = [format!("{mode} {name}\0").as_bytes(), &oid_bytes(oid)].concat();
             let put = ["hash-object", "-t", "tree", "--literally", "-w", "--stdin"];
             let put = cli::run_with_stdin(&args_in(&t.wt, &put), &tree, READ_TIMEOUT).unwrap();
             assert!(put.success(), "{}", put.stderr);
@@ -2759,9 +2887,15 @@ mod tests {
                 repo: TempRepo::new("unused"),
                 wt: t.wt.clone(),
             };
-            // Written again as it was.
-            t.write("large.csv", &large);
-            t.write("s/secret.csv", &large);
+            // Written again as it was, and at another second: git on Linux may
+            // compare no more of a time.
+            for (name, hours) in [("large.csv", 2), ("s/secret.csv", 3)] {
+                t.write(name, &large);
+                let hours = Duration::from_hours(hours + u64::from(is_in_base));
+                let file = File::options().write(true).open(t.wt.join(name));
+                let file = file.unwrap();
+                file.set_modified(SystemTime::now() - hours).unwrap();
+            }
             // As git keeps the large ones, and small enough.
             t.write("copy.csv", &large.replace('\r', ""));
             git_in(&t.wt, &["add", "copy.csv"]);
@@ -2788,7 +2922,7 @@ mod tests {
         }
         // Of another size it is another file, and git need not read it for that.
         // Git reads one that is as new as the index.
-        let old = std::time::SystemTime::now() - Duration::from_hours(1);
+        let old = SystemTime::now() - Duration::from_hours(1);
         let secret = File::options().write(true).open(t.wt.join("s/secret.csv"));
         secret.unwrap().set_modified(old).unwrap();
         git_in(&t.wt, &["add", "-A"]);

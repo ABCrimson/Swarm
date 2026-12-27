@@ -66,7 +66,7 @@
 //! them inside `tokio::task::spawn_blocking`.
 
 #[cfg(not(target_os = "linux"))]
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::path::Path;
@@ -765,22 +765,52 @@ impl Watch {
                 true,
                 ProcessRefreshKind::nothing().with_memory(),
             );
-            let mut looked_at = HashSet::from([self.git]);
-            let mut is_new = true;
-            while is_new {
-                is_new = false;
-                for (pid, process) in system.processes() {
-                    let is_below = process.parent().is_some_and(|it| looked_at.contains(&it));
-                    is_new |= is_below && looked_at.insert(*pid);
-                }
-            }
-            let mut looked_at = looked_at.iter().filter_map(|pid| system.process(*pid));
+            let running = system.processes().iter();
+            let running = running.map(|(pid, process)| Running {
+                pid: *pid,
+                parent: process.parent(),
+                started: process.start_time(),
+            });
+            let looked_at = started_by(self.git, &running.collect::<Vec<_>>());
+            let mut looked_at = looked_at.keys().filter_map(|pid| system.process(*pid));
             looked_at.any(|process| allocated(process) > self.most)
         });
         // The look takes its time too.
         self.next = Instant::now() + WATCH_INTERVAL;
         sees_too_much
     }
+}
+
+/// A process, as far as it bears on what started it.
+#[cfg(not(target_os = "linux"))]
+struct Running {
+    pid: Pid,
+    parent: Option<Pid>,
+    /// In whole seconds since 1970, and 0 where the system does not say it.
+    started: u64,
+}
+
+/// `git` and what it started, and what that started, each with its start; empty
+/// when `git` does not run any more.
+///
+/// The number of a parent is not enough: Windows gives that of a process that
+/// ended to a new one, and does not change it in what the old one started. So
+/// nothing counts that is older than what has its parent's number now.
+#[cfg(not(target_os = "linux"))]
+fn started_by(git: Pid, running: &[Running]) -> HashMap<Pid, u64> {
+    let own = running.iter().find(|process| process.pid == git);
+    let mut found: HashMap<Pid, u64> = own.map(|git| (git.pid, git.started)).into_iter().collect();
+    let mut is_new = true;
+    while is_new {
+        is_new = false;
+        for process in running {
+            let parent = process.parent.and_then(|parent| found.get(&parent));
+            if parent.is_some_and(|started| *started <= process.started) {
+                is_new |= found.insert(process.pid, process.started).is_none();
+            }
+        }
+    }
+    found
 }
 
 /// What `process` allocated: not the packs that it maps, where the system tells
@@ -1404,6 +1434,40 @@ mod tests {
         let why = run_with(30_000_000).unwrap_err().to_string();
         assert!(why.contains("of memory"), "{why}");
         assert!(at.elapsed() < Duration::from_secs(5), "{:?}", at.elapsed());
+    }
+
+    /// Windows gives the number of a process that ended to another one, and goes on
+    /// to name it as the parent of what the first one started.
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn test_what_a_former_owner_of_gits_number_started_is_not_gits() {
+        let running = |list: &[(u32, u32, u64)]| {
+            let list = list.iter().map(|&(pid, parent, started)| Running {
+                pid: Pid::from_u32(pid),
+                parent: Some(Pid::from_u32(parent)),
+                started,
+            });
+            let found = started_by(Pid::from_u32(10), &list.collect::<Vec<_>>());
+            let mut found: Vec<u32> = found.into_keys().map(Pid::as_u32).collect();
+            found.sort_unstable();
+            found
+        };
+        // In no order, as the system lists them.
+        let of_git = [(12, 11, 101), (11, 10, 100), (10, 1, 100), (13, 12, 101)];
+        assert_eq!(running(&of_git), [10, 11, 12, 13]);
+        let others = [
+            // Of the one that had git's number before, and what that one started.
+            (20, 10, 99),
+            (21, 20, 200),
+            // Of the one that had the number of git's child before.
+            (22, 11, 99),
+            // One whose start is not known.
+            (23, 10, 0),
+            // One that names itself.
+            (40, 40, 200),
+        ];
+        assert_eq!(running(&[&of_git[..], &others].concat()), [10, 11, 12, 13]);
+        assert_eq!(running(&others), [0; 0], "git has ended");
     }
 
     /// What stopped git comes after its warnings, however many there are.

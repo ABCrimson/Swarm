@@ -1,6 +1,25 @@
 //! A git directory of our own, in which git can be asked about a worktree
 //! without obeying its repository.
 //!
+//! A read of what a thread changed keeps five promises, for the list as for a
+//! patch:
+//!
+//! 1. Nothing of the repository is run.
+//! 2. No file outside the worktree is read or told.
+//! 3. No other machine is contacted.
+//! 4. What was not compared is said, and never told as unchanged.
+//! 5. The answer, which may be an error, comes within the limits of time and
+//!    memory that are set here, in [`super::changes`] and in [`super::cli`].
+//!
+//! They hold for every state of the worktree, of the index, of the refs and of
+//! the repository's own configuration, but for what the end of this text names.
+//! And they hold for every object store in which one name stands for one object,
+//! whatever is missing from it. One in which a name stands for two different
+//! objects is a forgery that git itself never notices: it takes the object that it
+//! comes to first, which need not be the same one the next time, and does not
+//! check it against its name. The ways to use one that are known are closed, and
+//! beyond them nothing is promised.
+//!
 //! The repository of a thread is an agent's, and a plain `git diff` in it runs
 //! what its configuration names: it runs the clean filter and `core.fsmonitor`,
 //! and it writes the index, even with `GIT_OPTIONAL_LOCKS=0`, `--no-ext-diff`
@@ -38,10 +57,13 @@
 //!   which obeys the submodule's own configuration. `.gitmodules` can ask for
 //!   it against `diff.ignoreSubmodules`, so [`Sealed::run`] gives every `diff`
 //!   `--ignore-submodules=dirty`, also for one that was not marked.
-//! - Git writes no object that one of its object directories has, and sets that
-//!   object's time to now instead, in the repository too. `hash-object -w`
-//!   stores only what is not there, and `write-tree` does not see the
-//!   repository's objects.
+//! - What git writes goes into the private directory. But an object that one of
+//!   its object directories has is not written, and gets the time of now instead,
+//!   it or the pack that it is in, in the repository too. `hash-object -w` stores
+//!   only what is not there, and `write-tree` does not see the repository's
+//!   objects. When git loads a sparse index it writes trees unasked. So the time
+//!   of an object or of a pack of the repository can change, and its content does
+//!   not.
 //! - A crash or a kill leaves the private directory behind, with a copy of the
 //!   index and perhaps a file's content. Every read removes the ones that are
 //!   over an hour old ([`sweep`]).
@@ -72,10 +94,16 @@
 //! ([`super::changes`]). An object can be a short description of a very large
 //! one, so git may allocate only so much in one piece (`GIT_ALLOC_LIMIT`).
 //!
-//! The count is not the last word. A repository can hold two objects of one name,
-//! and git takes the one that it comes to first and does not check it against its
-//! name: what it lists can be another tree than the one it expands. So whatever
-//! git reads, it gets only so much memory altogether ([`super::cli`]).
+//! In a store with two objects of one name, the tree that git lists for the count
+//! can be another one than the tree that it expands or compares after it. Three
+//! ways to that are closed. The type that git gives for a name decides nothing
+//! ([`Sealed::unfold`]). Git comes to the packs in another order once it has looked
+//! for an object that is missing, so a folder of the index whose tree is missing,
+//! which stands for nothing, is taken out of the copy without git
+//! ([`Sealed::cut_entries`]). And in another order once it has read a file's
+//! object, so it reads none while it walks through the base
+//! ([`Sealed::take_the_time_away`]). The count is not the last word all the same:
+//! whatever git reads, it gets only so much memory altogether ([`super::cli`]).
 //!
 //! A file of the worktree can be too large for one piece as well. Git needs it
 //! whole when it has to convert its line ends, and gives up otherwise, with every
@@ -94,6 +122,8 @@
 //! - Git believes the repository's objects, and so does a read. Git checks that a
 //!   commit and its first tree are what their names say, and not the trees below.
 //!   An object that was overwritten can hide a change.
+//! - A file that has the size and the times that the index has for it is as the
+//!   index has it, unless it is as new as the index: git does not open it.
 //! - A file or a submodule that the index marks "skip worktree" and that is not
 //!   on the disk is what the index has for it, and is not gone, as in every sparse
 //!   checkout.
@@ -104,6 +134,11 @@
 //! - Git can be kept at work for as long as a read may last: by thousands of
 //!   files that it compares to find a renamed one, or by folders without a file
 //!   that hold one another.
+//!   Outside Linux it can have more than its memory for the moment until it is
+//!   looked at again.
+//! - What is told of a file is what it was at some moment of the read. One that
+//!   changes after the refresh and has its old size and times again is told by the
+//!   next read. On Linux git may compare no more than the seconds of a time.
 //! - Something that runs at the same time can swap a directory for a link while
 //!   git runs, or put a folder with a `.git` in the place of a file between the
 //!   refresh and a later run, which then goes there.
@@ -118,7 +153,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fmt::Display;
 use std::fs::{self, DirBuilder, File, FileType};
-use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -267,7 +302,7 @@ pub(super) struct Sealed {
     trusts_mode: bool,
     /// The most that git may allocate in one piece.
     piece: u64,
-    /// The environment of every run, but for the repository's objects.
+    /// The environment of every run, but for the repository's objects and `piece`.
     env: Vec<(&'static str, OsString)>,
     /// The repository's objects, as `GIT_ALTERNATE_OBJECT_DIRECTORIES` takes them.
     objects: OsString,
@@ -283,13 +318,22 @@ struct Astray {
     names: Vec<u8>,
     /// Those of them that this system does not have; lossy UTF-8.
     nameless: Vec<String>,
-    /// The entries that stand for a whole folder: its path with a `/` behind it,
-    /// and the name of its tree.
-    folders: Vec<(Vec<u8>, String)>,
+    /// The entries that stand for a whole folder.
+    folders: Vec<Folder>,
     /// For all that git makes of the index, its shared part and its folders.
     written: Room,
     /// For all that is kept here.
     held: Room,
+}
+
+/// An entry of a sparse index that stands for a whole folder.
+struct Folder {
+    /// Its path, with a `/` behind it.
+    path: Vec<u8>,
+    /// The name of its tree.
+    tree: String,
+    /// Where in the file the entry has its flags.
+    flags_at: u64,
 }
 
 impl Astray {
@@ -306,15 +350,20 @@ impl Astray {
 
     /// Looks at an entry of an index.
     fn read(&mut self, path: &[u8], entry: Entry, oid: &[u8]) -> io::Result<()> {
-        if path.is_empty() {
-            // It has its name in the shared part.
-            return Ok(());
-        }
         if !entry.is_folder() {
-            return self.look_at(path);
+            // One without a path has it in the shared part.
+            return if path.is_empty() {
+                Ok(())
+            } else {
+                self.look_at(path)
+            };
         }
         self.keep(path.len() + 2 * oid.len())?;
-        self.folders.push((path.to_owned(), hexadecimal(oid)));
+        self.folders.push(Folder {
+            path: path.to_owned(),
+            tree: hexadecimal(oid),
+            flags_at: entry.flags_at,
+        });
         Ok(())
     }
 
@@ -394,31 +443,40 @@ impl Sealed {
     /// Looks at every name that the folders of a sparse index stand for. Git puts
     /// all of them in the place of each folder when it loads such an index, and a
     /// few small trees can stand for more than it has memory for. So they are
-    /// counted before it loads the copy.
-    fn unfold(&self, astray: &mut Astray) -> Result<(), AppError> {
-        let folders = std::mem::take(&mut astray.folders);
+    /// counted before it loads the copy. A folder whose tree is not there stands for
+    /// nothing, and git gets no entry of it.
+    fn unfold(&mut self, astray: &mut Astray) -> Result<(), AppError> {
+        let mut folders = std::mem::take(&mut astray.folders);
         if folders.is_empty() {
             return Ok(());
         }
-        // A folder whose tree is not there stands for nothing, for git too. What
-        // is there is listed whatever type it has: another object of its name can
-        // give that one, and git goes on to the tree when it comes to need it.
-        let oids: String = folders.iter().flat_map(|(_, oid)| [oid, "\n"]).collect();
+        // What is there is listed whatever type it has: another object of its name
+        // can give that one, and git goes on to the tree when it comes to need it.
+        let trees = folders.iter().flat_map(|folder| [&*folder.tree, "\n"]);
+        let oids: String = trees.collect();
         let ask = ["cat-file", "--batch-check=%(objecttype)"];
         let most = folders.len().saturating_mul(MAX_OBJECT_NAME);
         let kinds = self.run(&ask, Some(oids.as_bytes()), most)?;
         if kinds.cut || !kinds.output.success() {
             return Err(unfinished("cat-file", &kinds));
         }
+        let mut kinds = kinds.output.stdout.split(|&byte| byte == b'\n');
+        let mut missing = HashSet::new();
+        folders.retain(|folder| {
+            let is_there = !kinds.next().unwrap_or_default().ends_with(b" missing");
+            is_there || !missing.insert(folder.flags_at)
+        });
+        if !missing.is_empty() {
+            self.cut_entries(&missing)?;
+        }
+        if folders.is_empty() {
+            return Ok(());
+        }
         // One tree of all the folders, each with its number for a name, in the
         // order in which git will read them.
-        let kinds = kinds.output.stdout.split(|&byte| byte == b'\n');
-        let list: Vec<String> = folders
-            .iter()
-            .zip(kinds)
-            .enumerate()
-            .filter(|(_, (_, kind))| !kind.ends_with(b" missing"))
-            .map(|(at, ((_, oid), _))| format!("040000 tree {oid}\t{at:010}\0"))
+        let list = folders.iter().enumerate();
+        let list: Vec<String> = list
+            .map(|(at, folder)| format!("040000 tree {}\t{at:010}\0", folder.tree))
             .collect();
         let make = ["mktree", "-z", "--missing"];
         let made = self.run(&make, Some(list.concat().as_bytes()), MAX_OBJECT_NAME)?;
@@ -432,9 +490,10 @@ impl Sealed {
                 .next()
                 .and_then(|at| str::from_utf8(at).ok()?.parse().ok());
             let folder = folder.and_then(|at: usize| folders.get(at));
-            let (Some((folder, _)), Some(rest)) = (folder, parts.next()) else {
+            let (Some(folder), Some(rest)) = (folder, parts.next()) else {
                 return Err(AppError::Git("unexpected `git ls-tree` record".to_owned()));
             };
+            let folder = &folder.path;
             if !astray.written.has_entry(folder.len() + rest.len()) {
                 return Err(too_many());
             }
@@ -451,6 +510,30 @@ impl Sealed {
         } else {
             Err(refused("ls-tree", &listed.output))
         }
+    }
+
+    /// Takes the entries whose flags are at one of `cut` out of the copied index,
+    /// without git, which would load it and look for the trees of its folders: see
+    /// the module's doc.
+    fn cut_entries(&mut self, cut: &HashSet<u64>) -> Result<(), AppError> {
+        let index = self.private.0.join("index");
+        let without = self.private.0.join("index.cut");
+        let from = File::open(&index)?;
+        let meta = from.metadata()?;
+        let to = File::create_new(&without)?;
+        let read = BufReader::new(&from);
+        let oid_len = oid_len(self.sha256);
+        let write = BufWriter::new(&to);
+        index_file::copy_without(cut, read, meta.len(), oid_len, self.until, write)
+            .map_err(|why| not_read(&why))?;
+        // As in [`copy_aged`].
+        to.set_modified(meta.modified()?)?;
+        // In version 4 it may have been shorter.
+        let more = to.metadata()?.len().saturating_sub(meta.len());
+        self.piece += INDEX_IN_MEMORY * more;
+        drop((from, to));
+        fs::rename(without, index)?;
+        Ok(())
     }
 
     /// Gives `each` the path of every file below `tree`, without looking at any.
@@ -755,7 +838,6 @@ impl Sealed {
             ("GIT_LITERAL_PATHSPECS", "1".into()),
             ("GIT_NO_REPLACE_OBJECTS", "1".into()),
             ("GIT_PAGER", "cat".into()),
-            ("GIT_ALLOC_LIMIT", piece.to_string().into()),
         ];
         env.extend(no_fetch());
         let sealed = Self {
@@ -831,11 +913,13 @@ impl Sealed {
         let command = cli::subcommand(args);
         let mut args = args.to_vec();
         let mut env = self.env.clone();
+        env.push(("GIT_ALLOC_LIMIT", self.piece.to_string().into()));
         let is_kept_away = command == "diff" && !self.kept_away.is_empty();
         // Behind the subcommand, which a setting can stand before.
         let options = 1 + args.iter().position(|&arg| arg == command).unwrap_or(0);
         if command == "diff" {
             args.insert(options, "--ignore-submodules=dirty");
+            self.take_the_time_away()?;
         }
         if is_kept_away {
             env.push(("GIT_LITERAL_PATHSPECS", "0".into()));
@@ -878,6 +962,35 @@ impl Sealed {
             },
             each,
         )
+    }
+
+    /// Makes the copied index one of no time, so that a `diff` opens no file while
+    /// it walks through the base: see the module's doc. Git would compare each one
+    /// that is as new as the index, or newer, and [`Self::refresh`] did.
+    ///
+    /// Git takes the time 0 for none, and no file is new by it. By the latest time
+    /// that an index can name, in the year 2106, the files of that second would be.
+    /// It is for a temp directory that has no year 1970: FAT begins in 1980, ends
+    /// in 2107 and has only even seconds.
+    fn take_the_time_away(&self) -> Result<(), AppError> {
+        let index = self.private.0.join("index");
+        let index = File::options().write(true).open(index);
+        let Some(index) = absent_is_fine(index)? else {
+            return Ok(());
+        };
+        let is_held = |seconds: u32| {
+            let time = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds.into());
+            let held = index.set_modified(time).and_then(|()| index.metadata());
+            held.and_then(|meta| meta.modified())
+                .is_ok_and(|held| held == time)
+        };
+        if [0, u32::MAX - 1].into_iter().any(is_held) {
+            Ok(())
+        } else {
+            Err(AppError::Git(
+                "the system's temp directory does not keep the time of a file".to_owned(),
+            ))
+        }
     }
 
     /// From here on no `diff`, whose arguments must end with `--`, looks at any of
@@ -1375,7 +1488,15 @@ fn copy_index(
             from.display()
         )));
     };
-    match read_copy(&copy, &from, sha256, until, astray)? {
+    let shared = read_copy(&copy, &from, sha256, until, astray)?;
+    if !astray.folders.is_empty() {
+        // Git writes none, and an entry of the own part could give a folder of the
+        // shared part another tree than the one that would be looked at.
+        return Err(incomparable(
+            &"it is split, and has an entry for a whole folder",
+        ));
+    }
+    match shared {
         None => Ok(bytes + shared_bytes),
         Some(_) => Err(AppError::Git(format!(
             "{} is no shared part: it is split itself",
@@ -1402,8 +1523,10 @@ fn read_copy(
     let bytes = file.metadata()?.len();
     let mut written = std::mem::replace(&mut astray.written, Room::new(0));
     let index = BufReader::new(&file);
-    let look_at = |path: &[u8], entry, oid: &[u8]| astray.read(path, entry, oid);
     let oid_len = oid_len(sha256);
+    let look_at = |path: &[u8], entry, start: &[u8]| {
+        astray.read(path, entry, index_file::oid_in(start, oid_len))
+    };
     let read = index_file::read_through(index, bytes, oid_len, until, &mut written, look_at);
     astray.written = written;
     let read = read.map_err(|why| match why.kind() {
@@ -1482,7 +1605,9 @@ mod tests {
 
     use super::*;
     use crate::git::cli::CREATE_TIMEOUT;
-    use crate::git::test_support::{TempRepo, arm, bytes_below, git_in, link_dir, write_file};
+    use crate::git::test_support::{
+        TempRepo, arm, bytes_below, git_in, link_dir, oid_bytes, write_file,
+    };
     use crate::test_support::temp_dir;
 
     impl Sealed {
@@ -1533,6 +1658,23 @@ mod tests {
                 (path, time)
             })
             .collect()
+    }
+
+    /// Makes the files below `objects` an hour old, and returns their times.
+    fn make_old(objects: &Path) -> Vec<(PathBuf, SystemTime)> {
+        for path in bytes_below(objects).into_keys() {
+            let mut permissions = fs::metadata(&path).unwrap().permissions();
+            #[expect(
+                clippy::permissions_set_readonly_false,
+                reason = "a fixture's object, which Windows opens for a new time only so"
+            )]
+            permissions.set_readonly(false);
+            fs::set_permissions(&path, permissions).unwrap();
+            let file = File::options().write(true).open(&path).unwrap();
+            file.set_modified(SystemTime::now() - Duration::from_hours(1))
+                .unwrap();
+        }
+        times_below(objects)
     }
 
     #[test]
@@ -1684,24 +1826,9 @@ mod tests {
         let repo = TempRepo::new("freshen");
         let wt = repo.add_worktree("wt", "swarm/freshen");
         let objects = repo.root().join(".git/objects");
-        let make_old = || {
-            for path in bytes_below(&objects).into_keys() {
-                let mut permissions = fs::metadata(&path).unwrap().permissions();
-                #[expect(
-                    clippy::permissions_set_readonly_false,
-                    reason = "a fixture's object, which Windows opens for a new time only so"
-                )]
-                permissions.set_readonly(false);
-                fs::set_permissions(&path, permissions).unwrap();
-                let file = File::options().write(true).open(&path).unwrap();
-                file.set_modified(SystemTime::now() - Duration::from_hours(1))
-                    .unwrap();
-            }
-            times_below(&objects)
-        };
         let store = ["hash-object", "-w", "--stdin"];
 
-        let old = make_old();
+        let old = make_old(&objects);
         cli::run_with_stdin(&args_in(&wt, &store), b"hello\n", READ_TIMEOUT).unwrap();
         // Without what the index remembers of the trees that were written.
         git_in(&wt, &["read-tree", "--empty"]);
@@ -1722,7 +1849,7 @@ mod tests {
             "the control: the blob and the tree get new times"
         );
 
-        let old = make_old();
+        let old = make_old(&objects);
         let sealed = Sealed::open(&wt, soon()).unwrap();
         let mut names = Vec::new();
         for text in [b"hello\n".as_slice(), b"new\n"] {
@@ -2502,6 +2629,81 @@ mod tests {
         assert_eq!(says(&sealed, &names), "assumed.txt");
     }
 
+    /// Git writes no index that is split and has an entry for a whole folder. In
+    /// such a one the own part could give a folder of the shared part another tree,
+    /// in an entry that has no name.
+    #[test]
+    fn test_a_split_index_with_a_folder_is_no_answer() {
+        let repo = TempRepo::new("split-folder");
+        repo.write("in/a.txt", "one\n");
+        repo.write("out/b.txt", "one\n");
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-m", "two folders"]);
+        repo.git(&["sparse-checkout", "init", "--cone", "--sparse-index"]);
+        repo.git(&["sparse-checkout", "set", "in"]);
+        let git_dir = repo.root().join(".git");
+        let folded = fs::read(git_dir.join("index")).unwrap();
+        let other = repo.git(&["rev-parse", "HEAD:in"]).stdout_trimmed();
+        // It is named after its checksum.
+        let shared = hexadecimal(folded.last_chunk::<20>().unwrap());
+        fs::write(git_dir.join(format!("sharedindex.{shared}")), &folded).unwrap();
+        let count = u32::from_be_bytes(folded[8..12].try_into().unwrap());
+
+        // Two bitmaps of the entries of the shared part, for what is gone and for
+        // what is replaced: how many bits, how many words of 64, a word that says
+        // that one follows, that one, and where the first one is.
+        let bitmap = |bits: u64| {
+            let words = [1_u64 << 33, bits].map(u64::to_be_bytes).concat();
+            [&count.to_be_bytes()[..], &[0, 0, 0, 2], &words, &[0; 4]].concat()
+        };
+        // The entry of `out/`, the second one after `README.md`, or none.
+        for is_replaced in [false, true] {
+            let mut index = b"DIRC\0\0\0\x03\0\0\0".to_vec();
+            index.push(u8::from(is_replaced));
+            if is_replaced {
+                index.extend([0; 24]);
+                index.extend(0o040_000_u32.to_be_bytes());
+                index.extend([0; 12]);
+                index.extend(oid_bytes(&other));
+                index.extend([0x40, 0, 0x40, 0]);
+                index.extend([0; 8]);
+            }
+            let replaced = u64::from(is_replaced) << (count - 1);
+            let link = [oid_bytes(&shared), bitmap(0), bitmap(replaced)].concat();
+            index.extend(b"link");
+            index.extend(u32::try_from(link.len()).unwrap().to_be_bytes());
+            index.extend(link);
+            index.extend([0; 20]);
+            fs::write(git_dir.join("index"), &index).unwrap();
+            let read = Sealed::open(repo.root(), soon());
+            let read = read.map(|sealed| says(&sealed, &["ls-files"]));
+            assert_matches!(&read, Err(AppError::Git(why)) if why.contains("split"), "{read:?}");
+        }
+    }
+
+    /// Git writes the trees of a sparse index that it loads, and one that is there
+    /// already gets a new time, or the pack that it is in.
+    #[test]
+    fn test_a_sparse_index_changes_no_more_than_the_time_of_an_object() {
+        let repo = TempRepo::new("sparse-times");
+        repo.write("in/a.txt", "one\n");
+        repo.write("out/b.txt", "one\n");
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-m", "two folders"]);
+        repo.git(&["repack", "-a", "-d"]);
+        repo.git(&["sparse-checkout", "init", "--cone", "--sparse-index"]);
+        repo.git(&["sparse-checkout", "set", "in"]);
+        let objects = repo.root().join(".git/objects");
+        make_old(&objects);
+        let (bytes, times) = (bytes_below(repo.base()), times_below(repo.base()));
+        let sealed = Sealed::open(repo.root(), soon()).unwrap();
+        assert_eq!(says(&sealed, &["diff", "--name-only", "HEAD"]), "");
+        assert_eq!(bytes_below(repo.base()), bytes);
+        for (now, then) in times_below(repo.base()).iter().zip(&times) {
+            assert!(now == then || now.0.starts_with(&objects), "{now:?}");
+        }
+    }
+
     /// The index can say that a directory is as a tree of the repository has it
     /// (`TREE`), and git then does not look at its entries.
     #[test]
@@ -2603,6 +2805,46 @@ mod tests {
             .unwrap();
         let taken = private_index_time(&wt);
         assert_eq!(taken, fs::metadata(&index).unwrap().modified().unwrap());
+    }
+
+    /// Nor does it get younger when the entry of a folder is cut out of it, whose
+    /// tree is missing. Then git may have more for what is longer now.
+    #[test]
+    fn test_a_folder_that_is_cut_out_leaves_the_index_as_old_as_it_is() {
+        let repo = TempRepo::new("racy-cut");
+        arm_fetch(&repo);
+        let (mut sealed, astray) = Sealed::assemble(repo.root(), soon(), MAX_PIECE).unwrap();
+        let index = sealed.dir().join("index");
+        let then = SystemTime::now() - Duration::from_hours(1);
+        let file = File::options().write(true).open(&index).unwrap();
+        file.set_modified(then).unwrap();
+        drop(file);
+        let before = fs::metadata(&index).unwrap();
+        let piece = sealed.piece;
+        sealed.leave_out(astray).unwrap();
+        let after = fs::metadata(&index).unwrap();
+        assert!(after.len() < before.len(), "{after:?}");
+        assert_eq!(after.modified().unwrap(), before.modified().unwrap());
+        assert_eq!(sealed.piece, piece);
+        assert_eq!(says(&sealed, &["ls-files"]), "README.md\nin/a.txt");
+
+        // Many names that version 4 does not write in full.
+        let names = (0..500).map(|at| format!("in/{}{at:03}", "x".repeat(100)));
+        for name in names {
+            repo.write(&name, "");
+        }
+        // So that git leaves the folder what it is.
+        repo.git(&["config", "--worktree", "index.sparse", "true"]);
+        repo.git(&["update-index", "--index-version", "4"]);
+        repo.git(&["add", "in"]);
+        let (mut sealed, astray) = Sealed::assemble(repo.root(), soon(), MAX_PIECE).unwrap();
+        let index = sealed.dir().join("index");
+        assert_eq!(fs::read(&index).unwrap()[7], 4);
+        let (before, piece) = (fs::metadata(&index).unwrap().len(), sealed.piece);
+        sealed.leave_out(astray).unwrap();
+        let after = fs::metadata(&index).unwrap().len();
+        assert!(after > before, "{after} after {before}");
+        assert_eq!(sealed.piece, piece + INDEX_IN_MEMORY * (after - before));
     }
 
     /// Nor do the marks make it younger, once git has written it.

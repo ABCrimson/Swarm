@@ -838,7 +838,7 @@ if (context.turns.length === 0) {
 
 Read-only: the files that differ between a worker's worktree and the commit it began at (`baseCommit` in [`list_workers`](#list_workers)). It holds everything that differs from that commit, whoever changed it: committed, staged, unstaged and untracked files, and also what came into the worktree by a merge or a rebase. It answers for a worker that has ended as long as its worktree is still there. Emits no events.
 
-Nothing in the repository is obeyed or written: see [Reading A Worktree](architecture.md#reading-a-worktree), which also names what the withholding does not cover.
+Nothing in the repository is obeyed, and git writes into a directory of the read's own. In the repository no more than the time of an object or of a pack can change, and its content does not. [Reading A Worktree](architecture.md#reading-a-worktree) says what the read promises and what it does not cover.
 
 **Parameters:**
 
@@ -886,7 +886,7 @@ Nothing in the repository is obeyed or written: see [Reading A Worktree](archite
 | `Too Many Files Changed To Rule Out A Renamed Credential` | is new, and could be a renamed credential: one was deleted and git did not compare it with every new file, because there are too many or because it took more than half of the time that was left, or git's listing was cut |
 | `Could Be A Credential From Behind A Link` | is new, and a credential of the base is behind a link now, where git does not look: this could be it |
 
-**What an empty `files` does not say.** Whether the folder of a submodule is at the commit that the index has for it is not known, because only the submodule's own repository could say it, and that can be on another machine: `notCompared` names these. Ignored files are not looked at. A tracked file or a submodule that is marked "skip worktree" and is not on the disk, as in every sparse checkout, is taken for what the index has for it: it is listed when that differs from the base, and its patch shows that; otherwise it counts as unchanged. A file that was rewritten with the same length and given its old modification time counts as unchanged, as it does for `git status`. A read that could not be finished is never an empty list: it is an error, or `truncated` is `true`.
+**What an empty `files` does not say.** Whether the folder of a submodule is at the commit that the index has for it is not known, because only the submodule's own repository could say it, and that can be on another machine: `notCompared` names these. Ignored files are not looked at. A tracked file or a submodule that is marked "skip worktree" and is not on the disk, as in every sparse checkout, is taken for what the index has for it: it is listed when that differs from the base, and its patch shows that; otherwise it counts as unchanged. A file that was rewritten with the same length and given its old modification time counts as unchanged, as it does for `git status`. What is told of a file is what it was at some moment of the read. A read that could not be finished is never an empty list: it is an error, or `truncated` is `true`.
 
 **Errors:** plain strings.
 
@@ -901,7 +901,7 @@ Nothing in the repository is obeyed or written: see [Reading A Worktree](archite
 | `This Thread's Repository Stands For Too Many Files, So They Cannot Be Compared.` | The names in the index or in the base, with what git keeps beside each, are over 512 MiB together (about four million files), or the names in the index that the base does not have are over 256 MiB together, with about 160 bytes counted beside each (some 1.2 million files). A few small objects of a repository can stand for that many, so they are counted before git has to hold them |
 | `Too Many Reads Are Running. Try Again.` | Two comparisons were running and neither ended within 15 s |
 | ``Git Error: `git <command>` Timed Out After <n>s`` | The comparison did not end within 60 s, or git did not say within 15 s where the repository is |
-| `Git Error: ...`, `IO Error: ...` | Git or the disk failed otherwise, git needed more than 4 GiB of memory, or the index is one that is not read: it is damaged, a link or over 512 MiB, or names a file outside the worktree or in a way that git does not write (`d//f`). A base commit with such a name is not compared either |
+| `Git Error: ...`, `IO Error: ...` | Git or the disk failed otherwise, git needed more than 4 GiB of memory, or the index is one that is not read: it is damaged, a link or over 512 MiB, is split and has an entry for a whole folder, which git does not write, or names a file outside the worktree or in a way that git does not write (`d//f`). A base commit with such a name is not compared either |
 
 **Example:**
 
