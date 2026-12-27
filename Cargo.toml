@@ -144,7 +144,7 @@ rustix                    = { version = "=1.1.7", default-features = false, feat
 # desktop OS, each a feature that is inert elsewhere (`keychain` = macOS
 # Keychain, `windows` = Windows Credential Manager, `zsecret` = the Secret
 # Service over zbus on Linux). 5.x has no default features.
-keyring                   = { version = "=5.0.0-alpha.1", features = ["keychain", "windows", "zsecret"] }
+keyring                   = { version = "=5.0.0-alpha.2", features = ["keychain", "windows", "zsecret"] }
 # `Zeroizing<String>` for secrets held in memory; the same version the
 # lock already carries through rustls.
 zeroize                   = "=1.9.2"
