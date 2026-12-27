@@ -53,7 +53,15 @@ describe("useThreadFacts", () => {
     expect(vi.mocked(writeConfig).mock.calls).toEqual([
       [
         "thread_facts",
-        { [A]: { ...NO_FACTS, title: "Tides", pinned: true, changedAt: NOW + 400 } },
+        {
+          [A]: {
+            ...NO_FACTS,
+            title: "Tides",
+            pinned: true,
+            placedAt: NOW,
+            changedAt: NOW + 400,
+          },
+        },
       ],
     ]);
   });
@@ -360,6 +368,111 @@ describe("what a window changed that was closed while the server was away", () =
     expect(localStorage).toHaveLength(0);
   });
 
+  /** What a window of another browser does meanwhile: it has a storage of its own. */
+  const elsewhere = async (
+    does: (window: Awaited<ReturnType<typeof openWindow>>) => unknown,
+    after = 60_000,
+  ): Promise<void> => {
+    const ours = { ...localStorage };
+    localStorage.clear();
+    await vi.advanceTimersByTimeAsync(after);
+    await does(await openWindow());
+    await written();
+    localStorage.clear();
+    for (const [key, value] of Object.entries(ours)) localStorage.setItem(key, value);
+  };
+  const SETTLE = { settledAt: NOW, pinned: false, snoozedUntil: null };
+
+  it("does not settle a thread that somebody pinned after that, and saves its title", async () => {
+    await leave(({ update }) => {
+      update(A, SETTLE);
+      update(A, { title: "Tides" });
+    });
+    await elsewhere(({ update }) => update(A, { pinned: true, settledAt: null }));
+    const { now } = await openWindow();
+    const pinned = { pinned: true, settledAt: null, snoozedUntil: null, title: "Tides" };
+    expect(rowOf(A)).toMatchObject(pinned);
+    expect(now().facts.get(A)).toMatchObject(pinned);
+    expect(localStorage).toHaveLength(0);
+  });
+
+  it("does not settle a thread that somebody settled and brought back after that", async () => {
+    await leave(({ update }) => update(A, SETTLE));
+    await elsewhere(async ({ update }) => {
+      const undo = update(A, { ...SETTLE, settledAt: NOW + 60_000 });
+      await written();
+      undo();
+    });
+    await openWindow();
+    expect(rowOf(A)).toMatchObject({ pinned: false, settledAt: null, snoozedUntil: null });
+  });
+
+  it("settles a thread that somebody only read or renamed after that", async () => {
+    await leave(({ update }) => update(A, SETTLE));
+    await elsewhere(({ markSeen, update }) => {
+      markSeen(A, 40, NOW);
+      update(A, { title: "Tides" });
+    });
+    await openWindow();
+    expect(rowOf(A)).toMatchObject({ settledAt: NOW, seenSeq: 40, title: "Tides" });
+  });
+
+  it("is read as an earlier version kept it, beside a row of that version", async () => {
+    const was = { settledAt: null, pinned: true, snoozedUntil: null };
+    const kept = JSON.stringify({ [A]: { change: SETTLE, was } });
+    server = { [A]: { ...NO_FACTS, pinned: true } };
+    localStorage.setItem("swarm.facts.old", kept);
+    installPageLocks();
+    await openWindow();
+    expect(rowOf(A)).toMatchObject(SETTLE);
+    // One that was changed by this version since stays.
+    await elsewhere(async ({ update }) => {
+      const undo = update(A, { pinned: true, settledAt: null });
+      await written();
+      undo();
+      await written();
+      update(A, { pinned: true, settledAt: null });
+    });
+    localStorage.setItem("swarm.facts.old", kept);
+    await openWindow();
+    expect(rowOf(A)).toMatchObject(was);
+  });
+
+  it("is the later one of two that were closed, whichever is read first", async () => {
+    for (const later of [1, 2]) {
+      localStorage.clear();
+      server = null;
+      const acts = [SETTLE, { pinned: true, settledAt: null }];
+      const kept = acts.map((change, at) => ({
+        [A]: { change: { ...change, placedAt: NOW + (at + 1 === later ? 9 : 1) }, was: {} },
+      }));
+      kept.forEach((one, at) => {
+        localStorage.setItem(`swarm.facts.${at}`, JSON.stringify(one));
+      });
+      installPageLocks();
+      await openWindow();
+      expect(rowOf(A)).toMatchObject(acts[later - 1] ?? {});
+      expect(localStorage).toHaveLength(0);
+    }
+  });
+
+  it("gives way in a window that stayed open too, where it waited and somebody did more since", async () => {
+    installPageLocks();
+    const { load, now, update } = await openWindow();
+    vi.mocked(readConfig).mockRejectedValueOnce(away);
+    update(A, SETTLE);
+    await written();
+    await elsewhere((other) => other.update(A, { pinned: true, settledAt: null }));
+    await load();
+    expect(rowOf(A)).toMatchObject({ pinned: true, settledAt: null });
+    expect(now().facts.get(A)).toMatchObject({ pinned: true, settledAt: null });
+    // What is done now stands, whatever the clock of the other one said.
+    server = { [A]: { ...NO_FACTS, pinned: true, placedAt: Date.now() + 60_000 } };
+    update(A, SETTLE);
+    await written();
+    expect(rowOf(A)).toMatchObject(SETTLE);
+  });
+
   it("takes back what was undone, and is left alone while its window lives", async () => {
     server = { [A]: { title: "Tides" } };
     installPageLocks();
@@ -423,7 +536,8 @@ describe("an undo", () => {
     expect(rowOf(A)).toMatchObject({ title: "T3", settledAt: NOW });
     undo();
     await written();
-    expect(rowOf(A)).toEqual({ ...theirs, changedAt: NOW + 800 });
+    // To take it back is an act too, and has a time.
+    expect(rowOf(A)).toEqual({ ...theirs, placedAt: NOW + 400, changedAt: NOW + 800 });
   });
 
   it("sets what was seen back only where its change was sent", async () => {

@@ -489,9 +489,15 @@ that was done twice cannot.
   already: the list says that, and writes the same fields once more at the next read.
 - **What the server has not taken yet this browser keeps** (`swarm.facts.<window>`), with what the server held in those
   fields before. A window that is closed while the server is away saves nothing more, so the next window that reads the
-  facts does it, field by field, and leaves out each one whose value there is no longer the one from before
-  (`takeOver`). It compares values and not times: a settle that another browser made and undid meanwhile is made again.
-  Only where the storage takes nothing does a change last as long as its window, and the list says that.
+  facts does it, and leaves out each field whose value there is no longer the one from before (`takeOver`). Only where
+  the storage takes nothing does a change last as long as its window, and the list says that.
+- **Pinned, settled and snoozed are one act, and the act has a time** (`placedAt` of a row). Values alone would not tell
+  that another browser settled the thread and took that back meanwhile. So what a closed window kept of the three goes
+  whole, and only where their values and that time are still those that it knew; of two closed windows the later act
+  stands. A window that stayed open while the server was away gives way as well where the server has a later act. What
+  is done now is never dropped for that (`WAITED_MS`), because the clocks of two machines may differ. Reading or
+  renaming a thread moves `changedAt` and not `placedAt`, and a row or a kept change of an older version has none: there
+  the values decide.
 - **Settling ends no process.** It changes where a row stands. A thread that works, asks or has a message in its queue
   cannot be settled, and the notice says why. A turn that begins or ends later in it, or in one that it started, brings
   it back. A snoozed thread wakes for less: a question, or a turn that failed since, and else when its time comes.
