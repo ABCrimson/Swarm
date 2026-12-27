@@ -4,7 +4,14 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { connectEventBus, type DomainEvent, resetEventBus } from "#lib/event-bus";
-import { appLog, isPersisted, type LogSource, PAGE_EVENTS, RecorderFeed } from "#lib/recorder/feed";
+import {
+  appLog,
+  isPersisted,
+  type LogSource,
+  PAGE_EVENTS,
+  RecorderFeed,
+  reachOf,
+} from "#lib/recorder/feed";
 import { foldLog } from "#lib/recorder/recording";
 import { invoke, listen } from "#lib/tauri";
 import { EVENT_CHANNEL } from "#lib/transport";
@@ -333,6 +340,77 @@ describe("failing and stopping", () => {
     await settle();
     expect(log.listening).toBe(1);
     expect(seqs(feed)).toEqual(range(1, 10));
+  });
+});
+
+describe("reachOf", () => {
+  const reach = (feed: RecorderFeed) => {
+    const { recording } = feed.getState();
+    return recording === null ? null : reachOf(recording);
+  };
+
+  it("goes on with what is heard and never recorded, and waits for what a jump may hide", async () => {
+    const log = new FakeLog(range(1, 10).map((seq) => event(seq)));
+    const feed = await follow(log);
+    expect(reach(feed)).toEqual({ to: 10, isBehind: false });
+    log.emit(tick(11));
+    log.emit(tick(12));
+    expect(reach(feed)).toEqual({ to: 12, isBehind: false });
+
+    // Nothing recorded was lost here, and only the log can tell.
+    const { recording: before } = feed.getState();
+    const answer = Promise.withResolvers<void>();
+    log.onRead = () => answer.promise;
+    log.emit(tick(20));
+    expect(reach(feed)).toEqual({ to: 12, isBehind: true });
+    await settle();
+    expect(reach(feed)).toEqual({ to: 12, isBehind: true });
+    answer.resolve();
+    await settle();
+    expect(reach(feed)).toEqual({ to: 20, isBehind: false });
+    // One that is no longer out does not go on.
+    expect(before === null ? null : reachOf(before)).toBeNull();
+  });
+
+  it("is behind with every recorded event until a recording has it", async () => {
+    const log = new FakeLog(range(1, 10).map((seq) => event(seq)));
+    const feed = await follow(log);
+    log.emit(event(11));
+    log.emit(tick(12));
+    expect(reach(feed)).toEqual({ to: 10, isBehind: true });
+    await settle();
+    expect(reach(feed)).toEqual({ to: 12, isBehind: false });
+    expect(seqs(feed)?.at(-1)).toBe(11);
+  });
+
+  it("has judged what it could not read, which its recording says it lacks", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const log = new FakeLog(range(1, 10).map((seq) => event(seq)));
+    const feed = await follow(log);
+    log.onRead = () => Promise.reject("Event Log: disk I/O error");
+    log.emit(event(11), true);
+    log.emit(tick(12));
+    await settle();
+    expect(reach(feed)).toEqual({ to: 12, isBehind: false });
+    expect(feed.getState().recording?.tears).toHaveLength(1);
+  });
+
+  it("is behind no more once its feed has failed, which reads nothing after that", async () => {
+    const log = new FakeLog(range(1, 10).map((seq) => event(seq)));
+    const feed = await follow(log);
+    const off = feed.subscribe(() => {
+      off();
+      log.emit(event(12));
+      throw new Error("A Reader Broke");
+    });
+    log.emit(event(11));
+    await settle();
+    expect(feed.getState()).toMatchObject({ status: "failed", error: "A Reader Broke" });
+    expect(reach(feed)).toEqual({ to: 11, isBehind: false });
+  });
+
+  it("is not known of a recording that no feed made", () => {
+    expect(reachOf(foldLog([event(1)]))).toBeNull();
   });
 });
 

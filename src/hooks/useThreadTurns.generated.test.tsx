@@ -14,7 +14,7 @@ import type { DomainEvent } from "#lib/event-bus";
 import { getLastSeq, setLastSeq } from "#lib/event-cursor";
 import type { FeedState } from "#lib/recorder/feed";
 import { fields } from "#lib/recorder/payload";
-import { LogFold } from "#lib/recorder/recording";
+import { LogFold, type Recording } from "#lib/recorder/recording";
 import type { WorkerEventsPage } from "#lib/thread/history";
 
 /** The first case of each part, and how many a part has. */
@@ -25,6 +25,8 @@ const feed = vi.hoisted(() => ({
   state: null as FeedState | null,
   retry: () => {},
   loadEarlier: () => {},
+  /** What the reader of the shared log says of the recording that is out. */
+  reach: () => ({ to: 0, isBehind: false }),
 }));
 vi.mock("#hooks/useRecorderFeed", () => ({ useRecorderFeed: () => feed }));
 vi.mock(import("#lib/thread/history"), async (original) => {
@@ -45,7 +47,9 @@ vi.mock(import("#lib/recorder/feed"), async (original) => {
     wire.add(listener);
     return () => wire.delete(listener);
   };
-  return { ...feeds, appLog: { ...feeds.appLog, subscribe } };
+  const reachOf = (recording: Recording) =>
+    recording === feed.state?.recording ? feed.reach() : null;
+  return { ...feeds, reachOf, appLog: { ...feeds.appLog, subscribe } };
 });
 
 const OTHER = "67680114-2e46-460b-ab6c-46e0bc102c25";
@@ -186,6 +190,15 @@ function world(seed: number) {
       earlierError: null,
     };
   };
+  /** It has judged what it took in, or all that came when nothing is left, and else reads on. */
+  feed.reach = () => {
+    const last = shared.rows.at(-1)?.seq ?? 0;
+    const isBehind = log.some(({ seq }) => seq > last);
+    return {
+      to: isBehind ? last : Math.max(last, getLastSeq()),
+      isBehind: isBehind && feed.state?.status === "ready",
+    };
+  };
   /** It takes in what is new, or a part of that, or says that it could not read it. */
   const follow = (isLast = false): void => {
     const known = shared.rows.at(-1)?.seq ?? 0;
@@ -246,6 +259,9 @@ async function run(seed: number): Promise<void> {
     const ids = new Set(turns.map(({ id }) => id));
     if (ids.size !== turns.length) no("a turn twice");
     if (torn && !closing && luck.isGood) no("a read is said to have failed, and none did");
+    const { to, isBehind } = feed.reach();
+    if (torn && !closing && isBehind && recording?.tears.every((tear) => tear.fromSeq >= to))
+      no("a place is said to be lost that the shared log still reads");
     // What lies before the beginning of a shared log that was read anew can be missing for a while.
     if (torn && luck.isGood && !luck.isAnew)
       no("something is missing, and every read was answered");
@@ -376,6 +392,13 @@ async function run(seed: number): Promise<void> {
   }
   await finish(isLost);
   look(tile.result.current)(getLastSeq());
+  if (feed.reach().isBehind) {
+    follow(true);
+    show();
+    trace.push("shared to its end");
+    tile.rerender();
+    look(tile.result.current)(getLastSeq());
+  }
   const { torn, closing } = tile.result.current;
   if (torn && closing) no("something is said to be read, and nothing is");
   tile.unmount();

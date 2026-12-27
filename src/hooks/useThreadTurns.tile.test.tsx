@@ -1,9 +1,10 @@
 // What the tile claims of a thread whose beginning is read page by page: that a turn is whole, what
 // the thread cost, where it worked and what ended a turn, all by the recording that is shown.
 
-import { act, render, screen } from "@testing-library/react";
+import { act, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ThreadTile } from "#components/thread/ThreadTile";
+import { useThreadTurns } from "#hooks/useThreadTurns";
 import type { DomainEvent } from "#lib/event-bus";
 import type { FeedState } from "#lib/recorder/feed";
 import { foldLog } from "#lib/recorder/recording";
@@ -225,4 +226,30 @@ it("says that a place is only being read, and that it is lost once that has fail
   await wait();
   expect(screen.queryByText("Part Of This Thread Is Still Being Read.")).toBeNull();
   expect(screen.getByRole("alert")).toHaveTextContent("Part Of The Log Could Not Be Read");
+});
+
+it("calls no place lost while the shared log is read again, which can bring it", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const log = threeTurns(true);
+  const first = log.filter(({ seq }) => seq < seqOf(log, "u-c3.ts"));
+  invoke.mockImplementationOnce(whole(first)).mockRejectedValue("Event Log: disk I/O error");
+  const { unmount } = show(first, seqOf(log, "u-c1.ts"));
+  await wait();
+  unmount();
+  const { result, rerender } = renderHook(() => useThreadTurns(me));
+  await wait();
+  const ready = feed.state;
+  if (ready === null) throw new Error("the shared log was shown");
+  feed.state = { ...ready, status: "loading", recording: null, earlier: null };
+  const end = log.at(-1);
+  if (end === undefined) throw new Error("the log has an end");
+  act(() => {
+    for (const listener of wire) listener(end);
+  });
+  await wait();
+  expect(result.current).toMatchObject({ torn: true, closing: true });
+
+  feed.state = { ...ready, recording: { ...foldLog(log), earlier: true } };
+  rerender();
+  expect(result.current).toMatchObject({ torn: false });
 });

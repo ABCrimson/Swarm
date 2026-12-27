@@ -352,10 +352,14 @@ own (`ThreadHistory` in `history.ts`), which pages back through `worker_events` 
   this one call looked through and no others; live events that follow each other without a jump; and what the shared
   log has loaded. What lies between two spans is a gap, and a tear in the recording. The next read asks for it, so nothing
   has to remember that a jump was heard while a read was under way.
-- **A gap is called lost only after a read of it failed.** Until then the page says "Part Of This Thread Is Still Being
-  Read." (`closing`): a thread that is opened again can have one when the shared log was read anew and begins after what
-  was held. After a failure the alert stands until the gap is closed, also while the next jump has it read again; the
-  next visit and "Read It Again" start over. "Load Earlier Turns" asks for it too.
+- **A gap is called lost only when a read of it failed and the shared log cannot bring it either.** Until then the page
+  says "Part Of This Thread Is Still Being Read." (`closing`): a thread that is opened again can have one when the shared
+  log was read anew and begins after what was held. Then the alert stands until the gap is closed, also while the next
+  jump has it read again; the next visit and "Read It Again" start over. "Load Earlier Turns" asks for it too.
+- **The shared log says how far it was read, not only what it holds** (`reachOf` in `feed.ts`). It hears the same jumps
+  and reads after them by `events_since`, which can work where `worker_events` fails. A gap after that place is still for
+  it to bring. One before it that held nothing recorded, only a heartbeat, is closed by it: no new event would ever come
+  to say so.
 - **What was heard after many jumps is taken in at once** (`#settle`). One such step goes through all the spans, and the
   replay after a reconnect can jump thousands of times, because deltas are never logged.
 - **A page answers only for its own call.** `asOfSeq` counts for the call without `beforeSeq` that brought it. Taken from

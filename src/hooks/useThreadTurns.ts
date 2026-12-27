@@ -156,7 +156,7 @@ export function useThreadTurns(thread: string): ThreadTurns {
     unread: state.recording === null,
     // What is missing before the thread began is not its loss.
     torn: recording !== null && tornAfter(recording, spawn ?? -1),
-    closing: read.closing || (lacks && read.status === "idle"),
+    closing: read.closing || state.status === "loading" || (lacks && read.status === "idle"),
     retry: () => {
       retry();
       history.retry();
