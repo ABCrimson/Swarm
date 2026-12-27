@@ -6,6 +6,7 @@ import { getDefaultStore } from "jotai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useWorkerEvents } from "#hooks/useWorkerEvents";
 import { connectEventBus, resetEventBus } from "#lib/event-bus";
+import { REPLAY_CHANNEL } from "#lib/transport";
 import { useSessionStore } from "#store/sessions";
 import type { Worker } from "#store/types";
 import { selectedWorkerIdAtom } from "#store/ui";
@@ -145,6 +146,18 @@ describe("useWorkerEvents", () => {
       expect(useWorkerStore.getState().workers.get(W1)?.name).toBe("Live");
     });
 
+    it("lists a worker that was spawned before the stream stood", async () => {
+      resetEventBus();
+      listeners.clear();
+      renderHook(() => useWorkerEvents());
+      // The backend has it, and its `worker_spawned` went to nobody.
+      mockListWorkers.mockResolvedValue([worker(W1)]);
+
+      await connectEventBus();
+
+      await waitFor(() => expect(useWorkerStore.getState().workers.has(W1)).toBe(true));
+    });
+
     it("logs a failed load and keeps working", async () => {
       const error = vi.spyOn(console, "error").mockImplementation(() => {});
       mockListWorkers.mockRejectedValue(new Error("Not Connected To The SWARM Daemon."));
@@ -159,6 +172,118 @@ describe("useWorkerEvents", () => {
       emit("worker_spawned", { workerId: W1, name: "Later", pid: null });
       expect(useWorkerStore.getState().workers.has(W1)).toBe(true);
       expect(useWorkerStore.getState().listed).toBe(false);
+    });
+  });
+
+  describe("a daemon socket that comes back", () => {
+    const attached = async (): Promise<void> => {
+      renderHook(() => useWorkerEvents());
+      await waitFor(() => expect(useWorkerStore.getState().listed).toBe(true));
+      mockListWorkers.mockClear();
+    };
+    const replay = (missed: () => void = () => {}): void => {
+      listeners.get(REPLAY_CHANNEL)?.({ phase: "start" });
+      missed();
+      listeners.get(REPLAY_CHANNEL)?.({ phase: "end", seq });
+    };
+
+    it("asks for the list again, after the replay", async () => {
+      await attached();
+      replay(() => {
+        emit("worker_spawned", { workerId: W1, name: "Missed", pid: 7 });
+        expect(mockListWorkers).not.toHaveBeenCalled();
+      });
+
+      expect(mockListWorkers).toHaveBeenCalledOnce();
+    });
+
+    it("takes away a worker that ended without an event, and all that is keyed on it", async () => {
+      mockListWorkers.mockResolvedValue([worker(W1), worker(W2)]);
+      session(S1, [W1, W2]);
+      await attached();
+      useWorkerAgentStore.getState().setAgentMetadata(W1, { role: "coder" });
+      getDefaultStore().set(selectedWorkerIdAtom, W1);
+      mockCancelChatTurn.mockClear();
+
+      // The daemon was killed and its workers with it: its log does not say so.
+      mockListWorkers.mockResolvedValue([worker(W2)]);
+      replay();
+
+      await waitFor(() => expect(useWorkerStore.getState().workers.has(W1)).toBe(false));
+      expect(useWorkerStore.getState().workers.has(W2)).toBe(true);
+      expect(useWorkerAgentStore.getState().metadata.has(W1)).toBe(false);
+      expect(getDefaultStore().get(selectedWorkerIdAtom)).toBeNull();
+      expect(mockSessionRemoveWorker).toHaveBeenCalledExactlyOnceWith(S1, W1);
+      await vi.waitFor(() => expect(mockCancelChatTurn).toHaveBeenCalledExactlyOnceWith(W1));
+      expect(useWorkerStore.getState().listed).toBe(true);
+    });
+
+    it("keeps a worker that was spawned after the list was asked for", async () => {
+      await attached();
+      const list = Promise.withResolvers<Worker[]>();
+      mockListWorkers.mockReturnValue(list.promise);
+      replay();
+
+      emit("worker_spawned", { workerId: W1, name: "Newer", pid: 7 });
+      list.resolve([worker(W2)]);
+
+      await waitFor(() => expect(useWorkerStore.getState().workers.has(W2)).toBe(true));
+      expect(useWorkerStore.getState().workers.get(W1)?.name).toBe("Newer");
+    });
+
+    it("does not bring back a worker killed during the outage or while the list was in flight", async () => {
+      mockListWorkers.mockResolvedValue([worker(W1), worker(W2)]);
+      await attached();
+      const list = Promise.withResolvers<Worker[]>();
+      mockListWorkers.mockReturnValue(list.promise);
+      replay(() => emit("worker_killed", { workerId: W1 }));
+
+      emit("worker_killed", { workerId: W2 });
+      const later = "33333333-4444-4555-8666-777777777777";
+      list.resolve([worker(W1), worker(W2), worker(later)]);
+
+      await waitFor(() => expect(useWorkerStore.getState().workers.has(later)).toBe(true));
+      expect([...useWorkerStore.getState().workers.keys()]).toStrictEqual([later]);
+    });
+
+    it("applies a change that landed while a later list was in flight", async () => {
+      await attached();
+      const list = Promise.withResolvers<Worker[]>();
+      mockListWorkers.mockReturnValue(list.promise);
+      replay();
+
+      emit("worker_state", { workerId: W1, state: "paused" });
+      list.resolve([worker(W1)]);
+
+      await waitFor(() => expect(useWorkerStore.getState().workers.has(W1)).toBe(true));
+      expect(useWorkerStore.getState().workers.get(W1)?.state).toBe("paused");
+    });
+
+    it("keeps every worker, and its output, when the list cannot be read", async () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      mockListWorkers.mockResolvedValue([worker(W1)]);
+      await attached();
+      emit("worker_output", { workerId: W1, data: "hello" });
+      mockListWorkers.mockRejectedValue(new Error("Connection Lost."));
+      replay();
+
+      await waitFor(() => expect(error).toHaveBeenCalled());
+      expect(useWorkerStore.getState().workers.get(W1)?.output).toBe("hello");
+      expect(useWorkerStore.getState().listed).toBe(true);
+    });
+
+    it("reads the list a first socket lost", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      mockListWorkers.mockRejectedValue(new Error("Connection Lost."));
+      renderHook(() => useWorkerEvents());
+      await vi.waitFor(() => expect(console.error).toHaveBeenCalled());
+      expect(useWorkerStore.getState().listed).toBe(false);
+
+      mockListWorkers.mockResolvedValue([worker(W1)]);
+      replay();
+
+      await waitFor(() => expect(useWorkerStore.getState().listed).toBe(true));
+      expect(useWorkerStore.getState().workers.has(W1)).toBe(true);
     });
   });
 

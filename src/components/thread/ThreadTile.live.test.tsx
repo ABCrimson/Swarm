@@ -2,8 +2,7 @@
 // message behind it, a question and its answer, a turn that broke off, a log
 // that cannot be read. Over the real stores; only the feed is a stand-in.
 
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { getDefaultStore } from "jotai";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThreadTile } from "#components/thread/ThreadTile";
 import { useThreads } from "#hooks/useThreads";
@@ -16,9 +15,10 @@ import type { DomainEvent } from "#lib/event-bus";
 import type { FeedState } from "#lib/recorder/feed";
 import { foldLog, LogFold } from "#lib/recorder/recording";
 import { agentPermissionRespond, agentSendTurn } from "#lib/tauri";
+import { RpcTimeoutError } from "#lib/transport";
 import { type AgentTranscriptEvent, useAgentSessionStore } from "#store/agent-sessions";
 import { useAnswers } from "#store/answers";
-import { draftsAtom } from "#store/places";
+import { useCompose } from "#store/compose";
 import { useWorkerStore } from "#store/workers";
 import { DENIED_PATH, MOVED_AWAY, SHELL_LOST } from "#test/claude-refusals";
 import { DECLINED, PATCH, retryOf } from "#test/codex-retry";
@@ -118,7 +118,14 @@ function Thread(): React.ReactNode {
   return row === undefined ? null : (
     <>
       <output aria-label="State">{row.status.kind}</output>
-      <ThreadTile thread={row} onBack={() => {}} onWorkers={() => {}} />
+      <ThreadTile
+        thread={row}
+        rows={new Map()}
+        onBack={() => {}}
+        onAct={() => {}}
+        onGoOn={() => {}}
+        onWorkers={() => {}}
+      />
     </>
   );
 }
@@ -145,7 +152,8 @@ describe("the tile while its thread lives", () => {
     installIntersectionObserver({ intersecting: true });
     log = [];
     useAnswers.setState({ answers: new Map(), reasons: new Map() });
-    getDefaultStore().set(draftsAtom, new Map());
+    localStorage.clear();
+    useCompose.setState({ drafts: new Map(), refusals: new Map(), queues: new Map() });
     useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
     useWorkerStore.setState({
       listed: true,
@@ -225,6 +233,33 @@ describe("the tile while its thread lives", () => {
     act(() => chat().failUserTurn(W, "own-a", "unknown"));
     expect(turns()).toMatchObject([{ asked: "Deploy It", now: null }]);
     expect(document.querySelector(".ending")).toHaveTextContent(
+      "Swarm Does Not Know Whether The Agent Received This Message.",
+    );
+  });
+
+  it("shows a message of which nobody knows once: in the queue while that is drawn, else in the transcript", async () => {
+    hear([spawned]);
+    const { rerender } = render(<Thread />);
+    vi.mocked(agentSendTurn).mockRejectedValue(new RpcTimeoutError("agent_send_turn", 1));
+    const box = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(box, { target: { value: "Deploy It" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    // Its reply has not come.
+    expect(screen.getAllByText("Deploy It")).toHaveLength(1);
+    await act(async () => {});
+    const queue = () => screen.queryByRole("region", { name: "Queued Messages" });
+    expect(queue()).toHaveTextContent(/^Sent\?Deploy It/);
+    expect(turns()).toEqual([]);
+    hear([asks(2, "A")]);
+    rerender(<Thread />);
+    expect(queue()).toBeNull();
+    expect(turns().map(({ asked }) => asked)).toContain("Deploy It");
+    act(() => chat().removeSession(W, 50));
+    hear([event(51, "worker_killed")]);
+    rerender(<Thread />);
+    expect(queue()).toBeNull();
+    expect(screen.getAllByText("Deploy It")).toHaveLength(1);
+    expect(document.body).toHaveTextContent(
       "Swarm Does Not Know Whether The Agent Received This Message.",
     );
   });
@@ -1633,7 +1668,8 @@ describe("the tile while its thread lives", () => {
       expect(live).toEqual(["claude-sonnet-5-5From claude-opus-5-6, refusal"]);
       hear([...rows, settles(6, "A")]);
       rerender(<Thread />);
-      fireEvent.click(screen.getByRole("button", { expanded: false }));
+      const said = within(screen.getByRole("log"));
+      fireEvent.click(said.getByRole("button", { expanded: false }));
       expect(seen().map((row) => row.querySelector(".what")?.textContent)).toEqual(live);
       expect(seen()[0]?.querySelector(".verb")).toHaveTextContent("Moved To");
       // It is no step, and changed nothing.

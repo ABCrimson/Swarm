@@ -48,6 +48,9 @@ interface LogStoreActions {
   readonly setMaxEntries: (max: number) => void;
 }
 
+/** The number of the newest entry: `crypto.randomUUID` is missing in a page that came over plain http. */
+let last = 0;
+
 /** The trailing `max` entries of `entries` (none when `max <= 0`). */
 function keepLast(entries: readonly LogEntry[], max: number): readonly LogEntry[] {
   if (max <= 0) return [];
@@ -72,10 +75,7 @@ export const useLogStore = create<LogStoreState & LogStoreActions>()((set) => ({
     set((state) => ({
       entries:
         state.maxEntries > 0
-          ? [
-              ...keepLast(state.entries, state.maxEntries - 1),
-              { ...entry, id: crypto.randomUUID() },
-            ]
+          ? [...keepLast(state.entries, state.maxEntries - 1), { ...entry, id: `${++last}` }]
           : [],
       sources: state.sources.has(entry.source)
         ? state.sources

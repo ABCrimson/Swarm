@@ -23,7 +23,8 @@ test.describe("A question in Threads", () => {
       asks: { tool: "Bash", input: { command: lines } },
     });
     for (let round = 0; round < 6; round++) {
-      await rail.getByRole("button", { name: "Search Index" }).focus();
+      // The row under the one that asks.
+      await rail.getByRole("button", { name: "Compare Query Plans" }).focus();
       // The focus of this test itself has its scroll behind it, too.
       await page.waitForTimeout(300);
       await page.keyboard.press("ArrowUp");
@@ -573,10 +574,11 @@ test.describe("Measures of Threads", () => {
       const taken: number[] = [];
       for (let i = 0; i < 20; i++) {
         const id = ids[i % 2];
-        const row = document.querySelector<HTMLElement>(`[data-thread="${id}"]`);
-        if (row === null) throw new Error(`The rail has no row for ${id}`);
         // WebKit paints on after the frame, and a press in that time waits for the thread before it.
         await new Promise((resolve) => setTimeout(resolve, 250));
+        // Looked for at the press: a thread that finished moves on when it was read.
+        const row = document.querySelector<HTMLElement>(`[data-thread="${id}"]`);
+        if (row === null) throw new Error(`The rail has no row for ${id}`);
         const from = performance.now();
         row.click();
         do {
@@ -630,8 +632,11 @@ test.describe("Measures of Threads", () => {
       const wrongIn = () =>
         page.evaluate(
           async (least) => {
-            // Under reduced motion a changed length arrives one frame after the resize.
+            // Under reduced motion a changed length arrives one frame after its transition begins,
+            // and that can be a frame later than the resize.
             for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+            const changing = document.getAnimations().filter((one) => one instanceof CSSTransition);
+            await Promise.allSettled(changing.map(({ finished }) => finished));
             const root = document.documentElement;
             const wrong: string[] = [];
             if (root.scrollWidth > root.clientWidth) wrong.push("the page scrolls sideways");
@@ -665,7 +670,7 @@ test.describe("Measures of Threads", () => {
         await expect(tile.getByRole("button", { name })).toBeInViewport({ ratio: 1 });
       }
       // Each fact can be read: it has the width of its own words, or of a dozen letters of them.
-      await expect(tile.getByText("Trust Tier Standard")).toBeVisible();
+      await expect(tile.locator(".ask-facts").getByText("Standard")).toBeVisible();
       const facts = await tile.locator(".ask-facts dd").evaluateAll((all) =>
         all.map((fact) => {
           const words = document.createRange();

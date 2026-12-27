@@ -87,6 +87,8 @@ A command happens exactly once or visibly fails, survives a crash or restart, an
 
 **The front half, the thread shell.** It is built first, because it reads the log that exists and needs no schema change.
 
+What exists at this head is a second view beside the pages ([Threads](threads.md)): the snapshot on attach, the events of the honest log, and the rail with its sections, where an agent's request is answered in place and threads are settled, snoozed, pinned and renamed. One thread is open at a time, its answers in Markdown, with the queue of messages over a box whose draft lasts, and a page starts a new one. There is a dark and a light theme. Two to four tiles, the spine, a thread's changes, terminal and ship, what Home says of the time you were away, and the end of the old pages do not exist yet.
+
 - A session snapshot on attach: the read-only `list_agent_sessions` command gives a client that connects late each agent's provider, model, trust tier, running turn and open questions with their deadline. Without it a reload hides Allow while Claude Code counts down to its own denial. (M)
 - A rail of threads by who needs you, with every request answerable in place under one arming rule; one to four thread tiles; Home, which says what happened while you were away. The Dashboard and Workers pages, the sidebar, the top bar and the status bar go; Metrics and Logs become Diagnostics; the Flight Recorder, Sessions, Tools, Workspace, Settings and the swarm graph are full views.
 - The spine: each thread's own log beside its transcript, one mark an event, with the recorded cause of any step one key away.

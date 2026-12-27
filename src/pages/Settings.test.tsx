@@ -87,17 +87,19 @@ describe("Settings — header subtitle", () => {
     expect(screen.getByText("Saved On This Device")).toBeInTheDocument();
   });
 
-  it("names the two daemon-persisted settings on swarmd", async () => {
+  it("says on swarmd what this browser keeps, and what the server does", async () => {
     vi.mocked(hasTransport).mockReturnValue(true);
     await renderPage(<Settings />);
     expect(
-      screen.getByText("Only The Stream Limit And Registry Cap Are Saved Outside The Desktop App"),
+      screen.getByText(
+        "Saved In This Browser. The Stream Limit And Registry Cap Are Saved On The Server",
+      ),
     ).toBeInTheDocument();
   });
 
-  it("says nothing is saved without a backend", async () => {
+  it("says that this browser keeps them without a backend", async () => {
     await renderPage(<Settings />);
-    expect(screen.getByText("Not Saved Outside The Desktop App")).toBeInTheDocument();
+    expect(screen.getByText("Saved In This Browser")).toBeInTheDocument();
   });
 });
 

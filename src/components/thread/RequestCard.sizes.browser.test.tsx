@@ -5,7 +5,7 @@
 
 import "#test/browser-styles";
 import "#styles/shell.css";
-import { getDefaultStore } from "jotai";
+import "#styles/rail.css";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -14,7 +14,7 @@ import { ThreadTile } from "#components/thread/ThreadTile";
 import type { PermissionRequest } from "#lib/recorder/recording";
 import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
 import { useAnswers } from "#store/answers";
-import { writeDraftAtom } from "#store/places";
+import { useCompose } from "#store/compose";
 import { threadRecording } from "#test/threads-fixture";
 
 const recording = threadRecording();
@@ -169,7 +169,17 @@ function faults(height: number, roomy: number): string[] {
   return wrong;
 }
 
-describe("The card at every size", () => {
+/** Two messages that wait for the turn that asks. */
+const waiting = {
+  held: null,
+  why: null,
+  sender: "here",
+  messages: ["Then the port of Lorient", "Then the release notes"].map((text) => ({
+    ...{ id: text, text, at: 0, sending: false, now: false },
+  })),
+} as const;
+
+describe.each([0, 2])("The card at every size, over a queue of %s", (queued) => {
   let host: HTMLElement;
   let root: Root;
   beforeAll(async () => {
@@ -181,9 +191,14 @@ describe("The card at every size", () => {
     useAnswers.setState({
       answers: new Map(failed.map(({ request }) => [request.seq, { state: "failed", message }])),
     });
+    const queues = new Map(queued === 0 ? [] : [[found.worker, waiting]]);
+    useCompose.setState({ queues });
     await document.fonts.ready;
   });
   afterAll(async () => {
+    useCompose.setState({ queues: new Map() });
+    // A draft is kept in the browser's storage, which the next suite shares.
+    useCompose.getState().setDraft(`thread:${found.worker}`, "");
     root.unmount();
     host.remove();
     await page.viewport(1280, 800);
@@ -197,12 +212,19 @@ describe("The card at every size", () => {
         flushSync(() =>
           root.render(
             <div data-frame="threads" data-depth="thread" className="shell">
-              <ThreadTile thread={threadOf(request)} onBack={() => {}} onWorkers={() => {}} />
+              <ThreadTile
+                thread={threadOf(request)}
+                rows={new Map()}
+                onBack={() => {}}
+                onAct={() => {}}
+                onGoOn={() => {}}
+                onWorkers={() => {}}
+              />
             </div>,
           ),
         );
         for (const draft of DRAFTS) {
-          flushSync(() => getDefaultStore().set(writeDraftAtom, request.worker, lines(draft)));
+          flushSync(() => useCompose.getState().setDraft(`thread:${request.worker}`, lines(draft)));
           const found = faults(height, roomy);
           const more = document.querySelector<HTMLElement>(".ask-more");
           if (more !== null) {

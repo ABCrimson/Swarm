@@ -86,15 +86,22 @@ export async function openShell(
   {
     replies = {},
     asks,
+    more = [],
   }: {
     readonly replies?: Readonly<Record<string, unknown>>;
     /** What the question asks for in place of the fixture's command. */
     readonly asks?:
       | { readonly tool: string; readonly input: Readonly<Record<string, unknown>> }
       | undefined;
+    /** Events that the log holds after the fixture's own; their `seq` and `ts` are given here. */
+    readonly more?: readonly Pick<DomainEventFrame, "type" | "payload">[];
   } = {},
 ): Promise<Shell> {
   const log = threadLog();
+  const newest = log.at(-1)?.seq ?? 0;
+  log.push(
+    ...more.map((event, i) => ({ ...event, seq: newest + 1 + i, ts: Date.now() - 60_000 + i })),
+  );
   const ids = new Map(
     log.flatMap(({ type, payload: { name, workerId } }) =>
       type === "worker_spawned" ? [[String(name), String(workerId)] as const] : [],
@@ -169,7 +176,8 @@ export async function openShell(
     lastSeq,
     enter,
     async open(name) {
-      await rail.getByRole("button", { name }).click();
+      // By its row: the rail has a button that is called "New Thread" too.
+      await rail.locator("[data-thread]").filter({ hasText: name }).click();
       await expect(tile.getByRole("heading", { level: 1, name })).toBeVisible();
     },
     async leave() {

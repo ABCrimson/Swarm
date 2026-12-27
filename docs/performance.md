@@ -226,7 +226,7 @@ Vendor code is split into dedicated chunks by `rolldownOptions.output.codeSplitt
 | `graph` | `@xyflow/react` with its other d3 modules (`d3-zoom`, `d3-selection`, `d3-drag`, `d3-transition`, `d3-dispatch`, `d3-ease`, `d3-timer`), `elkjs` |
 | `terminal` | `@xterm/xterm`, `@xterm/addon-fit`, `@xterm/addon-webgl` |
 | `charts` | `recharts` and its other `d3-*` |
-| `live` | `src/store/agent-sessions.ts`, `src/hooks/useNavigate.ts`, `src/hooks/useWaitingWorkers.ts`: the first screen loads all three and the threads two of them, so each would be a file of its own |
+| `live` | From `src/store/`: `agent-sessions.ts`, `ai.ts`, `logs.ts`, `message-history.ts`, `system.ts`, `worker-agents.ts`, `workers.ts`. From `src/lib/`: `ansi.ts`, `format.ts`, `memory.ts`, `metrics-aggregation.ts`, `project-root.ts`, `tool-approvals.ts`. From `src/hooks/`: `useNavigate.ts`, `useRequestKill.ts`, `useWaitingWorkers.ts`. The first screen loads them all and the threads and the pages some of them, and each of those would be a file of its own |
 
 The order matters: a vendor group also takes its modules' dependencies and the first match wins, so `state` and `d3-shared` come before `graph`, and only the lazy Workers page loads `graph`.
 

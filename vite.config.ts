@@ -92,11 +92,11 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
               { name: "graph", test: /node_modules[\\/](@xyflow|elkjs)[\\/]/ },
               { name: "terminal", test: /node_modules[\\/]@xterm[\\/]/ },
               { name: "charts", test: /node_modules[\\/](recharts|d3-[a-z-]+)[\\/]/ },
-              // The first screen loads all three. The threads load two of them,
-              // which would make each a file of its own there.
+              // The first screen loads them all. The threads and the pages load
+              // some of them, which would make each of those a file of its own there.
               {
                 name: "live",
-                test: /[\\/]src[\\/](store[\\/]agent-sessions|hooks[\\/]use(Navigate|WaitingWorkers))\.ts$/,
+                test: /[\\/]src[\\/](store[\\/](agent-sessions|ai|logs|message-history|system|worker-agents|workers)|lib[\\/](ansi|format|memory|metrics-aggregation|project-root|tool-approvals)|hooks[\\/]use(Navigate|RequestKill|WaitingWorkers))\.ts$/,
                 includeDependenciesRecursively: false,
               },
             ],

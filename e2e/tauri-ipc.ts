@@ -11,7 +11,9 @@ import type { Page } from "@playwright/test";
  * knows it is under test.
  *
  * Commands answer from {@link IpcScript} layered over a fresh backend
- * (`FRESH_BACKEND`); any other command resolves `null`. Events are
+ * (`FRESH_BACKEND`); any other command resolves `null`. `list_workers` also
+ * names each worker that an emitted event spawned, until one kills it, as
+ * the backend's registry does. Events are
  * delivered with {@link emitEvents} in the Rust `DomainEvent` envelope,
  * the frames the shell emits, and reach listeners as Tauri's
  * `{ event, id, payload }` callback argument.
@@ -19,7 +21,10 @@ import type { Page } from "@playwright/test";
 export interface IpcScript {
   /** Fixed results per command name. */
   readonly replies?: Readonly<Record<string, unknown>>;
-  /** `read_config` results per config key (`swarm-config.json`, or the keychain for the API key). */
+  /**
+   * `read_config` results per config key (`swarm-config.json`, or the keychain for the API key).
+   * What the page writes takes their place, also after a reload.
+   */
   readonly config?: Readonly<Record<string, unknown>>;
   /** The persisted events `events_since` pages through, in seq order; what is emitted later joins them. */
   readonly log?: readonly DomainEventFrame[];
@@ -73,6 +78,9 @@ export async function installTauriIpc(page: Page, script: IpcScript = {}): Promi
       const listeners = new Map<string, Set<number>>();
       const calls: IpcProbe["calls"] = [];
       const written = [...log];
+      const KEPT = "swarm-e2e-config";
+      const kept: Record<string, unknown> = JSON.parse(sessionStorage.getItem(KEPT) ?? "{}");
+      const spawned = new Map<unknown, unknown>();
       let nextId = 1;
 
       const unregisterCallback = (id: number): void => {
@@ -98,12 +106,22 @@ export async function installTauriIpc(page: Page, script: IpcScript = {}): Promi
           }
           case "read_config": {
             const { key } = args;
-            return structuredClone(config[String(key)] ?? null);
+            return structuredClone(kept[String(key)] ?? config[String(key)] ?? null);
+          }
+          case "write_config": {
+            const { key, value } = args;
+            kept[String(key)] = structuredClone(value);
+            sessionStorage.setItem(KEPT, JSON.stringify(kept));
+            return null;
           }
           case "events_since": {
             const { afterSeq = 0, limit = pageLimit } = args;
             const after = written.filter(({ seq }) => seq > Number(afterSeq));
             return structuredClone(after.slice(0, Math.min(Number(limit), pageLimit)));
+          }
+          case "list_workers": {
+            const { list_workers: rows } = replies;
+            return structuredClone([...(rows as unknown[]), ...spawned.values()]);
           }
           default:
             return structuredClone(replies[cmd] ?? null);
@@ -141,10 +159,20 @@ export async function installTauriIpc(page: Page, script: IpcScript = {}): Promi
             // The backend persists an event before it emits it, but for these (`is_persistent` in
             // `crates/swarm-core/src/orchestration/engine.rs`).
             const frame = payload as DomainEventFrame;
-            const {
-              type,
-              payload: { source },
-            } = frame;
+            const { type, ts, payload: about } = frame;
+            const { source, workerId, name, pid = null } = about;
+            // A Rust `WorkerInfo`, whose `startedAt` is in seconds.
+            const row = {
+              id: workerId,
+              state: "running",
+              name,
+              pid,
+              startedAt: Math.trunc(ts / 1000),
+            };
+            if (type === "worker_spawned") {
+              spawned.set(workerId, { ...row, worktreePath: null, branch: null });
+            }
+            if (type === "worker_killed") spawned.delete(workerId);
             const passing =
               ["worker_output", "system_metrics", "system_log", "agent_turn_delta"].includes(
                 type,
@@ -180,7 +208,7 @@ export async function ipcCalls(page: Page, cmd: string): Promise<unknown[]> {
 /**
  * Delivers `events` on `swarm://events`, in order, in one task (as one IPC batch would), once the
  * app listens there. The page's heading can be on screen before that, and what nobody hears is
- * lost: a real backend would still name the worker in `list_workers`, which answers `[]` here.
+ * lost, but for a worker's spawn, which `list_workers` still tells.
  */
 export async function emitEvents(page: Page, events: readonly DomainEventFrame[]): Promise<void> {
   await page.waitForFunction(() => window.__swarmIpc?.isHeard("swarm://events"));

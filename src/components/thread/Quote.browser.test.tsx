@@ -1,0 +1,98 @@
+// Selecting words of an answer in Chromium and WebKit: jsdom lays out no range.
+
+import "#test/browser-styles";
+import "#styles/shell.css";
+import "#styles/rail.css";
+import { useRef } from "react";
+import { flushSync } from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { page } from "vitest/browser";
+import { Quote } from "#components/thread/Quote";
+import { useCompose } from "#store/compose";
+
+function Tile(): React.ReactElement {
+  const ref = useRef<HTMLElement>(null);
+  return (
+    <main ref={ref} className="tile" data-tile="t1">
+      <p className="answer">The tide is six minutes early.</p>
+      <p data-asked="">What the person wrote.</p>
+      <textarea aria-label="Message" />
+      <Quote thread="t1" tileRef={ref} />
+    </main>
+  );
+}
+
+let host: HTMLElement;
+let root: Root;
+const quote = page.getByRole("button", { name: "Quote" });
+const select = (selector: string): void => {
+  const node = host.querySelector(selector);
+  if (node) getSelection()?.selectAllChildren(node);
+};
+
+beforeEach(() => {
+  localStorage.clear();
+  useCompose.setState({ drafts: new Map(), refusals: new Map(), queues: new Map() });
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  flushSync(() => root.render(<Tile />));
+});
+afterEach(() => {
+  getSelection()?.empty();
+  root.unmount();
+  host.remove();
+});
+
+it("puts the selected words of an answer under what is typed, and the focus in the box", async () => {
+  useCompose.getState().setDraft("thread:t1", "First");
+  select(".answer");
+  await quote.click();
+  expect(useCompose.getState().drafts.get("thread:t1")).toBe(
+    "First\n\n> The tide is six minutes early.\n\n",
+  );
+  await expect.element(page.getByRole("textbox", { name: "Message" })).toHaveFocus();
+  await expect.element(quote).not.toBeInTheDocument();
+});
+
+/** A transcript that scrolls, over a box. */
+function LongTile(): React.ReactElement {
+  const ref = useRef<HTMLElement>(null);
+  return (
+    <main ref={ref} className="tile" data-tile="t1" style={{ height: 400, width: 320 }}>
+      <div role="log" style={{ flex: "0 0 200px", overflow: "auto" }}>
+        <div style={{ padding: "160px 0 700px 250px" }}>
+          <p className="answer">Six minutes early at Gull Point.</p>
+        </div>
+      </div>
+      <textarea aria-label="Message" />
+      <Quote thread="t1" tileRef={ref} />
+    </main>
+  );
+}
+
+it("stays in sight and off the message box, wherever the transcript is scrolled", async () => {
+  flushSync(() => root.render(<LongTile />));
+  const log = page.getByRole("log").element();
+  const [view, tile] = [log, log.parentElement].map((one) => one?.getBoundingClientRect());
+  if (!view || !tile) throw new Error("No tile");
+  select(".answer");
+  for (const top of [0, 20, 200]) {
+    log.scrollTo({ top });
+    await expect.element(quote).toBeVisible();
+    await new Promise(requestAnimationFrame);
+    const box = quote.element().getBoundingClientRect();
+    expect(box.top).toBeGreaterThanOrEqual(view.top);
+    expect(box.bottom).toBeLessThanOrEqual(view.bottom);
+    expect(box.right).toBeLessThanOrEqual(tile.right);
+  }
+  log.scrollTo({ top: 600 });
+  await expect.element(quote).not.toBeInTheDocument();
+});
+
+it("offers nothing for words that are not the agent's", async () => {
+  select("[data-asked]");
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  await expect.element(quote).not.toBeInTheDocument();
+});

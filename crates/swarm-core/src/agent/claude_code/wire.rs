@@ -394,15 +394,13 @@ pub(super) struct CanUseTool {
     pub tool_use_id: String,
     /// Why the ask escalated, for the dialog's consent line. May carry
     /// ANSI escapes. Absent on a plain default-mode ask (2.1.280's Write
-    /// ask carries only `description`).
+    /// ask has only a `description`, which is not read: see
+    /// [`Self::message`]).
     #[serde(default)]
     pub decision_reason: Option<String>,
     /// The prompt line the CLI's own dialog would show.
     #[serde(default)]
     pub title: Option<String>,
-    /// A short description of the call (the target file name for Write).
-    #[serde(default)]
-    pub description: Option<String>,
     /// The tool's approval card is itself the input surface (the user
     /// answers ON it, e.g. `AskUserQuestion`), or its disclosure only
     /// renders locally: a one-tap Allow/Deny must not be offered.
@@ -414,11 +412,12 @@ pub(super) struct CanUseTool {
 }
 
 impl CanUseTool {
-    /// The text a host dialog shows: the escalation reason, else the
-    /// title, else the description; ANSI styling stripped, blanks
-    /// skipped.
+    /// Why the CLI asks: the escalation reason, else the title; ANSI
+    /// styling stripped, blanks skipped. Its `description` is none: for a
+    /// command it is the agent's own words about it, which `input` holds
+    /// too, and shown as the reason they would speak for the CLI.
     pub fn message(&self) -> Option<String> {
-        [&self.decision_reason, &self.title, &self.description]
+        [&self.decision_reason, &self.title]
             .into_iter()
             .flatten()
             .map(|text| strip_ansi(text).into_owned())

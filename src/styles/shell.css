@@ -62,7 +62,7 @@
 
   /* The bar of a large scroller lies on the ground beside words, and the fade at its edge says
      already that there is more. */
-  :is(.rail-list, .scroller, .home) {
+  :is(.rail-list, .scroller, .home, .new-thread) {
     scrollbar-color: var(--color-spine-faint) transparent;
 
     &::-webkit-scrollbar-thumb {
@@ -221,17 +221,20 @@
     }
   }
 
-  /* What goes on below its edge fades out there. Without anything to scroll
-     the timeline is inactive, and with it the mask. Never the `animation`
+  /* What goes on below its edge fades out there, and what went past the upper one leaves a line.
+     Without anything to scroll the timeline is inactive, and with it both. Never the `animation`
      shorthand: the minifier writes the timeline into it, where no engine takes
      one, and the whole rule is lost. */
   @supports (animation-timeline: scroll()) {
     .rail-list {
       mask-image: linear-gradient(to top, transparent, black var(--rail-more));
-      animation-name: rail-more;
+      animation-name: rail-more, rail-above;
       animation-timing-function: linear;
       animation-fill-mode: both;
       animation-timeline: scroll(self);
+      animation-range:
+        normal,
+        0 8px;
     }
   }
 
@@ -248,13 +251,6 @@
 
     p {
       margin-bottom: 8px;
-    }
-  }
-
-  /* Home says it where it is on screen. */
-  @media (width >= 760px) {
-    .rail-way {
-      display: none;
     }
   }
 
@@ -339,6 +335,10 @@
     line-height: 20px;
   }
 
+  .rail-link[aria-current="page"] {
+    color: var(--color-fg-bright);
+  }
+
   .brand:hover,
   .rail-link:hover {
     background-color: var(--color-surface-1);
@@ -369,6 +369,7 @@
   .latest-room,
   .dock,
   .tile-note,
+  .new-thread,
   .home {
     --axis: 76px;
     --col: min(100cqi - 96px, clamp(600px, 100cqi - 576px, 680px));
@@ -392,6 +393,7 @@
     .latest-room,
     .dock,
     .tile-note,
+    .new-thread,
     .home {
       --axis: 44px;
       --col: calc(100cqi - 80px);
@@ -494,7 +496,7 @@
   }
 
   @container tile (width >= 1120px) {
-    /* The line ends where the margin beside the column does (`.turn-margin`), and its facts stand
+    /* The head ends where the margin beside the column does (`.turn-margin`), and its facts stand
        over that margin. */
     .tile-head {
       max-width: calc(var(--axis) + var(--col) + 56px + 560px + 24px);
@@ -918,7 +920,8 @@
     white-space: nowrap;
   }
 
-  /* On one line: the note gives its letters first, then the target, and a failure none. */
+  /* On one line: the note gives its letters first, then the target. A failure gives none, nor does the
+     number of the lines that a command has besides the one that is shown. */
   .what {
     display: flex;
     flex: 1;
@@ -969,7 +972,7 @@
       color: inherit;
     }
 
-    > :is(.failed, .lost) {
+    > :is(.failed, .lost, .rest) {
       flex: none;
     }
 
@@ -977,7 +980,7 @@
       color: var(--color-rose);
     }
 
-    > .lost {
+    > :is(.lost, .rest) {
       color: var(--color-fg-muted);
     }
   }
@@ -1094,6 +1097,12 @@
   @container tile (width < 600px) {
     .step-line > time {
       display: none;
+    }
+
+    /* The command, the number of its other lines and how the question ended have no room side by side. */
+    [data-kind="ask"] .what:has(> .rest) {
+      flex-wrap: wrap;
+      gap: 0 10px;
     }
 
     .detail {
@@ -1442,6 +1451,17 @@
     contain-intrinsic-block-size: auto calc(var(--lines) * 1lh);
   }
 
+  /* Words of Swarm's in a line, in the face of the interface, which no recorded text has. The line
+     height keeps them from making the row higher. */
+  .exact-label {
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    font-style: normal;
+    font-weight: 500;
+    line-height: 0;
+    unicode-bidi: isolate;
+  }
+
   .exact-line {
     --numbers: max(18px, var(--digits) * 7px);
     position: relative;
@@ -1449,6 +1469,15 @@
     min-height: 1lh;
     padding-inline-start: calc(var(--numbers) + 14px);
     counter-increment: line;
+
+    /* A label hangs over the edge that every other row of its field begins at. */
+    &:is([data-of="field"], [data-of="reason"]) {
+      padding-inline-start: calc(var(--numbers) + 28px);
+
+      > .exact-label {
+        margin-inline-start: -14px;
+      }
+    }
 
     &::before {
       position: absolute;
@@ -2000,6 +2029,7 @@
     .latest-room,
     .dock,
     .tile-note,
+    .new-thread,
     .home {
       --col: calc(100cqi - 96px);
     }
@@ -2012,6 +2042,7 @@
       .latest-room,
       .dock,
       .tile-note,
+      .new-thread,
       .home {
         --axis: 28px;
         --col: calc(100cqi - 56px);
@@ -2021,6 +2052,11 @@
 
     .tile-head {
       padding: 0 16px 0 28px;
+
+      /* What is drawn of it ends where the padding begins. */
+      > [aria-haspopup="menu"] {
+        margin-inline-end: -8px;
+      }
     }
 
     /* To the window's edge. */
@@ -2432,6 +2468,17 @@
 
   to {
     --rail-more: 0;
+  }
+}
+
+/* A line, and no fade: a question can be allowed up to the upper edge, and must be read there. */
+@keyframes rail-above {
+  from {
+    box-shadow: inset 0 1px transparent;
+  }
+
+  to {
+    box-shadow: inset 0 1px var(--color-border);
   }
 }
 

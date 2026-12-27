@@ -82,6 +82,7 @@ fn read_root(path: &Path) -> Result<(Option<Root>, Option<PathBuf>), AppError> {
     };
     match state_file::read_object(path).map_err(|e| io_at(path, e))? {
         StoredObject::Missing => Ok((None, None)),
+        StoredObject::Blank => Ok((Some(Root::new()), None)),
         StoredObject::Malformed => malformed(),
         StoredObject::Object(root) => match root.get(SESSIONS_KEY) {
             None | Some(Value::Array(_)) => Ok((Some(root), None)),

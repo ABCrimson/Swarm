@@ -16,14 +16,22 @@ yanked = "deny"
 unmaintained = "workspace"
 # Unsound advisories fail for every crate in the graph, transitive ones
 # included (the default scope is "workspace", which would hide them). An
-# accepted one goes in `ignore` with its reason and an expiry date, and is
-# re-checked at every bump; none is accepted today.
+# accepted advisory of any kind goes in `ignore` with its reason and an expiry
+# date, and is re-checked at every bump.
 unsound = "all"
 # An ignored advisory that has a patch every dependent can take, or that no longer
 # matches anything in the graph, fails the check instead of warning.
 patched = "deny"
 unused-ignored-advisory = "deny"
-ignore = []
+# zbus 5 stops reading from D-Bus at a header field it does not know; fixed in 6.9.0
+# alone. The keyring's zbus is past it. tauri-plugin-notification, -opener,
+# -single-instance and rfd's ashpd still require zbus 5, on the desktop user's own
+# session bus, where only a program of the same user can send such a message, and
+# what stops then is a picker, a notification or the focus of the running window.
+# https://github.com/z-galaxy/zbus/issues/2264 asks for the fix in 5.x.
+ignore = [
+  { id = "RUSTSEC-2026-0724", expiry = "2027-01-27", reason = "no zbus 5 release has the fix, and the Tauri plugins require zbus 5" },
+]
 
 [licenses]
 confidence-threshold = 0.93

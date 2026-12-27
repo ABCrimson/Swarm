@@ -329,6 +329,8 @@ describe("Home", () => {
           retry: () => {},
           rows: new Map(),
           order: railOrder(new Map(), []),
+          now: 0,
+          slots: null,
         }}
         onOpen={() => {}}
       />
@@ -389,7 +391,12 @@ describe("the head of a tile", () => {
     draw(
       <div data-frame="threads" style={{ width }}>
         <main className="tile">
-          <ThreadHeader thread={{ ...thread, title, branch }} onBack={() => {}} />
+          <ThreadHeader
+            thread={{ ...thread, title, branch }}
+            rows={new Map()}
+            onBack={() => {}}
+            onAct={() => {}}
+          />
         </main>
       </div>,
     );
@@ -450,13 +457,18 @@ describe("the head of a tile", () => {
   it("ends 16 px before the edge of its tile, however wide", async () => {
     for (const width of [340, 500, 760, 1000, 1176, 1656]) {
       head(width);
-      const line = host.querySelector(".tile-line")?.getBoundingClientRect().right ?? 0;
+      const line =
+        host.querySelector(".tile-head > :last-child")?.getBoundingClientRect().right ?? 0;
       const edge = host.querySelector(".tile")?.getBoundingClientRect().right ?? 0;
       expect(edge - line, `${width} px`).toBeGreaterThanOrEqual(16);
     }
     await page.viewport(390, 844);
     head(390);
-    expect(host.querySelector(".tile-line")?.getBoundingClientRect().right).toBe(374);
+    // What is drawn of the menu's button. The rest of it is a clear border, there to be pressed.
+    const button = host.querySelector(".tile-head > :last-child");
+    if (button === null) throw new Error("No menu");
+    const { right } = button.getBoundingClientRect();
+    expect(right - Number.parseFloat(getComputedStyle(button).borderRightWidth)).toBe(374);
   });
 
   it("cuts the branch once and keeps its end, before the title gives a letter", async () => {

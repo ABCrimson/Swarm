@@ -22,7 +22,7 @@ export interface ChangedFile {
 }
 
 /** A path of the worktree that was not compared with anything (Rust's `NotCompared`). */
-export interface NotCompared {
+interface NotCompared {
   readonly path: string;
   /** Why, for a person to read. */
   readonly why: string;

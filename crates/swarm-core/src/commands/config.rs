@@ -110,8 +110,8 @@ struct KeyArgs {
     key: String,
 }
 
-/// Reads one config value (`null` when unset or malformed; an unreadable
-/// file is an error); see [`crate::config::read_value_checked`].
+/// Reads one config value (`null` when unset; a file that cannot be read
+/// or parsed is an error); see [`crate::config::read_value_checked`].
 pub async fn read_config(ctx: Ctx, args: Value) -> Result<Value, Value> {
     let KeyArgs { key } = parse_args(args)?;
     let paths = ctx.paths.clone();

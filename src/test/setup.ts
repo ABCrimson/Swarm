@@ -6,6 +6,12 @@ import { afterEach, vi } from "vitest";
 // a global `afterEach` (vitest.config.ts `globals`).
 afterEach(cleanup);
 
+// Outside the desktop shell a setting is kept in the page's storage (#store/persisted): what one
+// test sets, the next must not begin with. A suite that runs without a page has none.
+afterEach(() => {
+  if (typeof document !== "undefined") localStorage.clear();
+});
+
 // ── Tauri APIs ──────────────────────────────────────
 // jsdom has no Tauri bridge; every module the source imports is stubbed
 // here with the members the source actually uses. A test that needs a

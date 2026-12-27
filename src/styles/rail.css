@@ -1,0 +1,1015 @@
+/*
+ * Working from the rail: the question under a row, what is put away, the queue
+ * over the message box, the page that starts a thread, and the menus. It loads
+ * with the shell's chunk, after shell.css, whose measures and roles it uses.
+ */
+
+@layer components {
+  /* ── Rows ──────────────────────────────────────── */
+  .row-line {
+    position: relative;
+  }
+
+  .row-project,
+  .row-away,
+  .row-note {
+    overflow: hidden;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .row-project {
+    /* The title gives way: a project cut to a letter or two names none. */
+    flex: none;
+    max-width: 40%;
+  }
+
+  .row-away {
+    flex: none;
+  }
+
+  /* Its state is still in the shape. */
+  .row:has(> .row-away) :is(.mark-fill, .mark-wait, .mark-fail, .mark-live) {
+    color: inherit;
+  }
+
+  .row-pin {
+    width: 12px;
+    height: 12px;
+    color: var(--color-fg);
+  }
+
+  .row-digit,
+  .menu-key {
+    flex: none;
+    color: var(--color-fg-muted);
+    font: 500 11px / 16px var(--font-sans);
+  }
+
+  .row-digit {
+    width: 16px;
+    color: var(--color-fg-bright);
+    text-align: center;
+  }
+
+  /* In the age's place, where a pointer or the focus is on the row: nothing makes room for it. */
+  .row-menu {
+    position: absolute;
+    inset-block: 4px;
+    inset-inline-end: 4px;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    border-radius: 4px;
+    background-color: var(--color-surface-2);
+    color: var(--color-fg);
+    cursor: pointer;
+    opacity: 0;
+
+    :is(.row-line:hover, .row-line:focus-within) > &,
+    &[aria-expanded="true"] {
+      opacity: 1;
+    }
+
+    .icon {
+      stroke-width: 2.5;
+    }
+  }
+
+  /* Half an age beside the button would be another age. */
+  @media (width >= 760px) {
+    .row-line:has(> .row-menu):is(:hover, :focus-within, :has(> [aria-expanded="true"])) .row-age {
+      opacity: 0;
+    }
+
+    [data-dense] .row-menu {
+      bottom: auto;
+      height: 24px;
+    }
+  }
+
+  [data-dense] .row {
+    flex-wrap: wrap;
+    align-content: center;
+    row-gap: 0;
+    height: 48px;
+  }
+
+  /* From nothing up: a long title would else begin a line of its own. */
+  [data-dense] .row-title {
+    flex: 1 1 0;
+    max-width: max-content;
+  }
+
+  .row-note {
+    display: flex;
+    flex: 0 0 100%;
+    gap: 12px;
+    padding-inline-start: 22px;
+    line-height: 16px;
+
+    /* Half each: beside a long call, two letters of a branch name none. */
+    > span {
+      flex: 1 1 0;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* The number of a script's other lines keeps its room: the line that is shown stands for none of them. */
+    > .row-did {
+      display: flex;
+      gap: 6px;
+
+      > :first-child {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+    }
+
+    /* A price that is cut is another price. */
+    > .row-cost {
+      flex: none;
+    }
+  }
+
+  .row-rename {
+    width: 100%;
+    height: 32px;
+    padding-inline: 30px 8px;
+    border-radius: 6px;
+    background: var(--color-surface-2);
+    color: var(--color-fg-bright);
+    font-size: 13px;
+
+    /* Inside the field, as in the row whose place it takes. */
+    &:focus-visible {
+      border-radius: 6px;
+      outline-offset: -2px;
+    }
+  }
+
+  [data-dense] .row-rename {
+    height: 48px;
+  }
+
+  /* In a thread's header, in the place of its title. Where the line is short it takes all of it, and
+     what stands beside the title has left meanwhile. */
+  .tile-line > .row-rename {
+    flex: none;
+    width: min(100%, 480px);
+    height: 28px;
+    padding-inline: 8px;
+
+    + span {
+      margin-inline-start: auto;
+    }
+  }
+
+  @container tile (width >= 1120px) {
+    .tile-line > .row-rename {
+      width: var(--col);
+
+      + span {
+        margin-inline-start: 40px;
+      }
+    }
+  }
+
+  .tile-head > [aria-haspopup="menu"] > .icon {
+    stroke-width: 2.5;
+  }
+
+  /* Sub-agents, on a line that leads down from their parent's mark. */
+  .rail-under {
+    margin-inline-start: 13px;
+    padding-inline-start: 9px;
+    border-inline-start: 1px solid var(--color-spine-faint);
+  }
+
+  /* Under the titles, not under their marks. */
+  .rail-more {
+    padding: 6px 8px 6px 30px;
+  }
+
+  .rail-more,
+  .rail-fold {
+    min-height: 24px;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    line-height: 20px;
+    cursor: pointer;
+
+    &:hover {
+      color: var(--color-fg-bright);
+    }
+  }
+
+  .rail-slots {
+    padding: 8px 12px 0;
+    color: var(--color-fg);
+    font-size: 12px;
+    line-height: 20px;
+  }
+
+  /* ── A question under its row ──────────────────── */
+  .rail-ask {
+    padding: 2px 8px 10px 30px;
+    font-size: 12px;
+    line-height: 20px;
+  }
+
+  /* One line. When the text is longer its end stands off the edge, and Allow is held (useShownToEnd).
+     Nothing scrolls it, neither a key nor a drag: its end is reached only once it is open. */
+  .rail-exact {
+    height: 20px;
+    margin-bottom: 6px;
+    overflow: clip;
+    color: var(--color-fg-bright);
+    font-size: 12px;
+    line-height: 20px;
+
+    pre {
+      white-space: pre;
+    }
+
+    /* A letter that is sliced reads as another one. The ring of a focused text is not faded. */
+    .rail-ask:not([data-open]) > &[data-cut]:not(:focus-visible) {
+      mask-image: linear-gradient(to left, transparent, black 24px);
+    }
+  }
+
+  /* Opened, each line has its number, as in the card: nothing else tells a new line from a row that is wrapped. */
+  .rail-ask:not([data-open]) .exact-line {
+    padding: 0;
+
+    &::before {
+      content: none;
+    }
+
+    > .exact-label {
+      margin-inline-start: 0;
+    }
+  }
+
+  .rail-exact-text {
+    position: relative;
+    width: max-content;
+    min-width: 100%;
+  }
+
+  [data-open] > .rail-exact {
+    height: auto;
+    max-height: 124px;
+    padding: 2px 0;
+    overflow: auto;
+    background: var(--color-surface-0);
+    border-radius: 4px;
+
+    .rail-exact-text {
+      width: auto;
+    }
+
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+  }
+
+  .rail-ask-acts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+
+    .button {
+      height: 24px;
+      padding: 0 8px;
+      font-size: 12px;
+      line-height: 24px;
+    }
+
+    /* Its words end where the ages do. What is around them shows only under a pointer. */
+    > .plain {
+      margin-inline-end: -8px;
+    }
+  }
+
+  /* Under a sub-agent's row it never stands beside the other two: on its own line its words begin where theirs do. */
+  @media (width >= 760px) {
+    .rail-under .main:has(+ .plain:not([aria-expanded="true"])) {
+      margin-inline-end: 32px;
+
+      + .plain {
+        margin-inline-start: -8px;
+      }
+    }
+  }
+
+  /* At the end of the first line under the text, which leaves it its room: the buttons keep theirs. */
+  .rail-ask-expiry {
+    float: inline-end;
+    margin-inline-start: 8px;
+    color: var(--color-amber);
+
+    &:has(+ .rail-ask-acts) {
+      line-height: 24px;
+    }
+  }
+
+  .rail-ask-said {
+    display: flow-root;
+  }
+
+  .rail-ask-failed {
+    color: var(--color-rose);
+    overflow-wrap: anywhere;
+  }
+
+  /* Whole at every width: they are never cut. What is said of the text stands between it and the buttons. */
+  .rail-ask-said,
+  .rail-ask-why {
+    color: var(--color-fg);
+    overflow-wrap: anywhere;
+  }
+
+  .rail-ask-said + .rail-ask-acts {
+    margin-block-start: 4px;
+  }
+
+  [data-open] .rail-ask-why {
+    min-height: 1lh;
+  }
+
+  /* ── What a press did ──────────────────────────── */
+  .notice {
+    position: absolute;
+    z-index: 20;
+    /* As wide as a row: a ring that stands out on both sides of it would look like a part of it. */
+    inset-inline-start: 4px;
+    bottom: 44px;
+    width: 256px;
+
+    > p {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 8px 8px 12px;
+      border-radius: 8px;
+      background: var(--color-surface-2);
+      box-shadow:
+        var(--shadow-lift),
+        0 0 0 1px var(--color-border);
+      font-size: 13px;
+      line-height: 20px;
+      overflow-wrap: anywhere;
+    }
+  }
+
+  .shell {
+    position: relative;
+  }
+
+  /* ── Menus ─────────────────────────────────────── */
+  .menu {
+    position: fixed;
+    inset: auto;
+    margin: 4px 0;
+    width: max-content;
+    min-width: 220px;
+    max-width: min(360px, calc(100vw - 16px));
+    max-height: calc(100dvh - 16px);
+    padding: 4px;
+    overflow: auto;
+    border-radius: 12px;
+    background: var(--color-surface-2);
+    box-shadow:
+      var(--shadow-lift),
+      0 0 0 1px var(--color-border);
+    color: var(--color-fg-bright);
+    font-size: 13px;
+    line-height: 20px;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks:
+      flip-block,
+      flip-inline,
+      flip-block flip-inline;
+
+    hr {
+      height: 8px;
+      border: 0;
+    }
+  }
+
+  .menu-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    width: 100%;
+    padding: 6px 12px;
+    border-radius: 8px;
+    text-align: start;
+    cursor: pointer;
+
+    &:is(:hover, :focus) {
+      background: color-mix(in oklab, var(--color-fg-bright) 8%, transparent);
+    }
+
+    &:focus-visible {
+      border-radius: 8px;
+      outline-offset: -2px;
+    }
+
+    &[aria-disabled="true"] {
+      color: var(--color-fg-muted);
+      cursor: default;
+    }
+
+    &[data-danger]:not([aria-disabled="true"]) {
+      color: var(--color-rose);
+    }
+
+    &[aria-checked="true"]::after {
+      content: "✓" / "";
+    }
+
+    /* On the lighter ground of the entry that has the focus. */
+    &:is(:hover, :focus) > .menu-key {
+      color: var(--color-fg);
+    }
+  }
+
+  /* Whoever has no pointer but a finger has no such key. */
+  @media (pointer: coarse) {
+    .menu-key {
+      display: none;
+    }
+  }
+
+  .menu-why {
+    display: block;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+  }
+
+  .details {
+    width: max-content;
+    max-width: min(560px, calc(100vw - 32px));
+    margin: auto;
+    padding: 20px;
+    border-radius: 12px;
+    background: var(--color-surface-2);
+    box-shadow:
+      var(--shadow-lift),
+      0 0 0 1px var(--color-border);
+    color: var(--color-fg-bright);
+    font-size: 13px;
+    line-height: 20px;
+
+    > h2 {
+      margin-bottom: 8px;
+      font-size: 15px;
+      font-weight: 600;
+      overflow-wrap: anywhere;
+    }
+
+    > [role="alert"] {
+      margin-top: 8px;
+      color: var(--color-rose);
+    }
+
+    dl > div {
+      display: grid;
+      grid-template-columns: 96px minmax(0, 1fr);
+      padding: 4px 0;
+    }
+
+    dt {
+      color: var(--color-fg-muted);
+    }
+
+    dd {
+      overflow-wrap: anywhere;
+    }
+
+    > .details-acts {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 16px;
+    }
+  }
+
+  /* ── The queue, over the message box ───────────── */
+  .queue {
+    padding: 0 8px 8px 16px;
+    font-size: 13px;
+    line-height: 20px;
+
+    &:focus {
+      outline: 0;
+    }
+
+    li {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0 4px;
+    }
+  }
+
+  /* Where the thread has ended, what stands around it has the inset. */
+  .over {
+    > .queue {
+      padding-inline: 0;
+    }
+
+    > .button {
+      margin-top: 4px;
+    }
+  }
+
+  /* The box under it stays on screen, however much waits. */
+  .queue > ol {
+    max-height: min(40dvh, 240px);
+    /* The ring of a focused button is whole at the edges too. */
+    margin: -3px;
+    padding: 3px;
+    overflow: hidden auto;
+    scroll-padding: 3px;
+  }
+
+  /* Together, beside the words or under them. */
+  .queued-acts {
+    display: flex;
+    flex: none;
+    margin-inline-start: auto;
+  }
+
+  .queued-when {
+    flex: none;
+    width: 44px;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+  }
+
+  .queued-text {
+    display: -webkit-box;
+    flex: 1 1 200px;
+    min-width: 0;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow-wrap: anywhere;
+  }
+
+  .queued-edit {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    padding-block: 4px;
+
+    > textarea {
+      flex: 1 1 100%;
+      padding: 4px 8px;
+      border-radius: 6px;
+      background: var(--color-surface-0);
+      field-sizing: content;
+      resize: none;
+    }
+  }
+
+  .queue-note,
+  .hint,
+  .new-note,
+  .new-from {
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    line-height: 20px;
+  }
+
+  /* A title reads like the sentence around it, and must be told from it. */
+  .new-from > bdi {
+    color: var(--color-fg-bright);
+    font-weight: 500;
+  }
+
+  /* Why it is held, and beside it what lets it go. */
+  .queue-note:has(+ .button) {
+    display: inline-block;
+    margin-inline-end: 12px;
+  }
+
+  .hint {
+    padding: 4px 16px 0;
+  }
+
+  .quote {
+    position: absolute;
+    z-index: 10;
+    margin-top: 4px;
+    background: var(--color-surface-2);
+    box-shadow:
+      var(--shadow-lift),
+      0 0 0 1px var(--color-border);
+  }
+
+  /* ── New Thread ────────────────────────────────── */
+  /* The message box of an open thread, where its text will stand, and what it starts with under it. */
+  .new-thread {
+    display: grid;
+    grid-template-columns: var(--col);
+    align-content: start;
+    min-height: 0;
+    padding: 18dvh 0 40px var(--axis);
+    overflow: hidden auto;
+
+    > * {
+      grid-column: 1;
+    }
+
+    h1 {
+      font-size: 20px;
+      line-height: 28px;
+      font-weight: 600;
+    }
+
+    > .composer {
+      grid-row: 3;
+      margin: 16px -16px 0;
+
+      /* The room Start is drawn in. */
+      &::after {
+        content: "";
+        display: block;
+        height: 28px;
+        margin-block: 8px -4px;
+      }
+
+      > textarea {
+        min-height: 72px;
+      }
+    }
+
+    > [type="submit"] {
+      grid-row: 3;
+      place-self: end;
+      margin: 0 -8px 8px 0;
+      border-radius: 8px;
+    }
+  }
+
+  .new-below {
+    grid-row: 4;
+    margin-top: 20px;
+
+    > [role="alert"] {
+      margin-bottom: 20px;
+      padding: 0;
+      font-size: 13px;
+      line-height: 20px;
+      overflow-wrap: anywhere;
+    }
+  }
+
+  /* One table: the names in one column, and in the other the values and what is to be said of them. */
+  .new-rows {
+    --row: 32px;
+    --names: 112px;
+    /* From the edge of what holds a value to its words. */
+    --in: 12px;
+    font-size: 13px;
+    line-height: 20px;
+
+    > :is(fieldset, label) {
+      color: var(--color-fg-muted);
+      line-height: var(--row);
+    }
+
+    > label {
+      display: grid;
+      grid-template-columns: var(--names) minmax(0, 1fr);
+    }
+
+    /* A legend is no cell of a grid in any engine, and in WebKit not even one that floats. */
+    > fieldset {
+      position: relative;
+      padding-inline-start: var(--names);
+    }
+
+    > :is(fieldset, label) ~ :is(fieldset, label) {
+      margin-top: 12px;
+    }
+
+    legend {
+      position: absolute;
+      inset-inline-start: 0;
+    }
+
+    > .new-note {
+      padding: 4px 0 0 calc(var(--names) + var(--in));
+    }
+  }
+
+  .new-track,
+  .new-field {
+    border-radius: 8px;
+    background: var(--color-surface-0);
+  }
+
+  .new-track {
+    display: flex;
+    flex-wrap: wrap;
+    width: fit-content;
+    padding: 2px;
+  }
+
+  .new-field {
+    width: min(100%, 288px);
+    height: var(--row);
+    padding: 0 var(--in);
+    color: var(--color-fg-bright);
+    line-height: 20px;
+    text-overflow: ellipsis;
+  }
+
+  /* A radio button that is drawn as its word: the button lies under it, as large as the word's room. */
+  .new-choice {
+    position: relative;
+    isolation: isolate;
+    padding: 0 calc(var(--in) - 2px);
+    line-height: calc(var(--row) - 4px);
+    cursor: pointer;
+
+    &:hover {
+      color: var(--color-fg);
+    }
+
+    &:has(:checked) {
+      color: var(--color-fg-bright);
+      font-weight: 500;
+    }
+
+    > input {
+      position: absolute;
+      z-index: -1;
+      inset: 0;
+      appearance: none;
+      border-radius: 6px;
+      cursor: pointer;
+
+      &:checked {
+        background-color: var(--color-surface-2);
+        box-shadow: inset 0 0 0 1px var(--color-border);
+      }
+
+      /* WebKit knows no `:focus-visible` on a radio button that an arrow reached. */
+      &:focus:not(:focus-visible) {
+        outline: 1px solid var(--color-border-control);
+        outline-offset: 0;
+      }
+    }
+  }
+
+  .new-select {
+    position: relative;
+    width: min(100%, 288px);
+
+    > select {
+      width: 100%;
+      appearance: none;
+      padding-inline-end: 36px;
+      cursor: pointer;
+    }
+
+    > svg {
+      position: absolute;
+      inset-block-start: calc((var(--row) - 16px) / 2);
+      inset-inline-end: 12px;
+      pointer-events: none;
+    }
+  }
+
+  /* With something to press, it says what is in the way. */
+  .new-note:has(> .button) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+    color: var(--color-fg-bright);
+    font-size: 13px;
+
+    > p {
+      overflow-wrap: anywhere;
+    }
+  }
+
+  /* Its field stands under the one that asked for it, and its words over its own. */
+  .new-path {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 4px 8px;
+    padding: 8px 0 4px var(--names);
+
+    > [role="alert"] {
+      flex: 1 1 100%;
+      padding-inline-start: var(--in);
+    }
+
+    > label {
+      flex: 1 1 200px;
+      max-width: 288px;
+      color: var(--color-fg-muted);
+      font-size: 12px;
+      text-indent: var(--in);
+    }
+
+    .new-field {
+      margin-top: 4px;
+      text-indent: 0;
+    }
+  }
+
+  /* The names over the values, whose words stand on the same line as the names. */
+  @container tile (width < 480px) {
+    .new-rows {
+      --in: 16px;
+
+      > :is(fieldset, label) {
+        display: block;
+        padding: 0;
+        line-height: 24px;
+      }
+
+      > :is(.new-note, .new-path) {
+        padding-inline-start: 0;
+      }
+
+      > .new-path > label {
+        flex-basis: 100%;
+        max-width: none;
+      }
+
+      > .new-path > .button {
+        margin-inline-start: var(--in);
+      }
+
+      > .new-path .new-field {
+        width: 100%;
+      }
+
+      legend {
+        position: static;
+      }
+    }
+
+    :is(.new-track, .new-select, .new-rows > label > .new-field, .new-path) {
+      margin-inline: calc(-1 * var(--in));
+    }
+
+    :is(.new-select, .new-rows > label > .new-field) {
+      display: block;
+      width: calc(100% + 2 * var(--in));
+    }
+  }
+
+  @media (width >= 760px) {
+    .new-thread > .back {
+      display: none;
+    }
+  }
+
+  /* ── One column ────────────────────────────────── */
+  @media (width < 760px) {
+    .notice {
+      inset-inline: 8px;
+      bottom: 52px;
+      width: auto;
+    }
+
+    /* The message box has the place at the foot of a thread. */
+    [data-depth="thread"] > .notice {
+      top: 52px;
+      bottom: auto;
+    }
+
+    :is(.rail-ask-acts, .queue, .notice, .new-thread, .details, .over) .button,
+    .button.quote {
+      min-width: 44px;
+      height: 44px;
+      line-height: 44px;
+    }
+
+    :is(.rail-more, .rail-fold, .menu-item) {
+      min-height: 44px;
+    }
+
+    /* "View" is a short word. */
+    .rail-link {
+      min-width: 44px;
+      justify-content: center;
+    }
+
+    /* The window would cut a ring around them. */
+    .rail-foot > .rail-link:focus-visible {
+      outline-offset: -2px;
+    }
+
+    .row-line {
+      display: flex;
+
+      > .row {
+        min-width: 0;
+      }
+    }
+
+    .row-menu {
+      position: static;
+      flex: none;
+      width: 44px;
+      height: 44px;
+      background: none;
+      opacity: 1;
+    }
+
+    .row-rename {
+      height: 44px;
+    }
+
+    [data-dense] :is(.row, .row-rename) {
+      height: 56px;
+    }
+
+    .new-thread {
+      padding: 0 0 24px var(--axis);
+
+      /* As under the message box of an open thread. */
+      > .composer::after {
+        height: 44px;
+        margin-block: 0 -12px;
+      }
+
+      > [type="submit"] {
+        margin-bottom: 0;
+        border-radius: 8px / 16px;
+      }
+    }
+
+    .new-rows {
+      --row: 44px;
+    }
+
+    /* Drawn within its track, and as high as it for a finger. */
+    .new-track {
+      padding-block: 0;
+    }
+
+    .new-choice {
+      line-height: var(--row);
+
+      > input {
+        inset-block: 2px;
+      }
+    }
+
+    :is(.queued-edit, .new-thread) textarea,
+    .new-field,
+    .row-rename {
+      font-size: 16px;
+    }
+  }
+
+  @media (prefers-contrast: more) {
+    .new-track,
+    .new-field {
+      box-shadow: inset 0 0 0 1px var(--color-fg);
+    }
+  }
+
+  @media (forced-colors: active) {
+    /* Not round one line of a question: it would take its room, and the line would never be whole on screen. */
+    :is(.menu, .details, .notice > p, [data-open] > .rail-exact, .new-track, .new-field) {
+      border: 1px solid;
+    }
+
+    .new-thread > [type="submit"] {
+      border-radius: 8px;
+    }
+
+    .new-choice:has(:checked) {
+      forced-color-adjust: none;
+      color: SelectedItemText;
+
+      > input {
+        background-color: SelectedItem;
+      }
+    }
+  }
+}

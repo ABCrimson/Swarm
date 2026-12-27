@@ -501,7 +501,7 @@ impl Stores {
         let stored = state_file::read_object(&path)
             .map_err(|error| StoreError::io_on(file, "Reading", &error))?;
         let map = match stored {
-            StoredObject::Missing => Map::new(),
+            StoredObject::Missing | StoredObject::Blank => Map::new(),
             StoredObject::Object(map) => map,
             StoredObject::Malformed => {
                 let aside = state_file::quarantine(&path)

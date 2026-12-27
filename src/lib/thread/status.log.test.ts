@@ -159,15 +159,18 @@ describe("a question", () => {
 
   it("that only the list names has the reason that the log would give it", () => {
     const why = "The sandbox blocked it: retry with full network access?";
-    const reasonOf = (more: Partial<OpenPermission>) => {
-      const is = status([spawned, started], lists(listed(400, more)));
+    const reasonOf = (more: Partial<OpenPermission>, tool = "Bash") => {
+      const is = status([spawned, started], lists(listed(400, { tool, ...more })));
       return is.kind === "needs_you" ? is.request.reason : undefined;
     };
     const input = { command: "git push --force", reason: why };
     // Codex's adapter sends no message: its reason is in the input (`codex/reader.rs`).
-    expect(reasonOf({ input, message: null })).toBe(why);
+    expect(reasonOf({ input, message: null }, "commandExecution")).toBe(why);
     expect(reasonOf({ message: "Not On The List" })).toBe("Not On The List");
-    expect(reasonOf({ input: { command: "ls", description: "Look" } })).toBe("Look");
+    // A tool of Claude Code's may have a field of that name, which its agent fills in as it does the description.
+    expect(reasonOf({ input, message: "/srv Is Outside" })).toBe("/srv Is Outside");
+    expect(reasonOf({ input, message: null })).toBeNull();
+    expect(reasonOf({ input: { command: "ls", description: "Look" } })).toBeNull();
     expect(reasonOf({})).toBeNull();
   });
 

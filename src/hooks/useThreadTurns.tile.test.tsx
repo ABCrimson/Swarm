@@ -100,7 +100,16 @@ function show(log: readonly DomainEvent[], from: number): ReturnType<typeof rend
     now: T0 + 1e6,
   }).get(me);
   if (row === undefined) throw new Error("the log has the thread");
-  return render(<ThreadTile thread={row} onBack={() => {}} onWorkers={() => {}} />);
+  return render(
+    <ThreadTile
+      thread={row}
+      rows={new Map()}
+      onBack={() => {}}
+      onAct={() => {}}
+      onGoOn={() => {}}
+      onWorkers={() => {}}
+    />,
+  );
 }
 const turns = () => screen.getAllByRole("article");
 const files = (turn: Element | undefined) =>

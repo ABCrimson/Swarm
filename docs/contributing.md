@@ -23,7 +23,7 @@ The house rules (exact pins, pnpm only, no manual memoization, `parking_lot`, an
 
 | Tool    | Version                                  | Purpose                                      |
 |---------|------------------------------------------|----------------------------------------------|
-| Node.js | 28.0.0-nightly20261226f73c63ed5d (`devEngines.runtime`) | Frontend build and dev server (pnpm downloads it; do not install it separately) |
+| Node.js | 28.0.0-nightly20261227c756b94216 (`devEngines.runtime`) | Frontend build and dev server (pnpm downloads it; do not install it separately) |
 | pnpm    | 13.0.0-alpha.0 (`packageManager`)        | Package management; npm and yarn are not used |
 | Rust    | nightly-2026-12-27 (`rust-toolchain.toml`; rustc 1.103.0-nightly) | Backend compilation (`rust-version` 1.101)   |
 
@@ -430,4 +430,4 @@ pnpm exec playwright test --project=webkit --project=web-webkit   # the WebKit p
 pnpm exec playwright test --project=firefox   # opt-in: after `playwright install firefox`
 ```
 
-Playwright drives the frontend headless with no Tauri backend: the dev servers locally, the production bundles (`vite build` + `vite preview`: the desktop bundle, and the `--mode web` bundle `swarmd --serve-ui` serves, whose spec answers the daemon socket with a stand-in) in CI, where it runs as the `e2e` job (`.github/workflows/ci.yml`) in Chromium and WebKit (the `chromium`, `web`, `webkit` and `web-webkit` projects), with `--shuffle`; Firefox is opt-in. The per-spec coverage table, the no-backend boundary and the `tauri-driver` + event-log-oracle design for the next phase are in **[docs/e2e.md](e2e.md)**.
+Playwright drives the frontend headless with no Tauri backend: the dev servers locally, the production bundles (`vite build` + `vite preview`: the desktop bundle, and the `--mode web` bundle `swarmd --serve-ui` serves, whose specs answer the daemon socket with a stand-in) in CI, where it runs as the `e2e` job (`.github/workflows/ci.yml`) in Chromium and WebKit (the `chromium`, `web`, `webkit` and `web-webkit` projects), with `--shuffle`; Firefox is opt-in. The per-spec coverage table, the no-backend boundary and the `tauri-driver` + event-log-oracle design for the next phase are in **[docs/e2e.md](e2e.md)**.

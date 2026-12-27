@@ -4,11 +4,22 @@ import {
   escapeForDisplay,
   escapeInvisibleInCode,
   escapePathForDisplay,
+  nameInSentence,
   type SpelledText,
   settledStreamText,
   spellInvisibleInCode,
   spellInvisibleInRow,
 } from "#lib/display-escape";
+
+describe("nameInSentence", () => {
+  it("keeps the order of a name in a right-to-left script, and adds nothing to another", () => {
+    expect(nameInSentence("API Pagination")).toBe("API Pagination");
+    expect(nameInSentence("הקיץ ב־almanac")).toBe("\u2068הקיץ ב־almanac\u2069");
+    expect(nameInSentence("إصلاح")).toBe("\u2068إصلاح\u2069");
+    // What the name brings of its own is spelled.
+    expect(nameInSentence("\u202Eab")).toBe("\\u202Eab");
+  });
+});
 
 describe("escapeForDisplay", () => {
   it("leaves ordinary text, including non-ASCII letters, alone", () => {

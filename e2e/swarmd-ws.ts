@@ -18,7 +18,9 @@ import type { DomainEventFrame } from "./tauri-ipc.ts";
  * every published event counts as persistent (it is logged and replayed;
  * publish no ephemeral kinds), `caps` carry the daemon's default limits
  * (`Limits::default()` in `crates/swarmd/src/lib.rs`), and commands answer
- * from {@link SwarmdScript} over a fresh backend, with `events_since`
+ * from {@link SwarmdScript} over a fresh backend, with `list_workers`
+ * naming also each worker a published event spawned, until one kills it or
+ * the log is reset, `events_since`
  * paging its own log (`limit` capped at `PAGE_LIMIT`, as the daemon caps
  * it), `worker_events` paging one worker's events of that log, newest page
  * first, `list_agent_sessions` naming no session at its head,
@@ -147,6 +149,8 @@ export class FakeSwarmd {
     [];
   private readonly connections: Connection[] = [];
   private readonly log: DomainEventFrame[];
+  /** The `list_workers` rows of the workers that published events spawned, by id. */
+  private readonly spawned = new Map<unknown, unknown>();
   /** The last seq issued, heartbeats included. */
   private seq: number;
   private readonly script: SwarmdScript;
@@ -193,9 +197,19 @@ export class FakeSwarmd {
     return events.map((event) => {
       const logged = { ...event, seq: ++this.seq };
       this.log.push(logged);
+      this.register(logged);
       for (const conn of this.connections) if (conn.open) this.send(conn, logged);
       return logged.seq;
     });
+  }
+
+  /** Keeps the registry behind `list_workers`: a spawn's Rust `WorkerInfo`, whose `startedAt` is in seconds. */
+  private register({ type, ts, payload }: DomainEventFrame): void {
+    const { workerId, name, pid = null } = payload;
+    if (type === "worker_killed") this.spawned.delete(workerId);
+    if (type !== "worker_spawned") return;
+    const row = { id: workerId, state: "running", name, pid, startedAt: Math.trunc(ts / 1000) };
+    this.spawned.set(workerId, { ...row, worktreePath: null, branch: null });
   }
 
   /**
@@ -221,10 +235,11 @@ export class FakeSwarmd {
 
   /**
    * The daemon's event log was deleted and the daemon restarted: the log is
-   * empty and seqs start over, so an open tab's `lastSeq` lies past the
-   * head. Sockets already open stay open until {@link drop}.
+   * empty, no worker runs and seqs start over, so an open tab's `lastSeq`
+   * lies past the head. Sockets already open stay open until {@link drop}.
    */
   resetLog(): void {
+    this.spawned.clear();
     this.log.length = 0;
     this.seq = 0;
   }
@@ -335,6 +350,9 @@ export class FakeSwarmd {
     };
     const reply = replies[cmd];
     const result: unknown = typeof reply === "function" ? reply(args) : reply;
+    if (cmd === "list_workers") {
+      return structuredClone([...(result as unknown[]), ...this.spawned.values()]);
+    }
     return structuredClone(result ?? null);
   }
 

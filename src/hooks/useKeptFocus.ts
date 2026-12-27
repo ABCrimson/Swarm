@@ -3,7 +3,7 @@ import { focusRail } from "#components/shell/Rail";
 import { focusTile } from "#hooks/useHandOff";
 
 /** Where a press that hits no control does nothing, and so must not take the focus either. */
-const BLANK = ".rail, .tile-head, .under";
+const BLANK = ".rail, .notice, .tile-head, .under";
 /** Whatever takes the focus of a press, but for the tile itself, whose focus only catches what would drop to `<body>`. */
 const CONTROL = "a, button, input, textarea, summary, [tabindex]:not(.tile)";
 
@@ -31,7 +31,7 @@ const drawn = (element: Element | null): boolean =>
  * is remembered here and not asked for then.
  *
  * WebKit gives a button that is pressed no focus, and drops the one there was.
- * The tile catches it there; a button of the rail is given it here.
+ * The tile catches it there; a button of the rail or of a notice is given it here.
  */
 export function useKeptFocus(frameRef: RefObject<HTMLElement | null>): void {
   useEffect(() => {
@@ -65,7 +65,7 @@ export function useKeptFocus(frameRef: RefObject<HTMLElement | null>): void {
       const { target } = event;
       if (!(target instanceof Element)) return;
       if (target.closest(CONTROL) !== null) {
-        pressed = target.closest<HTMLElement>(".rail button");
+        pressed = target.closest<HTMLElement>(":is(.rail, .notice) button");
         return;
       }
       const blank =

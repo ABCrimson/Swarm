@@ -47,6 +47,37 @@ const words = (item: TurnItem, live = false) => {
   );
 };
 
+describe("a command of several lines", () => {
+  const command = "set -e\n\nls -la\nrm -rf old";
+  const said = (item: TurnItem) => {
+    const line = row(item);
+    return [...line.querySelectorAll(".target, .note, .rest")].map((part) => part.textContent);
+  };
+
+  it("stands on its row with the first that runs something and the number of the others", async () => {
+    expect(said(step("Bash", { command }, "command"))).toEqual(["ls -la", "3 More Lines"]);
+    await userEvent.click(screen.getByRole("button"));
+    expect(screen.getByRole("region", { name: "What Was Run" }).textContent).toBe(command);
+  });
+
+  it("is told the same of a question and of a tool that is named", () => {
+    const { request, ...item } = ask("denied");
+    const denied = {
+      ...request,
+      input: { command: "ls\nrm -rf old" },
+      by: "user",
+      note: "No",
+    } as const;
+    expect(said({ ...item, request: denied })).toEqual(["ls", "1 More Line", "No"]);
+    document.body.replaceChildren();
+    expect(said(step("mcp__ops__run", { command }, "tool"))).toEqual([
+      "mcp__ops__run",
+      "ls -la",
+      "3 More Lines",
+    ]);
+  });
+});
+
 describe("a question that the log ends", () => {
   const end = new Date(2026, 11, 24, 7, 5).getTime();
   const ended = (by: PermissionRequest["by"], outcome: PermissionRequest["outcome"], note = "") => {

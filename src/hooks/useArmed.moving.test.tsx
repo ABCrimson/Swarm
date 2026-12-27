@@ -98,6 +98,23 @@ describe("useArmed with a block that moves", () => {
     expect(result.current.armedNow.current).toBe(true);
   });
 
+  it("starts again when a menu that lay over it begins to close, and not when one opens", async () => {
+    const armed = arm();
+    await wait(ARM_MS);
+    const menu = document.body.appendChild(document.createElement("div"));
+    const toggle = (newState: "open" | "closed") =>
+      act(() => {
+        menu.dispatchEvent(new ToggleEvent("beforetoggle", { newState }));
+      });
+    toggle("open");
+    expect(armed()).toBe(true);
+    toggle("closed");
+    expect(armed()).toBe(false);
+    await wait(ARM_MS);
+    expect(armed()).toBe(true);
+    menu.remove();
+  });
+
   it("stops looking when it is unmounted", async () => {
     const { unmount } = renderHook(() => useArmed(moving));
     await wait(ARM_MS);

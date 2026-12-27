@@ -14,6 +14,7 @@ import type { PermissionRequest } from "#lib/recorder/recording";
 import { agentSendTurn } from "#lib/tauri";
 import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
 import { useAgentSessionStore } from "#store/agent-sessions";
+import { useCompose } from "#store/compose";
 import { THREADS, threadRecording } from "#test/threads-fixture";
 
 const recording = threadRecording();
@@ -64,7 +65,14 @@ async function draw(row: ThreadRow, width: number, height: number): Promise<void
     root.render(
       <Provider store={createStore()}>
         <div data-frame="threads" data-depth="thread" className="shell">
-          <ThreadTile thread={row} onBack={() => {}} onWorkers={() => {}} />
+          <ThreadTile
+            thread={row}
+            rows={new Map()}
+            onBack={() => {}}
+            onAct={() => {}}
+            onGoOn={() => {}}
+            onWorkers={() => {}}
+          />
         </div>
       </Provider>,
     ),
@@ -82,6 +90,8 @@ const leaveEnd = (by = 400): void => {
 };
 
 beforeEach(async () => {
+  localStorage.clear();
+  useCompose.setState({ drafts: new Map(), refusals: new Map(), queues: new Map() });
   document.documentElement.setAttribute("data-shell", "");
   vi.mocked(agentSendTurn).mockReset().mockResolvedValue({ requestId: "r", seq: 1 });
   host = document.createElement("div");

@@ -378,15 +378,37 @@ describe("useSettingsBridge — launch reconciliation", () => {
     expect(mockSetAgentConcurrency.mock.calls).toStrictEqual([[DEFAULT_LIMIT]]);
   });
 
-  it("leaves the field alone and logs when the read fails", async () => {
+  it.each([
+    ["no answer", new Error("no answer")],
+    ["a locked file", "Config Error: Failed To Read /data/swarm-config.json: denied (os error 13)"],
+  ])("leaves the field alone and logs when the read fails with %s", async (_, error) => {
     mockHasTransport.mockReturnValue(true);
-    mockReadConfig.mockRejectedValue(new Error("no answer"));
+    mockReadConfig.mockRejectedValue(error);
+    store.set(appSettingsAtom, { ...DEFAULT_APP_SETTINGS, aiConcurrentLimit: 6 });
     using consoleWarn = vi.spyOn(console, "warn").mockImplementation(() => {});
     renderHook(() => useSettingsBridge());
 
-    await vi.waitFor(() => expect(consoleWarn).toHaveBeenCalled());
-    expect(limit()).toBe(DEFAULT_LIMIT);
+    await vi.waitFor(() => expect(consoleWarn).toHaveBeenCalledTimes(2));
+    expect(limit()).toBe(6);
   });
+
+  it.each(["Not A JSON Object", "Empty"])(
+    "shows the scheduler default while the settings file is damaged: It Is %s",
+    async (why) => {
+      mockHasTransport.mockReturnValue(true);
+      mockReadConfig.mockRejectedValue(
+        `Config Error: Failed To Read /data/swarm-config.json: It Is ${why}`,
+      );
+      store.set(appSettingsAtom, { ...DEFAULT_APP_SETTINGS, aiConcurrentLimit: 6 });
+      using consoleWarn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      renderHook(() => useSettingsBridge());
+
+      await vi.waitFor(() => expect(limit()).toBe(3));
+      expect(consoleWarn).toHaveBeenCalled();
+      // A push would write the file, and set the damaged one aside unasked.
+      expect(mockSetAgentConcurrency).not.toHaveBeenCalled();
+    },
+  );
 
   it("does not read without a backend", () => {
     renderHook(() => useSettingsBridge());

@@ -848,11 +848,22 @@ function tokensOf(usage: unknown): { total: number; running: boolean } | null {
     : null;
 }
 
-/** Why a request is made: Codex says it in the input, and Claude Code beside it or as a description. */
-export function reasonOf(input: unknown, message: string | null): string | null {
-  const { reason, description } = fields(input);
-  return text(reason) ?? message ?? text(description);
+/**
+ * Why it is asked. Claude Code says it beside the input, and only that is its own word: what a tool's input
+ * holds is the agent's, whatever the field is called. Codex says nothing there, and its own approvals have a
+ * reason in the input, which is not told as Codex's word: it is why Codex tries again or asks at all, or else what
+ * the model wrote to justify leaving the sandbox, and nothing in the request says which (`WHOSE_WORDS`). A log of
+ * 0.14.1 or older may hold the agent's description of its call as the message.
+ */
+export function reasonOf(tool: string, input: unknown, message: string | null): string | null {
+  return message ?? (CODEX_ASKS.has(tool) ? text(fields(input).reason) : null);
 }
+
+/** What stands beside a reason that Codex gives, wherever it is shown. */
+export const WHOSE_WORDS = "Codex Does Not Say Whose Words These Are";
+
+/** What the agent says of the call it asks for, or a tool is told: never why the provider asks. */
+export const descriptionOf = (input: unknown): string | null => text(fields(input).description);
 
 /** What the result of a call says of the question that held it up, or would have. */
 export function requestOutcome(failed: boolean, content: unknown): RequestOutcome {
@@ -1567,7 +1578,7 @@ class Folding {
     const tool = text(p.tool);
     if (tool === null) return false;
     const input = fields(p.input);
-    const reason = reasonOf(p.input, text(p.message));
+    const reason = reasonOf(tool, p.input, text(p.message));
     const running = lane.turns.at(-1);
     const during = turn ?? (running?.data.outcome === "open" ? running : null);
     const turnId = during?.data.id ?? null;
