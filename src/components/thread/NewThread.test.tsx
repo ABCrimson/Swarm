@@ -161,6 +161,63 @@ describe("NewThread", () => {
     expect(screen.getByRole("combobox", { name: "Folder" })).toHaveFocus();
   });
 
+  it("does not take the home folder for a saved folder that could not be read", async () => {
+    vi.mocked(readConfig).mockRejectedValue(new Error("It Is Not A JSON Object\u202e"));
+    const user = userEvent.setup();
+    await show();
+    await user.type(box(), "Go{Enter}");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The Folder You Used Last Could Not Be Read, So Choose One. It Is Not A JSON Object\\u202E",
+    );
+    const folder = screen.getByRole("combobox", { name: "Folder" });
+    expect(folder).toHaveDisplayValue("Not Chosen");
+    expect(startButton()).toHaveAttribute("aria-disabled", "true");
+    expect(startButton()).toHaveAccessibleDescription(/So Choose One/);
+    expect(spawned()).toEqual([]);
+    await user.selectOptions(folder, "Home Folder");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.type(box(), "{Enter}");
+    await waitFor(() => expect(spawned()).toHaveLength(1));
+    expect(spawned()[0]?.[0]).toEqual({ name: "Go" });
+  });
+
+  it("reads the saved folder again that could not be read, and takes it", async () => {
+    vi.mocked(readConfig).mockRejectedValueOnce(new Error("Busy")).mockResolvedValue("/dev/tern");
+    const user = userEvent.setup();
+    await show();
+    await user.click(screen.getByRole("button", { name: "Read It Again" }));
+    expect(await screen.findByRole("radio", { name: "New Worktree" })).toBeChecked();
+    expect(screen.queryByRole("alert")).toBeNull();
+    const folder = screen.getByRole("combobox", { name: "Folder" });
+    expect(folder).toHaveDisplayValue("tern");
+    expect(folder).toHaveFocus();
+  });
+
+  it("does not take the home folder where the log that names the last folder could not be read", async () => {
+    const retry = vi.fn();
+    const user = userEvent.setup();
+    const { rerender } = await show({ ...none, status: "failed", error: "Locked", retry });
+    await user.type(box(), "Go{Enter}");
+    expect(screen.getByRole("alert")).toHaveTextContent(/, So Choose One\. Locked$/);
+    expect(spawned()).toEqual([]);
+    await user.click(screen.getByRole("button", { name: "Read It Again" }));
+    expect(retry).toHaveBeenCalledOnce();
+    rerender(page(some));
+    expect(await screen.findByRole("radio", { name: "New Worktree" })).toBeChecked();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says nothing of the saved folder where a thread names one, nor before the log was read", async () => {
+    vi.mocked(readConfig).mockRejectedValue(new Error("Busy"));
+    const { rerender } = await show({ ...none, status: "loading" });
+    const folder = screen.getByRole("combobox", { name: "Folder" });
+    expect(folder).toHaveDisplayValue("Reading");
+    expect(screen.queryByRole("alert")).toBeNull();
+    rerender(page(some));
+    expect(await screen.findByRole("radio", { name: "New Worktree" })).toBeChecked();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("knows the folder that is chosen, also when another one answers after it", async () => {
     let late = (_: string): void => {};
     vi.mocked(validateRepoRoot).mockImplementation((path) =>

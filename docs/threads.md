@@ -427,6 +427,9 @@ digit types a character, so in a text field Alt+N and the digits are the text's.
 - **"No Repository Was Found There" is said only where git said so** (`hasNone`). After any other failure the page says
   that it could not be read, and offers to read it again. Without a repository there is no worktree, and the page says
   that the agent works in the folder itself.
+- **The home folder never stands in for a folder that could not be read.** The page begins with the folder of the
+  thread that was heard last, or else with the saved project root. Where neither is known because the log or the
+  settings could not be read, it says why, and Start waits until a person chooses a folder; Home Folder is one of them.
 - **A thread that goes on from an ended one has not read it.** The page says so. It puts the last message, what was
   never sent and the name of the branch into the box, where all of it can be read and changed first.
 

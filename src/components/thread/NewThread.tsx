@@ -27,7 +27,8 @@ import { beginThread, useStarts } from "#store/starts";
 
 const TIERS = ["restricted", "standard", "write_enabled"] as const satisfies readonly TrustTier[];
 
-/** The values of the two choices that are no folder; a path is never one of them. */
+/** The values of the three choices that are no folder; a path is never one of them. */
+const UNDECIDED = "\0";
 const HOME = "";
 const ANOTHER = "\n";
 
@@ -53,9 +54,19 @@ function readFolder(path: string): Promise<Folder> {
   );
 }
 
-/** The folder that was picked last, null for none. One that cannot be read is none. */
-const savedRoot = (): Promise<string | null> =>
-  sharedRead("new-thread:root", () => getPersistedRepoRoot().catch(() => null));
+/** The folder that is saved in the settings, null for none, or why nobody knows whether there is one. */
+interface Saved {
+  readonly root: string | null;
+  readonly why: string | null;
+}
+
+const savedRoot = (): Promise<Saved> =>
+  sharedRead("new-thread:root", () =>
+    getPersistedRepoRoot().then(
+      (root) => ({ root, why: null }),
+      (error: unknown) => ({ root: null, why: errorMessage(error) }),
+    ),
+  );
 
 /** The folder of the thread that was heard last. */
 function lastFolder(rows: ReadonlyMap<string, ThreadRow>): string | null {
@@ -123,7 +134,7 @@ export function NewThread({
   readonly onStarted: (id: string) => void;
   readonly onBack: () => void;
 }): React.ReactElement {
-  const { status, rows } = threads;
+  const { status, error: logWhy, retry, rows } = threads;
   const from = place.from === null ? undefined : rows.get(place.from);
   const key = `new:${place.from ?? ""}` as const;
   const text = useCompose(({ drafts }) => drafts.get(key) ?? "");
@@ -142,13 +153,20 @@ export function NewThread({
   const [probes, setProbes] = useState<Partial<Record<AgentProvider, Probe>>>({});
   const found = probes[provider];
 
-  const [saved, setSaved] = useState<string | null>();
+  const [saved, setSaved] = useState<Saved>();
   const [project, setProject] = useState<string | null>();
+  /** Why the folder that was used last is not known. The home folder is not taken for it: a person chooses. */
+  let unread: string | null = null;
   // Decided once, as soon as it can be: a thread that is heard meanwhile must not change the folder.
   if (project === undefined) {
     const known = place.project ?? (from === undefined ? null : projectOf(from));
-    const first = known ?? (status === "loading" ? undefined : (lastFolder(rows) ?? saved));
-    if (first !== undefined) setProject(first);
+    const first =
+      known ?? (status === "loading" ? null : (lastFolder(rows) ?? saved?.root ?? null));
+    if (first !== null) setProject(first);
+    else if (status !== "loading" && saved !== undefined) {
+      unread = saved.why ?? (status === "failed" ? (logWhy ?? "") : null);
+      if (unread === null) setProject(null);
+    }
   }
   const [folders, setFolders] = useState<ReadonlyMap<string, Folder>>(new Map());
   const read = project == null ? undefined : folders.get(project);
@@ -366,7 +384,7 @@ export function NewThread({
                 <select
                   className="new-field"
                   ref={folderRef}
-                  value={project ?? HOME}
+                  value={project === undefined ? UNDECIDED : (project ?? HOME)}
                   onChange={({ currentTarget: { value } }) => {
                     if (value === ANOTHER) void pickAnother();
                     else choose(value === HOME ? null : value);
@@ -377,7 +395,12 @@ export function NewThread({
                       {escapeForDisplay(name)}
                     </option>
                   ))}
-                  <option value={HOME}>{project === undefined ? "Reading" : "Home Folder"}</option>
+                  {project === undefined && (
+                    <option value={UNDECIDED} disabled>
+                      {unread === null ? "Reading" : "Not Chosen"}
+                    </option>
+                  )}
+                  <option value={HOME}>Home Folder</option>
                   <option value={ANOTHER}>Another Folder…</option>
                 </select>
                 <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
@@ -385,6 +408,25 @@ export function NewThread({
                 </svg>
               </span>
             </label>
+            {unread !== null && (
+              <div className="new-note">
+                <p id={`${id}unread`} role="alert">
+                  The Folder You Used Last Could Not Be Read, So Choose One.{" "}
+                  {escapeForDisplay(unread)}
+                </p>
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => {
+                    folderRef.current?.focus();
+                    if (status === "failed") retry();
+                    void savedRoot().then(setSaved);
+                  }}
+                >
+                  Read It Again
+                </button>
+              </div>
+            )}
             {asking && (
               <div className="new-path">
                 {pickerWhy !== null && (
@@ -496,7 +538,7 @@ export function NewThread({
           type="submit"
           className="button main"
           aria-disabled={!ready}
-          aria-describedby={`${id}found`}
+          aria-describedby={unread === null ? `${id}found` : `${id}found ${id}unread`}
         >
           {starting ? "Starting" : "Start"}
         </button>
