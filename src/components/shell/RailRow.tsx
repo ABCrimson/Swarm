@@ -47,7 +47,8 @@ export function RailRow({
 }): React.ReactElement {
   const { id, family, status, unheard } = row;
   const title = escapeForDisplay(row.title);
-  const known = !unread && !unheard;
+  // What a child of it asks is known, whatever is not known of the thread itself.
+  const known = !unread && (!unheard || family !== status.kind);
   return (
     <li>
       <button

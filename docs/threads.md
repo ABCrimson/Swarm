@@ -35,6 +35,13 @@ stopped, new, idle, ended. A new state needs a place in both.
   of the two stands, and without either the thread is "Working", with no time.
 - **The queue holds the messages of every window** (`queueOf` in `threads.ts`): those that the log leaves waiting, and
   what this window sent that the log does not hold yet.
+- **A parent stands where its most urgent child puts it** (`family` in `threads.ts`). A start names the worker that made
+  it, and only that makes a child. A child that was put away, or that is not heard of, counts for nothing, and one whose
+  turn ended before its parent was put away does not bring the parent back. What a child asks is known also where a part
+  of its parent's log is missing. A parent that is under "Needs You" only for a child stands behind whoever asks, and is
+  not counted among those who need you (`needing`): nobody can do anything there.
+- **"Waiting" is said only of a parent whose open call names its children** (`waitedFor`), by id or by name, in a tool
+  called `wait_for_workers` of any MCP server. Swarm has no such tool itself. Every other open call is work.
 - **A turn that a person stopped is "Stopped", also when its process had to be ended for that.** `cancelled` on its
   settlement says so. Only without it is a process that ended in the middle of a turn a failure.
 - **The state is said at the turn it speaks of,** which is not always the last one: a message that waits stands behind

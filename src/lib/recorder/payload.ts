@@ -21,6 +21,7 @@ interface Payload {
   readonly capabilities?: unknown;
   readonly nativeCost?: unknown;
   readonly trustTier?: unknown;
+  readonly workers?: unknown;
   readonly worktreePath?: unknown;
   readonly branch?: unknown;
   readonly repoRoot?: unknown;

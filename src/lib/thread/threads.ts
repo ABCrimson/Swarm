@@ -1,6 +1,7 @@
 // The list of threads: what the log holds, what runs now and what a person did,
 // joined into one row each. Pure.
 
+import { fields } from "#lib/recorder/payload";
 import {
   type Lane,
   modelAt,
@@ -11,6 +12,7 @@ import {
 } from "#lib/recorder/recording";
 import type { LiveSession } from "#lib/thread/live";
 import {
+  mostUrgent,
   type StatusInput,
   type StatusKind,
   type ThreadStatus,
@@ -52,7 +54,7 @@ export interface ThreadRow {
   readonly status: ThreadStatus;
   /** Whether `status` is only what was so before a part of the log that could not be read: say that, not the status. */
   readonly unheard: boolean;
-  /** The most urgent of itself and its children. */
+  /** The most urgent of itself and its children, without a child that was put away or is `unheard`. */
   readonly family: StatusKind;
   /** From a recorded cause only. */
   readonly parent: string | null;
@@ -135,7 +137,48 @@ function queueOf(lane: Lane | null, own: StatusInput["queued"]): StatusInput["qu
   };
 }
 
-function rowOf(id: string, sources: ThreadSources): ThreadRow {
+/** Who started whom, by the recorded cause of each start: an agent's own `spawn_worker`. */
+function startedBy(recording: Recording | null): ReadonlyMap<string, string> {
+  const parents = new Map<string, string>();
+  for (const moment of recording?.moments ?? []) {
+    if (moment.kind === "spawned" && moment.worker !== null && moment.by !== null) {
+      parents.set(moment.worker, moment.by);
+    }
+  }
+  return parents;
+}
+
+/**
+ * A tool that blocks a turn until other workers are done, by its name on any
+ * server. Swarm offers none itself.
+ */
+const WAITS = /(?:^|__)wait_for_workers$/;
+
+/** The children that the open call of the last turn waits for, which it names by id or by name. */
+function waitedFor(
+  lane: Lane | null,
+  children: readonly string[],
+  { workers, recording }: ThreadSources,
+): readonly string[] {
+  const turn = lane?.turns.at(-1);
+  const call =
+    turn?.outcome === "open" ? turn.calls.findLast(({ end }) => end === null) : undefined;
+  if (call === undefined || !WAITS.test(call.name)) return NOBODY;
+  const { workers: names } = fields(call.input);
+  if (!Array.isArray(names)) return NOBODY;
+  const named = new Set<unknown>(names);
+  return children.filter((id) => {
+    const name = workers.get(id)?.name ?? recording?.lanes.get(id)?.name ?? id;
+    return named.has(id) || named.has(name);
+  });
+}
+
+function rowOf(
+  id: string,
+  sources: ThreadSources,
+  parent: string | null,
+  children: readonly string[],
+): ThreadRow {
   const lane = sources.recording?.lanes.get(id) ?? null;
   const worker = sources.workers.get(id);
   const session = sources.sessions.get(id);
@@ -152,7 +195,7 @@ function rowOf(id: string, sources: ThreadSources): ThreadRow {
     queued: queueOf(lane, sources.queued.get(id) ?? null),
     running: sources.running.get(id) ?? null,
     seenSeq: facts.seenSeq,
-    waitingOn: NOBODY,
+    waitingOn: waitedFor(lane, children, sources),
     now: sources.now,
   });
   const over = alive === false || (lane?.ends.length ?? 0) > 0;
@@ -171,8 +214,8 @@ function rowOf(id: string, sources: ThreadSources): ThreadRow {
       !sources.running.has(id) &&
       unheardOf(lane, streamedAt, sources),
     family: status.kind,
-    parent: null,
-    children: NOBODY,
+    parent,
+    children,
     repoRoot: lane?.repoRoot ?? null,
     worktreePath: worker?.worktreePath ?? lane?.root ?? null,
     branch: worker?.branch ?? lane?.branch ?? null,
@@ -188,8 +231,8 @@ function rowOf(id: string, sources: ThreadSources): ThreadRow {
   };
 }
 
-/** The parts of a row that are made anew each time: a status, and a question the log does not hold. */
-const MADE_ANEW = new Set(["status", "request"]);
+/** The parts of a row that are made anew each time: a status, a question the log does not hold, and lists of ids. */
+const MADE_ANEW = new Set(["status", "request", "children", "on"]);
 
 /** Whether two rows say the same, by their fields and those of the parts that are made anew. */
 function sameRow(a: object, b: object): boolean {
@@ -212,16 +255,35 @@ function sameRow(a: object, b: object): boolean {
   );
 }
 
+/** The states that say how a turn ended. */
+const ENDINGS: ReadonlySet<StatusKind> = new Set(["failed", "limited", "finished"]);
+
+/** Whether `child` still counts for `parent`: nobody put it away, alone or with its parent, and the log says what it does. */
+function countsFor({ facts: { settledAt } }: ThreadRow, child: ThreadRow): boolean {
+  if (child.facts.settledAt !== null || child.unheard) return false;
+  return settledAt === null || !ENDINGS.has(child.status.kind) || child.status.since > settledAt;
+}
+
 /** Rows equal to `previous` keep their identity, and the whole map does when none changed. */
 export function threadsOf(
   sources: ThreadSources,
   previous?: ReadonlyMap<string, ThreadRow>,
 ): ReadonlyMap<string, ThreadRow> {
   const ids = new Set([...(sources.recording?.lanes.keys() ?? []), ...sources.workers.keys()]);
+  const parents = startedBy(sources.recording);
+  const childrenOf = Map.groupBy(parents.keys(), (id) => parents.get(id));
+  const own = new Map<string, ThreadRow>();
+  for (const id of ids) {
+    own.set(id, rowOf(id, sources, parents.get(id) ?? null, childrenOf.get(id) ?? NOBODY));
+  }
   let changed = previous?.size !== ids.size;
   const rows = new Map<string, ThreadRow>();
-  for (const id of ids) {
-    const row = rowOf(id, sources);
+  for (const [id, alone] of own) {
+    const kinds = alone.children.flatMap((of) => {
+      const child = own.get(of);
+      return child !== undefined && countsFor(alone, child) ? [child.status.kind] : [];
+    });
+    const row = { ...alone, family: mostUrgent([alone.family, ...kinds]) };
     const known = previous?.get(id);
     const kept = known !== undefined && sameRow(known, row) ? known : row;
     if (kept !== known) changed = true;
@@ -230,7 +292,7 @@ export function threadsOf(
   return changed || previous === undefined ? rows : previous;
 }
 
-/** Whether a person put the thread away, and it neither works, nor asks, nor has ended a turn since. */
+/** Whether a person put the thread away, and nobody in its family works, asks or has ended a turn since. */
 function isSettled({ facts: { settledAt }, family, status }: ThreadRow): boolean {
   if (settledAt === null) return false;
   switch (family) {
@@ -242,7 +304,8 @@ function isSettled({ facts: { settledAt }, family, status }: ThreadRow): boolean
     case "failed":
     case "limited":
     case "finished":
-      return status.since <= settledAt;
+      // Where a child has it, it ended since: `countsFor` leaves out one that had ended before.
+      return status.kind === family && status.since <= settledAt;
     default:
       return true;
   }
@@ -250,7 +313,8 @@ function isSettled({ facts: { settledAt }, family, status }: ThreadRow): boolean
 
 export function sectionOf(row: ThreadRow): Section {
   if (isSettled(row)) return "settled";
-  if (row.unheard) return "quiet";
+  // What a child asks is known, whatever is not known of its parent.
+  if (row.unheard && row.family === row.status.kind) return "quiet";
   switch (row.family) {
     case "needs_you":
     case "failed":
@@ -269,16 +333,35 @@ export function sectionOf(row: ThreadRow): Section {
 
 const SECTIONS: readonly Section[] = ["needs_you", "working", "finished", "quiet", "settled"];
 
-/** Who comes first when neither stands on screen: the most urgent, the one whose time runs out first, the newest. */
+/**
+ * Who comes first when neither stands on screen: the most urgent, whoever is so
+ * itself before a parent that only has it in its family, the one whose time runs
+ * out first, the newest.
+ */
 function byNeed(a: ThreadRow, b: ThreadRow): number {
   const deadline = ({ status }: ThreadRow): number =>
     status.kind === "needs_you" ? (status.deadline ?? Number.MAX_SAFE_INTEGER) : 0;
   return (
     URGENCY.indexOf(a.family) - URGENCY.indexOf(b.family) ||
+    Number(a.status.kind !== a.family) - Number(b.status.kind !== b.family) ||
     deadline(a) - deadline(b) ||
     b.lastAt - a.lastAt ||
     a.id.localeCompare(b.id)
   );
+}
+
+/** The states in which a thread itself waits for a person. */
+const LOUD: ReadonlySet<StatusKind> = new Set(["needs_you", "failed", "limited"]);
+
+/** The threads that need you, first to last, without a parent that is among them only for a child. */
+export function needing(
+  rows: ReadonlyMap<string, ThreadRow>,
+  order: ReadonlyMap<Section, readonly string[]>,
+): readonly ThreadRow[] {
+  return (order.get("needs_you") ?? []).flatMap((id) => {
+    const row = rows.get(id);
+    return row !== undefined && LOUD.has(row.status.kind) ? [row] : [];
+  });
 }
 
 /** `held` is the order on screen: a row keeps its place in it, and a new row comes before them. */
