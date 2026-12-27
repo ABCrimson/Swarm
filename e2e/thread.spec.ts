@@ -23,7 +23,8 @@ test.describe("A question in Threads", () => {
       asks: { tool: "Bash", input: { command: lines } },
     });
     for (let round = 0; round < 6; round++) {
-      await rail.getByRole("button", { name: "Search Index" }).focus();
+      // The row under the one that asks.
+      await rail.getByRole("button", { name: "Compare Query Plans" }).focus();
       // The focus of this test itself has its scroll behind it, too.
       await page.waitForTimeout(300);
       await page.keyboard.press("ArrowUp");

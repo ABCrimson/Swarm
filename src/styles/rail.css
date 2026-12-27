@@ -20,8 +20,9 @@
   }
 
   .row-project {
-    flex: 0 1 auto;
-    min-width: 0;
+    /* The title gives way: a project cut to a letter or two names none. */
+    flex: none;
+    max-width: 40%;
     margin-inline-start: auto;
 
     + .row-age {
@@ -42,7 +43,7 @@
     text-align: center;
   }
 
-  /* Over the age, where a pointer or the focus is on the row: nothing makes room for it. */
+  /* In the age's place, where a pointer or the focus is on the row: nothing makes room for it. */
   .row-menu {
     position: absolute;
     inset-block: 4px;
@@ -60,6 +61,22 @@
     &[aria-expanded="true"] {
       opacity: 1;
     }
+
+    .icon {
+      stroke-width: 2.5;
+    }
+  }
+
+  /* Half an age beside the button would be another age. */
+  @media (width >= 760px) {
+    .row-line:has(> .row-menu):is(:hover, :focus-within, :has(> [aria-expanded="true"])) .row-age {
+      opacity: 0;
+    }
+
+    [data-dense] .row-menu {
+      bottom: auto;
+      height: 24px;
+    }
   }
 
   [data-dense] .row {
@@ -67,6 +84,11 @@
     align-content: center;
     row-gap: 0;
     height: 48px;
+  }
+
+  /* From nothing up: a long title would else begin a line of its own. */
+  [data-dense] .row-title {
+    flex: 1 1 0;
   }
 
   .row-note {
@@ -81,6 +103,11 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+
+    /* A price that is cut is another price. */
+    > .row-cost {
+      flex: none;
+    }
   }
 
   .row-rename {
@@ -91,6 +118,16 @@
     background: var(--color-surface-2);
     color: var(--color-fg-bright);
     font-size: 13px;
+
+    /* Inside the field, as in the row whose place it takes. */
+    &:focus-visible {
+      border-radius: 6px;
+      outline-offset: -2px;
+    }
+  }
+
+  [data-dense] .row-rename {
+    height: 48px;
   }
 
   /* Sub-agents, on a line that leads down from their parent's mark. */
@@ -100,8 +137,9 @@
     border-inline-start: 1px solid var(--color-spine-faint);
   }
 
+  /* Under the titles, not under their marks. */
   .rail-more {
-    padding: 6px 8px;
+    padding: 6px 8px 6px 30px;
   }
 
   .rail-more,
@@ -531,10 +569,6 @@
       width: calc(100% - 16px);
     }
 
-    .rail-ask {
-      padding-inline: 34px 8px;
-    }
-
     :is(.rail-ask-acts, .queue, .notice, .new-thread, .details, .over) .button,
     .button.quote {
       min-width: 44px;
@@ -546,8 +580,18 @@
       min-height: 44px;
     }
 
+    /* "View" is a short word. */
+    .rail-link {
+      min-width: 44px;
+      justify-content: center;
+    }
+
     .row-line {
       display: flex;
+
+      > .row {
+        min-width: 0;
+      }
     }
 
     .row-menu {
@@ -559,7 +603,11 @@
       opacity: 1;
     }
 
-    [data-dense] .row {
+    .row-rename {
+      height: 44px;
+    }
+
+    [data-dense] :is(.row, .row-rename) {
       height: 56px;
     }
 

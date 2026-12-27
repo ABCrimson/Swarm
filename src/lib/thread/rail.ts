@@ -158,6 +158,8 @@ export interface RailFamily {
   readonly id: string;
   readonly under: readonly string[];
   readonly more: readonly string[];
+  /** Whether a person opened it and fewer of `under` would stand there if it was closed. */
+  readonly fewer?: true;
   /** The questions that stand open under these rows, each by its `worker`. */
   readonly asks: readonly PermissionRequest[];
 }
@@ -222,6 +224,7 @@ export function railGroups(
       id,
       under,
       more: members.filter((one) => !shows(one)),
+      ...(members.some((one) => all && !loud(one) && !fill.has(one)) ? { fewer: true } : {}),
       asks: [id, ...under].flatMap((one) =>
         onScreen.has(one) ? [] : (askOf(rows.get(one)) ?? []),
       ),

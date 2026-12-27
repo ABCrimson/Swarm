@@ -12,6 +12,7 @@ import { useAtom, useAtomValue } from "jotai";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Home } from "#components/home/Home";
 import { focusRail, Rail } from "#components/shell/Rail";
+import type { ThreadAct } from "#components/shell/ThreadMenu";
 import { NewThread } from "#components/thread/NewThread";
 import { ThreadTile } from "#components/thread/ThreadTile";
 import { useColorTheme } from "#hooks/useColorTheme";
@@ -20,7 +21,7 @@ import { useNavigate } from "#hooks/useNavigate";
 import { useRecorderFeed } from "#hooks/useRecorderFeed";
 import { useThreads } from "#hooks/useThreads";
 import { appLog } from "#lib/recorder/feed";
-import { goOnText, type LeftOver } from "#lib/thread/actions";
+import { goOnText, type LeftOver, pin, settle, snooze } from "#lib/thread/actions";
 import { startThreads } from "#lib/thread/start";
 import { needing, type ThreadRow } from "#lib/thread/threads";
 import { needYou } from "#lib/thread/words";
@@ -89,6 +90,14 @@ export function ThreadShell(): React.ReactElement {
     go({ kind: "new", project: row.repoRoot, from: row.id });
   };
 
+  const act = (row: ThreadRow, what: ThreadAct): void => {
+    if (what === "settle") settle(row, rows);
+    else if (what === "snooze") snooze(row, rows);
+    else if (what === "pin") pin(row);
+    // An open thread's header says what is known of it.
+    else open(row.id);
+  };
+
   // What was pressed on the way in is hidden with its frame, where `<Activity>`
   // writes the style, and the way back from a thread leaves with its tile, which
   // took the focus when it was opened. A dialog or a toast over both frames
@@ -99,16 +108,6 @@ export function ThreadShell(): React.ReactElement {
     if (at && at !== document.body && !at.closest('[style*="display: none"]')) return;
     focusRail(frameRef.current?.querySelector(".rail"));
   }, [shown, isReading]);
-
-  // A thread whose state changes gets a new row in another section, or leaves
-  // the list of who needs you: the focus that its old row had goes to the rail,
-  // whose Tab stop is the row that had it last.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs again whenever a row may have moved
-  useLayoutEffect(() => {
-    if (heldRef.current && document.activeElement === document.body) {
-      focusRail(frameRef.current?.querySelector(".rail"), true);
-    }
-  }, [order]);
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: it only hears where the focus is
@@ -133,7 +132,11 @@ export function ThreadShell(): React.ReactElement {
         threads={threads}
         focused={focused}
         isNew={place?.kind === "new"}
+        numbered={false}
+        heldRef={heldRef}
         onOpen={open}
+        onAsk={open}
+        onAct={act}
         onNew={() => go(NEW)}
         onHome={goHome}
         onClassic={() => navigate(classicPage)}

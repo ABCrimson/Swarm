@@ -1,6 +1,10 @@
+import { useRef } from "react";
 import { StatusMark } from "#components/thread/StatusMark";
+import { useRecorderFeed } from "#hooks/useRecorderFeed";
 import { escapeForDisplay } from "#lib/display-escape";
 import { clock, elapsed } from "#lib/recorder/clock";
+import { appLog } from "#lib/recorder/feed";
+import { callName, dollars } from "#lib/recorder/words";
 import type { StatusKind } from "#lib/thread/status";
 import type { ThreadRow } from "#lib/thread/threads";
 
@@ -16,59 +20,183 @@ const TONES: Partial<Record<StatusKind, "bright" | "mid">> = {
 };
 
 /**
- * How long a state has lasted; empty where nothing says since when. A silent thread says since when,
- * because a length would read as work.
+ * How long a state has lasted, in the words of its row; empty where nothing says since when.
+ * `unread`: the log is not read yet, and only it knows this thread's state.
  */
-function age(status: ThreadRow["status"], now: number): string {
+export function ageOf({ status, unheard }: ThreadRow, now: number, unread = false): string {
+  if (unread) return "Not Read Yet";
+  if (unheard) return "Not Read";
   const { kind, since } = status;
+  // A length would read as work.
   if (kind === "silent") return `Since ${clock(since)}`;
   return kind === "working" && !status.sinceKnown ? "" : elapsed(now - since);
 }
 
-/** One thread on one line: its mark, its title and its age. A list with room for it says under them what it asks. */
+/** One function for every render: another one would select what is typed again. */
+const takeOver = (input: HTMLInputElement | null): void => {
+  input?.focus();
+  input?.select();
+};
+
+/** The title of a thread, to be changed. What is typed is kept when the field is left. */
+export function TitleField({
+  title,
+  onDone,
+}: {
+  readonly title: string;
+  /** `typed` is null when nothing is to be changed. `stay`: a key ended it, and the focus goes back to the row. */
+  readonly onDone: (typed: string | null, stay: boolean) => void;
+}): React.ReactElement {
+  // A field of one line drops the breaks, and that alone changes no title.
+  const line = title.replaceAll(/[\r\n]+/g, " ");
+  const done = useRef(false);
+  const end = (typed: string, stay: boolean): void => {
+    // The field leaves when it is done, and a field that leaves is blurred once more.
+    if (done.current) return;
+    done.current = true;
+    onDone(typed === line ? null : typed, stay);
+  };
+  return (
+    <input
+      className="row-rename"
+      aria-label="Title"
+      dir="auto"
+      defaultValue={line}
+      ref={takeOver}
+      onBlur={({ currentTarget }) => end(currentTarget.value, false)}
+      onKeyDown={({ key, currentTarget, nativeEvent }) => {
+        if (nativeEvent.isComposing || nativeEvent.keyCode === 229) return;
+        if (key === "Enter") end(currentTarget.value, true);
+        if (key === "Escape") end(line, true);
+      }}
+    />
+  );
+}
+
+/** What a thread did last, its branch and its cost: each only where the log says it. */
+function RowNote({ row }: { readonly row: ThreadRow }): React.ReactElement | null {
+  const { recording } = useRecorderFeed(appLog).state;
+  const lane = recording?.lanes.get(row.id);
+  const call = lane?.turns.findLast(({ calls }) => calls.length > 0)?.calls.at(-1);
+  const spent = lane?.money.at(-1)?.dollars ?? 0;
+  // What was spent before the part that is loaded is not in the sum.
+  const more = lane?.spawn === null ? "+" : "";
+  if (call === undefined && row.branch === null && spent === 0) return null;
+  return (
+    <span className="row-note">
+      {call !== undefined && <span dir="auto">{callName(call, lane?.root ?? null)}</span>}
+      {row.branch !== null && <span dir="auto">{escapeForDisplay(row.branch)}</span>}
+      {spent > 0 && <span className="row-cost">{`${dollars(spent)}${more}`}</span>}
+    </span>
+  );
+}
+
+/**
+ * One thread on one line: its mark, its title and its age. A list with room for it says under them what it
+ * asks (`asks`), and the rail puts the question itself there (`children`), beside the button and not in it.
+ */
 export function RailRow({
   row,
-  now,
+  age,
   current,
   tabbable,
   unread,
   asks,
+  project = null,
+  dense = false,
+  digit = null,
+  hasMenu = false,
   onOpen,
+  onMenu,
+  onRenamed,
+  children,
 }: {
   readonly row: ThreadRow;
-  readonly now: number;
+  /** In words (`ageOf`): a row whose words are the same is not drawn anew when a second passes. */
+  readonly age: string;
   readonly current: boolean;
   /** The rail is one Tab stop: true for one row. */
   readonly tabbable: boolean;
   /** The log is not read yet, and only it knows this thread's state. */
   readonly unread: boolean;
   readonly asks?: React.ReactNode;
+  /** The name of its folder, safe to draw; null where that tells no thread from another. */
+  readonly project?: string | null;
+  /** A second line, with what it did last. */
+  readonly dense?: boolean;
+  /** The key that opens it, while the keys are shown. */
+  readonly digit?: number | null;
+  /** Whether its menu is open. */
+  readonly hasMenu?: boolean;
   readonly onOpen: (id: string) => void;
+  /** Asks for its menu at `source`; `held` while the button that asks for it is still down. A row without it has none. */
+  readonly onMenu?: ((source: HTMLElement, held: boolean) => void) | undefined;
+  /** Its title is being changed: a field stands in the row's place. */
+  readonly onRenamed?: ((typed: string | null, stay: boolean) => void) | undefined;
+  readonly children?: React.ReactNode;
 }): React.ReactElement {
   const { id, family, status, unheard } = row;
   const title = escapeForDisplay(row.title);
   // What a child of it asks is known, whatever is not known of the thread itself.
   const known = !unread && (!unheard || family !== status.kind);
+  const tab = tabbable ? 0 : -1;
   return (
     <li>
-      <button
-        type="button"
-        className="row"
-        data-thread={id}
-        data-tone={known ? TONES[family] : undefined}
-        aria-current={current ? "page" : undefined}
-        tabIndex={tabbable ? 0 : -1}
-        onClick={() => onOpen(id)}
-      >
-        {known && <StatusMark kind={family} child={family !== status.kind} tip />}
-        <span className="row-title" dir="auto" title={title}>
-          {title}
-        </span>
-        <span className="row-age">
-          {unread ? "Not Read Yet" : unheard ? "Not Read" : age(status, now)}
-        </span>
-        {asks}
-      </button>
+      {onRenamed !== undefined ? (
+        <TitleField title={row.title} onDone={onRenamed} />
+      ) : (
+        <div className="row-line">
+          <button
+            type="button"
+            className="row"
+            data-thread={id}
+            data-tone={known ? TONES[family] : undefined}
+            aria-current={current ? "page" : undefined}
+            tabIndex={tab}
+            onClick={() => onOpen(id)}
+            onContextMenu={(event) => {
+              if (onMenu === undefined) return;
+              event.preventDefault();
+              onMenu(event.currentTarget, event.buttons !== 0);
+            }}
+          >
+            {known && <StatusMark kind={family} child={family !== status.kind} tip />}
+            <span className="row-title" dir="auto" title={title}>
+              {title}
+            </span>
+            {project !== null && (
+              <span className="row-project" dir="auto">
+                {project}
+              </span>
+            )}
+            <span className="row-age">{age}</span>
+            {/* Not heard: a digit on every row would drown the list. */}
+            {digit !== null && (
+              <span className="row-digit" aria-hidden="true">
+                {digit}
+              </span>
+            )}
+            {dense && <RowNote row={row} />}
+            {asks}
+          </button>
+          {onMenu !== undefined && (
+            <button
+              type="button"
+              className="row-menu"
+              aria-label="Thread Menu"
+              aria-haspopup="menu"
+              aria-expanded={hasMenu}
+              tabIndex={tab}
+              onClick={({ currentTarget }) => onMenu(currentTarget, false)}
+            >
+              <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M3.5 8h.01M8 8h.01M12.5 8h.01" />
+              </svg>
+            </button>
+          )}
+        </div>
+      )}
+      {children}
     </li>
   );
 }

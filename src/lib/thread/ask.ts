@@ -149,7 +149,7 @@ const isForPrograms = (name: string, value: unknown): boolean =>
  * A piece of a line. A `text` is as recorded: spell the invisible where it is drawn. A `label` is Swarm's word, and is
  * safe to draw. It is drawn as no text can be, so nothing that an agent writes looks like one.
  */
-export type ExactPart = { readonly label: string } | { readonly text: string };
+type ExactPart = { readonly label: string } | { readonly text: string };
 
 export interface ExactLine {
   /**

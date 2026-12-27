@@ -316,12 +316,11 @@ their stylesheet are a chunk of their own that loads with the first visit.
   `shell.css` that reaches outside `[data-frame="threads"]` changes the classic view. The hook also gives the command
   palette its theme commands (`frameCommandsAtom`) while the threads are on screen: they load with the threads.
 - **The focus must never rest on `<body>`,** where no key of the frame is heard. `useKeptFocus` gives it back after a
-  press on nothing and after a resize that hides what had it, `useHandOff` after a card that goes, and `ThreadShell`
-  after a row that moves. WebKit gives a pressed button no focus and takes it from the one that had it, so
-  `useKeptFocus` focuses a pressed button of the rail itself. A thread that has ended has no message box, so its
-  transcript gets the focus and the keys scroll it. A line at its side marks that, because a ring there would frame the
-  whole window.
-
+  press on nothing and after a resize that hides what had it, `useHandOff` after a card that goes, and `Rail` after a
+  row that moves or leaves: a thread's new row has it, else the next one down. WebKit gives a pressed button no focus
+  and takes it from the one that had it, so `useKeptFocus` focuses a pressed button of the rail itself. A thread that
+  has ended has no message box, so its transcript gets the focus and the keys scroll it. A line at its side marks that,
+  because a ring there would frame the whole window.
 - **A thread that comes to wait is said where the rail is not heard or not seen:** by a `role="status"` line of
   `ThreadShell`, which counts the others, and by the number beside the way back in a window of one column. The line is
   in the shell and not in `App`, because every byte there is on the first screen; so it is silent in the classic view,

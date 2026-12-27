@@ -1,4 +1,4 @@
-import { RailRow } from "#components/shell/RailRow";
+import { ageOf, RailRow } from "#components/shell/RailRow";
 import { askTitle } from "#components/thread/RequestCard";
 import { useNow } from "#hooks/useNow";
 import type { Threads } from "#hooks/useThreads";
@@ -57,7 +57,7 @@ export function Home({
               <RailRow
                 key={row.id}
                 row={row}
-                now={now}
+                age={ageOf(row, now)}
                 current={false}
                 tabbable
                 unread={false}

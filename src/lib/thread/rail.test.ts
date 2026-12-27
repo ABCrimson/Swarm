@@ -129,7 +129,9 @@ describe("railGroups", () => {
       under: ["asks", "works", "dreams"],
       more: ["rests", "naps"],
     });
-    expect(family({ opened: new Set(["p"]) })?.[0]?.more).toEqual([]);
+    const [whole] = family({ opened: new Set(["p"]) }) ?? [];
+    expect(whole).toMatchObject({ more: [], fewer: true });
+    expect(family({})?.[0]).not.toHaveProperty("fewer");
   });
 
   it("gives every thread one place, whatever its parents say", () => {

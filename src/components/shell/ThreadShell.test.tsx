@@ -9,6 +9,7 @@ import { agentSendTurn, agentSpawn, validateRepoRoot } from "#lib/tauri";
 import { useAgentSessionStore } from "#store/agent-sessions";
 import { useAnswers } from "#store/answers";
 import { useCompose } from "#store/compose";
+import { undoLast } from "#store/notices";
 import { tilesAtom } from "#store/places";
 import { currentPageAtom } from "#store/ui";
 import { useWorkerStore } from "#store/workers";
@@ -98,6 +99,22 @@ describe("ThreadShell", () => {
     expect(row("Working")).toHaveFocus();
   });
 
+  it("puts a thread away by a key on its row, and the row below it has the focus", async () => {
+    show();
+    const rail = screen.getByRole("navigation", { name: "Threads" });
+    const rows = () => [...rail.querySelectorAll<HTMLElement>("[data-thread]")];
+    const rowOf = (id: string) => rail.querySelector<HTMLElement>(`[data-thread="${id}"]`);
+    const { id } = THREADS.tabs;
+    const below = rows()[rows().findIndex(({ dataset: { thread } }) => thread === id) + 1];
+    rowOf(id)?.focus();
+    await userEvent.setup().keyboard("s");
+    expect(rowOf(id)).toBeNull();
+    expect(within(rail).getByRole("button", { name: "Settled, 1" })).toBeVisible();
+    expect(below).toHaveFocus();
+    act(() => void undoLast());
+    expect(rowOf(id)).toBeInTheDocument();
+  });
+
   it("leaves the focus where a person let go of it", async () => {
     show();
     await userEvent.setup().click(document.body);
@@ -153,7 +170,7 @@ describe("ThreadShell", () => {
     show();
     const rail = within(screen.getByRole("navigation", { name: "Threads" }));
     const asking = within(rail.getByRole("region", { name: "Needs You" }));
-    expect(asking.getAllByRole("button")).toHaveLength(4);
+    expect(asking.getAllByRole("img", { name: /Needs You|Failed|Limited/ })).toHaveLength(4);
     const line = screen
       .getAllByRole("status")
       .find((one) => one.parentElement?.hasAttribute("data-frame"));
