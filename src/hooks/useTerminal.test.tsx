@@ -128,7 +128,7 @@ function emitOutput(workerId: string, data: string): void {
     payload: { workerId, data },
   };
   for (const handler of bus.handlers.get("worker_output") ?? []) handler(event);
-  useWorkerStore.getState().appendOutput(workerId, data);
+  useWorkerStore.getState().appendOutput(workerId, data, event.seq);
 }
 
 function addWorker(
@@ -231,7 +231,7 @@ describe("useTerminal (via WorkerTerminal)", () => {
     emitOutput("once", `${CURSOR_QUERY}$ `);
     const first = render(<WorkerTerminal workerId="once" />);
     parse(terminals[0]);
-    expect(lastInput().write.mock.calls).toEqual([[CURSOR_REPLY]]);
+    expect(lastInput().write.mock.calls).toEqual([[CURSOR_REPLY, { seq, index: 0 }]]);
     emitOutput("once", CURSOR_QUERY);
     parse(terminals[0]);
     expect(lastInput().write).toHaveBeenCalledTimes(2);
@@ -248,7 +248,128 @@ describe("useTerminal (via WorkerTerminal)", () => {
     emitOutput("once", CURSOR_QUERY);
     render(<WorkerTerminal workerId="once" />);
     parse(terminals[2]);
-    expect(lastInput().write.mock.calls).toEqual([[CURSOR_REPLY]]);
+    expect(lastInput().write.mock.calls).toEqual([[CURSOR_REPLY, { seq, index: 0 }]]);
+  });
+
+  it("says which output an answer belongs to, and says nothing of the kind for a key", () => {
+    addWorker("who", "");
+    render(<WorkerTerminal workerId="who" />);
+    emitOutput("who", `${CURSOR_QUERY}${CURSOR_QUERY}`);
+    const at = seq;
+    parse(terminals[0]);
+    terminals[0]?.typed("l");
+    expect(lastInput().write.mock.calls).toEqual([
+      [CURSOR_REPLY, { seq: at, index: 0 }],
+      [CURSOR_REPLY, { seq: at, index: 1 }],
+      ["l"],
+    ]);
+  });
+
+  it("answers what arrived before it was opened by the output it stood in", () => {
+    addWorker("late", "");
+    emitOutput("late", "$ ");
+    emitOutput("late", CURSOR_QUERY);
+    const asked = seq;
+    emitOutput("late", "more");
+    render(<WorkerTerminal workerId="late" />);
+    parse(terminals[0]);
+    expect(lastInput().write.mock.calls).toEqual([[CURSOR_REPLY, { seq: asked, index: 0 }]]);
+  });
+
+  it("names the same question from every terminal, whether it was open or came later", () => {
+    addWorker("two", "");
+    render(<WorkerTerminal workerId="two" />);
+    emitOutput("two", `$ ${CURSOR_QUERY}`);
+    emitOutput("two", `${CURSOR_QUERY}${CURSOR_QUERY}`);
+    // Nothing is parsed yet, so the second one has all of it to parse too.
+    render(<WorkerTerminal workerId="two" />);
+    parse(terminals[0]);
+    parse(terminals[1]);
+
+    expect(inputs[1]?.write.mock.calls).toEqual(inputs[0]?.write.mock.calls);
+    expect(inputs[0]?.write.mock.calls.map(([, answers]) => answers)).toEqual([
+      { seq: seq - 1, index: 0 },
+      { seq, index: 0 },
+      { seq, index: 1 },
+    ]);
+  });
+
+  // The question began in one output and ended in the next, which is where it is asked.
+  it("goes on with a sequence that two outputs share", () => {
+    addWorker("split", "");
+    emitOutput("split", CURSOR_QUERY.slice(0, 2));
+    emitOutput("split", CURSOR_QUERY.slice(2));
+    render(<WorkerTerminal workerId="split" />);
+
+    expect(written(terminals[0])).toEqual([CURSOR_QUERY.slice(0, 2), CURSOR_QUERY.slice(2)]);
+  });
+
+  it("answers output whose place is not known as it always did, and never names another's", () => {
+    // Kept from before the first event that carried a place.
+    addWorker("old", `old ${CURSOR_QUERY}`);
+    emitOutput("old", CURSOR_QUERY);
+    render(<WorkerTerminal workerId="old" />);
+
+    expect(written(terminals[0])).toEqual([`old ${CURSOR_QUERY}`, CURSOR_QUERY]);
+    parse(terminals[0]);
+    expect(lastInput().write.mock.calls).toEqual([
+      [CURSOR_REPLY],
+      [CURSOR_REPLY, { seq, index: 0 }],
+    ]);
+  });
+
+  it("a key pressed while output is read stays a key", () => {
+    addWorker("busy", "");
+    render(<WorkerTerminal workerId="busy" />);
+    emitOutput("busy", "building\n");
+    // Two of them are Alt+] and Alt+Shift+P, which begin like an OSC and a DCS.
+    const keys = [
+      "\u001b[A",
+      "\u001b[15~",
+      "\u001b[I",
+      "\u001b[<0;4;4M",
+      "\u001b",
+      "\u001b]",
+      "\u001bP",
+      "ls\r",
+    ];
+    for (const key of keys) {
+      terminals[0]?.typed(key);
+    }
+    expect(lastInput().write.mock.calls.every((call) => call.length === 1)).toBe(true);
+    expect(lastInput().write).toHaveBeenCalledTimes(keys.length);
+  });
+
+  // Shift+F3 has the shape of a cursor report.
+  it("takes nothing for an answer while no output waits to be read", () => {
+    addWorker("idle", "");
+    render(<WorkerTerminal workerId="idle" />);
+    emitOutput("idle", CURSOR_QUERY);
+    parse(terminals[0]);
+    lastInput().write.mockClear();
+
+    terminals[0]?.typed("\u001b[1;2R");
+
+    expect(lastInput().write.mock.calls).toEqual([["\u001b[1;2R"]]);
+  });
+
+  // After a key xterm.js parses the next output inside the call that writes it.
+  it("names the output that is parsed while it is written", () => {
+    addWorker("typing", "");
+    render(<WorkerTerminal workerId="typing" />);
+    const term = terminals[0];
+    term?.write.mockImplementation((_data: string, parsed?: () => void) => {
+      term.typed(CURSOR_REPLY);
+      parsed?.();
+    });
+
+    emitOutput("typing", CURSOR_QUERY);
+    emitOutput("typing", CURSOR_QUERY);
+
+    expect(lastInput().write.mock.calls).toEqual([
+      [CURSOR_REPLY, { seq: seq - 1, index: 0 }],
+      [CURSOR_REPLY, { seq, index: 0 }],
+    ]);
   });
 
   it("answers a query on the next mount when the terminal closed before parsing it", () => {
@@ -259,7 +380,7 @@ describe("useTerminal (via WorkerTerminal)", () => {
     render(<WorkerTerminal workerId="unparsed" />);
     parse(terminals[1]);
 
-    expect(lastInput().write.mock.calls).toEqual([[CURSOR_REPLY]]);
+    expect(lastInput().write.mock.calls).toEqual([[CURSOR_REPLY, { seq, index: 0 }]]);
   });
 
   it("answers a query that arrived between mounts once the buffer has dropped its head", () => {
@@ -273,7 +394,7 @@ describe("useTerminal (via WorkerTerminal)", () => {
     render(<WorkerTerminal workerId="capped" />);
     parse(terminals[1]);
 
-    expect(lastInput().write.mock.calls).toEqual([[CURSOR_REPLY]]);
+    expect(lastInput().write.mock.calls).toEqual([[CURSOR_REPLY, { seq, index: 0 }]]);
   });
 
   it("writes only its own worker's output", () => {

@@ -119,7 +119,7 @@ Application code never calls `invoke` or `listen` from `@tauri-apps/api` directl
 | [`resume_worker`](#resume_worker) | `id`, provenance | `void` | Allowed |
 | [`kill_worker`](#kill_worker) | `id`, provenance | `void` | Allowed |
 | [`list_workers`](#list_workers) | none | `WorkerInfo[]` | Allowed |
-| [`worker_input`](#worker_input) | `id`, `data`, `source`, provenance | `void` | Allowed |
+| [`worker_input`](#worker_input) | `id`, `data`, `source`, `answers`, provenance | `void` | Allowed |
 | [`resize_worker`](#resize_worker) | `id`, `rows`, `cols` | `void` | Allowed |
 | [`set_max_workers`](#set_max_workers) | `max` | `number` | Allowed |
 | [`validate_repo_root`](#validate_repo_root) | `path` | toplevel path | Allowed |
@@ -399,7 +399,7 @@ const workers = await invoke("list_workers");
 
 Sends input text to a worker's PTY stdin, then emits a stamped `worker_input` event recording that it happened.
 
-`data` is a `string` (UTF-8 encoded before the write), not an array of bytes. The callers are the terminal (`src/hooks/useTerminal.ts`, through `openTerminalInput` in `src/lib/tauri.ts`, which keeps one call in flight per worker, coalesces keystrokes typed meanwhile into the next call and splits a paste into calls of at most 65,536 UTF-16 code units) and the `run_command` AI tool (`src/lib/tools.ts`).
+`data` is a `string` (UTF-8 encoded before the write), not an array of bytes. The callers are the terminal (`src/hooks/useTerminal.ts`, through `openTerminalInput` in `src/lib/tauri.ts`, which keeps one call in flight per worker, coalesces keystrokes typed meanwhile into the next call, sends an answer to a program as a call of its own and splits a paste into calls of at most 65,536 UTF-16 code units) and the `run_command` AI tool (`src/lib/tools.ts`).
 
 To press Enter send `\r`, the byte a terminal sends: a Windows shell leaves a line that ends in `\n` at its prompt.
 
@@ -412,6 +412,9 @@ To press Enter send `\r`, the byte a terminal sends: a Windows shell leaves a li
 | `source`       | `string` | Yes      | `"terminal"` (human keystrokes), `"tool"` (an AI tool call), or `"automation"` (machine-issued input from app automation; the wire value is accepted and recorded, but nothing in the shipped app sends it today) |
 | `originWorker` | `string` | No       | UUID of the causer. Omitted for `source: "terminal"` (the causer is a human, not a worker's turn). |
 | `causeSeq`     | `number` | No       | `seq` this input is reacting to (typically an `agent_turn_started` seq). |
+| `answers`      | `{ seq, index }` | No | Only with `source: "terminal"`: the question of a program that `data` answers. `seq` is that of the `worker_output` event the question ended in, `index` its place among the questions of that event, from 0. |
+
+A program can ask its terminal something, such as where the cursor stands (`ESC [ 6 n`), and every terminal that shows the output answers. A shell reads a second answer as typed text, so the backend writes the first answer to each question. A later one, to the same question or to one before the newest answered, succeeds, is written nowhere and emits no event. What was answered is kept in memory until the worker is gone. A client may leave `answers` out: its input is then always written.
 
 **Returns:** `void`
 
@@ -422,13 +425,21 @@ To press Enter send `\r`, the byte a terminal sends: a Windows shell leaves a li
 | ``Invalid UUID "<id>": ...``    | `id` or `originWorker` is not a valid UUID string |
 | ``Worker `<id>` Not Found``     | No worker with the given ID        |
 | `IPC Error: ...`                | The worker's shell has exited (state `"error"`: `worker <id> has exited and accepts no input`), the worker has no PTY writer, or the write failed |
-| `Invalid Arguments: ...`        | `source` is not one of the three values |
+| `Invalid Arguments: ...`        | `source` is not one of the three values, or `answers` is malformed or comes with another source than `"terminal"` |
 
 **Example:**
 
 ```typescript
 // Terminal keystrokes (see openTerminalInput in src/lib/tauri.ts)
 await invoke("worker_input", { id: workerId, data: "ls\r", source: "terminal" });
+
+// The terminal's answer to the first cursor query in the worker_output event 4711
+await invoke("worker_input", {
+  id: workerId,
+  data: "\u001b[1;1R",
+  source: "terminal",
+  answers: { seq: 4711, index: 0 },
+});
 
 // An AI tool call (see src/lib/tools.ts's run_command)
 await invoke("worker_input", {

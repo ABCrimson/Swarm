@@ -360,6 +360,46 @@ describe("WorkerStore", () => {
       expect(useWorkerStore.getState().workers.get(worker.id)?.output).toBe("hi");
     });
 
+    it("knows where each kept output came from, and forgets what left the buffer", () => {
+      const worker = createWorker();
+      const { addWorker, appendOutput } = useWorkerStore.getState();
+      const chunks = () => useWorkerStore.getState().workers.get(worker.id)?.outputChunks;
+      addWorker(worker);
+      appendOutput(worker.id, "nobody said where");
+      expect(chunks()).toBeUndefined();
+
+      appendOutput(worker.id, "ab", 4);
+      appendOutput(worker.id, "c", 9);
+      expect(chunks()).toEqual([
+        { seq: 4, start: 17, end: 19 },
+        { seq: 9, start: 19, end: 20 },
+      ]);
+
+      // Room for all but the first 20 code units: both are gone, and the cut one stays.
+      appendOutput(worker.id, "x".repeat(10), 12);
+      appendOutput(worker.id, "y".repeat(OUTPUT_BUFFER_CHARS - 5), 15);
+      expect(chunks()).toEqual([
+        { seq: 12, start: 20, end: 30 },
+        { seq: 15, start: 30, end: 30 + OUTPUT_BUFFER_CHARS - 5 },
+      ]);
+
+      // Output without a place still pushes older output out.
+      appendOutput(worker.id, "z".repeat(OUTPUT_BUFFER_CHARS));
+      expect(chunks()).toEqual([]);
+    });
+
+    it("keeps the newest 256", () => {
+      const worker = createWorker();
+      const { addWorker, appendOutput } = useWorkerStore.getState();
+      addWorker(worker);
+      for (let seq = 1; seq <= 300; seq += 1) appendOutput(worker.id, "x", seq);
+
+      const chunks = useWorkerStore.getState().workers.get(worker.id)?.outputChunks;
+      expect(chunks).toHaveLength(256);
+      expect(chunks?.at(0)).toEqual({ seq: 45, start: 44, end: 45 });
+      expect(chunks?.at(-1)).toEqual({ seq: 300, start: 299, end: 300 });
+    });
+
     it("does nothing for a non-existent worker", () => {
       useWorkerStore.getState().appendOutput("non-existent", "data");
 

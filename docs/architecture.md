@@ -276,7 +276,9 @@ the shell, then drops it. Three named threads per worker act only after `worker_
 (emits that text as `worker_output`, the first piece after a pause at once and the rest gathered for
 8 ms per event) and `pty-exit-<id8>` (polls the shell; a shell that exits by itself moves the worker
 to `error`). On Windows the first output is a cursor-position query (`ESC [ 6 n`) that the terminal
-must answer before the shell renders, which xterm.js does once attached.
+must answer before the shell renders, which xterm.js does once attached. Every window that shows the
+worker answers, and a shell reads a second answer as typed text, so an answer names its question by the
+`seq` of the output it stood in and `do_worker_input` writes only the first (`WorkerRegistry::claim_answer`).
 
 ConPTY reprints its whole screen after a resize, and builds before 21376 do not reflow wrapped lines, so
 xterm.js must know the build or an open terminal made taller loses scrollback. `worker_spawned` and
@@ -426,7 +428,8 @@ there is a warning toast and never flips the outcome. The browser build opens no
 receipt's Open Compare Page button opens a tab with `window.open`. The default commit message is deterministic
 (`src/lib/ship-message.ts`: a Conventional Commit inferred from the paths the staging mode would commit and the diff
 stat), and each preflight regenerates it until the user edits it; a clean tree keeps the text, because the compare
-page's title comes from it.
+page's title comes from it. Beside a page that shows the changes (`Shown`) the hook reads no preflight of its own: it
+sends the seal, branch and head that page was read under, and what is typed is the thread's draft in `useCompose`.
 
 ### Reading A Worktree
 

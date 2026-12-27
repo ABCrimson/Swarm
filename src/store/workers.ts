@@ -1,4 +1,4 @@
-import { enableMapSet } from "immer";
+import { enableMapSet, original } from "immer";
 import { create } from "zustand";
 import { subscribeWithSelector } from "zustand/middleware";
 import { immer } from "zustand/middleware/immer";
@@ -10,6 +10,9 @@ enableMapSet();
 
 /** The most code units of PTY output kept per worker; older output is dropped first. */
 export const OUTPUT_BUFFER_CHARS = 10_000;
+
+/** The most `worker_output` events remembered per worker as the origin of kept output. */
+const OUTPUT_CHUNKS = 256;
 
 /**
  * How far past the cut a line break moves it, so the kept output starts on a
@@ -72,7 +75,8 @@ interface WorkerStoreActions {
   readonly addMissingWorkers: (workers: readonly Worker[]) => void;
   readonly updateState: (id: string, state: WorkerState) => void;
   readonly removeWorker: (id: string) => void;
-  readonly appendOutput: (id: string, data: string) => void;
+  /** Appends `data`, which the `worker_output` event `seq` carried. */
+  readonly appendOutput: (id: string, data: string, seq?: number) => void;
   /**
    * Mirrors a worker's `worktreePath`/`branch`, and in `from` where the
    * tree came from, from the backend `worktree_created` event (see
@@ -128,12 +132,21 @@ export const useWorkerStore = create<WorkerStoreState & WorkerStoreActions>()(
         });
       },
 
-      appendOutput(id, data) {
+      appendOutput(id, data, seq) {
         set((s) => {
           const w = s.workers.get(id);
           if (!w) return;
-          w.outputReceived = (w.outputReceived ?? w.output?.length ?? 0) + data.length;
-          w.output = keepOutputTail(`${w.output ?? ""}${data}`);
+          // Read past the draft, which would wrap each of up to 256 entries for every event.
+          const chunks = original(w)?.outputChunks;
+          const start = w.outputReceived ?? w.output?.length ?? 0;
+          const end = start + data.length;
+          const output = keepOutputTail(`${w.output ?? ""}${data}`);
+          w.outputReceived = end;
+          w.output = output;
+          if (chunks === undefined && seq === undefined) return;
+          const kept = (chunks ?? []).filter((chunk) => chunk.end > end - output.length);
+          if (seq !== undefined) kept.push({ seq, start, end });
+          w.outputChunks = kept.slice(-OUTPUT_CHUNKS);
         });
       },
 

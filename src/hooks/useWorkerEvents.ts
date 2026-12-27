@@ -96,7 +96,9 @@ export function useWorkerEvents(): void {
           startedAt: new Date(ts).toISOString(),
         });
       }),
-      onEvent("worker_output", ({ payload }) => appendOutput(payload.workerId, payload.data)),
+      onEvent("worker_output", ({ seq, payload }) =>
+        appendOutput(payload.workerId, payload.data, seq),
+      ),
       onEvent("worker_state", ({ payload: { workerId, state } }) => {
         edits.set(workerId, { ...edits.get(workerId), state });
         updateState(workerId, state);
