@@ -306,6 +306,9 @@ own (`ThreadHistory` in `history.ts`), which pages back through `worker_events` 
   failed. While the reader holds nothing that the shared log lacks, the shared recording itself is shown.
 - **What is held is never let go while the thread is open,** also when the shared log is read again and comes back with
   less, so no turn leaves the screen. The pages of the last eight threads are kept for the next visit.
+- **What the page says of completeness is judged by the recording that it shows** (`recording` of `useThreadTurns`):
+  "At Least", the context and the cost, the turn that a kill ended, and what is missing. The shared log would call a
+  turn partial that is whole here, and knows nothing of a place that this reader could not read.
 - **`useThreadTurns.generated.test.tsx` holds all of this against a plain model,** over generated logs, dropped events,
   visits, failures and page borders. A failure names its case, and the same number makes the same case again.
 

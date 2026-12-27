@@ -8,12 +8,10 @@ import { ToLatest } from "#components/thread/ToLatest";
 import { Quiet, Turn, type TurnProps } from "#components/thread/Turn";
 import { useBeyond } from "#hooks/useBeyond";
 import { focusTile } from "#hooks/useHandOff";
-import { useRecorderFeed } from "#hooks/useRecorderFeed";
 import { type ThreadTurns, useThreadTurns } from "#hooks/useThreadTurns";
 import type { PermissionDecision } from "#lib/agent-events";
 import { escapeForDisplay } from "#lib/display-escape";
 import { day } from "#lib/recorder/clock";
-import { appLog } from "#lib/recorder/feed";
 import { neverRan, type Recording } from "#lib/recorder/recording";
 import { holdLine } from "#lib/thread/hold";
 import { pagesOf, type TurnPage } from "#lib/thread/pages";
@@ -45,15 +43,8 @@ function hollowWords({ turns, loading, error, earlier, torn }: ThreadTurns): str
 }
 
 /** What of the log is not here, and the way to it. */
-function Missing({
-  log,
-  unread,
-}: {
-  readonly log: ThreadTurns;
-  /** Whether nothing of the log is here. */
-  readonly unread: boolean;
-}): React.ReactElement | null {
-  const { earlier, loadingEarlier, earlierError, error, torn } = log;
+function Missing({ log }: { readonly log: ThreadTurns }): React.ReactElement | null {
+  const { earlier, loadingEarlier, earlierError, error, unread, torn } = log;
   if (!earlier && !torn && error === null) return null;
   return (
     <div className="missing">
@@ -93,17 +84,25 @@ function Missing({
 const lastOf = ({ turn }: ThreadTurn): number => turn.end ?? turn.last;
 
 /**
+ * Whether only this window heard that `turn` ended, which gives its end no time: the log could not be
+ * read since, and may have more of the turn, and its price.
+ */
+const isOnlyHeard = ({ turn }: ThreadTurn): boolean => turn.endSeq !== null && turn.end === null;
+
+/**
  * One turn in the transcript, as wide as the tile: off the screen it is not
  * drawn, and what such a box holds is cut at its edge, so it reaches past the
  * column to what stands beside it.
  */
 function TurnRow({
   previous,
+  partial: loadedInPart,
   ...props
 }: Omit<TurnProps, "day" | "beside"> & {
   readonly previous: ThreadTurn | null;
 }): React.ReactElement {
-  const { turn, partial } = props;
+  const { turn } = props;
+  const partial = loadedInPart || isOnlyHeard(turn);
   const { start } = turn.turn;
   const at = day(start);
   return (
@@ -111,6 +110,7 @@ function TurnRow({
       {previous !== null && !partial && <Quiet from={lastOf(previous)} to={start} />}
       <Turn
         {...props}
+        partial={partial}
         day={previous !== null && day(previous.turn.start) === at ? null : at}
         beside
       />
@@ -267,14 +267,13 @@ interface Paged {
 /** What the thread did, turn by turn. */
 function Transcript({
   thread: { id, kind, status, open, provider },
-  recording,
   log,
 }: {
   readonly thread: ThreadRow;
-  readonly recording: Recording | null;
   readonly log: ThreadTurns;
 }): React.ReactElement {
-  const { turns } = log;
+  // What is said of the turns, and of what is missing, is judged by what they are made of.
+  const { turns, recording } = log;
   const [known, setKnown] = useState<Paged>({ turns: [], recording: null, pages: [] });
   const current =
     known.turns === turns && known.recording === recording
@@ -291,7 +290,7 @@ function Transcript({
   const killed = recording === null ? null : killedTurn(recording, id);
   return (
     <div className="sheet">
-      <Missing log={log} unread={recording === null} />
+      <Missing log={log} />
       {hollow !== null && <p className="hollow">{hollow}</p>}
       {pages.map((page) => {
         const here = page.some(({ turn }) => turn.id === spoken);
@@ -374,14 +373,14 @@ export function ThreadTile({
   useBeyond(scrollerRef, id);
   const elsewhere = ELSEWHERE[kind];
   const request = status.kind === "needs_you" && elsewhere === undefined ? status.request : null;
-  const { recording } = useRecorderFeed(appLog).state;
   const log = useThreadTurns(id);
+  const { recording } = log;
   const answered = request === null ? answeredIn(log.turns) : null;
   /** This window's own messages that stand in the transcript. */
   const standing = new Set(log.turns.flatMap(({ prompt }) => prompt?.own ?? []));
   // Until the log is read nobody knows what the thread cost.
   const cost =
-    recording === null
+    recording === null || log.turns.some(isOnlyHeard)
       ? ""
       : costLine(
           log.turns,
@@ -417,7 +416,7 @@ export function ThreadTile({
       </p>
       {/* The key: another thread's transcript is not scrolled to where this one was. */}
       <Scroller key={id} id={id} asks={request !== null} scrollerRef={scrollerRef}>
-        <Transcript thread={thread} recording={recording} log={log} />
+        <Transcript thread={thread} log={log} />
       </Scroller>
       <ToLatest key={`latest-${id}`} scrollerRef={scrollerRef} />
       {elsewhere !== undefined ? (

@@ -21,9 +21,11 @@ export interface ThreadTurns {
   /** Why the last page of earlier turns did not come. What is shown stays. */
   readonly earlierError: string | null;
   readonly loadEarlier: () => void;
-  /** The log itself: being read, or not readable at all. */
+  /** The swarm-wide log itself: being read, or why it could not be. */
   readonly loading: boolean;
   readonly error: string | null;
+  /** Whether nothing of the swarm-wide log is here. What was held of the thread still is. */
+  readonly unread: boolean;
   /** Whether a part of the log that can hold events of this thread could not be read. */
   readonly torn: boolean;
   /** Reads the whole log again. */
@@ -143,6 +145,7 @@ export function useThreadTurns(thread: string): ThreadTurns {
     },
     loading: state.status === "loading",
     error: state.error,
+    unread: state.recording === null,
     // What could not be read before the thread began is not its loss.
     torn: recording !== null && tornAfter(recording, spawn ?? -1),
     retry: () => {
