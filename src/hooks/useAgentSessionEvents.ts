@@ -1,9 +1,8 @@
 import { useEffect } from "react";
 import { toast } from "sonner";
 import { attachSessions } from "#lib/agent-attach";
-import { escapeForDisplay } from "#lib/display-escape";
 import { onAttached, onEvent } from "#lib/event-bus";
-import { errorMessage } from "#lib/is-error";
+import { failureLine } from "#lib/lost-reply";
 import { agentCancel } from "#lib/tauri";
 import { type AgentTranscriptEvent, useAgentSessionStore } from "#store/agent-sessions";
 
@@ -25,7 +24,7 @@ function sendRequestedCancel(workerId: string): void {
   const turnId = useAgentSessionStore.getState().takeCancelRequest(workerId);
   if (turnId === null) return;
   agentCancel(workerId, turnId).catch((err: unknown) => {
-    toast.error(`Cancel Failed: ${escapeForDisplay(errorMessage(err))}`);
+    toast.error(failureLine("Cancel", err));
   });
 }
 

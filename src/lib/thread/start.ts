@@ -1,6 +1,7 @@
 // What the threads' frame needs for as long as the window lives, also while the
 // classic view is on screen. It loads with the shell's chunk.
 
+import { onAttached } from "#lib/event-bus";
 import { announcePage } from "#lib/page-lock";
 import { runQueues } from "#store/compose";
 import { recallStarts } from "#store/starts";
@@ -16,6 +17,8 @@ export function startThreads(): void {
   runQueues();
   void recallStarts();
   void loadThreadFacts();
+  // What could not be saved while the server was away is saved now.
+  onAttached(() => void loadThreadFacts());
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") void loadThreadFacts();
   });

@@ -555,6 +555,14 @@ describe("Rail", () => {
     expect(rail()).toHaveTextContent("All 3 Turns In Use, 2 Wait For You");
   });
 
+  it("does not say that what was put away is not saved when only the reply is missing", () => {
+    useThreadFacts.setState({ status: "unknown" });
+    show();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /^No Answer Came. What You Named, Pinned Or Settled Last May Be Saved Already.$/,
+    );
+  });
+
   it("says when what was put away could not be read, and not that nothing was", () => {
     useThreadFacts.setState({ status: "failed" });
     show();

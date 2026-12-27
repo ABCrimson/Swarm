@@ -7,13 +7,14 @@
 
 import * as z from "zod";
 import { create } from "zustand";
-import { errorMessage, isError } from "#lib/is-error";
+import { escapeForDisplay } from "#lib/display-escape";
+import { errorMessage } from "#lib/is-error";
+import { LOST, mayHaveArrived } from "#lib/lost-reply";
 import { newId } from "#lib/new-id";
 import { PAGE_ID, pageLives, tellsWindows, withPageLock } from "#lib/page-lock";
 import { pageKeys, pageRead, pageStoreTakes, pageWrite } from "#lib/page-store";
 import type { Recording } from "#lib/recorder/recording";
 import { agentCancel, agentSendTurn } from "#lib/tauri";
-import { isOutcomeUnknown } from "#lib/transport";
 import { useAgentSessionStore } from "#store/agent-sessions";
 import { useWorkerStore } from "#store/workers";
 
@@ -115,8 +116,6 @@ const lives = new Map([[PAGE_ID, true]]);
 const accepted = new Map<string, string | null>();
 /** The newest turn that this window saw run since, by thread. */
 const ran = new Map<string, string>();
-/** Why a queue waits when nobody can say whether a message arrived. */
-const LOST = "No Answer Came. It May Have Gone Out Already";
 /** Why it waits when the turn before is over, and its end has not come. It goes on by itself once that says "ok". */
 const UNTOLD = "Nobody Has Said How The Turn Before It Ended";
 /** Whether nobody can say if `message` arrived: a person decides. One that is on its way out of a held queue is in no doubt. */
@@ -356,15 +355,6 @@ export function isIdle(thread: string): boolean {
   if (chat === undefined) return true;
   return chat.pendingTurns === 0 && chat.currentTurnId === null && chat.waitingApprovals === 0;
 }
-
-/**
- * Whether a command that failed with `error` may have arrived all the same: its
- * reply was lost, or is one that nobody here can read. A wrapper of `#lib/tauri`
- * keeps what the transport rejected with as the cause.
- */
-export const mayHaveArrived = (error: unknown): boolean =>
-  isOutcomeUnknown(error) ||
-  (isError(error) && (isOutcomeUnknown(error.cause) || error.cause instanceof z.ZodError));
 
 /**
  * Sends one message, the one way there is. `id` names its bubble in the chat, and
@@ -827,8 +817,8 @@ function isOnItsWay(thread: string, id: string): boolean {
 /**
  * Sends `text` as soon as the turn that runs has stopped, before everything that
  * waits. `queued`: the message of the queue that it is; one that is on its way or
- * has left the queue is not sent again. Rejects when the turn was not stopped:
- * the message then stands first in the queue.
+ * has left the queue is not sent again. Rejects when the turn was not stopped, or
+ * when nobody can say (`mayHaveArrived`): the message then stands first in the queue.
  */
 export async function stopAndSend(thread: string, text: string, queued?: string): Promise<void> {
   const waits = queueOf(thread)?.messages.find((one) => one.id === queued);
@@ -859,6 +849,12 @@ export async function stopAndSend(thread: string, text: string, queued?: string)
   if (turn === null) requestCancel(thread);
   else await agentCancel(thread, turn);
 }
+
+/** What is said of a Stop that failed with `error`, safe to draw. */
+export const unstopped = (error: unknown): string =>
+  mayHaveArrived(error)
+    ? "No Answer Came. The Stop May Have Gone Out Already"
+    : `The Turn Was Not Stopped. ${escapeForDisplay(errorMessage(error))}`;
 
 /** The queues on screen that another window has to send, and whose thread could take a message now. */
 const elsewhere = (): ThreadQueue[] =>

@@ -15,6 +15,7 @@ import { CommandPalette } from "#components/command/CommandPalette";
 import { KillWorkerDialog } from "#components/worker/KillWorkerDialog";
 import { useColorTheme } from "#hooks/useColorTheme";
 import { killWorker } from "#lib/tauri";
+import { RpcConnectionLostError } from "#lib/transport";
 import { spawnWorkerFromSpec } from "#lib/worker-spawn";
 import { colorThemeAtom } from "#store/color-theme";
 import { frecencyAtom } from "#store/frecency";
@@ -248,6 +249,19 @@ describe("CommandPalette", () => {
 
     await vi.waitFor(() => expect(killWorker).toHaveBeenCalledExactlyOnceWith("w-1"));
     await vi.waitFor(() => expect(useWorkerStore.getState().workers.has("w-1")).toBe(false));
+  });
+
+  it("does not claim that a kill without a reply failed", async () => {
+    vi.mocked(killWorker).mockRejectedValueOnce(new RpcConnectionLostError("kill_worker"));
+    addWorker("w-2", "Keeper");
+
+    await killFromPalette("Keeper");
+
+    await vi.waitFor(() =>
+      expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+        "No Reply To Kill: WebSocket Connection Closed.",
+      ),
+    );
   });
 
   it("keeps the worker when the backend kill fails", async () => {

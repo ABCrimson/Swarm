@@ -70,7 +70,9 @@ enableArrayMethods();
  * Claude Code reports after the fact); `pending`: the provider is
  * blocked waiting for an answer (`interactivePermissions`, no
  * `suggestedDecision`);
- * `answering`: an answer is in flight; `allow`/`deny`: answered;
+ * `answering`: an answer is in flight; `unknown`: its reply was lost, and nobody
+ * can say whether it arrived, until the log or a newer list does;
+ * `allow`/`deny`: answered;
  * `expired`: nobody answered it before its time, its turn or its session ended;
  * `gone`: the provider withdrew it, or it is no longer open and nothing here
  * says why (the server's list no longer names it, or an answer came too late).
@@ -78,7 +80,7 @@ enableArrayMethods();
  * is what it said.
  */
 export type PermissionState =
-  "report" | "pending" | "answering" | PermissionDecision | "expired" | "gone";
+  "report" | "pending" | "answering" | "unknown" | PermissionDecision | "expired" | "gone";
 
 /** One row of an agent chat transcript. */
 export type AgentTranscriptItem =
@@ -187,7 +189,7 @@ export interface AgentTranscript {
   /** The user bubbles whose message still waits for its ending, so that each gives its place back once. */
   readonly openBubbles: readonly string[];
   /**
-   * Permission requests still open in the chat (`pending` or `answering`).
+   * Permission requests still open in the chat (`pending`, `answering` or `unknown`).
    * One stops counting when its `agent_permission_resolved` arrives, it is
    * answered here, a list no longer names it, its turn settles or the session
    * exits; a daemon that never sends that event leaves the other four. Kept as
@@ -353,6 +355,8 @@ interface AgentSessionStoreState {
   readonly transcripts: Map<string, AgentTranscript>;
   /** Whether the server's session list has been read. */
   readonly listed: boolean;
+  /** How many lists were read: what was in doubt before one is judged by the next. */
+  readonly lists: number;
   /** The `asOfSeq` of the newest list; -1 before the first. */
   readonly listSeq: number;
   /** The turns running and waiting under the concurrency limit, as the newest list counted them. */
@@ -639,8 +643,9 @@ function mayBeSubAgents(
   return session.provider === "codex" && input.threadId !== session.sessionKey;
 }
 
-const isWaiting = (item: Pick<PermissionItem, "state">): boolean =>
-  item.state === "pending" || item.state === "answering";
+/** Whether a question is open as far as this window knows: nobody has answered it, or what became of the answer is not known. */
+export const isWaiting = ({ state }: Pick<PermissionItem, "state">): boolean =>
+  state === "pending" || state === "answering" || state === "unknown";
 
 /** Recounts `waitingApprovals`; for the only changes that can move it: a request, its answer, an end, a list. */
 function recountWaiting(t: TranscriptDraft): void {
@@ -776,7 +781,7 @@ function closeUnlisted(
 ): void {
   endWaiting(t, "gone", (item) => {
     const seq = askSeq(item);
-    return item.state === "pending" && !named.has(item) && (seq === null || seq <= asOfSeq);
+    return item.state !== "answering" && !named.has(item) && (seq === null || seq <= asOfSeq);
   });
 }
 
@@ -1084,6 +1089,8 @@ function hydrateTranscript(
     const row = questionRow(t, ask, seq, asked);
     if (!row) continue;
     named.add(row);
+    // The provider still waits: the answer whose reply was lost never arrived.
+    if (row.state === "unknown") row.state = "pending";
     if (askSeq(row) === null) row.seq = seq;
     row.expiresAtMs = ask.expiresAtMs ?? null;
     recordAsk(t, row);
@@ -1110,6 +1117,7 @@ export const useAgentSessionStore = create<AgentSessionStoreState & AgentSession
     turnModels: new Map(),
     transcripts: new Map(),
     listed: false,
+    lists: 0,
     listSeq: -1,
     slots: null,
     heard: new Map(),
@@ -1130,6 +1138,7 @@ export const useAgentSessionStore = create<AgentSessionStoreState & AgentSession
       set((s) => {
         if (asOfSeq < s.listSeq) return;
         s.listed = true;
+        s.lists += 1;
         s.listSeq = asOfSeq;
         s.slots = turns;
         for (const listed of sessions) {

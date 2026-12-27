@@ -5,13 +5,14 @@
 import type { TrustTier } from "#lib/agent-events";
 import { nameInSentence } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
+import { mayHaveArrived } from "#lib/lost-reply";
 import { newId } from "#lib/new-id";
 import { agentSpawn } from "#lib/tauri";
 import type { AgentProvider } from "#lib/thread/providers";
 import { asksUnder, isAsleep, isPutAway, newestOf } from "#lib/thread/rail";
 import type { StatusKind } from "#lib/thread/status";
 import type { ThreadRow } from "#lib/thread/threads";
-import { mayHaveArrived, sendFailed, sendNow, stacked, useCompose } from "#store/compose";
+import { sendFailed, sendNow, stacked, useCompose } from "#store/compose";
 import { useNotices } from "#store/notices";
 import { useThreadFacts } from "#store/thread-facts";
 

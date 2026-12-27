@@ -1224,6 +1224,53 @@ describe("AgentChat", () => {
     expect(screen.getByRole("button", { name: "Cancel Turn" })).toBeInTheDocument();
   });
 
+  it("does not claim that an answer without a reply failed, and follows the log", async () => {
+    vi.mocked(agentPermissionRespond).mockRejectedValueOnce(
+      new RpcTimeoutError("agent_permission_respond", 9000),
+    );
+    const user = userEvent.setup();
+    render(<Harness />);
+    startSession("codex", { interactivePermissions: true });
+    fire("agent_permission_request", {
+      turnId: "t1",
+      requestId: "r",
+      tool: "commandExecution",
+      input: { threadId: WORKER_ID, command: "ls" },
+    });
+    await arm();
+    await user.click(screen.getByRole("button", { name: "Deny" }));
+    expect(await screen.findByText("Outcome Unknown")).toBeInTheDocument();
+    expect(screen.getByText("No Answer Came. It May Have Gone Out Already.")).toBeInTheDocument();
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      'No Reply To Permission Answer: RPC "agent_permission_respond" Timed Out After 9000ms.',
+    );
+    for (const name of ["Allow", "Deny"]) {
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+    }
+    fire("agent_permission_resolved", {
+      turnId: "t1",
+      requestId: "r",
+      by: "user",
+      decision: "deny",
+    });
+    expect(screen.getByText("Denied")).toBeInTheDocument();
+    expect(screen.queryByText(/No Answer Came/)).not.toBeInTheDocument();
+  });
+
+  it("does not claim that a Cancel without a reply failed", async () => {
+    vi.mocked(agentCancel).mockRejectedValueOnce(new RpcTimeoutError("agent_cancel", 9000));
+    const user = userEvent.setup();
+    render(<Harness />);
+    startSession("codex");
+    fire("agent_turn_dispatched", { requestId: "r1", turnId: "t1" });
+    await user.click(screen.getByRole("button", { name: "Cancel Turn" }));
+    await vi.waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        'No Reply To Cancel: RPC "agent_cancel" Timed Out After 9000ms.',
+      ),
+    );
+  });
+
   it("says that the agent withdrew its question", () => {
     render(<Harness />);
     startSession("codex", { interactivePermissions: true });

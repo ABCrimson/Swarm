@@ -9,6 +9,7 @@
 import * as z from "zod";
 import { create } from "zustand";
 import { errorMessage } from "#lib/is-error";
+import { mayHaveArrived } from "#lib/lost-reply";
 import { withPageLock } from "#lib/page-lock";
 import { readConfig, writeConfig } from "#lib/tauri";
 import { NO_FACTS, type ThreadFacts } from "#lib/thread/threads";
@@ -33,8 +34,12 @@ const RowSchema = z.object({
 type FactChange = Partial<Omit<ThreadFacts, "changedAt">>;
 
 interface FactsStore {
-  /** `failed`: what is changed here lasts as long as this window. */
-  readonly status: "loading" | "ready" | "failed";
+  /**
+   * `failed`: what is changed here lasts as long as this window, or until the
+   * next read. `unknown`: the reply to a write was lost, and it is written once
+   * more then.
+   */
+  readonly status: "loading" | "ready" | "failed" | "unknown";
   readonly error: string | null;
   readonly facts: ReadonlyMap<string, ThreadFacts>;
   /**
@@ -172,6 +177,8 @@ function taken(id: string, asked: Fields, sent: Fields): void {
 
 async function save(): Promise<void> {
   let laid: readonly Step[] = [];
+  /** Only a write leaves a doubt: a read whose answer was lost has changed nothing. */
+  let wrote = false;
   try {
     await withPageLock("swarm-thread-facts", async () => {
       const began = ++asked;
@@ -192,7 +199,8 @@ async function save(): Promise<void> {
       for (const step of laid) step.over = rowOf(step.id);
       for (const { id, sent } of writes) all.set(id, laidOver(id, rowOf(id), at, sent));
       const next = writes.length === 0 ? all : kept(all);
-      if (writes.length > 0) await writeConfig(KEY, Object.fromEntries(next));
+      wrote = writes.length > 0;
+      if (wrote) await writeConfig(KEY, Object.fromEntries(next));
       for (const step of laid) steps.delete(step);
       for (const { id, change, sent } of asks) taken(id, change, sent);
       // A read that began meanwhile waits for this lock: `loadThreadFacts` saves while anything is unsaved.
@@ -200,7 +208,8 @@ async function save(): Promise<void> {
     });
   } catch (error) {
     for (const step of laid) step.over = null;
-    useThreadFacts.setState({ status: "failed", error: errorMessage(error) });
+    const status = wrote && mayHaveArrived(error) ? "unknown" : "failed";
+    useThreadFacts.setState({ status, error: errorMessage(error) });
   }
 }
 
@@ -291,7 +300,7 @@ export const useThreadFacts = create<FactsStore>()((set, get) => {
   };
 });
 
-/** Reads what every window did, and saves what this one could not. Called at the start and each time the window is shown. */
+/** Reads what every window did, and saves what this one could not. Called at the start, and each time the window is shown or the stream attaches again. */
 export async function loadThreadFacts(): Promise<void> {
   if (unsaved.size > 0) {
     clearTimeout(timer);

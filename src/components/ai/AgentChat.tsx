@@ -7,19 +7,19 @@ import { ARMING_DELAY_MS, useArmed } from "#hooks/useArmed";
 import { useShownRows } from "#hooks/useShownRows";
 import { useShownToEnd } from "#hooks/useShownToEnd";
 import { useWholeRequest, type WholeRequest } from "#hooks/useWholeRequest";
-import { readAfterDeadline, readSessionList } from "#lib/agent-attach";
+import { listAfterLoss, readAfterDeadline, readSessionList } from "#lib/agent-attach";
 import type { PermissionDecision, ResolvedBy } from "#lib/agent-events";
 import { PROVIDER_LABELS } from "#lib/agent-events";
 import { escapeForDisplay, settledStreamText, spellInvisibleInCode } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
-import { errorMessage } from "#lib/is-error";
+import { failureLine, LOST, mayHaveArrived } from "#lib/lost-reply";
 import { isUnacknowledged } from "#lib/recorder/recording";
 import { agentCancel, agentPermissionRespond, agentSendTurn } from "#lib/tauri";
 import { unsaidOf } from "#lib/thread/ask";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
-import { isOutcomeUnknown } from "#lib/transport";
 import {
   type AgentTranscriptItem,
+  isWaiting,
   type PermissionItem,
   type PermissionState,
   useAgentSessionStore,
@@ -79,6 +79,8 @@ function permissionLabel(
     case "pending":
     case "answering":
       return "Permission Requested";
+    case "unknown":
+      return "Outcome Unknown";
     case "allow":
       return "Allowed";
     case "deny":
@@ -94,6 +96,7 @@ const PERMISSION_TONE: Readonly<Record<PermissionState, PillTone>> = {
   report: "danger",
   pending: "warning",
   answering: "warning",
+  unknown: "warning",
   allow: "success",
   deny: "danger",
   expired: "neutral",
@@ -200,6 +203,7 @@ const PERMISSION_FRAME: Readonly<Record<PermissionState, string>> = {
   report: PERMISSION_DENIED,
   pending: PERMISSION_PENDING,
   answering: PERMISSION_PENDING,
+  unknown: PERMISSION_PENDING,
   allow: PERMISSION_QUIET,
   deny: PERMISSION_DENIED,
   expired: PERMISSION_QUIET,
@@ -412,7 +416,9 @@ function PermissionRow({
   readonly item: PermissionItem;
 }): React.ReactElement {
   const { payload, state } = item;
-  const waiting = state === "pending" || state === "answering";
+  const waiting = isWaiting(item);
+  /** Its answer went out, and nobody can say whether it arrived: neither button takes another. */
+  const isUntold = state === "unknown";
   // The exact arguments are what the user approves; the provider's message
   // is only prose beside them (Codex sends none).
   const review = useApprovalReview(payload.tool, payload.input);
@@ -504,8 +510,14 @@ function PermissionRow({
       const counted = reply === null || reply.applied;
       setPermissionState(workerId, payload.requestId, counted ? decision : "gone", "answering");
     } catch (err) {
-      if (setPermissionState(workerId, payload.requestId, "pending", "answering")) {
-        toast.error(`Permission Answer Failed: ${escapeForDisplay(errorMessage(err))}`);
+      const lost = mayHaveArrived(err);
+      const next = lost ? "unknown" : "pending";
+      if (setPermissionState(workerId, payload.requestId, next, "answering")) {
+        toast.error(failureLine("Permission Answer", err));
+        if (lost) {
+          listAfterLoss(err);
+          return;
+        }
         // An answer that could not be written leaves the question open, and one that
         // came after its end says `applied: false`. But a list that closed the question
         // meanwhile left the row to its answer, so the list is read again: the row must
@@ -552,13 +564,14 @@ function PermissionRow({
           {`The Request Does Not Say What It Would ${unsaid}, So It Cannot Be Allowed. Deny Still Works.`}
         </p>
       )}
+      {isUntold && <p className={HOLD_REASON}>{`${LOST}.`}</p>}
       {waiting && (
         <div className="flex flex-wrap items-start gap-x-2">
           {/* Keyed by what the request shows and whether that is all of it, so whatever a read or an event brings is on screen for the arming time before Allow answers it; Deny keeps its focus. */}
           <AnswerButton
             key={whole.kind === "whole" ? `whole:${review.revision}` : "part"}
             variant="primary"
-            held={held}
+            held={held || isUntold}
             waits={!endShown}
             ready={() => endShown && (hasArgs ? isTailThere() : isHeadThere())}
             answering={state === "answering"}
@@ -571,6 +584,7 @@ function PermissionRow({
           </AnswerButton>
           <AnswerButton
             variant="danger"
+            held={isUntold}
             answering={state === "answering"}
             rowRef={rowRef}
             inputRef={inputRef}
@@ -758,10 +772,7 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
   const streaming = [...transcript.streaming].filter(([, block]) => block.text.trim());
   // The turn waits for a person then, and a line under the question would take the room that the last line of its
   // arguments needs beside Allow. The note over the message box and Cancel go on saying that the turn is not over.
-  const asking = items.some(
-    (item) =>
-      item.kind === "permission" && (item.state === "pending" || item.state === "answering"),
-  );
+  const asking = items.some((item) => item.kind === "permission" && isWaiting(item));
 
   const send = (formData: FormData) => {
     if (ended) return;
@@ -778,11 +789,9 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
       // Refused (e.g. the scheduler queue is full) is not the same as a lost
       // reply: then the message may be recorded and run, and only the log can
       // say. The store lets what the log says win over both.
-      const lost = isOutcomeUnknown(err);
-      const failure = lost ? "unknown" : "unsent";
+      const failure = mayHaveArrived(err) ? "unknown" : "unsent";
       useAgentSessionStore.getState().failUserTurn(workerId, bubbleId, failure);
-      const what = lost ? "No Reply To Send Turn" : "Send Turn Failed";
-      toast.error(`${what}: ${escapeForDisplay(errorMessage(err))}`);
+      toast.error(failureLine("Send Turn", err));
     });
   };
 
@@ -796,7 +805,7 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
       return;
     }
     agentCancel(workerId, turnId).catch((err: unknown) => {
-      toast.error(`Cancel Failed: ${escapeForDisplay(errorMessage(err))}`);
+      toast.error(failureLine("Cancel", err));
     });
   };
 

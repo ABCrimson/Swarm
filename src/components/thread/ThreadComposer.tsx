@@ -3,8 +3,9 @@ import { flushSync } from "react-dom";
 import { PassingButton } from "#components/thread/PassingButton";
 import { QueuedMessages } from "#components/thread/QueuedMessages";
 import { focusTile } from "#hooks/useHandOff";
+import { listAfterLoss } from "#lib/agent-attach";
 import { escapeForDisplay } from "#lib/display-escape";
-import { errorMessage } from "#lib/is-error";
+import { mayHaveArrived } from "#lib/lost-reply";
 import { newId } from "#lib/new-id";
 import { agentCancel } from "#lib/tauri";
 import { toLatest } from "#lib/thread/hold";
@@ -15,7 +16,7 @@ import {
   useAgentSessionStore,
   useAgentTranscript,
 } from "#store/agent-sessions";
-import { sendFailed, sendNow, stacked, stopAndSend, useCompose } from "#store/compose";
+import { sendFailed, sendNow, stacked, stopAndSend, unstopped, useCompose } from "#store/compose";
 import { useHeardThread } from "#store/heard-turns";
 
 /** The turn that runs by what the log says, as far as `status` holds it. */
@@ -56,17 +57,29 @@ function MessageBox({
   const [editing, setEditing] = useState<string | null>(null);
   const transcript = useAgentTranscript(id);
   const cancelling = useAgentSessionStore((s) => s.sessions.get(id)?.turn?.cancelling ?? false);
-  /** The turn whose cancel was asked for here, and why that was refused. */
+  /**
+   * The turn whose cancel was asked for here, and what went wrong with that.
+   * `lists`: how many lists were read when its reply was lost; the next one says
+   * whether it arrived. Null when it was refused.
+   */
   const [cancelled, setCancelled] = useState<{
     readonly turn: string;
-    readonly refused: string | null;
+    readonly fault: { readonly words: string; readonly lists: number | null } | null;
   } | null>(null);
+  const lists = useAgentSessionStore((s) => s.lists);
 
   const running = runningTurn(status, transcript);
   const busy = running !== null || transcript.pendingTurns > 0;
   const asked = cancelled !== null && cancelled.turn === running ? cancelled : null;
   const stopping =
-    cancelling || transcript.cancelRequestedFor !== null || (asked !== null && !asked.refused);
+    cancelling || transcript.cancelRequestedFor !== null || (asked !== null && !asked.fault);
+  const isInDoubt = asked?.fault?.lists === lists;
+  const fault =
+    asked?.fault == null || (cancelling && asked.fault.lists !== null)
+      ? null
+      : asked.fault.lists === null || isInDoubt
+        ? asked.fault.words
+        : "The Turn Was Not Stopped. The Stop Did Not Arrive";
   const typed = draft.trim() !== "";
   const asks = status.kind === "needs_you";
   /** The message that is being changed may have gone out from under its field. */
@@ -74,15 +87,19 @@ function MessageBox({
   /** So many messages stand in the queue that is not drawn. */
   const waits = asks ? (queue?.messages.filter((one) => !standing.has(one.id)).length ?? 0) : 0;
 
+  const notStopped = (turn: string, error: unknown): void => {
+    const lost = mayHaveArrived(error);
+    const { lists } = useAgentSessionStore.getState();
+    setCancelled({ turn, fault: { words: unstopped(error), lists: lost ? lists : null } });
+    if (lost) listAfterLoss(error);
+  };
   const send = (now = false): void => {
     const text = draft.trim();
     if (text === "") return;
     // Behind what goes out by itself, and past what is held and waits for a word. Nothing begins in the transcript yet.
     if (busy || queue?.held === null) {
       if (busy && now) {
-        stopAndSend(id, text).catch((error: unknown) => {
-          setCancelled({ turn: running ?? "", refused: errorMessage(error) });
-        });
+        stopAndSend(id, text).catch((error: unknown) => notStopped(running ?? "", error));
       } else enqueue(id, text);
       setDraft(`thread:${id}`, "");
       if (document.activeElement !== boxRef.current) focusTile(boxRef.current);
@@ -113,10 +130,8 @@ function MessageBox({
       useAgentSessionStore.getState().requestCancel(id);
       return;
     }
-    setCancelled({ turn: running, refused: null });
-    agentCancel(id, running).catch((error: unknown) => {
-      setCancelled({ turn: running, refused: errorMessage(error) });
-    });
+    setCancelled({ turn: running, fault: null });
+    agentCancel(id, running).catch((error: unknown) => notStopped(running, error));
   };
 
   const onKeyDown = (event: React.KeyboardEvent): void => {
@@ -184,7 +199,7 @@ function MessageBox({
         <div className="composer-acts">
           {busy && (
             <PassingButton className="button" aria-busy={stopping} onClick={cancel}>
-              {stopping ? "Stopping" : "Stop"}
+              {stopping ? "Stopping" : isInDoubt ? "Stop Again" : "Stop"}
             </PassingButton>
           )}
           <button
@@ -211,9 +226,9 @@ function MessageBox({
           {`Not Sent. ${escapeForDisplay(reason)}`}
         </p>
       )}
-      {asked?.refused != null && (
-        <p role="alert" className="refused">
-          {`The Turn Was Not Stopped. ${escapeForDisplay(asked.refused)}`}
+      {fault !== null && (
+        <p role="alert" className="refused" data-doubt={isInDoubt ? "" : undefined}>
+          {fault}
         </p>
       )}
     </>

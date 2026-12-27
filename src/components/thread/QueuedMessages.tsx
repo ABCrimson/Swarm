@@ -1,7 +1,6 @@
 import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { focusTile, useHandOff } from "#hooks/useHandOff";
 import { escapeForDisplay, nameInSentence } from "#lib/display-escape";
-import { errorMessage } from "#lib/is-error";
 import { tellsWindows } from "#lib/page-lock";
 import {
   isInDoubt,
@@ -11,6 +10,7 @@ import {
   stacked,
   stopAndSend,
   type ThreadQueue,
+  unstopped,
   useCompose,
 } from "#store/compose";
 import { useNotices } from "#store/notices";
@@ -150,8 +150,7 @@ export function QueuedMessages({
   const go = ({ id, text }: QueuedMessage): void => {
     focusTile(ref.current);
     stopAndSend(thread, text, id).catch((error: unknown) => {
-      const why = escapeForDisplay(errorMessage(error));
-      useNotices.getState().say(`The Turn Was Not Stopped. ${why}`);
+      useNotices.getState().say(unstopped(error));
     });
   };
   const someWent = messages.some(({ sending }) => sending);

@@ -5,6 +5,7 @@ import { appLog } from "#lib/recorder/feed";
 import type { PermissionRequest, Recording } from "#lib/recorder/recording";
 import { agentPermissionRespond } from "#lib/tauri";
 import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
+import { RpcConnectionLostError } from "#lib/transport";
 import { useAnswers } from "#store/answers";
 import { installIntersectionObserver, setIntersecting } from "#test/intersection-observer";
 import { NOW, threadRecording } from "#test/threads-fixture";
@@ -288,6 +289,22 @@ describe("RailRequest", () => {
     await wait(500);
     press("Deny");
     expect(answers()).toEqual(["allow", "deny"]);
+  });
+
+  it("says that nobody knows of an answer whose reply was lost, and offers neither", async () => {
+    installIntersectionObserver({ intersecting: true });
+    respond.mockRejectedValueOnce(new RpcConnectionLostError("agent_permission_respond"));
+    show({ command: "ls" });
+    await wait(ARMED + 500);
+    press("Allow Once");
+    await wait(ARMED + 500);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /^You Pressed Allow Once. No Answer Came. It May Have Gone Out Already$/,
+    );
+    expect(screen.getByText("Held Until The Server Says What Arrived")).toBeVisible();
+    press("Deny");
+    press("Allow Once");
+    expect(answers()).toEqual(["allow"]);
   });
 
   it("names the tool of a request that is no command, and says when it is denied by itself", async () => {

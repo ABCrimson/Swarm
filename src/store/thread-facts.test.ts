@@ -144,6 +144,26 @@ describe("useThreadFacts", () => {
     expect(now().facts.get(A)?.pinned).toBe(true);
   });
 
+  it("does not call a write lost whose reply was, and writes it once more when it is asked", async () => {
+    const { load, now, update } = await openWindow();
+    // Of the same modules as the window that was opened.
+    const { RpcConnectionLostError } = await import("#lib/transport");
+    vi.mocked(writeConfig).mockImplementationOnce(async (_, value) => {
+      server = structuredClone(value);
+      throw new RpcConnectionLostError("write_config");
+    });
+    update(A, { pinned: true });
+    await written();
+    expect(now().status).toBe("unknown");
+    // A read whose answer is lost has saved nothing, and is in no doubt.
+    vi.mocked(readConfig).mockRejectedValueOnce(new RpcConnectionLostError("read_config"));
+    await load();
+    expect(now().status).toBe("failed");
+    await load();
+    expect(now().status).toBe("ready");
+    expect(rowOf(A)).toMatchObject({ pinned: true });
+  });
+
   it("keeps what the server did not take, and saves it the next time it is asked", async () => {
     const { load, now, update } = await openWindow();
     vi.mocked(writeConfig).mockRejectedValueOnce(new Error("No Connection"));

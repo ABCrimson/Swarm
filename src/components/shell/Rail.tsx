@@ -272,7 +272,7 @@ export function Rail({
   const { dense, byProject } = useAtomValue(frameAtom);
   const setPalette = useSetAtom(commandPaletteOpenAtom);
   const bindings = useAtomValue(keybindingsAtom);
-  const isUnsaved = useThreadFacts((s) => s.status === "failed");
+  const saved = useThreadFacts((s) => s.status);
   const listRef = useRef<HTMLDivElement>(null);
   // The row that had the focus last is the Tab stop; opening a thread from elsewhere makes it that one.
   const [stop, setStop] = useState(focused);
@@ -503,7 +503,12 @@ export function Rail({
           if (id !== undefined) setStop(id);
         }}
       >
-        {isUnsaved && (
+        {saved === "unknown" && (
+          <p className="rail-note" role="alert">
+            No Answer Came. What You Named, Pinned Or Settled Last May Be Saved Already.
+          </p>
+        )}
+        {saved === "failed" && (
           <p className="rail-note" role="alert">
             Titles, Pins And What You Settled Could Not Be Read Or Saved. They Last As Long As This
             Window.

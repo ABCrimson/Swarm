@@ -24,7 +24,6 @@ import { connectEventBus } from "#lib/event-bus";
 import { onIdle } from "#lib/idle";
 import { errorMessage } from "#lib/is-error";
 import { watchAbsence } from "#lib/recorder/absence";
-import { validateStoreData } from "#lib/store-integrity";
 import { listen } from "#lib/tauri";
 import { DaemonAuthError, REFUSED_CHANNEL } from "#lib/transport";
 import { classicPageAtom, currentPageAtom } from "#store/ui";
@@ -165,9 +164,12 @@ export function App(): React.ReactElement {
     () =>
       onIdle(() => {
         setStartupIdle(true);
-        validateStoreData().catch((err: unknown) => {
-          console.warn("[App] Store integrity validation failed:", err);
-        });
+        // Loaded here, because nobody waits for it: it reads the store files over, and changes nothing that is drawn.
+        import("#lib/store-integrity")
+          .then((m) => m.validateStoreData())
+          .catch((err: unknown) => {
+            console.warn("[App] Store integrity validation failed:", err);
+          });
       }),
     [],
   );

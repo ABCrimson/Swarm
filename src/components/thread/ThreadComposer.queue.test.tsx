@@ -143,6 +143,21 @@ describe("ThreadComposer over a turn that runs", () => {
     await waitFor(() => expect(sent()).toEqual(["Now"]));
   });
 
+  it("does not say that the turn was not stopped when Send Now got no reply to its stop", async () => {
+    vi.mocked(agentCancel).mockRejectedValueOnce(new RpcTimeoutError("agent_cancel", 9000));
+    const user = userEvent.setup();
+    render(view());
+    begin("t1");
+    await user.type(box(), "First{Enter}");
+    await user.click(screen.getByRole("button", { name: "Send Now" }));
+    await waitFor(() =>
+      expect(useNotices.getState().notice?.text).toBe(
+        "No Answer Came. The Stop May Have Gone Out Already",
+      ),
+    );
+    expect(waiting()).toEqual(["First"]);
+  });
+
   it("changes the last message with Up from an empty box, and not from one with words in it", async () => {
     const user = userEvent.setup();
     render(view());

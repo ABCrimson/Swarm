@@ -56,6 +56,13 @@ waiting, queued, finished, silent, stopped, new, idle, ended. A new state needs 
   `agent_permission_resolved` comes a moment later, and from an older daemon never: there the thread would go on asking
   until the result of the held call is recorded, which can take an hour. An answer that came too late, to which the
   daemon replies `applied: false`, closes the question too, and decides nothing.
+- **An answer whose reply was lost has neither gone out nor failed** (`mayHaveArrived`). The daemon finishes a command
+  after its connection is gone, so the question stays, says "It May Have Gone Out Already" as the queue does, and takes
+  no second answer. The row of the chat holds that doubt for both frames (`unknown` in `PermissionState`, read by
+  `standingOf`). The log ends it with `agent_permission_resolved`, whoever answered and also when the time ran out. A
+  list of the sessions that still names the question says that the answer never arrived, and it can be answered again;
+  one that does not closes it, as after a daemon that was started anew. The list is read after every attach, and at
+  once where the connection stands and only the reply is missing (`listAfterLoss`).
 
 ## When A Question May Be Answered
 
@@ -360,7 +367,9 @@ that was done twice cannot.
    lives by a Web Lock of its own (`announcePage`). A page that is no secure context, as over plain http from another
    machine, has no Web Locks. There nobody can say whether the other window lives, so each window sends its own queue
    and holds every other one. The line under the queue says which of the two it is (`senderAway`).
-6. **"Send Now" stops the turn that runs and goes first** (`stopAndSend`). What was held behind it stays held.
+6. **"Send Now" stops the turn that runs and goes first** (`stopAndSend`). What was held behind it stays held. A Stop
+   whose reply was lost may have arrived: the page says so and offers "Stop Again", which does no harm, until the next
+   list of the sessions says whether the turn is being stopped.
 7. **A message that is being changed does not go out** (`rewrite`).
 8. **An undo brings a message back as it was held.** One that went out meanwhile does not come back.
 9. **Two windows can hold one draft.** The one that did not touch it follows the other. The one that did keeps its
@@ -380,8 +389,9 @@ that was done twice cannot.
 
 - **What a person did to a thread is the server's.** Titles, pins, and what is settled, snoozed or seen rest under
   `thread_facts` in `swarm-config.json`, and not in a browser. A window reads them when Threads first opens in it and
-  each time it is shown again, so another one that stays in view does not follow at once. It writes only the fields
-  that it changed, over what the server holds then.
+  each time it is shown again or its stream attaches anew, so another one that stays in view does not follow at once.
+  It writes only the fields that it changed, over what the server holds then. A write whose reply was lost may be saved
+  already: the list says that, and writes the same fields once more at the next read.
 - **Settling ends no process.** It changes where a row stands. A thread that works, asks or has a message in its queue
   cannot be settled, and the notice says why. A turn that begins or ends later in it, or in one that it started, brings
   it back. A snoozed thread wakes for less: a question, or a turn that failed since, and else when its time comes.

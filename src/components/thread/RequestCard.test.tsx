@@ -6,6 +6,7 @@ import { fields } from "#lib/recorder/payload";
 import type { PermissionRequest, Recording } from "#lib/recorder/recording";
 import { agentPermissionRespond } from "#lib/tauri";
 import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
+import { RpcConnectionLostError } from "#lib/transport";
 import { useAnswers } from "#store/answers";
 import { cover, installIntersectionObserver, setIntersecting } from "#test/intersection-observer";
 import { NOW, THREADS, threadEvents, threadRecording } from "#test/threads-fixture";
@@ -858,6 +859,26 @@ describe("RequestCard", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Your Answer Was Not Sent. No Such Session",
     );
+  });
+
+  it("does not say that an answer was not sent whose reply was lost, and takes no other", async () => {
+    installIntersectionObserver({ intersecting: true });
+    respond.mockRejectedValue(new RpcConnectionLostError("agent_permission_respond"));
+    show();
+    await wait(ARMED);
+    press("Deny");
+    await wait(ARMED + 500);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /^You Pressed Deny. No Answer Came. It May Have Gone Out Already$/,
+    );
+    expect(button("Deny")).toHaveAttribute("aria-disabled", "true");
+    expect(button("Allow Once")).toHaveAttribute("aria-disabled", "true");
+    expect(button("Allow Once")).toHaveAccessibleDescription(
+      "Held Until The Server Says What Arrived",
+    );
+    press("Deny");
+    press("Allow Once");
+    expect(answers()).toEqual(["deny"]);
   });
 
   it("sends what was written with the denial, and Allow never does", async () => {

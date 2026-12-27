@@ -17,7 +17,7 @@ import { askedFor, type CardSays, exactOf, plain, SHELLS } from "#lib/thread/ask
 import { directionRuns } from "#lib/thread/bidi";
 import type { ThreadRow } from "#lib/thread/threads";
 import { remaining } from "#lib/thread/words";
-import { nameOfQuestion, useAnswers } from "#store/answers";
+import { faultOf, nameOfQuestion, useAnswers } from "#store/answers";
 
 const askerOf = ({ provider }: ThreadRow): string =>
   provider === null ? "The Agent" : providerName(provider);
@@ -250,7 +250,7 @@ export function RequestCard({
 
   /** Why the log could not give the whole request. */
   const unread = evidence === null && failure !== null ? escapeForDisplay(failure) : null;
-  const unsent = answered?.state === "failed" ? escapeForDisplay(answered.message) : null;
+  const unsent = faultOf(answered);
 
   return (
     <section
@@ -338,7 +338,11 @@ export function RequestCard({
         {(unread !== null || unsent !== null) && (
           <div className="ask-fault">
             <FewLines name="What Went Wrong" className="ask-failed">
-              {unsent !== null && <p role="alert">Your Answer Was Not Sent. {unsent}</p>}
+              {unsent !== null && (
+                <p role="alert" data-doubt={answered?.state === "unknown" ? "" : undefined}>
+                  {unsent}
+                </p>
+              )}
               {unread !== null && <p id={faultId}>{unread}</p>}
             </FewLines>
             {unread !== null && (

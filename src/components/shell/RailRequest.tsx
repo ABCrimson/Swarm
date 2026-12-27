@@ -12,6 +12,7 @@ import { exactInRail } from "#lib/thread/ask";
 import { countdown } from "#lib/thread/rail";
 import type { ThreadRow } from "#lib/thread/threads";
 import { remaining } from "#lib/thread/words";
+import { faultOf } from "#store/answers";
 
 /** When the provider answers by itself. A component of its own: it alone renders every second. */
 function Countdown({ at }: { readonly at: number }): React.ReactElement {
@@ -152,14 +153,19 @@ export function RailRequest({
     if (opened) blockRef.current?.scrollIntoView({ block: "nearest" });
   }, [opened]);
   const count = lines.length === 1 ? "1 Line" : `${lines.length} Lines`;
+  /** Nobody can say whether the answer arrived. */
+  const isUntold = answered?.state === "unknown";
+  const fault = isUntold && over ? null : faultOf(answered);
   /** It ended before an answer from here counted. */
   const gone =
-    answered?.state === "late" || (over && (answered === undefined || answered.state === "failed"));
+    answered?.state === "late" ||
+    (over && (answered === undefined || answered.state === "failed" || isUntold));
   const unread = evidence === null && failure !== null ? escapeForDisplay(failure) : null;
   const isToOpen = toRead && !opened;
   const words = (): string => {
     if (gone) return "This Request Is Over";
     if (unread !== null) return unread;
+    if (isUntold) return hold;
     // The box is in the thread, where the reason was written.
     if (isWritten) return "Deny Sends The Reason You Wrote. Empty It In The Thread To Allow";
     return isToOpen ? `Read ${count} To Allow` : hold;
@@ -223,9 +229,9 @@ export function RailRequest({
           </div>
         </div>
       </section>
-      {answered?.state === "failed" && (
-        <p role="alert" className="rail-ask-failed">
-          Your Answer Was Not Sent. {escapeForDisplay(answered.message)}
+      {fault !== null && (
+        <p role="alert" className="rail-ask-failed" data-doubt={isUntold ? "" : undefined}>
+          {fault}
         </p>
       )}
       <div ref={footRef}>
