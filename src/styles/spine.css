@@ -230,6 +230,11 @@
     --mark: 24px;
   }
 
+  /* The time stands at its end then. */
+  .turn [data-picked][data-lined]::before {
+    --mark: 20px;
+  }
+
   .prompt[data-picked],
   .says[data-picked],
   .answer > [data-picked],
@@ -266,10 +271,6 @@
     margin-inline-start: -3px;
     padding-inline-start: 3px;
     outline-offset: -1px;
-  }
-
-  .step[data-picked][data-lined] > .step-line {
-    box-shadow: -5px 0 var(--color-surface-1);
   }
 
   /* From the event back to the message that led to it, while Why is open. */
