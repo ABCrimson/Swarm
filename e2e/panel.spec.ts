@@ -214,6 +214,23 @@ test.describe("One column", () => {
     await panel(shell).getByRole("button", { name: "Back To The Thread" }).click();
     await expect(step).toBeInViewport();
   });
+
+  // Reduced motion gives every property a transition of a moment, and what the panel hid is hidden for that long.
+  for (const reducedMotion of ["reduce", "no-preference"] as const) {
+    test(`the way back gives the focus back to the button, with motion: ${reducedMotion}`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ reducedMotion });
+      const shell = await openShell(page);
+      await shell.open(DONE);
+      const toggle = shell.tile.getByRole("button", { name: "Panel", exact: true });
+      await toggle.press("Enter");
+      await expect(panel(shell).getByRole("tab", { name: "Why", selected: true })).toBeFocused();
+      await panel(shell).getByRole("button", { name: "Back To The Thread" }).press("Enter");
+      await expect(panel(shell)).toHaveCount(0);
+      await expect(toggle).toBeFocused();
+    });
+  }
 });
 
 test.describe("Two thousand events", () => {

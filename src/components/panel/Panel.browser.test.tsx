@@ -341,3 +341,36 @@ it("goes with a phone's question that is over, whose dock it covers then", async
   await expect.element(tab).toHaveFocus();
   expect(getComputedStyle(box).visibility).toBe("hidden");
 });
+
+/** The threads of a family in the little room that a question leaves on a phone. */
+const familyOverQuestion = async (): Promise<HTMLElement> => {
+  await page.viewport(390, 844);
+  await open(asking);
+  await page.getByRole("button", { name: "Panel", exact: true }).click();
+  await page.getByRole("tab", { name: "Family" }).click();
+  const body = find('.panel-body[data-tab="family"]');
+  expect(body.scrollHeight).toBeGreaterThan(body.clientHeight);
+  return body;
+};
+
+it("stays where it is read over a question while something in the thread changes", async () => {
+  const body = await familyOverQuestion();
+  body.scrollTop = 40;
+  await frames(3);
+  tile().setAttribute("data-changed", "");
+  find(".panel").style.color = "canvastext";
+  await frames(3);
+  expect(body.scrollTop).toBe(40);
+});
+
+it("fades what goes on below its edge, until its end is reached", async () => {
+  const body = await familyOverQuestion();
+  const faded = () => Number.parseFloat(getComputedStyle(body).getPropertyValue("--rail-more"));
+  await expect.poll(faded).toBe(16);
+  expect(getComputedStyle(body).maskImage).toContain("linear-gradient");
+  body.scrollTop = body.scrollHeight;
+  await expect.poll(faded).toBe(0);
+  // The ring of the focus would fade too.
+  body.focus();
+  if (body.matches(":focus-visible")) expect(getComputedStyle(body).maskImage).toBe("none");
+});

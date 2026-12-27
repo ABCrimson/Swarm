@@ -496,8 +496,10 @@
       box-shadow: var(--shadow-lift);
     }
 
+    /* WebKit first lays it out without the anchor. With `0` it would be so high then that nothing
+       in it scrolls, and what was read in it would be back at its beginning after every change. */
     .tile:has([data-ask]) > .panel {
-      inset-block-end: anchor(--dock top, 0);
+      inset-block-end: anchor(--dock top, 100%);
     }
 
     /* An engine without anchors draws the dock over the panel. */
@@ -569,6 +571,8 @@
     min-height: 0;
     padding: 8px 20px 24px;
     overflow: hidden auto;
+    /* An entry that a key reached stands clear of the fade. */
+    scroll-padding-block-end: 24px;
     font-size: 13px;
     line-height: 20px;
 
@@ -592,6 +596,18 @@
       color: var(--color-fg-muted);
       line-height: 24px;
       cursor: pointer;
+    }
+  }
+
+  /* What goes on below its edge fades out there, as in the list (`--rail-more`, shell.css). The
+     ring of the focus would fade too, so then there is no mask. */
+  @supports (animation-timeline: scroll()) {
+    .panel-body:not(:focus-visible) {
+      mask-image: linear-gradient(to top, transparent, black var(--rail-more));
+      animation-name: rail-more;
+      animation-timing-function: linear;
+      animation-fill-mode: both;
+      animation-timeline: scroll(self);
     }
   }
 
@@ -776,6 +792,12 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
+    /* What names no transition has one of every property, and here that takes a moment (animations.css).
+       What comes back from under a phone's panel would be hidden for it, and take no focus. */
+    :where(.tile, .tile *) {
+      transition-property: none;
+    }
+
     .body[data-moves] [data-mark]::before {
       transition: none;
     }
