@@ -861,13 +861,20 @@ interface Draft {
 function loggedMessages(
   lane: Lane | undefined,
   copies: ReturnType<typeof copiesIn>,
+  items: LiveTail["items"],
 ): Map<Prompt, Unstarted> {
+  // The chat may have heard its end first, also of a message that another window sent.
+  const over = new Set(
+    items.flatMap((row) =>
+      row.kind === "settled" && row.unsent === true ? (row.payload.requestId ?? []) : [],
+    ),
+  );
   return new Map(
     (lane?.prompts ?? []).flatMap((message) => {
-      const { state, client } = message;
+      const { id, state, client } = message;
       if (state === "started") return [];
+      if (state === "waiting" && over.has(id)) return [[message, "unsent"]];
       const copy = copies.get(client ?? "");
-      // The chat may have heard its end first.
       const heard = state !== "waiting" || copy === undefined ? null : fateOf(copy);
       return [[message, heard ?? state]];
     }),
@@ -910,7 +917,7 @@ function draftsOf(
   const lane = recording.lanes.get(thread);
   const recorded = lane?.turns ?? [];
   const copies = copiesIn(tail.items);
-  const messages = loggedMessages(lane, copies);
+  const messages = loggedMessages(lane, copies, tail.items);
   const newest = recording.log.seqAt(Number.POSITIVE_INFINITY);
   const ownWords = (id: string | null | undefined): Asked | null => {
     const copy = copies.get(id ?? "");
