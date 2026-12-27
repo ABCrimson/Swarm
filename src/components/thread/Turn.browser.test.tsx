@@ -219,6 +219,25 @@ it("shows the reason of a denial on its own lines, and breaks a word that is lon
   expect(said.scrollWidth).toBeLessThanOrEqual(said.clientWidth);
 });
 
+it.each([390, 640])("shows the reason of a denial beside a long command, %i px wide", (width) => {
+  const recording = threadRecording();
+  const asked = recording.requests.get(494_568);
+  if (asked === undefined) throw new Error("The fixture has no request");
+  const note = "Not on staging today.\nUse the copy.";
+  const request = { ...asked, by: "user", outcome: "denied", end: asked.at, note } as const;
+  host.style.inlineSize = `${width}px`;
+  const { seq, at } = asked;
+  const item = { kind: "ask", seq, at, request, answer: "deny", untold: false } as const;
+  flushSync(() => root.render(<StepRow item={item} root={null} />));
+  const [command, reason] = [".target", ".note"].map((part) => host.querySelector(part));
+  if (!command || !reason) throw new Error("No line");
+  // Of both as much is there as one can tell them by.
+  expect(command.clientWidth).toBeGreaterThan(80);
+  expect(reason.clientWidth).toBeGreaterThan(120);
+  const line = command.parentElement;
+  expect(line?.scrollWidth).toBe(line?.clientWidth);
+});
+
 it("begins every title on one axis, and the facts beside it on another, whoever runs the thread", () => {
   const facts = (width: number, more: Partial<ThreadRow>) => {
     host.style.inlineSize = `${width}px`;

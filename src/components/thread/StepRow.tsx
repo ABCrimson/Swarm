@@ -134,7 +134,8 @@ function askWords({
   untold,
 }: Extract<TurnItem, { kind: "ask" }>): readonly [verb: string, note: string | null] {
   const { by, outcome, note } = request;
-  const says = note && escapeForDisplay(note);
+  // A line has no room for a second one.
+  const says = note && escapeForDisplay(note.trim().replaceAll(/\s+/g, " "));
   if (by === "provider" && says) return ["Declined", says];
   if (by !== null) return OVER[by] ?? [ANSWERS[outcome], says];
   if (untold) return ["No Answer Recorded", null];

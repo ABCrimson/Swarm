@@ -3,7 +3,7 @@
 // from them, so a page can set them in mono. Everything that comes from the
 // log passes through the display escaper here and nowhere else.
 
-import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
+import { escapeForDisplay, escapeLines, escapePathForDisplay } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
 import type { LaneAt } from "#lib/recorder/as-of";
 import { clock, clockSeconds, DAY_MS, day, elapsed } from "#lib/recorder/clock";
@@ -478,7 +478,7 @@ export function answerWords(
     const words = stopped
       ? "The Session Was Stopped Before Anybody Answered"
       : ENDED[request.by](request, took);
-    return request.note === null ? words : `${words}: ${escapeForDisplay(request.note)}`;
+    return request.note === null ? words : `${words}: ${escapeLines(request.note)}`;
   }
   switch (request.outcome) {
     case "allowed":

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { PermissionRequest } from "#lib/recorder/recording";
 import { contextOf, turnsOf } from "#lib/thread/turns";
 import { costLine, endedWords, modelName, remaining, took } from "#lib/thread/words";
-import { THREADS, threadRecording } from "#test/threads-fixture";
+import { NOW, THREADS, threadRecording } from "#test/threads-fixture";
 
 describe("remaining", () => {
   it.each([
@@ -105,6 +105,14 @@ describe("costLine", () => {
     expect(costLine(open, null, true, true)).toBe("No Price Reported");
     expect(costLine([], null, null, true)).toBe("No Price Reported");
     expect(costLine([], null, false)).toBe("No Price Reported");
+  });
+
+  it("promises no price of a thread whose only message was withdrawn", () => {
+    const [first] = turnsOf(recording, THREADS.compactor.id, null);
+    if (first?.unstarted !== "waiting") throw new Error("Nothing waits");
+    expect(costLine([first], null)).toBe("The Price Shows When The Turn Ends");
+    const turn = { ...first.turn, end: NOW };
+    expect(costLine([{ ...first, turn, unstarted: "unsent" }], null)).toBe("No Price Reported");
   });
 
   it("does not call a part the whole", () => {

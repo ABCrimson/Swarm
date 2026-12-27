@@ -957,6 +957,13 @@
       max-width: 100%;
     }
 
+    /* How a question ended, and the reason of a denial, is news. The command stood in the question. */
+    [data-kind="ask"] & > .note {
+      flex: none;
+      max-width: 60%;
+      color: inherit;
+    }
+
     > :is(.failed, .lost) {
       flex: none;
     }
