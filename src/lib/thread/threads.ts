@@ -7,6 +7,7 @@ import {
   onlyReceipt,
   type Recording,
   SILENT_AFTER_MS,
+  type Turn,
   tornAfter,
 } from "#lib/recorder/recording";
 import { type Beginning, beginningOf, modelOf } from "#lib/thread/beginning";
@@ -19,6 +20,7 @@ import {
   threadStatus,
   URGENCY,
 } from "#lib/thread/status";
+import { killedTurn } from "#lib/thread/turns";
 import type { Worker } from "#store/types";
 
 /** What a person did to a thread. */
@@ -238,6 +240,32 @@ function rowOf(
     lastAt: lane?.last ?? sources.now,
     facts,
   };
+}
+
+const endOf = ({ endSeq, prompt, seq }: Turn): number => endSeq ?? prompt ?? seq;
+
+/**
+ * The event that the state of `row` rests on: the question that waits, the end of the turn that it
+ * speaks of, or the message of that turn while it runs, whose start has no row of its own; who stopped
+ * the thread or started it, where no turn is what it speaks of. Null where the log holds none of these:
+ * the last thing that was recorded of it, as the exit of its agent, would tell of something else.
+ */
+export function restsOn({ id, status }: ThreadRow, recording: Recording | null): number | null {
+  if (status.kind === "needs_you") return status.request.seq;
+  if ("turn" in status && status.turn !== null) return endOf(status.turn);
+  const lane = recording?.lanes.get(id);
+  if (recording === null || lane === undefined) return null;
+  const last = lane.turns.at(-1);
+  const waits = lane.prompts.find(({ state }) => state === "waiting")?.seq ?? null;
+  // It runs a turn of which nothing was recorded but its message, if that.
+  if (status.kind === "working") return waits;
+  if (status.kind === "queued" && waits !== null) return waits;
+  const end = lane.ends.at(-1);
+  if (status.kind === "stopped" && end?.how === "killed") {
+    const cut = recording.turns.get(killedTurn(recording, id) ?? "");
+    return cut?.endSeq ?? end.seq;
+  }
+  return last === undefined ? (end?.seq ?? lane.spawn) : endOf(last);
 }
 
 /** The parts of a row that are made anew each time: a status, a question the log does not hold, and lists of ids. */

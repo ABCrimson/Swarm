@@ -38,7 +38,7 @@ import { bringTo } from "#lib/thread/hold";
 import type { ShellKey } from "#lib/thread/keys";
 import { isAsleep, isPutAway, nextNeeding, nextWithout, projectOf } from "#lib/thread/rail";
 import { startThreads } from "#lib/thread/start";
-import { needing, type ThreadRow } from "#lib/thread/threads";
+import { needing, restsOn, type ThreadRow } from "#lib/thread/threads";
 import { needYou } from "#lib/thread/words";
 import { askLog, useCompose } from "#store/compose";
 import { undoLast, useNotices } from "#store/notices";
@@ -59,18 +59,6 @@ const NEW = { kind: "new", project: null, from: null } as const satisfies Place;
 
 /** Whether one column is all there is (spine.css, shell.css). */
 const isNarrow = (): boolean => globalThis.matchMedia?.("(width < 760px)").matches ?? false;
-
-/**
- * The event that the state of `row` rests on: the question that waits, the end of the turn that it
- * names, or the message of that turn while it runs, whose start has no row of its own. Null where no
- * event of the thread is known.
- */
-function restsOn({ status, lastSeq }: ThreadRow): number | null {
-  if (status.kind === "needs_you") return status.request.seq;
-  const turn = "turn" in status ? status.turn : null;
-  if (turn !== null) return turn.endSeq ?? turn.prompt ?? turn.seq;
-  return lastSeq > 0 ? lastSeq : null;
-}
 
 /**
  * The threads' frame: the rail and one tile. It takes the place of the classic
@@ -180,7 +168,7 @@ export function ThreadShell(): React.ReactElement {
       return;
     }
     if (what === "why") {
-      goTo(row.id, restsOn(row));
+      goTo(row.id, restsOn(row, recording));
       showPanel({ open: true, tab: "why" });
       // What opens a thread leads to its event, and this one was open.
       if (row.id === focused) {

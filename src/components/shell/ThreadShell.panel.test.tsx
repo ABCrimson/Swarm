@@ -8,6 +8,7 @@ import type { CausalityWalkResult } from "#lib/causality-walk";
 import type { FeedState } from "#lib/recorder/feed";
 import { foldLog } from "#lib/recorder/recording";
 import { marksOf } from "#lib/thread/spine";
+import { NO_FACTS } from "#lib/thread/threads";
 import { turnsOf } from "#lib/thread/turns";
 import { useAnswers } from "#store/answers";
 import { useNotices } from "#store/notices";
@@ -30,6 +31,7 @@ const walked = vi.hoisted(() => ({ result: null as CausalityWalkResult | null })
 vi.mock("#hooks/useCauses", () => ({ useCauses: () => walked.result }));
 
 const { backfill, harmonics, loader, tides } = THREADS;
+const limiter = THREADS["rate-limiter"];
 let store: ReturnType<typeof createStore>;
 const show = () =>
   render(
@@ -157,6 +159,29 @@ describe("the panel in the frame", () => {
     await user.keyboard("w");
     const why = within(panel() ?? document.body);
     expect(why.getAllByRole("button", { name: /^Request/ })).toHaveLength(1);
+  });
+
+  it("tells who stopped a thread, where its last turn ended, and never of its bookkeeping", async () => {
+    const user = userEvent.setup();
+    // One that another thread stopped in its turn, and one whose process ended and that was seen since.
+    const seen = { ...NO_FACTS, seenSeq: recording.log.seqAt(NOW), seenAt: NOW };
+    useThreadFacts.setState({ facts: new Map([[loader.id, seen]]) });
+    show();
+    for (const [{ id }, words] of [
+      [limiter, /Night Desk, Request.*Killed By Night Desk.*Turn End/],
+      [loader, /Request.*Turn End.*The Agent's Process Ended/],
+    ] as const) {
+      open(id);
+      rowOf(id).focus();
+      await user.keyboard("w");
+      const why = panel();
+      expect(why).toHaveTextContent(words);
+      expect(why).not.toHaveTextContent(/Cause Not Recorded\.|Recorded agent_session/);
+      const { seq } = document.querySelector<HTMLElement>("[data-picked]")?.dataset ?? {};
+      expect(Number(seq)).toBe(recording.lanes.get(id)?.turns.at(-1)?.endSeq);
+      const slider = screen.getByRole("slider");
+      expect(slider).toHaveAttribute("aria-valuenow", slider.getAttribute("aria-valuemax"));
+    }
   });
 
   it("finds the event again from which Why led to another thread", async () => {
