@@ -1,41 +1,20 @@
 import { Fragment, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { ExactText } from "#components/thread/ExactText";
 import { Output } from "#components/thread/Output";
-import { CodeText, MAX_MARKED_RUNS } from "#components/ui/CodeText";
-import { ARMING_DELAY_MS, useArmed } from "#hooks/useArmed";
+import { useAnswerGate, useEvidence } from "#hooks/useAnswerGate";
+import { ARMING_DELAY_MS } from "#hooks/useArmed";
 import { focusTile, leaveBox, useHandOff } from "#hooks/useHandOff";
 import { useNow } from "#hooks/useNow";
-import { useRecorderFeed } from "#hooks/useRecorderFeed";
-import { useShownRows } from "#hooks/useShownRows";
-import { useShownToEnd } from "#hooks/useShownToEnd";
-import type { PermissionDecision } from "#lib/agent-events";
-import {
-  escapeForDisplay,
-  escapePathForDisplay,
-  type SpelledText,
-  spellInvisibleInCode,
-} from "#lib/display-escape";
+import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
-import { errorMessage } from "#lib/is-error";
 import { clock } from "#lib/recorder/clock";
-import { appLog } from "#lib/recorder/feed";
 import { titled } from "#lib/recorder/marks";
 import { fields, text } from "#lib/recorder/payload";
 import { CODEX_ASKS, type PermissionRequest } from "#lib/recorder/recording";
 import { providerName } from "#lib/recorder/words";
-import {
-  askedFor,
-  type CardSays,
-  type Evidence,
-  exactOf,
-  readEvidence,
-  recordedEvidence,
-  SHELLS,
-  unsaidOf,
-} from "#lib/thread/ask";
+import { askedFor, type CardSays, exactOf, SHELLS } from "#lib/thread/ask";
 import { directionRuns } from "#lib/thread/bidi";
-import { isLogged } from "#lib/thread/live";
-import { isInView, readFromStart, readOn, readStart, readToEnd } from "#lib/thread/read-on";
 import type { ThreadRow } from "#lib/thread/threads";
 import { remaining } from "#lib/thread/words";
 import { nameOfQuestion, useAnswers } from "#store/answers";
@@ -48,209 +27,12 @@ export function askTitle(thread: ThreadRow, request: PermissionRequest): string 
   return `${askerOf(thread)} Asks ${askedFor(request)}`;
 }
 
-/** The longest flag, with its value, that is kept on one line, where the line has room for it. */
-const KEPT_LETTERS = 28;
-
-/** A stretch of one direction (bidi.ts). */
-interface Part {
-  readonly text: SpelledText;
-  readonly rightToLeft: boolean;
-  /** How many invisible characters may still be marked: all lines share one budget. */
-  readonly marks: number;
-}
-
-interface Piece {
-  readonly parts: readonly Part[];
-  /** `--apply` cut after its first dash would read as another command: a box of its own, which breaks only when it is longer than the line (shell.css). */
-  readonly kept: boolean;
-}
-
-/** Where the words with a dash lie in `line`, a flag together with its value. */
-function keptIn(line: string): { readonly start: number; readonly end: number }[] {
-  const words = [...line.matchAll(/\S+/g)].map(({ 0: word, index }) => ({
-    word,
-    start: index,
-    end: index + word.length,
-  }));
-  return words.flatMap(({ word, start, end }, index) => {
-    if (!word.includes("-") || word.length > KEPT_LETTERS) return [];
-    const value = words[index + 1];
-    const together =
-      word.startsWith("-") &&
-      value !== undefined &&
-      !/^[-\\]/.test(value.word) &&
-      line.slice(end, value.start) === " " &&
-      value.end - start <= KEPT_LETTERS;
-    return [{ start, end: together ? value.end : end }];
-  });
-}
-
-/** `lines` with what is invisible spelled, each cut into the pieces that are kept whole and the rest. */
-function piecesOf(lines: readonly string[]): readonly (readonly Piece[])[] {
-  let marks = MAX_MARKED_RUNS;
-  return lines.map((line) => {
-    const spelled = spellInvisibleInCode(line);
-    const pieces: Piece[] = [];
-    let run = 0;
-    let at = 0;
-    const part = (end: number, rightToLeft: boolean): Part => {
-      const runs: SpelledText["runs"][number][] = [];
-      for (let one = spelled.runs[run]; one !== undefined && one.start < end; ) {
-        runs.push({ ...one, start: one.start - at, end: one.end - at });
-        run += 1;
-        one = spelled.runs[run];
-      }
-      const cut = { text: { text: spelled.text.slice(at, end), runs }, rightToLeft, marks };
-      marks = Math.max(0, marks - runs.length);
-      at = end;
-      return cut;
-    };
-    const cut = (to: number, kept: boolean): void => {
-      if (to <= at) return;
-      const from = at;
-      const runs = directionRuns(spelled.text.slice(from, to));
-      pieces.push({
-        parts: runs.map(({ end, rightToLeft }) => part(from + end, rightToLeft)),
-        kept,
-      });
-    };
-    for (const { start, end } of keptIn(spelled.text)) {
-      cut(start, false);
-      cut(end, true);
-    }
-    cut(spelled.text.length, false);
-    return pieces;
-  });
-}
-
-function ExactPiece({ parts, kept }: Piece): React.ReactNode {
-  const drawn = parts.map(({ text: part, rightToLeft, marks }, index) => {
-    const Direction = rightToLeft ? "bdi" : Fragment;
-    return (
-      // biome-ignore lint/suspicious/noArrayIndexKey: a part has no other name, and the parts of one text do not move
-      <Direction key={index}>
-        <CodeText text={part} maxMarked={marks} />
-      </Direction>
-    );
-  });
-  // Without a flag it is bare text: in thousands of lines, as many elements less.
-  return kept ? <span className="exact-kept">{drawn}</span> : drawn;
-}
-
-/** So many lines are one block, which an engine lays out when it comes near the screen (shell.css). */
-const BLOCK_LINES = 100;
-/**
- * The last blocks are laid out at once. The height of another is a guess until
- * then, too low where lines wrap: at the end of a guessed text a person would
- * stand short of its real end. Two, because the last may be a single line, and
- * what grows over the ones on screen would push them down.
- */
-const LAID_OUT_BLOCKS = 2;
-
-/** All of what is asked for, a numbered line for each of its own. */
-function ExactText({
-  lines,
-  startRef,
-}: {
-  readonly lines: readonly string[];
-  /** Over the first line. */
-  readonly startRef: RefObject<HTMLDivElement | null>;
-}): React.ReactElement {
-  const pieces = piecesOf(lines);
-  const blocks = Array.from({ length: Math.ceil(pieces.length / BLOCK_LINES) }, (_, index) =>
-    pieces.slice(index * BLOCK_LINES, (index + 1) * BLOCK_LINES),
-  );
-  return (
-    <pre>
-      <code>
-        {blocks.map((block, index) => {
-          const before = index * BLOCK_LINES;
-          return (
-            <span
-              // biome-ignore lint/suspicious/noArrayIndexKey: a line has no other name, and the lines of one text do not move
-              key={index}
-              className={
-                index < blocks.length - LAID_OUT_BLOCKS ? "exact-block exact-far" : "exact-block"
-              }
-              style={{ counterReset: `line ${before}`, "--lines": block.length }}
-            >
-              {block.map((line, at) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: as above
-                <span key={at} className="exact-line">
-                  {line.map((piece, place) => (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: as above
-                    <ExactPiece key={place} {...piece} />
-                  ))}
-                  {before + at < pieces.length - 1 ? "\n" : ""}
-                  {before + at === 0 && (
-                    <span ref={startRef} className="exact-start">
-                      <i />
-                      <i />
-                    </span>
-                  )}
-                </span>
-              ))}
-            </span>
-          );
-        })}
-      </code>
-    </pre>
-  );
-}
-
-/** Why Allow is held although all of the request is here, by where the line is that has to be seen. */
-const holdOf = (what: string, place: ReturnType<typeof useShownToEnd>["at"], to: string): string =>
-  ({
-    away: `Scroll To The ${to} To Allow`,
-    covered: `Part Of The ${what} Is Hidden`,
-    zoomed: "Zoom Out To Allow",
-    // Its half second runs.
-    glass: "",
-  })[place];
-
-/** Beside an Allow that lives although lines were scrolled past. */
-const pastOf = (passed: number): string =>
-  passed === 0 ? "" : `You Scrolled Past ${pluralize("Line", passed)}`;
-
 /** When the provider answers by itself. A component of its own: it alone renders every second. */
 function Expiry({ at }: { readonly at: number }): React.ReactElement {
   const now = useNow(1000);
   // The clock runs on while the machine sleeps, and the provider's timer does not.
   const left = at > now ? `In ${remaining(at - now)}` : "Soon";
   return <span className="ask-expiry">Auto-Denies {left}</span>;
-}
-
-/** A pause that a press begins, or begins again: for `ARMING_DELAY_MS` nothing it holds answers. */
-function usePause(): {
-  readonly paused: boolean;
-  readonly pausedNow: RefObject<boolean>;
-  readonly pause: () => void;
-} {
-  const [paused, setPaused] = useState(false);
-  const pausedNow = useRef(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const set = (on: boolean): void => {
-    pausedNow.current = on;
-    setPaused(on);
-  };
-  useEffect(
-    () => () => {
-      // A hidden card's pause ends with it: it is unarmed again when it is shown.
-      clearTimeout(timer.current);
-      pausedNow.current = false;
-      setPaused(false);
-    },
-    [],
-  );
-  return {
-    paused,
-    pausedNow,
-    pause: () => {
-      clearTimeout(timer.current);
-      set(true);
-      timer.current = setTimeout(() => set(false), ARMING_DELAY_MS);
-    },
-  };
 }
 
 /** What a person scrolls the card with. */
@@ -286,56 +68,6 @@ function useOpensAtTop(bodyRef: RefObject<HTMLElement | null>): void {
       opened.abort();
     };
   }, [bodyRef]);
-}
-
-/**
- * All that `request` asks for, from the loaded recording or else read from the
- * log; null until all of it is there. It is taken once: what a person reads
- * does not change under them, and nothing that is recorded later is part of
- * what was asked.
- */
-function useEvidence(question: PermissionRequest): {
-  readonly evidence: Evidence | null;
-  /** Why the log could not give it, in words a person can read. */
-  readonly failure: string | null;
-  readonly readAgain: () => void;
-} {
-  const { recording } = useRecorderFeed(appLog).state;
-  // The same question may come as a new object with every event, and is read once.
-  const [request] = useState(question);
-  const [evidence, setEvidence] = useState(() => recordedEvidence(request, recording));
-  const [failure, setFailure] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  if (evidence === null) {
-    const recorded = recordedEvidence(request, recording);
-    if (recorded !== null) setEvidence(recorded);
-  }
-  // The log cannot give what it does not hold. Once it does, the question comes under the seq it has there.
-  const missing = evidence === null && isLogged(request);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` reads again
-  useEffect(() => {
-    if (!missing) return;
-    let late = false;
-    readEvidence(request, appLog.read).then(
-      (read) => {
-        if (!late) setEvidence(read);
-      },
-      (error: unknown) => {
-        if (!late) setFailure(errorMessage(error));
-      },
-    );
-    return () => {
-      late = true;
-    };
-  }, [missing, attempt, request]);
-  return {
-    evidence,
-    failure,
-    readAgain: () => {
-      setFailure(null);
-      setAttempt((n) => n + 1);
-    },
-  };
 }
 
 /** Whether `boxRef` has more to show than it has room for. Its first child holds all that may grow. */
@@ -424,17 +156,8 @@ const LONGEST_NOTE = 1024;
 const MOST_LETTERS = "1,024 Letters At Most";
 
 /**
- * A question of a provider, and its answer. Nothing answers it before it was on
- * screen: a press counts only when the card stood where it is for
- * `ARMING_DELAY_MS` before the press began and until it ended, and Allow only
- * when the last line of what it allows was on the glass for as long, and is
- * there when the press begins and when it ends. The first line, which names the
- * tool or begins the command, must have been there for as long once. A press on
- * a held Allow reads on instead, from the first row that was not shown yet.
- * Whoever scrolls past lines may allow, and is told how many. A request that
- * does not say what it would do can only be denied (`unsaidOf`). Deny waits only
- * for the card to stand still, because refusing what nobody has read is safe.
- * Key it by the request's `seq`: another question is another card.
+ * A question of a provider, and its answer (`useAnswerGate`). Key it by the
+ * request's `seq`: another question is another card.
  */
 export function RequestCard({
   thread,
@@ -454,47 +177,9 @@ export function RequestCard({
   const whyRef = useRef<HTMLButtonElement>(null);
   const whyNotRef = useRef<HTMLTextAreaElement>(null);
   const { evidence, failure, readAgain } = useEvidence(request);
-  const { armed, armedNow, round } = useArmed(cardRef);
-  /** Whether the first line was on the glass once for as long as the last one must be. */
-  const [begun, setBegun] = useState(false);
-  const watch = { revision: request.seq, dwell: ARMING_DELAY_MS, live: true, aroundRef: bodyRef };
-  const start = useShownToEnd(wellRef, { ...watch, whole: evidence !== null && !begun });
-  if (start.shown && !begun) setBegun(true);
-  const { shown, known, at, end, readable, inView, again } = useShownToEnd(wellRef, {
-    ...watch,
-    whole: evidence !== null,
-  });
-  /** Why the last press did not read on: lines that it would have scrolled away cannot be read. */
-  const [stuck, setStuck] = useState<Exclude<typeof at, "glass"> | null>(null);
-  useEffect(() => {
-    if (stuck === null) return;
-    let frame = requestAnimationFrame(function look() {
-      if (inView() === "glass") setStuck(null);
-      else frame = requestAnimationFrame(look);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [stuck, inView]);
-  /** After a press on a held Allow, or an early one: Allow alone waits. */
-  const held = usePause();
-  /** After an answer that failed: both wait. */
-  const rest = usePause();
-  const [told, setTold] = useState(false);
   /** Whether what the provider sent for programs is shown. */
   const [unfolded, setUnfolded] = useState(false);
-  /** What a press could have answered at the moment it began; null for a click that nothing began. */
-  const beganRef = useRef<{
-    readonly deny: boolean;
-    readonly allow: boolean;
-    readonly round: number;
-  } | null>(null);
-  const answered = useAnswers((s) => s.answers.get(request.seq));
-  const open = answered === undefined || answered.state === "failed";
   const question = nameOfQuestion(request);
-  /** Why it is denied, as far as it is written; null while nobody asked to say so. */
-  const whyNot = useAnswers((s) => s.reasons.get(question)) ?? null;
-  /** An allowance takes no words with it, and nobody may believe that they were read. */
-  const isWritten = whyNot !== null && whyNot.trim() !== "";
-  const isFull = whyNot !== null && whyNot.length >= LONGEST_NOTE;
   const write = (words: string | null): void => useAnswers.getState().write(request, words);
   /** Codex takes no words with an answer. */
   const takesWords = thread.provider === "claude_code";
@@ -519,99 +204,38 @@ export function RequestCard({
   const said = new Set(
     [request.reason, ...(what === "Request" ? [] : [remark, why])].filter((one) => one !== null),
   );
-  const rows = useShownRows(wellRef, {
+  const {
+    answered,
+    denies,
+    allows,
+    hold,
+    whyNot,
+    isWritten,
+    told,
+    startRef,
+    endRef,
+    onDeny,
+    onAllow,
+    onPointerDownCapture,
+    onKeyDownCapture,
+    onExactKeyDown,
+  } = useAnswerGate(request, {
+    evidence,
+    failure,
+    what,
     count: lines.length,
-    whole: evidence !== null,
-    dwell: ARMING_DELAY_MS,
+    blockRef: cardRef,
     aroundRef: bodyRef,
-  });
-
-  const seen = evidence !== null && begun && shown;
-  const unsaid = evidence === null ? null : unsaidOf(request.tool, evidence);
-  const note = (): void => {
-    const deny = armedNow.current && !rest.pausedNow.current;
-    const allow = deny && !held.pausedNow.current && !isWritten && seen && readable();
-    beganRef.current = { deny, allow, round: round.current };
-  };
-  const send = (decision: PermissionDecision): void => {
-    void useAnswers
-      .getState()
-      .answer(request, decision, whyNot ?? undefined)
-      .then(rest.pause);
-    focusTile(cardRef.current);
-    // When the denial comes back unsent, the next letters are the reason's and no message.
-    if (whyNotRef.current && document.activeElement instanceof HTMLTextAreaElement) {
-      leaveBox(question, whyNotRef.current);
-    }
-  };
-  /** What a press on a held Allow does. The half second of the last line begins again. */
-  const readFurther = (): void => {
-    const [well, body, first, last] = [
-      wellRef.current,
-      bodyRef.current,
-      start.end.current,
-      end.current,
-    ];
-    const words = well?.firstElementChild;
-    if (!well || !body || !first || !last || !words) return;
-    // The half second of the first line runs, and nobody reads past it.
-    if (!begun && start.at === "glass") return;
-    // Whoever jumped to the end has not seen what it is the end of.
-    if (!begun && (shown || !isInView(well, body, first.getBoundingClientRect()))) {
-      readStart(well, body, first);
-    } else {
-      const seenNow = inView();
-      if (seenNow !== "glass") {
-        setStuck(seenNow);
-        return;
+    wellRef,
+    onSent: () => {
+      focusTile(cardRef.current);
+      // When the denial comes back unsent, the next letters are the reason's and no message.
+      if (whyNotRef.current && document.activeElement instanceof HTMLTextAreaElement) {
+        leaveBox(question, whyNotRef.current);
       }
-      const next = rows.next();
-      // As for the first line: its half second runs.
-      if (next !== null && isInView(well, body, next)) return;
-      if (next === null) readToEnd(well, body, last);
-      else readOn(well, body, words, next);
-    }
-    rows.look();
-    again();
-  };
-  /** Home and End jump. WebKitGTK glides there, and stops on the way when the blocks that it passes are laid out and grow. */
-  const onExactKeyDown = (event: React.KeyboardEvent): void => {
-    const { key } = event;
-    const [well, body, last] = [wellRef.current, bodyRef.current, end.current];
-    if (event.altKey || event.shiftKey || event.metaKey || !well || !body || !last) return;
-    if (key !== "Home" && key !== "End") return;
-    event.preventDefault();
-    if (key === "End") readToEnd(well, body, last);
-    else readFromStart(well, body);
-  };
-  /** Whether a press that ends now may answer at all. Each press is asked once. */
-  const press = (): { readonly deny: boolean; readonly allow: boolean } => {
-    const began = beganRef.current;
-    beganRef.current = null;
-    const stood = began === null || began.round === round.current;
-    const now = open && stood && armedNow.current && !rest.pausedNow.current;
-    return { deny: now && began?.deny !== false, allow: now && began?.allow !== false };
-  };
-  const onDeny = (): void => {
-    if (press().deny) send("deny");
-  };
-  const onAllow = (): void => {
-    const { deny: fair, allow } = press();
-    // Every press that comes too early begins the pause again, so no run of quick presses gets through.
-    const early = !fair || held.pausedNow.current;
-    const read = seen && readable();
-    if (unsaid !== null || isWritten) return;
-    if (!early && read && allow) {
-      send("allow");
-      return;
-    }
-    if (!early && !read) {
-      readFurther();
-      setTold(true);
-    }
-    // After what was scrolled to: its half second is over when the pause is.
-    held.pause();
-  };
+    },
+  });
+  const isFull = whyNot !== null && whyNot.length >= LONGEST_NOTE;
 
   const openWhyNot = (): void => {
     flushSync(() => write(""));
@@ -624,25 +248,7 @@ export function RequestCard({
 
   /** Why the log could not give the whole request. */
   const unread = evidence === null && failure !== null ? escapeForDisplay(failure) : null;
-  /** Why Allow is held, or what it would allow unread. */
-  const holds = (): string => {
-    if (unsaid !== null) return `It Does Not Say What It Would ${unsaid}`;
-    if (unread !== null) return "";
-    if (isWritten) return "Empty The Box To Allow";
-    if (evidence === null) {
-      return isLogged(request)
-        ? "Reading The Whole Request"
-        : "Allow Waits Until The Log Holds This Request";
-    }
-    if (!known) return "";
-    if (seen) return pastOf(rows.passed);
-    if (stuck !== null) return holdOf(what, stuck, "End");
-    return shown ? holdOf(what, start.at, "Start") : holdOf(what, at, "End");
-  };
-  // One short line, whose room is always kept: the buttons beside it must not move for it.
-  const hold = isFull ? MOST_LETTERS : holds();
   const unsent = answered?.state === "failed" ? escapeForDisplay(answered.message) : null;
-  const denies = open && armed && !rest.paused;
 
   return (
     <section
@@ -651,16 +257,8 @@ export function RequestCard({
       tabIndex={-1}
       aria-label="Waiting For Your Answer"
       className="ask"
-      onPointerDownCapture={note}
-      onKeyDownCapture={(event) => {
-        if (event.key !== "Enter" && event.key !== " ") return;
-        // In the box of the reason they are letters, also while they are held down.
-        if (event.target instanceof HTMLTextAreaElement) return;
-        if (!event.repeat) note();
-        // A browser clicks a button on every repeat of a held Enter, and at the end of a held Space that only
-        // repeats here because the focus came while it was down. Neither click says so.
-        else event.preventDefault();
-      }}
+      onPointerDownCapture={onPointerDownCapture}
+      onKeyDownCapture={onKeyDownCapture}
     >
       <div ref={bodyRef} className="ask-body">
         <p className="ask-head">
@@ -691,9 +289,9 @@ export function RequestCard({
             onKeyDown={onExactKeyDown}
             style={{ "--digits": `${lines.length}`.length }}
           >
-            <ExactText lines={lines} startRef={start.end} />
+            <ExactText lines={lines} startRef={startRef} />
             {/* Over the last line, with the two corners that say it is on screen. */}
-            <div ref={end} className="exact-end">
+            <div ref={endRef} className="exact-end">
               <i />
               <i />
             </div>
@@ -793,7 +391,7 @@ export function RequestCard({
           <button
             type="button"
             className={isWritten ? "button" : "button main"}
-            aria-disabled={!denies || held.paused || !seen || unsaid !== null || isWritten}
+            aria-disabled={!allows}
             aria-describedby={unread === null ? holdId : faultId}
             onClick={onAllow}
           >
@@ -801,7 +399,8 @@ export function RequestCard({
           </button>
         </div>
         <p id={holdId} className="ask-hold">
-          {hold}
+          {/* One short line, whose room is always kept: the buttons beside it must not move for it. */}
+          {isFull ? MOST_LETTERS : hold}
         </p>
       </div>
       <p role="status" className="sr-only">
