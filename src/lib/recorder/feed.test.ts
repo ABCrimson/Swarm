@@ -383,6 +383,26 @@ describe("reachOf", () => {
     expect(seqs(feed)?.at(-1)).toBe(11);
   });
 
+  it("has judged only what it took when more arrives while a recording is made", async () => {
+    const log = new FakeLog(range(1, 10).map((seq) => event(seq)));
+    const feed = await follow(log);
+    // A jump has it read, and that waits.
+    const answer = Promise.withResolvers<void>();
+    log.onRead = () => answer.promise;
+    log.emit(event(12));
+    await settle();
+    const seen: unknown[] = [];
+    feed.subscribe(() => seen.push(reach(feed)));
+    log.emit(event(13));
+    log.emit(event(14));
+    answer.resolve();
+    await settle();
+    expect(seen).toEqual([
+      { to: 12, isBehind: true },
+      { to: 14, isBehind: false },
+    ]);
+  });
+
   it("has judged what it could not read, which its recording says it lacks", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const log = new FakeLog(range(1, 10).map((seq) => event(seq)));

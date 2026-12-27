@@ -87,9 +87,10 @@ describe("useThreadTurns, a thread that began before the loaded log", () => {
   });
 
   it("reads the thread itself to its first event and leaves the swarm's log alone", async () => {
-    invoke
-      .mockResolvedValueOnce(page(mine.slice(-4), mine.at(-4)?.seq ?? null))
-      .mockResolvedValueOnce(page(mine.slice(0, -4), null));
+    const border = mine.at(-4)?.seq ?? null;
+    invoke.mockImplementation(async (_: string, args: { beforeSeq?: number }) =>
+      args.beforeSeq === undefined ? page(mine.slice(-4), border) : page(mine.slice(0, -4), null),
+    );
     const { result, rerender } = renderHook(() => useThreadTurns(ME));
     expect(result.current.loadingEarlier).toBe(true);
     await waitFor(() => expect(result.current.loadingEarlier).toBe(false));

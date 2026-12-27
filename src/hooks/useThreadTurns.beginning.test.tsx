@@ -3,12 +3,15 @@
 // the shared log, and the server that reads one thread, are stand-ins.
 
 import { act, render, screen } from "@testing-library/react";
+import { useLayoutEffect } from "react";
+import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ThreadTile } from "#components/thread/ThreadTile";
 import { useThreads } from "#hooks/useThreads";
 import type { DomainEvent } from "#lib/event-bus";
 import type { FeedState } from "#lib/recorder/feed";
 import { foldLog } from "#lib/recorder/recording";
+import { useBeginnings } from "#store/beginnings";
 import { useWorkerStore } from "#store/workers";
 import { installIntersectionObserver } from "#test/intersection-observer";
 
@@ -91,21 +94,43 @@ function Frame({ id }: { readonly id: string }): React.ReactNode {
     />
   );
 }
+/** Tells each new `onFrame` of the first frame, which has what a layout effect changed and no more. */
+function Watched({ id, onFrame }: { readonly id: string; readonly onFrame: () => void }) {
+  useLayoutEffect(() => queueMicrotask(onFrame), [onFrame]);
+  return <Frame id={id} />;
+}
 const wait = () => act(() => vi.advanceTimersByTimeAsync(500));
 const head = () => screen.getByRole("banner").textContent;
 const HEAD = "Claude Code Sonnet 5Standardswarm/tides-";
 
+/** How many events of one thread a page holds. */
+let size = Number.POSITIVE_INFINITY;
+interface Args {
+  readonly workerId: string;
+  readonly beforeSeq?: number;
+  readonly types?: readonly string[];
+}
+/** Whether a call asks only for what tells what the thread is. */
+const isTyped = (args: Args): boolean => args.types !== undefined;
+
 let me = "";
 beforeEach(() => {
   me = crypto.randomUUID();
+  size = Number.POSITIVE_INFINITY;
   vi.useFakeTimers({ now: T0 + 1e6 });
   installIntersectionObserver({ intersecting: true });
-  invoke.mockImplementation(async (command: string, args: { workerId: string }) => {
+  invoke.mockImplementation(async (command: string, args: Args) => {
     if (command !== "worker_events") return null;
-    const events = log.filter(
-      ({ payload }) => Reflect.get(Object(payload), "workerId") === args.workerId,
+    const { workerId, beforeSeq = Number.POSITIVE_INFINITY, types } = args;
+    const all = log.filter(
+      ({ seq, type, payload }) =>
+        seq < beforeSeq &&
+        (types?.includes(type) ?? true) &&
+        Reflect.get(Object(payload), "workerId") === workerId,
     );
-    return { events, nextBefore: null, asOfSeq: log.at(-1)?.seq ?? 0 };
+    const events = all.slice(-size);
+    const nextBefore = events.length < all.length ? (events[0]?.seq ?? null) : null;
+    return { events, nextBefore, asOfSeq: log.at(-1)?.seq ?? 0 };
   });
 });
 afterEach(() => vi.useRealTimers());
@@ -188,5 +213,142 @@ it("tells a plain terminal as one, with the way to its beginning while that is n
   render(<Frame id={me} />);
   await wait();
   expect(screen.getByText("This Is A Plain Terminal.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Load Earlier Turns" })).toBeVisible();
+});
+
+/** A thread of twelve turns that began before the shared log, and of which a page holds two. */
+function long(): void {
+  size = 2;
+  const turns = Array.from({ length: 12 }, (_, i) =>
+    event(10 + i, "agent_turn_settled", me, { turnId: `u${i}`, status: "ok", durationMs: 10 }),
+  );
+  log = [
+    ...begin(me, 1, "codex"),
+    event(8, "agent_model_changed", me, { from: "claude-sonnet-5", to: "gpt-6-astra" }),
+    ...turns,
+    event(500, "worker_spawned", BUSY, { name: "Busy" }),
+  ];
+}
+
+it("keeps them of a thread that was read only in part, though nobody asked for the rest", async () => {
+  long();
+  share();
+  list(me);
+  const { rerender } = render(<Frame id={me} />);
+  await wait();
+  expect(screen.getByRole("button", { name: "Load Earlier Turns" })).toBeVisible();
+
+  log.push(event(501, "worker_killed", me));
+  share();
+  act(() => list());
+  rerender(<Frame id={me} />);
+  await wait();
+  expect(head()).toContain("Tides 1Codex");
+  expect(head()).toContain("Standardswarm/tides-1");
+  expect(screen.getByTitle("gpt-6-astra")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Load Earlier Turns" })).toBeVisible();
+});
+
+it("asks for them once, and again only after that failed", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  long();
+  share();
+  const answer = invoke.getMockImplementation();
+  let fails = true;
+  invoke.mockImplementation(async (command: string, args: Args) => {
+    if (fails && isTyped(args)) throw "Too Many Reads Are Running. Try Again.";
+    return answer?.(command, args);
+  });
+  log.push(event(501, "worker_killed", me));
+  share();
+  const typed = () => invoke.mock.calls.filter(([, args]) => isTyped(args)).length;
+  const visit = async (): Promise<string | null> => {
+    const { unmount } = render(<Frame id={me} />);
+    await wait();
+    const words = head();
+    unmount();
+    return words;
+  };
+  expect(await visit()).toContain(me.slice(0, 8));
+  expect(typed()).toBe(1);
+  fails = false;
+  expect(await visit()).toContain("Tides 1Codex");
+  const asked = typed();
+  expect(await visit()).toContain("Tides 1Codex");
+  expect(typed()).toBe(asked);
+});
+
+it("reads no further when the thread is left, and starts again when it is back", async () => {
+  long();
+  log.push(event(501, "worker_killed", me));
+  share();
+  const answer = invoke.getMockImplementation();
+  const { promise, resolve } = Promise.withResolvers<void>();
+  let typed = 0;
+  invoke.mockImplementation(async (command: string, args: Args) => {
+    if (isTyped(args)) {
+      typed += 1;
+      await promise;
+    }
+    return answer?.(command, args);
+  });
+  const { unmount } = render(<Frame id={me} />);
+  await wait();
+  unmount();
+  resolve();
+  await wait();
+  expect(typed).toBe(1);
+  render(<Frame id={me} />);
+  await wait();
+  expect(typed).toBe(3);
+  expect(head()).toContain("Tides 1Codex");
+});
+
+it("has the words of the head in the first frame that has the turns", async () => {
+  log = [
+    ...begin(me, 1, "claude_code"),
+    event(500, "worker_killed", me),
+    event(501, "worker_spawned", BUSY, { name: "Busy" }),
+  ];
+  share();
+  list();
+  const { unmount } = render(<Frame id={me} />);
+  await wait();
+  unmount();
+  // The pages are here, and what was learned of them is not.
+  useBeginnings.setState({ threads: new Map() });
+  const at = document.createElement("div");
+  const root = createRoot(at);
+  const seen: (string | null)[] = [];
+  const look = () => seen.push(at.textContent);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+  try {
+    root.render(<Watched id={BUSY} onFrame={() => look()} />);
+    // Long enough for the list to listen to what is learned.
+    await vi.waitFor(() => expect(seen).toHaveLength(1));
+    await vi.waitFor(() => expect(useBeginnings.getState().threads.has(BUSY)).toBe(true));
+    root.render(<Watched id={me} onFrame={() => look()} />);
+    await vi.waitFor(() => expect(seen).toHaveLength(2));
+    expect(seen[1]).toContain("Mend The Table");
+    expect(seen[1]).toContain(`Tides 1${HEAD}1`);
+    root.unmount();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("does not call a thread a plain terminal while a part of it is not here", async () => {
+  size = 1;
+  log = [
+    ...begin(me, 1, null),
+    event(5, "agent_turn_started", me, { model: "claude-sonnet-5" }),
+    event(6, "worker_input", me, { preview: "ls" }),
+    event(500, "worker_spawned", BUSY, { name: "Busy" }),
+  ];
+  share();
+  list(me);
+  render(<Frame id={me} />);
+  await wait();
+  expect(screen.queryByText("This Is A Plain Terminal.")).toBeNull();
   expect(screen.getByRole("button", { name: "Load Earlier Turns" })).toBeVisible();
 });

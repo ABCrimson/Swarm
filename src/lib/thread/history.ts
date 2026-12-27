@@ -21,6 +21,13 @@ import { invoke } from "#lib/tauri";
 const PUBLISH_EVERY_MS = 250;
 /** Events folded between two breaths. */
 const SLICE_EVENTS = 2000;
+/** The events that say what a thread is: its name, its place, and its agent with the model. */
+const TELLING = [
+  "worker_spawned",
+  "worktree_created",
+  "agent_session_started",
+  "agent_model_changed",
+];
 
 const PageSchema = z.object({
   events: z.array(z.unknown()),
@@ -38,17 +45,18 @@ export interface WorkerEventsPage {
 }
 
 /**
- * The newest events of `workerId` before `beforeSeq` and after `afterSeq`. Null
- * from a server that cannot say: one too old for the command, or none at all.
+ * The newest events of `workerId` before `beforeSeq` and after `afterSeq`, of `types` if any are
+ * given. Null from a server that cannot say: one too old for the command, or none at all.
  */
 export async function workerEvents(
   workerId: string,
   beforeSeq?: number,
   afterSeq?: number,
+  types?: readonly string[],
 ): Promise<WorkerEventsPage | null> {
   let raw: unknown;
   try {
-    raw = await invoke("worker_events", { workerId, beforeSeq, afterSeq });
+    raw = await invoke("worker_events", { workerId, beforeSeq, afterSeq, types });
   } catch (err) {
     if (typeof err === "string" && err.startsWith("Unknown Command:")) return null;
     throw err;
@@ -66,13 +74,14 @@ export async function workerEvents(
 
 export interface HistorySource {
   /**
-   * The thread's newest page before `beforeSeq`, of what came after `afterSeq`;
+   * The thread's newest page before `beforeSeq`, of what came after `afterSeq` and is of `types`;
    * null from a server that cannot give one.
    */
   readonly read: (
     thread: string,
     beforeSeq?: number,
     afterSeq?: number,
+    types?: readonly string[],
   ) => Promise<WorkerEventsPage | null>;
   readonly subscribe: (listener: (event: DomainEvent) => void) => () => void;
   readonly head: () => number;
@@ -372,6 +381,8 @@ export class ThreadHistory {
   #failedTo = -1;
   /** Whether events before the first one here are asked for. */
   #isWanted = false;
+  /** Whether {@link tell} has answered, or is about to. */
+  #isTold = false;
 
   constructor(thread: string, source: HistorySource = appHistory, slice: number = SLICE_EVENTS) {
     this.#thread = thread;
@@ -469,6 +480,39 @@ export class ThreadHistory {
     if (this.#state.status === "failed") this.retry();
     if (this.#state.status !== "ready" || !this.#state.earlier || this.#isWanted) return;
     this.#want();
+  };
+
+  /**
+   * The thread as it is here, with what the log says before that of what the thread is
+   * ({@link TELLING}): its turns can fill many pages, and those are read only when somebody wants
+   * them. Answers once, and null from then on; after a read of it failed it may be asked again.
+   */
+  readonly tell = async (): Promise<Recording | null> => {
+    if (this.#isTold) return null;
+    this.#isTold = true;
+    const events: DomainEvent[] = [];
+    try {
+      for (let before = this.#held.from; before !== null; ) {
+        const page = await this.#source.read(this.#thread, before, undefined, TELLING);
+        // Nobody waits for it any more, or the server is too old.
+        if (page === null || this.#listeners.size === 0) {
+          this.#isTold = false;
+          return null;
+        }
+        events.unshift(...page.events);
+        before = page.nextBefore;
+      }
+    } catch (error) {
+      console.error("thread history: could not read what the thread is", error);
+      this.#isTold = false;
+      return null;
+    }
+    const [first] = events;
+    if (first === undefined) return null;
+    // Only the first of them is a proof of what lies there: a break after it says that more is missing.
+    const whole = this.#held.copy();
+    whole.take(events, [{ after: first.seq - 1, to: first.seq }]);
+    return whole.snapshot(this.#clock);
   };
 
   /**

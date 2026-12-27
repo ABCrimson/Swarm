@@ -434,9 +434,12 @@ own (`ThreadHistory` in `history.ts`), which pages back through `worker_events` 
   learned is a source of the rows, and the head, the list, the palette and the page that starts a thread say the same.
   It never outweighs a title that a person gave, the listed worker, the live session or a later model, and it says
   nothing of the state.
-- **That is kept for as long as the window lives** (`beginnings.ts`), also when the pages of the thread were let go, for
-  the last 1,000 threads that were open. A thread that was never open since the window began has it only from the shared
-  log or from its worker.
+- **Nobody has to load every turn for that** (`tell` in `history.ts`). A thread that is open and read only in part has
+  the few events that say it asked for by their types, once, and again at the next visit or the next page when that read
+  failed. Without them the thread would turn into its id when its worker is killed. They fill no gap and show no turn.
+- **What was learned is kept for as long as the window lives** (`beginnings.ts`), also when the pages of the thread were
+  let go, for the 1,000 threads that were open last. A thread that was never open since the window began, or whose
+  beginning could not be read, has it only from the shared log, its worker and the live session.
 
 ## Who Sends What Waits
 
