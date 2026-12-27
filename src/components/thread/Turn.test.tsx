@@ -30,10 +30,14 @@ const show = (turn: ThreadTurn, props: Partial<TurnProps> = {}) =>
       day={null}
       beside={false}
       partial={false}
+      seen={null}
+      picked={null}
+      way={false}
+      since={null}
       {...props}
     />,
   );
-const steps = (page: HTMLElement) => page.querySelectorAll("[data-seq]");
+const steps = (page: HTMLElement) => page.querySelectorAll(".step, .says");
 
 describe("Turn", () => {
   const done = pick(
@@ -350,7 +354,18 @@ describe("Turn", () => {
       })),
     });
     const view = (turn: ThreadTurn, status: ThreadStatus | null = null) => (
-      <Turn turn={turn} status={status} root={null} day={null} beside={false} partial={false} />
+      <Turn
+        turn={turn}
+        status={status}
+        root={null}
+        day={null}
+        beside={false}
+        partial={false}
+        seen={null}
+        picked={null}
+        way={false}
+        since={null}
+      />
     );
     const step = (seq: number) => document.querySelector<HTMLElement>(`[data-seq="${seq}"] button`);
 
@@ -382,7 +397,7 @@ describe("Turn", () => {
       const ask = turn?.items.findLast((item) => item.kind === "ask");
       if (turn === undefined || ask?.kind !== "ask") throw new Error("Nobody asks");
       const { rerender, container } = render(view(turn));
-      const row = () => container.querySelector(`[data-seq="${ask.seq}"]`);
+      const row = () => container.querySelector(`.step[data-seq="${ask.seq}"]`);
       expect(row()).toHaveTextContent("Asked");
       rerender(
         view(turn, {

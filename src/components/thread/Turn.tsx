@@ -10,15 +10,25 @@ import { focusTile } from "#hooks/useHandOff";
 import { useNow } from "#hooks/useNow";
 import { settledStreamText, spellInvisibleInCode } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
-import { clock, clockSeconds, elapsed } from "#lib/recorder/clock";
+import { clock, clockSeconds, day as dayOf, elapsed } from "#lib/recorder/clock";
 import { askedOf } from "#lib/recorder/evidence";
 import { isRetry } from "#lib/recorder/payload";
 import { isBeforeWriting, mayHaveRun } from "#lib/recorder/recording";
 import { cutWords, dollars } from "#lib/recorder/words";
 import { holdLine } from "#lib/thread/hold";
-import type { ThreadStatus } from "#lib/thread/status";
-import { endingOf, type TurnEnd } from "#lib/thread/step-words";
 import {
+  endingMark,
+  foldLine,
+  markProps,
+  marksOf,
+  onLines,
+  type RowMark,
+  rowMarks,
+} from "#lib/thread/spine";
+import type { ThreadStatus } from "#lib/thread/status";
+import { endingOf, type Over, type TurnEnd } from "#lib/thread/step-words";
+import {
+  askedAt,
   receiptLine,
   receiptOf,
   type StepKind,
@@ -42,6 +52,14 @@ export interface TurnProps {
   readonly beside: boolean;
   /** Whether some of what the turn did may not be loaded. */
   readonly partial: boolean;
+  /** The newest event that was there when the thread was last left; null in one that never was. */
+  readonly seen: number | null;
+  /** The selected event, where it stands in this turn. */
+  readonly picked: number | null;
+  /** Whether the way from the selected event back to its message is drawn. */
+  readonly way: boolean;
+  /** When the thread was last left, where what came since begins inside this turn; else null. */
+  readonly since: number | null;
   /** Whether a kill of its worker ended it, or kept it from beginning: its process did not end by itself. */
   readonly killed?: boolean;
   /** Whether it was another worker that killed it, and no person. */
@@ -57,6 +75,19 @@ const QUIET_AFTER_MS = 5 * 60_000;
 export function Quiet({ from, to }: { readonly from: number; readonly to: number }) {
   if (to - from <= QUIET_AFTER_MS) return null;
   return <p className="hush">{`${elapsed(to - from)} Of Quiet`}</p>;
+}
+
+/** Where the part begins that came since the thread was last left, at `at`. `of`: when its first event was. */
+export function NewSince({
+  at,
+  of,
+}: {
+  readonly at: number;
+  readonly of: number;
+}): React.ReactElement {
+  // A time alone would be read as one of the day on which it stands.
+  const when = dayOf(at) === dayOf(of) ? clock(at) : `${dayOf(at)}, ${clock(at)}`;
+  return <p className="new-since">{`New Since ${when}`}</p>;
 }
 
 /** A step of a running turn stands in one of the last places, or folds. */
@@ -235,8 +266,16 @@ const QUEUED = (
 );
 
 /** What an open turn is doing, in the words of the thread's state. */
-function Now({ status }: { readonly status: ThreadStatus }): React.ReactElement | null {
+function Now({
+  status,
+  markAt,
+}: {
+  readonly status: ThreadStatus;
+  readonly markAt: (seq: number) => RowMark;
+}): React.ReactElement | null {
   const { kind, since } = status;
+  // The question that the dock asks has its place in the record here.
+  const asked = kind === "needs_you" ? status.request.seq : null;
   const words =
     kind === "working" ? (
       status.sinceKnown ? (
@@ -257,7 +296,7 @@ function Now({ status }: { readonly status: ThreadStatus }): React.ReactElement 
     ) : null;
   if (words === null) return null;
   return (
-    <p className="now">
+    <p {...(asked !== null && markAt(asked))} className="now" data-seq={asked ?? undefined}>
       <StatusMark kind={kind} />
       {words}
     </p>
@@ -276,9 +315,12 @@ const WORDLESS: Readonly<Record<NonNullable<ThreadTurn["wordless"]>, string>> = 
 
 function Prompt({
   turn: { prompt, wordless, unstarted },
+  markAt,
 }: {
   readonly turn: ThreadTurn;
+  readonly markAt: (seq: number) => RowMark;
 }): React.ReactElement {
+  const seq = prompt?.seq ?? null;
   const text = prompt?.text ?? null;
   const bytes = prompt?.cutFrom ?? null;
   const kept = cutWords({ text, truncated: bytes !== null, bytes });
@@ -288,9 +330,11 @@ function Prompt({
   return (
     <>
       <h2
+        {...(seq !== null && markAt(seq))}
         ref={headRef}
         dir="auto"
         className="prompt"
+        data-seq={seq ?? undefined}
         data-cut={cut ? "" : undefined}
         data-none={text === null ? "" : undefined}
       >
@@ -328,13 +372,23 @@ function Ending({
   tone,
   error,
   files,
+  seq,
+  markAt,
 }: Omit<TurnEnd, "ran"> & {
   /** What is left of what the turn wrote; may be empty. */
   readonly files: string;
+  /** The event that ended it; null where none was recorded. */
+  readonly seq: number | null;
+  readonly markAt: (seq: number) => RowMark;
 }): React.ReactElement {
   const silent = error?.endsWith(SAID_NOTHING) === true;
   return (
-    <div className="ending" data-tone={tone === "stop" ? undefined : tone}>
+    <div
+      {...(seq !== null && markAt(seq))}
+      className="ending"
+      data-seq={seq ?? undefined}
+      data-tone={tone === "stop" ? undefined : tone}
+    >
       <p>
         <strong>{words}</strong> {files}
         {silent && " The Agent Left No Message."}
@@ -366,10 +420,40 @@ function Says({
   );
 }
 
+/** The marks of a closed fold, on as many lines as its text is high; what fails or waits is drawn over the rest. */
+function Packed({
+  turn,
+  over,
+  seqs,
+  seen,
+}: {
+  readonly turn: ThreadTurn;
+  readonly over: Over;
+  /** The events in the fold. */
+  readonly seqs: ReadonlySet<number>;
+  readonly seen: number | null;
+}): React.ReactElement | null {
+  const marks = marksOf([turn], () => over).filter(({ seq }) => seqs.has(seq));
+  if (marks.length === 0) return null;
+  const lines = onLines(
+    marks.map((mark) => ({ mark })),
+    (_, index) => foldLine(index, marks.length),
+  );
+  return (
+    <span className="packed" aria-hidden="true">
+      {[...lines].map(([line, { mark }]) => {
+        const { style, ...props } = markProps(mark, seen);
+        return <i key={line} {...props} style={{ ...style, "--line": `${line * 4}px` }} />;
+      })}
+    </span>
+  );
+}
+
 /** One line that opens to the steps behind it. */
 function Fold({
   words,
   facts,
+  packed,
   open,
   moves,
   onToggle,
@@ -377,6 +461,8 @@ function Fold({
 }: {
   readonly words: string;
   readonly facts: readonly string[];
+  /** The marks of what it holds, while its rows are not there to draw their own. */
+  readonly packed: React.ReactNode;
   readonly open: boolean;
   /** Whether it opens in sight, as after a press; one that was open where it stood before does not. */
   readonly moves: boolean;
@@ -414,6 +500,7 @@ function Fold({
         }}
       >
         <FoldLine words={words} facts={facts} />
+        {!drawn && packed}
       </button>
       {drawn && (
         <div
@@ -474,6 +561,10 @@ export function Turn({
   day,
   beside,
   partial,
+  seen,
+  picked,
+  way,
+  since,
   killed = false,
   foreign = false,
   ended = false,
@@ -487,7 +578,10 @@ export function Turn({
   /** The standing step that has the focus. */
   const [touched, setTouched] = useState<number | null>(null);
 
-  const { outcome, start } = turn.turn;
+  /** The selected event for which a fold was opened last: the reader may close it again. */
+  const [shown, setShown] = useState<number | null>(null);
+
+  const { outcome, endSeq } = turn.turn;
   const isTurn = turn.unstarted === null;
   const live = isTurn && outcome === "open";
   const entries = entriesOf(turn, status);
@@ -498,6 +592,32 @@ export function Turn({
   const { folded, standing, answer } = partsOf(entries, live, held);
   const open = chosen ?? (!live && reading.size > 0);
   const asked = status?.kind === "needs_you" ? status.request.seq : null;
+  if (picked !== shown) {
+    setShown(picked);
+    if (picked !== null && folded.some(({ item }) => item.seq === picked)) setChosen(true);
+  }
+
+  const over = { killed, foreign, ended };
+  const markAt = rowMarks(turn, seen, picked, over);
+  const askedSeq = turn.prompt?.seq ?? null;
+  const sent = askedAt(turn);
+  const isNew = ({ seq }: { readonly seq: number }): boolean =>
+    since !== null && seen !== null && seq > seen;
+  const dock = live && status?.kind === "needs_you" ? status.request : null;
+  /** What is unseen, from top to bottom: rows, the question of the dock, the end, what was asked after it. */
+  const firstNew =
+    [
+      ...entries.map(({ item }) => item),
+      ...(dock === null ? [] : [dock]),
+      ...[endingMark(turn, over)].filter((mark) => mark !== null),
+      ...turn.later,
+    ].find(isNew) ?? null;
+  /** The line over the row of `seq`, where what is unseen begins with it. */
+  const newAt = (seq: number | null): React.ReactNode =>
+    since !== null &&
+    firstNew !== null &&
+    firstNew.seq === seq && <NewSince at={since} of={firstNew.at} />;
+  const unseen = open ? 0 : folded.filter(({ item }) => isNew(item)).length;
 
   // When the turn settles its standing steps go behind the line, and the focus of one with them.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the turn settles, and then only
@@ -514,13 +634,15 @@ export function Turn({
     entries.map(({ item, key, after }) => (
       <Fragment key={key}>
         {!partial && <Quiet from={after} to={item.at} />}
+        {newAt(item.seq)}
         {item.kind === "say" ? (
-          <div className="says" data-seq={item.seq} data-kind="say">
+          <div {...markAt(item.seq)} className="says" data-seq={item.seq} data-kind="say">
             <Says item={item} />
           </div>
         ) : (
           <StepRow
             item={item}
+            mark={markAt(item.seq)}
             root={root}
             provider={provider}
             live={live && !ended}
@@ -536,30 +658,46 @@ export function Turn({
     ));
 
   const early = pluralize("Earlier Step", folded.length);
-  const ending = endingOf(turn, { killed, foreign, ended });
+  const ending = endingOf(turn, over);
   const did = live ? receiptLine(receiptOf(turn.turn, itemsOf(folded))) : (didLine(turn) ?? "");
   // A message that was not sent took no time and cost nothing.
-  const facts = live
+  const costs = live
     ? did === ""
       ? []
       : [early]
     : !isTurn || ending?.ran === false
       ? []
       : costOf(turn.receipt);
+  const facts = unseen > 0 ? [`${unseen} New`, ...costs] : costs;
   const words = did === "" ? (live ? early : "No Step Recorded") : did;
 
   return (
-    <article ref={articleRef} className="turn" data-turn={turn.id}>
-      <time className="at" dateTime={new Date(start).toISOString()} title={clockSeconds(start)}>
+    <article
+      ref={articleRef}
+      className="turn"
+      data-turn={turn.id}
+      // A line to a message that nobody recorded would lead to none.
+      data-way={way && picked !== null && askedSeq !== null && picked !== askedSeq ? "" : undefined}
+    >
+      {/* A message that waited was sent long before its turn began. */}
+      <time className="at" dateTime={new Date(sent).toISOString()} title={clockSeconds(sent)}>
         {day !== null && <span className="at-day">{`${day}, `}</span>}
-        {clock(start)}
+        {clock(sent)}
       </time>
-      <Prompt turn={turn} />
+      <Prompt turn={turn} markAt={markAt} />
       <TurnMargin day={day} beside={beside} />
       {folded.length > 0 ? (
         <Fold
           words={words}
           facts={facts}
+          packed={
+            <Packed
+              turn={turn}
+              over={over}
+              seqs={new Set(folded.map(({ item }) => item.seq))}
+              seen={seen}
+            />
+          }
           open={open}
           moves={chosen !== null}
           onToggle={() => setChosen(!open)}
@@ -589,27 +727,52 @@ export function Turn({
       {answer.length > 0 && (
         <div className="answer">
           {answer.map(({ item, key }) =>
-            item.kind === "say" ? <Says key={key} item={item} /> : null,
+            item.kind === "say" ? (
+              <Fragment key={key}>
+                {newAt(item.seq)}
+                {/* A box of its own for each text: its mark stands where its first line does. */}
+                <div {...markAt(item.seq)} className="md" data-seq={item.seq}>
+                  <Says item={item} />
+                </div>
+              </Fragment>
+            ) : null,
           )}
         </div>
       )}
       {turn.unstarted === "waiting" && !ended && QUEUED}
-      {live && status !== null && <Now status={status} />}
-      {ending !== null && <Ending {...ending} files={ending.ran ? filesLine(turn, partial) : ""} />}
-      {turn.later.some(({ seq }) => seq !== asked) && (
+      {dock !== null && newAt(dock.seq)}
+      {live && status !== null && <Now status={status} markAt={markAt} />}
+      {ending !== null && newAt(endSeq)}
+      {ending !== null && (
+        <Ending
+          {...ending}
+          files={ending.ran ? filesLine(turn, partial) : ""}
+          seq={endSeq}
+          markAt={markAt}
+        />
+      )}
+      {turn.later.length > 0 && (
         <div className="later">
-          <p className="said">Asked After This Turn</p>
-          {turn.later.map((item) =>
-            item.seq === asked ? null : (
-              <StepRow
-                key={item.seq}
-                item={item}
-                root={root}
-                provider={provider}
-                next={asked !== null && isOpen({ item })}
-              />
-            ),
+          {turn.later.some(({ seq }) => seq !== asked) && (
+            <p className="said">Asked After This Turn</p>
           )}
+          {turn.later.map((item) => (
+            <Fragment key={item.seq}>
+              {newAt(item.seq)}
+              {item.seq === asked && status !== null ? (
+                // The dock asks it. Its place in the record is here.
+                <Now status={status} markAt={markAt} />
+              ) : (
+                <StepRow
+                  item={item}
+                  mark={markAt(item.seq)}
+                  root={root}
+                  provider={provider}
+                  next={asked !== null && isOpen({ item })}
+                />
+              )}
+            </Fragment>
+          ))}
         </div>
       )}
     </article>

@@ -8,6 +8,7 @@ import "@fontsource/ibm-plex-sans-hebrew/hebrew-400.css";
 import "@fontsource/ibm-plex-sans-hebrew/hebrew-500.css";
 import "#styles/shell.css";
 import "#styles/rail.css";
+import "#styles/spine.css";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Home } from "#components/home/Home";

@@ -22,7 +22,7 @@ import { holdLine } from "#lib/thread/hold";
 import { pagesOf, type TurnPage } from "#lib/thread/pages";
 import type { ThreadStatus } from "#lib/thread/status";
 import type { ThreadRow } from "#lib/thread/threads";
-import { contextOf, killedTurn, type ThreadTurn } from "#lib/thread/turns";
+import { askedAt, contextOf, killedTurn, type ThreadTurn } from "#lib/thread/turns";
 import { costLine } from "#lib/thread/words";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
 import { type ThreadQueue, useCompose } from "#store/compose";
@@ -103,19 +103,25 @@ const lastOf = ({ turn }: ThreadTurn): number => turn.end ?? turn.last;
  */
 function TurnRow({
   previous,
+  last,
   ...props
 }: Omit<TurnProps, "day" | "beside"> & {
   readonly previous: ThreadTurn | null;
+  /** Whether no turn follows it: the line of the record ends with it. */
+  readonly last: boolean;
 }): React.ReactElement {
   const { turn, partial } = props;
-  const { start } = turn.turn;
-  const at = day(start);
+  const at = day(askedAt(turn));
   return (
-    <div className="turn-row">
-      {previous !== null && !partial && <Quiet from={lastOf(previous)} to={start} />}
+    <div
+      className="turn-row"
+      data-first={previous === null ? "" : undefined}
+      data-last={last ? "" : undefined}
+    >
+      {previous !== null && !partial && <Quiet from={lastOf(previous)} to={turn.turn.start} />}
       <Turn
         {...props}
-        day={previous !== null && day(previous.turn.start) === at ? null : at}
+        day={previous !== null && day(askedAt(previous)) === at ? null : at}
         beside
       />
     </div>
@@ -218,6 +224,7 @@ function Scroller({
 /** Some of the turns that follow each other. */
 function Page({
   page,
+  last,
   spoken,
   status,
   killed,
@@ -228,6 +235,8 @@ function Page({
   provider,
 }: {
   readonly page: TurnPage;
+  /** Whether no page follows it. */
+  readonly last: boolean;
   /** The turn of this page that `status` speaks of; both are null on every other page. */
   readonly spoken: string | null;
   readonly status: ThreadStatus | null;
@@ -245,10 +254,15 @@ function Page({
     // The key makes it a node of React's own, at which it turns back when the page is the same;
     // without one it goes through every row to find that out.
     <Fragment key="page">
-      {page.map((one) => (
+      {page.map((one, index) => (
         <TurnRow
           key={one.turn.id}
           {...one}
+          last={last && index === page.length - 1}
+          seen={null}
+          picked={null}
+          way={false}
+          since={null}
           status={one.turn.id === spoken ? status : null}
           killed={one.turn.id === killed || (unsent && neverRan(one.turn.turn))}
           foreign={foreign}
@@ -297,12 +311,13 @@ function Transcript({
     <div className="sheet">
       <Missing log={log} unread={recording === null} />
       {hollow !== null && <p className="hollow">{hollow}</p>}
-      {pages.map((page) => {
+      {pages.map((page, index) => {
         const here = page.some(({ turn }) => turn.id === spoken);
         return (
           <Page
             key={page[0]?.turn.id}
             page={page}
+            last={index === pages.length - 1}
             spoken={here ? spoken : null}
             status={here ? status : null}
             killed={killed}

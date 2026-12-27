@@ -8,6 +8,7 @@ import { count, fields, text } from "#lib/recorder/payload";
 import { isStoppedRunning, type PermissionRequest } from "#lib/recorder/recording";
 import { exactOf, plain } from "#lib/thread/ask";
 import { holdLine } from "#lib/thread/hold";
+import type { RowMark } from "#lib/thread/spine";
 import { begin, own, wordsOf } from "#lib/thread/step-words";
 import type { TurnItem } from "#lib/thread/turns";
 import { endedWords, took } from "#lib/thread/words";
@@ -123,6 +124,7 @@ function Detail({
  */
 export function StepRow({
   item,
+  mark,
   root,
   provider = null,
   live = false,
@@ -131,6 +133,8 @@ export function StepRow({
   onOpen,
 }: {
   readonly item: TurnItem;
+  /** What it shows of the record beside it. */
+  readonly mark?: RowMark;
   /** The worktree that paths are shown from. */
   readonly root: string | null;
   /** What runs its thread. */
@@ -153,7 +157,13 @@ export function StepRow({
   const rest = more > 0 && <span className="rest">{pluralize("More Line", more)}</span>;
   const lasted = call === null || call.end === null ? 0 : call.end - call.at;
   return (
-    <div className="step" data-seq={seq} data-kind={kind} data-open={open ? "" : undefined}>
+    <div
+      {...mark}
+      className="step"
+      data-seq={seq}
+      data-kind={kind}
+      data-open={open ? "" : undefined}
+    >
       <button
         type="button"
         className="step-line"
