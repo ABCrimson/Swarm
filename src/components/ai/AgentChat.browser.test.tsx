@@ -13,6 +13,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { AgentChat } from "#components/ai/AgentChat";
+import { ARMING_DELAY_MS } from "#hooks/useArmed";
 import { agentPermissionRespond, listAgentSessions } from "#lib/tauri";
 import { useAgentSessionStore } from "#store/agent-sessions";
 import { isLive } from "#test/is-live";
@@ -33,6 +34,7 @@ let root: Root | undefined;
 let host: HTMLElement | undefined;
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   root?.unmount();
   root = undefined;
   host?.remove();
@@ -173,6 +175,12 @@ describe("an answer", () => {
     await expect.poll(() => isLive(allowOf(0))).toBe(true);
     await expect.poll(() => isLive(allowOf(1))).toBe(true);
     const place = middleOf(allowOf(0));
+    // The driver's press can take longer than the half second that it has to come before, so that one does not end.
+    // Fake timers would not hold it: Vitest runs them on while it clicks.
+    const wait = setTimeout;
+    const hold = (run: () => void, ms?: number) =>
+      wait(run, ms === ARMING_DELAY_MS ? 3_600_000 : ms);
+    vi.stubGlobal("setTimeout", hold);
     // A third question pushes the others up: another Allow stands under the pointer.
     ask("q3", "make three");
     await expect
@@ -180,7 +188,9 @@ describe("an answer", () => {
       .toBe(allowOf(1));
     await pressAt(place);
     expect(answers()).toEqual([]);
-    // Where it stands now it can be allowed again.
+    // Where it stands now it can be allowed again, after a half second that ends.
+    vi.unstubAllGlobals();
+    window.dispatchEvent(new Event("focus"));
     await expect.poll(() => isLive(allowOf(1))).toBe(true);
     await pressAt(middleOf(allowOf(1)));
     expect(answers()).toEqual([["q2", "allow"]]);

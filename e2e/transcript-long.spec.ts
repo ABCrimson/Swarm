@@ -216,9 +216,14 @@ test.describe("Long transcripts", () => {
     await emitEvents(page, [new EventLog().webviewWorker()]);
     const log = await openWorkerChat(app, CHAT_WORKER_NAME);
 
-    // Enough messages that the oldest is past the margin around the viewport
-    // within which the browser renders `content-visibility: auto` content.
-    const sends = Array.from({ length: 12 }, (_, i) => `Summary request ${i + 1}`);
+    // Tall enough together that the oldest is past the margin around the viewport within which the
+    // browser renders `content-visibility: auto` content. A few tall ones: a send takes a slow
+    // machine two seconds.
+    const lines = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`).join("\n");
+    const sends = [
+      "Summary request 1",
+      ...[2, 3, 4, 5].map((n) => `Summary request ${n}\n${lines}`),
+    ];
     await sendChatMessages(app, log, sends);
     await expect(log.getByText(/ship the branch/).last()).toBeInViewport();
     await expectPinnedToEnd(log);
