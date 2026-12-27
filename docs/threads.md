@@ -433,8 +433,9 @@ that was done twice cannot.
   already: the list says that, and writes the same fields once more at the next read.
 - **What the server has not taken yet this browser keeps** (`swarm.facts.<window>`), with what the server held in those
   fields before. A window that is closed while the server is away saves nothing more, so the next window that reads the
-  facts does it, field by field, and leaves out each one that somebody changed since (`takeOver`). Only where the
-  storage takes nothing does a change last as long as its window, and the list says that.
+  facts does it, field by field, and leaves out each one whose value there is no longer the one from before
+  (`takeOver`). It compares values and not times: a settle that another browser made and undid meanwhile is made again.
+  Only where the storage takes nothing does a change last as long as its window, and the list says that.
 - **Settling ends no process.** It changes where a row stands. A thread that works, asks or has a message in its queue
   cannot be settled, and the notice says why. A turn that begins or ends later in it, or in one that it started, brings
   it back. A snoozed thread wakes for less: a question, or a turn that failed since, and else when its time comes.
