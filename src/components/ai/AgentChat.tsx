@@ -13,6 +13,7 @@ import { PROVIDER_LABELS } from "#lib/agent-events";
 import { escapeForDisplay, settledStreamText, spellInvisibleInCode } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
 import { errorMessage } from "#lib/is-error";
+import { newId } from "#lib/page-lock";
 import { isUnacknowledged } from "#lib/recorder/recording";
 import { agentCancel, agentPermissionRespond, agentSendTurn } from "#lib/tauri";
 import { unsaidOf } from "#lib/thread/ask";
@@ -767,7 +768,7 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
     if (ended) return;
     const text = String(formData.get("message") ?? "").trim();
     if (!text) return;
-    const bubbleId = crypto.randomUUID();
+    const bubbleId = newId();
     const { addUserTurn, recordSend } = useAgentSessionStore.getState();
     addUserTurn(workerId, bubbleId, text);
     setDraftEmpty(true);

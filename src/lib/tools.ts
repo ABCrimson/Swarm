@@ -30,6 +30,7 @@ import {
   runCustomTool,
 } from "#lib/custom-tools";
 import { errorMessage } from "#lib/is-error";
+import { newId } from "#lib/page-lock";
 import type { ProvenanceArgs } from "#lib/tauri";
 import { invoke, killWorker, workerInput } from "#lib/tauri";
 import {
@@ -238,7 +239,7 @@ async function requestApproval(
   const key = grantKey(tool, workerId, argKey);
   if (sessionGrants.has(key)) return true;
   const request: ToolApprovalRequest = {
-    id: crypto.randomUUID(),
+    id: newId(),
     tool,
     input,
     sessionAllowed,

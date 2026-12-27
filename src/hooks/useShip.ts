@@ -33,6 +33,7 @@ import { onEvent } from "#lib/event-bus";
 import type { EventPayload } from "#lib/event-payloads";
 import { errorMessage } from "#lib/is-error";
 import { CLAUDE_MODELS } from "#lib/models";
+import { newId } from "#lib/page-lock";
 import { composeShipBody, generateCausalProse } from "#lib/ship-causal";
 import { plainLead } from "#lib/ship-lead";
 import { generateCommitMessage, shippableCandidatePaths } from "#lib/ship-message";
@@ -535,7 +536,7 @@ async function runAction(
   }
   inFlightWorkers.add(workerId);
 
-  const shipId = crypto.randomUUID();
+  const shipId = newId();
   dispatch({ type: "actionStarted" });
   const attempt: ShipAttempt = { recorder: recordShip(workerId, shipId, dispatch), known: {} };
 

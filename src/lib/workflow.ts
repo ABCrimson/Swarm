@@ -3,6 +3,7 @@
 // portable JSON, and validate a file on the way back in.
 
 import * as z from "zod";
+import { newId } from "#lib/page-lock";
 
 /** Serialisable node: a worker's id, node type, canvas position and display data. */
 interface WorkflowNode {
@@ -89,7 +90,7 @@ export function exportWorkflow(
   edges: readonly ExportableEdge[],
 ): WorkflowDefinition {
   return {
-    id: crypto.randomUUID(),
+    id: newId(),
     name: `Workflow ${Temporal.Now.plainDateTimeISO().toString({ smallestUnit: "minute" })}`,
     nodes: nodes.map((n) => ({
       id: n.id,

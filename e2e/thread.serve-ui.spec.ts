@@ -135,3 +135,56 @@ test("a message waits in the browser that wrote it, goes out once over the socke
     .toContain("thread_facts");
   expect(sent("agent_send_turn")).toHaveLength(1);
 });
+
+test("over plain http from another machine the app begins, and a window sends its own queue", async ({
+  page,
+  baseURL,
+}) => {
+  // A host that is not this one gives no secure context: no `crypto.randomUUID`, no Web Locks, no WebGPU.
+  const host = "http://swarm.test";
+  await page.route(`${host}/**`, async (route) => {
+    const url = route
+      .request()
+      .url()
+      .replace(host, baseURL ?? "");
+    await route.fulfill({ response: await route.fetch({ url }) });
+  });
+  // As a person has it: the particles ask for WebGPU, and the log says why they are off.
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const events = new EventLog();
+  const daemon = await installSwarmd(page, { token: TOKEN });
+  const app = new SwarmApp(page);
+  await page.goto(`${host}/#t=${TOKEN}`);
+  await app.waitUntilReady();
+  expect(await page.evaluate(() => isSecureContext || "locks" in navigator)).toBe(false);
+  daemon.publish(
+    [...events.agentWorker(), events.text(AGENT_WORKER, "turn-1", 0, "On it.")].map((event) => ({
+      ...event,
+      ts: Date.now(),
+    })),
+  );
+  await app.nav.getByRole("button", { name: "Threads" }).click();
+  await page
+    .getByRole("navigation", { name: "Threads" })
+    .getByRole("button", { name: AGENT_WORKER_NAME })
+    .click();
+  const tile = page.locator("[data-tile]");
+  const box = tile.getByRole("textbox", { name: "Message" });
+  await box.fill("Then the release notes");
+  await box.press("Enter");
+  await expect(tile.getByRole("region", { name: "Queued Messages" })).toContainText(
+    "Then the release notes",
+  );
+  const end = {
+    workerId: AGENT_WORKER,
+    turnId: "turn-1",
+    status: "ok",
+    durationMs: 1,
+    numTurns: 1,
+  };
+  daemon.publish([{ ...events.event("agent_turn_settled", end), ts: Date.now() }]);
+  await expect
+    .poll(() => daemon.rpcs.filter(({ cmd }) => cmd === "agent_send_turn").length)
+    .toBe(1);
+  await expect(page.getByText("Something Went Wrong")).toHaveCount(0);
+});

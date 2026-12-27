@@ -10,6 +10,7 @@ import {
   PARAM_TYPES,
   type ToolParam,
 } from "#lib/custom-tools";
+import { newId } from "#lib/page-lock";
 
 /** Props for the tool builder form. */
 interface ToolBuilderProps {
@@ -83,7 +84,7 @@ export function ToolBuilder({
 
   const save = () => {
     if (!canSave) return;
-    onSave({ ...draft, id: initialTool?.id ?? crypto.randomUUID() });
+    onSave({ ...draft, id: initialTool?.id ?? newId() });
   };
 
   const nameErrorId = `${idPrefix}-name-error`;
@@ -141,7 +142,7 @@ export function ToolBuilder({
               onClick={() =>
                 setParams((prev) => [
                   ...prev,
-                  { id: crypto.randomUUID(), name: "", type: "string", description: "" },
+                  { id: newId(), name: "", type: "string", description: "" },
                 ])
               }
             >
