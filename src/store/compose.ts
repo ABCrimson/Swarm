@@ -146,8 +146,13 @@ function showQueue(thread: string, queue: Stored | null): void {
   });
 }
 
-/** What this window holds of a queue that its storage did not take, and the messages that the storage had then. */
-const unkept = new Map<string, { readonly queue: Stored; readonly had: ReadonlySet<string> }>();
+/** A queue that the storage did not take, as this window holds it, with what the storage had then: its messages, and why it was held. */
+interface Unkept {
+  readonly queue: Stored;
+  readonly had: ReadonlySet<string>;
+  readonly why: string | null;
+}
+const unkept = new Map<string, Unkept>();
 
 const keepsAll = (): boolean => pageStoreTakes() && unkept.size === 0;
 
@@ -168,7 +173,8 @@ function without(queue: Stored, leaves: (message: QueuedMessage) => boolean): St
 /**
  * What the storage holds of a queue, with what it did not take laid over it. A
  * message that has left the storage since went out or was taken away there, and a
- * window that lives and is named there still sends.
+ * window that lives and is named there still sends. Only a reason that came there
+ * since holds the queue again: over the one that it had before, a person's word stands.
  */
 function laidOver(thread: string): Stored | null {
   const now = stored(thread);
@@ -176,15 +182,17 @@ function laidOver(thread: string): Stored | null {
   if (mine === undefined) return now;
   const there = new Map(now?.messages.map((one) => [one.id, one]));
   const { had } = mine;
+  const released = mine.queue.why === null && mine.why !== null && now?.why === mine.why;
   const known = new Set([...had, ...idsOf(mine.queue)]);
   const queue = without(mine.queue, ({ id }) => had.has(id) && !there.has(id));
   const messages = queue.messages.map((one) => {
     const theirs = there.get(one.id);
     return theirs?.sending === true ? theirs : one;
   });
+  const theirs = !released && now !== null && lives.get(now.owner) === true;
   return {
-    owner: now === null ? PAGE_ID : lives.get(now.owner) === true ? now.owner : queue.owner,
-    why: queue.why ?? now?.why ?? null,
+    owner: now === null ? PAGE_ID : theirs ? now.owner : queue.owner,
+    why: queue.why ?? (released ? null : (now?.why ?? null)),
     also: queue.also,
     messages: [...messages, ...[...there.values()].filter(({ id }) => !known.has(id))],
   };
@@ -231,11 +239,28 @@ const taken = (queue: Stored): Stored => ({
 const doubted = (queue: Stored): Stored =>
   queue.why === LOST ? queue : { ...queue, why: LOST, also: holdOf(queue) };
 
-/** Whether the queue of `thread` may be written over: false when part of it cannot be read and there is no room to put it aside. */
+/** What this version cannot read of a queue that is stored as `text`: its messages of that kind, or all of it; null when there is nothing. */
+function unreadIn(text: string): string | null {
+  try {
+    const { messages } = z.object({ messages: z.array(z.unknown()) }).parse(JSON.parse(text));
+    const odd = messages.filter((one) => !MessageSchema.safeParse(one).success);
+    return odd.length === 0 ? null : JSON.stringify(odd);
+  } catch {
+    return text;
+  }
+}
+
+/**
+ * Whether the queue of `thread` may be written over: false when part of it cannot
+ * be read and there is no room to put it aside. A queue that is not taken stays
+ * as it was, and is asked for again at each change: one copy is enough.
+ */
 function putAside(thread: string): boolean {
   const text = pageRead(QUEUE + thread);
-  const whole = z.looseObject({ messages: z.array(MessageSchema) }).safeParse(raw(thread)).success;
-  if (text === null || whole) return true;
+  const unread = text === null ? null : unreadIn(text);
+  if (text === null || unread === null) return true;
+  const copies = pageKeys(`${UNREAD}${thread}.`).map((key) => pageRead(key) ?? "");
+  if (copies.some((copy) => unreadIn(copy) === unread)) return true;
   pageWrite(`${UNREAD}${thread}.${newId()}`, text);
   return pageStoreTakes();
 }
@@ -276,7 +301,7 @@ function change(thread: string, to: (queue: Stored) => Stored): void {
   if (!took) amend(thread, next);
   const left = stored(thread);
   if (took || (empty && left === null)) unkept.delete(thread);
-  else unkept.set(thread, { queue: next, had: idsOf(left) });
+  else unkept.set(thread, { queue: next, had: idsOf(left), why: left?.why ?? null });
   showQueue(thread, queueOf(thread));
 }
 

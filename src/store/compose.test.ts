@@ -749,6 +749,71 @@ describe("a storage without room", () => {
   });
 });
 
+/** The queue of `thread` as another window left it, held for a reason. */
+function leaveHeld(why: string, messages: readonly object[], owner = "gone"): void {
+  localStorage.setItem(KEY, JSON.stringify({ owner, why, also: null, messages }));
+}
+
+describe("a word for a held queue that the storage does not take", () => {
+  it("lets it go on, whatever reason the disk still names", async () => {
+    installPageLocks();
+    leaveHeld("Held", [waiting("One"), waiting("Two")]);
+    const { queue, release, texts: shown } = await openWindow();
+    fill();
+    expect(queue()).toMatchObject({ held: "failed", why: "Held" });
+    release(A);
+    expect(queue()).toMatchObject({ held: null, why: null });
+    await settle();
+    expect(texts()).toEqual(["One"]);
+    runSent();
+    await settle();
+    expect(texts()).toEqual(["One", "Two"]);
+    expect(shown()).toEqual([]);
+  });
+
+  it("is a word also where the window that held it still runs, and nothing goes out twice", async () => {
+    installPageLocks();
+    const first = await openWindow();
+    leaveHeld("Held", [waiting("One"), waiting("Two")], first.id);
+    const second = await openWindow();
+    await settle();
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Blocked", "SecurityError");
+    });
+    second.release(A);
+    expect(second.queue()).toMatchObject({ held: null, why: null });
+    await settle();
+    expect(texts()).toEqual(["One"]);
+    first.release(A);
+    runSent();
+    await settle();
+    runSent();
+    await settle();
+    expect(texts().toSorted()).toEqual(["One", "Two"]);
+  });
+
+  it("does not outlast a reason that another window writes after it", async () => {
+    installPageLocks();
+    leaveHeld("Held", [waiting("One"), waiting("Two")]);
+    const { queue, release } = await openWindow();
+    const full = fill();
+    const turn = begin();
+    release(A);
+    expect(queue()?.held).toBeNull();
+    full.mockRestore();
+    leaveHeld("The Queue Is Full", [waiting("One"), waiting("Two")]);
+    fill();
+    tell();
+    expect(queue()).toMatchObject({ held: "failed", why: "The Queue Is Full" });
+    end(turn);
+    await settle();
+    expect(send).not.toHaveBeenCalled();
+    release(A);
+    await settle();
+    expect(texts()).toEqual(["One"]);
+  });
+});
+
 describe("a queue that another window wrote over", () => {
   it("does not send again what it brings back after it went out", async () => {
     installPageLocks();
@@ -1034,6 +1099,42 @@ describe("a queue that this version cannot read whole", () => {
     enqueue(A, "Newer");
     const aside = Object.keys(localStorage).filter((key) => key.startsWith("swarm.unread."));
     expect(aside.map((key) => localStorage.getItem(key))).toEqual([was]);
+  });
+
+  it("is put aside once, however often a queue that has no room is changed", async () => {
+    installPageLocks();
+    leave([waiting("Good"), waiting("Better"), { id: 2, text: "Odd" }]);
+    const was = localStorage.getItem(KEY);
+    const { setItem } = Storage.prototype;
+    // The copy fits; the queue, once it is longer, does not.
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key === KEY && value.length > (this.getItem(key) ?? "").length) {
+        throw new DOMException("Full", "QuotaExceededError");
+      }
+      setItem.call(this, key, value);
+    });
+    const copies = () =>
+      Object.keys(localStorage)
+        .filter((key) => key.startsWith("swarm.unread."))
+        .map((key) => localStorage.getItem(key));
+    const before = await openWindow();
+    begin();
+    before.enqueue(A, "x".repeat(400));
+    before.enqueue(A, "y".repeat(400));
+    before.edit(A, "Good", "z".repeat(400));
+    expect(copies()).toEqual([was]);
+    // What it can read leaves the disk, and what it cannot stays there.
+    before.remove(A, "Good");
+    before.edit(A, "Better", "z".repeat(400));
+    expect(localStorage.getItem(KEY)).not.toBe(was);
+    expect(copies()).toEqual([was]);
+    const after = await reload(before);
+    after.enqueue(A, "x".repeat(400));
+    expect(copies()).toEqual([was]);
+    // Something else that cannot be read has a copy of its own.
+    leave([{ id: 3, text: "Odder" }]);
+    after.enqueue(A, "x".repeat(400));
+    expect(copies()).toHaveLength(2);
   });
 
   it("does not write over it where there is no room to put it aside", async () => {
