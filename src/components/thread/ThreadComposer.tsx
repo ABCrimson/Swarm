@@ -1,28 +1,21 @@
-import { useAtomValue, useSetAtom } from "jotai";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { PassingButton } from "#components/thread/PassingButton";
 import { focusTile } from "#hooks/useHandOff";
 import { escapeForDisplay } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
-import { agentCancel, agentSendTurn } from "#lib/tauri";
+import { newId } from "#lib/page-lock";
+import { agentCancel } from "#lib/tauri";
 import { toLatest } from "#lib/thread/hold";
 import type { ThreadStatus } from "#lib/thread/status";
 import type { ThreadRow } from "#lib/thread/threads";
-import { isOutcomeUnknown } from "#lib/transport";
 import {
   type AgentTranscript,
   useAgentSessionStore,
   useAgentTranscript,
 } from "#store/agent-sessions";
+import { mayHaveArrived, sendNow, stacked, useCompose } from "#store/compose";
 import { useHeardThread } from "#store/heard-turns";
-import {
-  draftsAtom,
-  refusalsAtom,
-  returnMessageAtom,
-  stacked,
-  writeDraftAtom,
-} from "#store/places";
 
 /** The turn that runs by what the log says, as far as `status` holds it. */
 function openTurnOf(status: ThreadStatus): string | null {
@@ -46,10 +39,10 @@ function MessageBox({ thread }: { readonly thread: ThreadRow }): React.ReactElem
   const { id, status } = thread;
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const reasonId = useId();
-  const draft = useAtomValue(draftsAtom).get(id) ?? "";
-  const reason = useAtomValue(refusalsAtom).get(id)?.reason ?? null;
-  const writeDraft = useSetAtom(writeDraftAtom);
-  const returnMessage = useSetAtom(returnMessageAtom);
+  const draft = useCompose((s) => s.drafts.get(`thread:${id}`)) ?? "";
+  const reason = useCompose((s) => s.refusals.get(id)?.reason) ?? null;
+  const setDraft = useCompose((s) => s.setDraft);
+  const giveBack = useCompose((s) => s.giveBack);
   const transcript = useAgentTranscript(id);
   const cancelling = useAgentSessionStore((s) => s.sessions.get(id)?.turn?.cancelling ?? false);
   /** The turn whose cancel was asked for here, and why that was refused. */
@@ -68,25 +61,19 @@ function MessageBox({ thread }: { readonly thread: ThreadRow }): React.ReactElem
   const send = (): void => {
     const text = draft.trim();
     if (text === "") return;
-    const bubble = crypto.randomUUID();
-    const { addUserTurn, recordSend } = useAgentSessionStore.getState();
-    addUserTurn(id, bubble, text);
-    writeDraft(id, "");
+    const bubble = newId();
+    const sent = sendNow(id, text, bubble);
+    setDraft(`thread:${id}`, "");
     // The turn begins at the end of the transcript, wherever its reader is.
     toLatest(boxRef.current);
     if (document.activeElement !== boxRef.current) focusTile(boxRef.current);
-    const replied = agentSendTurn(id, text, bubble).then((reply) => {
-      if (reply) recordSend(id, bubble, reply);
-    });
-    replied.catch((error: unknown) => {
-      // With its reply lost it may be recorded and run: it stays where it stands, and what the log says wins.
-      const lost = isOutcomeUnknown(error);
-      useAgentSessionStore.getState().failUserTurn(id, bubble, lost ? "unknown" : "unsent");
-      if (lost) return;
+    sent.catch((error: unknown) => {
+      // Without a reply that says no it may be recorded and run: it stays where it stands, and what the log says wins.
+      if (mayHaveArrived(error)) return;
       const box = boxRef.current;
       const { selectionStart = 0, selectionEnd = 0, value = "" } = box ?? {};
       // At once: a letter typed into a box that does not hold the text yet would write over it.
-      flushSync(() => returnMessage({ thread: id, bubble, text, reason: errorMessage(error) }));
+      flushSync(() => giveBack(id, bubble, text, errorMessage(error)));
       if (box === null || document.activeElement !== box) return;
       // The text came in above the words that are being typed: the caret stays in those.
       const by = box.value.length - value.length;
@@ -145,7 +132,7 @@ function MessageBox({ thread }: { readonly thread: ThreadRow }): React.ReactElem
                   : "Ask For The Next Step"
           }
           value={draft}
-          onChange={({ currentTarget }) => writeDraft(id, currentTarget.value)}
+          onChange={({ currentTarget }) => setDraft(`thread:${id}`, currentTarget.value)}
           onKeyDown={onKeyDown}
         />
         <div className="composer-acts">
@@ -195,8 +182,8 @@ function Ended({
   readonly standing: ReadonlySet<string>;
 }): React.ReactElement {
   const ref = useRef<HTMLDivElement>(null);
-  const draft = useAtomValue(draftsAtom).get(id) ?? "";
-  const returned = useAtomValue(refusalsAtom).get(id)?.bubbles;
+  const draft = useCompose((s) => s.drafts.get(`thread:${id}`)) ?? "";
+  const returned = useCompose((s) => s.refusals.get(id)?.ids);
   const { items } = useAgentTranscript(id);
   const { left, kept = [] } = useHeardThread(id) ?? {};
   const waited = [...kept, ...items].flatMap((item) =>

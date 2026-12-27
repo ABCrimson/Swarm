@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { ThreadTile } from "#components/thread/ThreadTile";
 import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
+import { useCompose } from "#store/compose";
 import { threadRecording } from "#test/threads-fixture";
 
 const recording = threadRecording();
@@ -47,8 +48,11 @@ const asks: ThreadRow = {
 let host: HTMLElement;
 let root: Root;
 
+/** Draws the thread with nothing typed yet. */
 async function draw(thread: ThreadRow, width: number, height: number): Promise<void> {
   await page.viewport(width, height);
+  localStorage.clear();
+  useCompose.setState({ drafts: new Map(), refusals: new Map(), queues: new Map() });
   flushSync(() =>
     root.render(
       <Provider store={createStore()}>

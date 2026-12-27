@@ -856,13 +856,14 @@ in `src/lib/event-payloads.ts`; `onEvent("*", …)` receives every raw envelope;
 
 ### State
 
-Three tiers ([ADR-0027](adr/0027-three-tier-frontend-state.md)):
+Three tiers ([ADR-0027](adr/0027-three-tier-frontend-state.md)), and beside them what a person typed and did not send:
 
 | Tier | Where | Examples |
 | --- | --- | --- |
 | Domain (Zustand 5, immer, `subscribeWithSelector`) | `src/store/` | `workers`, `sessions`, `agent-sessions`, `worker-agents`, `provenance`, `system`, `ai` (webview queue and accounting), `message-history`, `custom-tools`, `logs` |
 | Ephemeral UI (Jotai) | `store/ui.ts` | selection, current page, panels, `causalityInspectorAtom`, `reducedMotionAtom` (starts from the OS setting and follows it), perf overlay |
 | Persisted preferences (Jotai `atomWithSettings`) | `store/ui.ts` and `store/places.ts` over `store/persisted.ts` | theme, pane sizes, app settings, keybindings, selected model, open threads and how their list is drawn; `swarm-settings.json`, or the browser's own storage outside the desktop shell, validated per key |
+| What is typed (Zustand 5) | `store/compose.ts` over `lib/page-store.ts` | the draft of each message box and the queue of each thread: the browser's own storage in both builds, never the server; one window sends a queue, the one that it names |
 
 Stores holding `Map`/`Set` call immer's `enableMapSet()` at module load. Provenance ingest bypasses
 immer.

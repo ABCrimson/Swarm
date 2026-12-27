@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { announcePage, PAGE_ID, pageLives, withPageLock } from "#lib/page-lock";
+import { announcePage, newId, PAGE_ID, pageLives, withPageLock } from "#lib/page-lock";
 import { installPageLocks } from "#test/page-locks";
 
 describe("withPageLock", () => {
@@ -31,6 +31,18 @@ describe("withPageLock", () => {
     const run = vi.fn(async () => {});
     await expect(withPageLock("a", run, 20)).rejects.toThrow();
     expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe("newId", () => {
+  it("makes a UUID in a page that is no secure context", () => {
+    vi.stubGlobal("crypto", {
+      getRandomValues: (into: Uint8Array) => globalThis.structuredClone(into).fill(255),
+    });
+    expect(newId()).toBe("ffffffff-ffff-4fff-bfff-ffffffffffff");
+    vi.unstubAllGlobals();
+    expect(newId()).toMatch(/^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/);
+    expect(newId()).not.toBe(newId());
   });
 });
 

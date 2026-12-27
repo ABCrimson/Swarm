@@ -1,6 +1,6 @@
 // What is open in the shell, and how its list is drawn. Both are kept, so the
-// app opens where it was left. What is typed, and where each transcript was
-// left, live as long as the window.
+// app opens where it was left. Where each transcript was left lives as long as
+// the window. What is typed is in `compose.ts`.
 
 import { atom } from "jotai";
 import * as z from "zod";
@@ -88,9 +88,6 @@ export const frameAtom = atomWithSettings<Frame>(
   },
 );
 
-/** What is typed and not sent, by thread. It lives as long as the window. */
-export const draftsAtom = atom<ReadonlyMap<string, string>>(new Map());
-
 /** What a reader left at the top of a transcript: a turn, and how far below that edge it began, in pixels. */
 export interface ReadingPlace {
   readonly turn: string;
@@ -99,60 +96,3 @@ export interface ReadingPlace {
 
 /** Where each thread was left that was not at its end. It lives as long as the window, and nothing on screen depends on it. */
 export const readingPlacesAtom = atom(() => new Map<string, ReadingPlace>());
-
-interface Refusal {
-  /** Why the newest refused message was not sent; null once another one went out. */
-  readonly reason: string | null;
-  /** The refused text that stands at the head of the draft, oldest message first. */
-  readonly returned: string;
-  /** The bubbles of every message whose text came back to the draft. */
-  readonly bubbles: ReadonlySet<string>;
-}
-
-/** The messages of each thread that were refused. */
-export const refusalsAtom = atom<ReadonlyMap<string, Refusal>>(new Map());
-
-/** One text above the other, with an empty line between; a blank one takes no room. */
-export const stacked = (...texts: readonly string[]): string =>
-  texts.filter((text) => text.trim() !== "").join("\n\n");
-
-/** Sets what is typed for a thread. */
-export const writeDraftAtom = atom(null, (get, set, thread: string, text: string) => {
-  set(draftsAtom, new Map(get(draftsAtom)).set(thread, text));
-  const refusal = get(refusalsAtom).get(thread);
-  // The reason speaks of words that stand in the box.
-  if (text !== "" || refusal === undefined) return;
-  set(
-    refusalsAtom,
-    new Map(get(refusalsAtom)).set(thread, { ...refusal, reason: null, returned: "" }),
-  );
-});
-
-/**
- * Gives a refused message back to the draft of its thread, whatever is on
- * screen by then: above what was typed since, and below a message that was
- * refused before it.
- */
-export const returnMessageAtom = atom(
-  null,
-  (
-    get,
-    set,
-    message: {
-      readonly thread: string;
-      readonly bubble: string;
-      readonly text: string;
-      readonly reason: string;
-    },
-  ) => {
-    const { thread, bubble, text, reason } = message;
-    const draft = get(draftsAtom).get(thread) ?? "";
-    const before = get(refusalsAtom).get(thread);
-    const head = before !== undefined && draft.startsWith(before.returned) ? before.returned : "";
-    const returned = stacked(head, text);
-    const typed = draft.slice(head.length).replace(/^\n+/, "");
-    set(draftsAtom, new Map(get(draftsAtom)).set(thread, stacked(returned, typed)));
-    const bubbles = new Set(before?.bubbles).add(bubble);
-    set(refusalsAtom, new Map(get(refusalsAtom)).set(thread, { reason, returned, bubbles }));
-  },
-);

@@ -15,6 +15,7 @@ import type { PermissionRequest } from "#lib/recorder/recording";
 import { agentPermissionRespond } from "#lib/tauri";
 import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
 import { useAnswers } from "#store/answers";
+import { useCompose } from "#store/compose";
 import { threadRecording } from "#test/threads-fixture";
 
 const recording = threadRecording();
@@ -110,6 +111,8 @@ function needQuick(context: TestContext): void {
 
 describe("RequestCard in a browser", () => {
   beforeEach(async () => {
+    localStorage.clear();
+    useCompose.setState({ drafts: new Map(), refusals: new Map(), queues: new Map() });
     vi.mocked(agentPermissionRespond).mockReset().mockResolvedValue({ applied: true });
     useAnswers.setState({ answers: new Map() });
     log = recording;

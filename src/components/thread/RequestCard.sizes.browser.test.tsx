@@ -5,7 +5,6 @@
 
 import "#test/browser-styles";
 import "#styles/shell.css";
-import { getDefaultStore } from "jotai";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -14,7 +13,7 @@ import { ThreadTile } from "#components/thread/ThreadTile";
 import type { PermissionRequest } from "#lib/recorder/recording";
 import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
 import { useAnswers } from "#store/answers";
-import { writeDraftAtom } from "#store/places";
+import { useCompose } from "#store/compose";
 import { threadRecording } from "#test/threads-fixture";
 
 const recording = threadRecording();
@@ -176,6 +175,8 @@ describe("The card at every size", () => {
     await document.fonts.ready;
   });
   afterAll(async () => {
+    // A draft is kept in the browser's storage, which the next suite shares.
+    useCompose.getState().setDraft(`thread:${found.worker}`, "");
     root.unmount();
     host.remove();
     await page.viewport(1280, 800);
@@ -194,7 +195,7 @@ describe("The card at every size", () => {
           ),
         );
         for (const draft of DRAFTS) {
-          flushSync(() => getDefaultStore().set(writeDraftAtom, request.worker, lines(draft)));
+          flushSync(() => useCompose.getState().setDraft(`thread:${request.worker}`, lines(draft)));
           const found = faults(height, roomy);
           const more = document.querySelector<HTMLElement>(".ask-more");
           if (more !== null) {
