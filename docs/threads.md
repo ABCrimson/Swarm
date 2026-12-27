@@ -85,7 +85,8 @@ which Tauri never serves, so the desktop app draws none of this. `src/store/link
   of a length, its section is "Was Working", an automatic denial says for when it is set, and a queue "Waits. The Server
   Is Away".
 - **Those are words and marks alone.** `threadStatus` does not know of the connection, so no row changes its place, and
-  Stop, the queue and the answers work by the same rules as before.
+  Stop and the answers work by the same rules as before. Only the queue tries nothing meanwhile
+  ([Who Sends What Waits](#who-sends-what-waits)).
 - **Words that streamed meanwhile are gone until their part is done,** because no log holds them. `breakStreams` marks
   each stream when the page attaches, and the next piece of it stands after "Words May Be Missing Here". A page that is
   opened in the middle of a turn says so above the first words it hears (`turnInSight`), until something of that turn
@@ -391,7 +392,8 @@ holds the nine rules that follow. Their one aim is that nothing is sent twice: a
 that was done twice cannot.
 
 1. **One window sends a queue,** the one that wrote it (`owner`): one message at a time, under the lock
-   `swarm-queue-<thread>`, while the thread runs nothing, asks nothing and is not paused.
+   `swarm-queue-<thread>`, while the thread runs nothing, asks nothing and is not paused, and while there is a
+   connection (`up` in `link.ts`). A message that found none never left: nobody refused it, and it waits for no word.
 2. **The next message goes out after a turn that ended `ok`.** After any other end the queue is held. Whoever stopped a
    turn has not asked for the next message.
 3. **A message is marked `sending` in the storage before it is handed over.** If its window dies then, it is "Sent?",

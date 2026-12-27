@@ -16,6 +16,7 @@ import { pageKeys, pageRead, pageStoreTakes, pageWrite } from "#lib/page-store";
 import type { Recording } from "#lib/recorder/recording";
 import { agentCancel, agentSendTurn } from "#lib/tauri";
 import { useAgentSessionStore } from "#store/agent-sessions";
+import { useLink } from "#store/link";
 import { useWorkerStore } from "#store/workers";
 
 export type DraftKey = `thread:${string}` | `new:${string}` | `ship:${string}`;
@@ -523,7 +524,8 @@ function endedWell(thread: string): boolean {
 async function pump(thread: string): Promise<void> {
   const turn = useAgentSessionStore.getState().transcripts.get(thread)?.currentTurnId ?? null;
   if (turn !== null) ran.set(thread, turn);
-  if (going.has(thread) || !isIdle(thread)) return;
+  // What waits is not tried while the server is away. The lists that are read once it is back ask again.
+  if (going.has(thread) || !isIdle(thread) || !useLink.getState().up) return;
   const queue = queueOf(thread);
   if (queue?.why === UNTOLD && queue.owner === PAGE_ID && isTold(thread)) {
     change(thread, (one) => ({ ...one, why: null }));
@@ -551,11 +553,16 @@ async function pump(thread: string): Promise<void> {
       } catch (error) {
         const lost = mayHaveArrived(error);
         if (!lost) out.set(id, "refused");
+        // Without a connection it never left, and nobody refused it.
+        const untried = !lost && !useLink.getState().up;
         inQueue(thread, id);
         change(thread, (queue) => {
           const messages = queue.messages.map((one) =>
-            one.id === id ? { ...one, id: lost ? id : newId(), sending: lost, now: false } : one,
+            one.id === id
+              ? { ...one, id: lost ? id : newId(), sending: lost, now: untried && one.now }
+              : one,
           );
+          if (untried) return { ...queue, messages };
           if (!lost) {
             const why = errorMessage(error);
             // The doubt about another message is not over: a person still has to decide on that one.

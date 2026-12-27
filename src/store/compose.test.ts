@@ -59,13 +59,14 @@ async function openWindow() {
   vi.doMock("#store/workers", () => ({ useWorkerStore }));
   vi.doMock("#lib/transport", () => transport);
   const compose = await import("#store/compose");
+  const { useLink } = await import("#store/link");
   const { announcePage, PAGE_ID } = await import("#lib/page-lock");
   announcePage();
   const stop = compose.runQueues();
   onTestFinished(stop);
   const queue = () => compose.useCompose.getState().queues.get(A);
   const texts = () => queue()?.messages.map(({ text }) => text) ?? [];
-  return { ...compose, ...compose.useCompose.getState(), id: PAGE_ID, stop, queue, texts };
+  return { ...compose, ...compose.useCompose.getState(), useLink, id: PAGE_ID, stop, queue, texts };
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 /** The window goes, and with it the lock that says it lives; another one opens. */
@@ -224,6 +225,36 @@ describe("the queue of a thread", () => {
     expect(send).toHaveBeenCalledTimes(1);
     expect(queue()).toMatchObject({ held: "failed", why: "The Queue Is Full" });
     expect(texts()).toEqual(["One", "Two"]);
+  });
+
+  it("holds nothing because the server is away, and goes on when it is back", async () => {
+    installPageLocks();
+    const { enqueue, queue, useLink } = await openWindow();
+    const turn = begin();
+    enqueue(A, "One");
+    enqueue(A, "Two");
+    // The connection goes while the first one is on its way out: nobody refused it, and it never left.
+    send.mockImplementationOnce(async () => {
+      useLink.setState({ up: false });
+      throw new Error("WebSocket Connection Failed.");
+    });
+    end(turn);
+    await settle();
+    const waits = { held: null, why: null, messages: [{ sending: false }, { sending: false }] };
+    expect(queue()).toMatchObject(waits);
+    // Whatever is heard meanwhile, nothing is tried.
+    useWorkerStore.setState({ listed: true });
+    await settle();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(queue()).toMatchObject(waits);
+    // The lists that are read after an attach.
+    useLink.setState({ up: true });
+    useWorkerStore.setState({ listed: true });
+    await settle();
+    runSent();
+    await settle();
+    expect(sent().map(([, text]) => text)).toEqual(["One", "One", "Two"]);
+    expect(queue()).toBeUndefined();
   });
 
   it("never sends again by itself what may have gone out", async () => {
