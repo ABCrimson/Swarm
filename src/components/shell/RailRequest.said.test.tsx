@@ -52,11 +52,14 @@ const wordsOf = (elements: Iterable<Element>): string[] =>
   Array.from(elements, ({ textContent }) => textContent.replace(/\n$/, ""));
 
 /**
- * What the card has a name for and the block has not: the thread has them,
- * whatever it asks, and its header says them. "Also Sent" is asked for below.
- * One that the card gets one day belongs here only after somebody decided so.
+ * What the card has a name for and the block has not. The tier stands in the
+ * thread's header. The worktree is what the block's silence means: any other
+ * folder is a line, and one that nobody stated is "Folder Not Stated". When it
+ * was asked is the age of the row above, and the time of day is left out on
+ * purpose. "Also Sent" is asked for below. One that the card gets one day
+ * belongs here only after somebody decided so.
  */
-const OF_THE_THREAD = ["Why It Asks", "Worktree", "Asked", "Also Sent"];
+const NOT_NAMED = ["Why It Asks", "Worktree", "Asked", "Also Sent"];
 
 /** What the card says of the request beside its lines. The title a row and the lines say in their own words. */
 function remarksIn(card: Element): string[] {
@@ -70,9 +73,17 @@ function remarksIn(card: Element): string[] {
 
 const linesIn = (block: Element): string[] => wordsOf(block.querySelectorAll(".exact-line"));
 
-/** The words of the block that are seen, but for its lines. */
-const seenIn = (block: Element): string =>
-  wordsOf([...block.children].filter((one) => !one.matches(".sr-only, .rail-exact"))).join("\n");
+/** The words of the block that are seen, but for its lines: what is only heard may stand at any depth. */
+function seenIn(block: Element): string {
+  const seen = document.createElement("div");
+  seen.append(block.cloneNode(true));
+  for (const one of seen.querySelectorAll(".sr-only, .rail-exact")) one.remove();
+  return wordsOf(seen.querySelectorAll("p, button")).join("\n");
+}
+
+/** When it is denied by itself. Nothing counts down in a block that waits until it is answered, and it says no more of that. */
+const deadlineIn = (block: Element): string =>
+  block.querySelector(".rail-ask-expiry > .sr-only")?.textContent ?? "Waits Until You Answer";
 
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
@@ -93,6 +104,12 @@ it.each<[string, string, Record<string, unknown>, string | null]>([
   ["one of many lines", "PowerShell", { command: "a\nb\n\nc" }, WHY],
   ["one that is blank", "Bash", { command: " " }, null],
   ["a file that is written", "Write", { file_path: "/w/a", content: "x\ny" }, WHY],
+  [
+    "a file whose name is all the reason there is",
+    "Write",
+    { file_path: "/w/a", content: "x" },
+    "a",
+  ],
   ["another tool", "mcp__a__b", { command: "ls", cwd: null, description: "d", reason: "r" }, "r"],
   ["another tool, with a reason beside its own", "mcp__a__b", { reason: "Routine" }, WHY],
   ["a command of Codex's", "commandExecution", { command: "ls", cwd: PLACE, ...LOCAL }, null],
@@ -109,9 +126,11 @@ it.each<[string, string, Record<string, unknown>, string | null]>([
 ])("leaves out nothing that the card says of %s", async (_, tool, input, reason) => {
   const known = recording.requests.values().next().value;
   if (known === undefined) throw new Error("The fixture has no request");
-  const request: PermissionRequest = { ...known, seq: 1, tool, input, reason };
-  feed.recording = { ...recording, requests: new Map([[1, request]]) };
   const isCodex = ["commandExecution", "fileChange", "permissions"].includes(tool);
+  // Codex denies nothing by itself.
+  const expires = isCodex ? null : NOW + 90_000;
+  const request: PermissionRequest = { ...known, seq: 1, tool, input, reason, expires };
+  feed.recording = { ...recording, requests: new Map([[1, request]]) };
   const thread = threadOf(request, isCodex ? "codex" : "claude_code");
   const card = render(<RequestCard thread={thread} request={request} />).container;
   const { container } = render(<RailRequest thread={thread} request={request} />);
@@ -123,16 +142,21 @@ it.each<[string, string, Record<string, unknown>, string | null]>([
   expect(linesIn(card).filter((line) => !lines.includes(line))).toEqual([]);
   const { description } = fields(input);
   const all = `${lines.join("\n")}\n${seenIn(block)}`;
+  // The agent's own remark is left out, and never what the provider says in the same words.
   const isSaid = (words: string): boolean =>
-    words === description || lines.includes(words) || all.includes(`: ${words}`);
+    (words === description && words !== reason) ||
+    lines.includes(words) ||
+    all.includes(`: ${words}`);
   const holds = (words: string): boolean => words.startsWith("It Does") && all.includes(words);
   expect(remarksIn(card).filter((words) => !isSaid(words) && !holds(words))).toEqual([]);
+  expect(wordsOf(card.querySelectorAll(".ask-expiry"))).toEqual([deadlineIn(block)]);
   const names = wordsOf(card.querySelectorAll(".ask-facts dt"));
-  expect(names.filter((name) => !OF_THE_THREAD.includes(name))).toEqual([]);
+  expect(names.filter((name) => !NOT_NAMED.includes(name))).toEqual([]);
   // Where more than one line is asked for, the one that stands there says that it is not all.
   if (lines.length > 1) expect(seenIn(block)).toContain(`Read ${lines.length} Lines`);
   // A shell says its folder, or that nobody said it; silence means the thread's own.
   const isShell = ["Bash", "PowerShell", "commandExecution"].includes(tool);
   if (isShell && fields(input).cwd !== PLACE) expect(all).toMatch(/^cwd: |Folder Not Stated/m);
   else if (isShell && "command" in input) expect(all).not.toMatch(/cwd|Folder/);
+  else expect(all).not.toContain("Folder Not Stated");
 });
