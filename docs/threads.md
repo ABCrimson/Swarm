@@ -473,10 +473,14 @@ their stylesheet are a chunk of their own that loads with the first visit.
 - **A hidden frame keeps its state and its DOM, and runs no effects.** Its subscriptions, timers and observers stop,
   and its cleanups run as if it were unmounted. So everything that must go on whichever frame is on screen stays in
   `App`: the event bus, the worker and session events, the alerts, the settings, the toaster, the command palette.
-- **`useColorTheme` sets `data-shell` and `data-theme` on `<html>`, and its cleanup takes them off.** They stand on the
+- **A reload opens the frame that was open.** Which one it is and what the threads show are settings `ofWindow`
+  (`store/persisted.ts`): in a browser each tab keeps its own in `sessionStorage`, and a new tab begins with what was set
+  last in any. The classic view begins with its Dashboard. Until the chunk of the threads is there the window is empty,
+  on the ground of the threads' own theme.
+- **`ShellColors` sets `data-shell` and `data-theme` on `<html>`, and its cleanup takes them off.** They stand on the
   root because dialogs and toasts are drawn outside both frames and need the colours of the one on screen. A rule of
-  `shell.css` that reaches outside `[data-frame="threads"]` changes the classic view. The hook also gives the command
-  palette its theme commands (`frameCommandsAtom`) while the threads are on screen: they load with the threads.
+  `shell.css` that reaches outside `[data-frame="threads"]` changes the classic view. `useThemeCommands` gives the
+  command palette its theme commands (`frameCommandsAtom`) while the threads are on screen: they load with the threads.
 - **The palette has the commands of the threads from a second atom,** `shellCommandsAtom`, which holds a function and no
   list. They follow what is open and what each thread does, and a list that is written again with every event would draw
   the palette anew each time. It is read each time the palette opens. A command that turns something round has one name

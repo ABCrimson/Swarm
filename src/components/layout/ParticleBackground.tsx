@@ -15,11 +15,6 @@ import {
 } from "#lib/particles";
 import { warnParticlesUnavailable } from "#lib/particles-diagnostics";
 import type { PostProcessPipeline } from "#lib/postprocess";
-import {
-  createPostProcessPipeline,
-  destroyPostProcessPipeline,
-  renderPostProcess,
-} from "#lib/postprocess";
 import { getWebGPUUnavailableReason, isWebGPUSupported } from "#lib/webgpu";
 import { gpuFrameTimeAtom, particleCountAtom, reducedMotionAtom, themeAtom } from "#store/ui";
 
@@ -83,9 +78,19 @@ export function ParticleBackground(): React.ReactElement {
 interface PostProcessTargets {
   /** The device these resources belong to; stale after a device loss. */
   readonly device: GPUDevice;
+  /** Its module, a chunk of its own: only a window with a GPU device asks for it, after the first paint. */
+  readonly chain: typeof import("#lib/postprocess");
   readonly pipeline: PostProcessPipeline;
   /** Particles render here first; post-processing reads it. */
   readonly intermediate: GPUTexture;
+}
+
+/** Loads the post-processing and builds its chain. */
+async function createPostProcessing(
+  ...size: Parameters<PostProcessTargets["chain"]["createPostProcessPipeline"]>
+): Promise<Pick<PostProcessTargets, "chain" | "pipeline">> {
+  const chain = await import("#lib/postprocess");
+  return { chain, pipeline: await chain.createPostProcessPipeline(...size) };
 }
 
 /**
@@ -155,10 +160,10 @@ function ParticleCanvas(): React.ReactElement {
     if (!device || !format || !system || canvasWidth === 0 || canvasHeight === 0) return;
     writeRenderParams(device, system, canvasWidth, canvasHeight);
     let cancelled = false;
-    createPostProcessPipeline(device, format, canvasWidth, canvasHeight).then(
-      (pipeline) => {
+    createPostProcessing(device, format, canvasWidth, canvasHeight).then(
+      ({ chain, pipeline }) => {
         if (cancelled) {
-          destroyPostProcessPipeline(pipeline);
+          chain.destroyPostProcessPipeline(pipeline);
           return;
         }
         const intermediate = device.createTexture({
@@ -167,7 +172,7 @@ function ParticleCanvas(): React.ReactElement {
           format,
           usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
         });
-        setTargets({ device, pipeline, intermediate });
+        setTargets({ device, chain, pipeline, intermediate });
       },
       (err: unknown) => console.error("[particles] Failed to create post-processing:", err),
     );
@@ -180,7 +185,7 @@ function ParticleCanvas(): React.ReactElement {
   useEffect(() => {
     if (!targets) return;
     return () => {
-      destroyPostProcessPipeline(targets.pipeline);
+      targets.chain.destroyPostProcessPipeline(targets.pipeline);
       targets.intermediate.destroy();
     };
   }, [targets]);
@@ -260,7 +265,7 @@ function ParticleCanvas(): React.ReactElement {
         const post = targets?.device === device ? targets : null;
         if (post) {
           renderParticles(encoder, system, post.intermediate.createView(), drawCount);
-          renderPostProcess(encoder, post.pipeline, post.intermediate, output);
+          post.chain.renderPostProcess(encoder, post.pipeline, post.intermediate, output);
         } else {
           renderParticles(encoder, system, output, drawCount);
         }

@@ -68,7 +68,7 @@ const TilesSchema = z
 export const tilesAtom = atomWithSettings<Tiles>(
   "swarm:ui:tiles",
   { open: [{ kind: "home" }], focus: 0, sizes: [1] },
-  { label: "Open Threads", schema: TilesSchema },
+  { label: "Open Threads", schema: TilesSchema, ofWindow: true },
 );
 
 /** How the list of threads is drawn. Each part has its own default, so a later one costs none of the others. */

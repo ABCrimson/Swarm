@@ -13,7 +13,7 @@ import { toast } from "sonner";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { CommandPalette } from "#components/command/CommandPalette";
 import { KillWorkerDialog } from "#components/worker/KillWorkerDialog";
-import { useColorTheme } from "#hooks/useColorTheme";
+import { useThemeCommands } from "#hooks/useThemeCommands";
 import { killWorker } from "#lib/tauri";
 import { RpcConnectionLostError } from "#lib/transport";
 import { spawnWorkerFromSpec } from "#lib/worker-spawn";
@@ -229,7 +229,7 @@ describe("CommandPalette", () => {
 
   it("Theme: Light sets the color theme of the threads", async () => {
     const user = userEvent.setup();
-    const threads = renderHook(() => useColorTheme());
+    const threads = renderHook(() => useThemeCommands());
     onTestFinished(() => store.set(colorThemeAtom, "system"));
     render(<CommandPalette />);
     act(() => store.set(commandPaletteOpenAtom, true));

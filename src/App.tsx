@@ -5,13 +5,13 @@ import { CommandPalette } from "#components/command/CommandPalette";
 import { AppShell } from "#components/layout/AppShell";
 import { PageHost } from "#components/layout/PageHost";
 import { PerformanceOverlay } from "#components/metrics/PerformanceOverlay";
+import { ShellColors } from "#components/shell/ShellColors";
 import { Button } from "#components/ui/Button";
 import { ErrorBoundary } from "#components/ui/ErrorBoundary";
 import { SwarmToaster } from "#components/ui/Toast";
 import { KillWorkerDialog } from "#components/worker/KillWorkerDialog";
 import { useAgentSessionEvents } from "#hooks/useAgentSessionEvents";
 import { useAlerts } from "#hooks/useAlerts";
-import { useAutoSnapshot } from "#hooks/useAutoSnapshot";
 import { useMetrics } from "#hooks/useMetrics";
 import { useNavigate } from "#hooks/useNavigate";
 import { useProvenanceEvents } from "#hooks/useProvenanceEvents";
@@ -24,15 +24,14 @@ import { connectEventBus } from "#lib/event-bus";
 import { onIdle } from "#lib/idle";
 import { errorMessage } from "#lib/is-error";
 import { watchAbsence } from "#lib/recorder/absence";
-import { listen } from "#lib/tauri";
+import { hasCapability, listen } from "#lib/tauri";
 import { DaemonAuthError, REFUSED_CHANNEL } from "#lib/transport";
 import { classicPageAtom, currentPageAtom } from "#store/ui";
 
-/** Runs the auto-snapshot loop; mounted only once startup has gone idle. */
-function DeferredAutoSnapshot(): null {
-  useAutoSnapshot();
-  return null;
-}
+/** The auto-snapshot loop: a chunk of its own, asked for once startup has gone idle, because nobody waits for it. */
+const AutoSnapshot = lazy(() =>
+  import("#components/session/AutoSnapshot").then((m) => ({ default: m.AutoSnapshot })),
+);
 
 const ThreadShell = lazy(() =>
   import("#components/shell/ThreadShell").then((m) => ({ default: m.ThreadShell })),
@@ -43,7 +42,8 @@ const ThreadShell = lazy(() =>
  * The boundary stands around both and is always there: one that mounts with the
  * threads would show its fallback at once, whatever the navigation. Every way
  * into the threads is a transition, which keeps the frame that is on screen
- * until the other can be drawn.
+ * until the other can be drawn. So the fallback is seen only where the app
+ * opens with the threads, and has their ground: the classic view's is another.
  */
 function Frames(): React.ReactElement {
   const threads = useAtomValue(currentPageAtom) === "threads";
@@ -64,7 +64,7 @@ function Frames(): React.ReactElement {
       ?.focus();
   }, [threads, visited]);
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<ShellColors />}>
       <Activity mode={threads ? "hidden" : "visible"}>
         <AppShell>
           <PageHost />
@@ -181,7 +181,12 @@ export function App(): React.ReactElement {
         <PerformanceOverlay />
         <CommandPalette />
         <KillWorkerDialog />
-        {startupIdle && <DeferredAutoSnapshot />}
+        {/* A browser has no snapshots. A chunk that does not come there must not take the app with it. */}
+        {startupIdle && hasCapability("localStores") && (
+          <Suspense fallback={null}>
+            <AutoSnapshot />
+          </Suspense>
+        )}
       </ErrorBoundary>
       <SwarmToaster />
     </>
