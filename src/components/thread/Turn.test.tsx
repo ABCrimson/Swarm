@@ -365,6 +365,34 @@ describe("Turn", () => {
     expect(container).toHaveTextContent("What It Changed Is Not Wholly Known.");
   });
 
+  it("says nothing of the steps when a part of the turn is not loaded and none is here", () => {
+    const bare = { ...done, items: [], receipt: receiptOf(done.turn, []) };
+    const lineOf = (partial: boolean, turn: ThreadTurn = bare) => {
+      const { container, unmount } = show(turn, { partial });
+      const line = container.querySelector(".fold")?.textContent;
+      const cost = container.querySelector(".cost")?.textContent;
+      unmount();
+      return [line, cost];
+    };
+    const [whole, cost] = lineOf(false);
+    expect(whole).toBe(`No Step Recorded${cost}`);
+    // How long it took and what it cost stand in the row that ended it.
+    expect(cost).not.toBe("");
+    expect(lineOf(true)).toEqual([cost, cost]);
+
+    // A change of the model is no step, and the line that it stands behind says so little.
+    const moved: ThreadTurn["items"][number] = {
+      kind: "model",
+      seq: 1,
+      at: done.turn.start,
+      from: "a",
+      to: "b",
+      reason: null,
+      once: false,
+    };
+    expect(lineOf(true, { ...bare, items: [moved] })).toEqual([`What Is Loaded${cost}`, cost]);
+  });
+
   it("gives the provider's words of a failure as text", () => {
     const error = "<b>API Error</b>\u202E";
     const { container } = show({ ...done, turn: { ...done.turn, outcome: "failed", error } });

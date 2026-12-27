@@ -384,6 +384,19 @@ describe("WorkerStore", () => {
       expect(stored?.branch).toBe("swarm/agent-11112222");
     });
 
+    it("keeps where the tree came from when the event says it", () => {
+      const worker = createWorker();
+      const { addWorker, setWorktreeInfo } = useWorkerStore.getState();
+      addWorker(worker);
+      setWorktreeInfo(worker.id, "/wt", "swarm/x-1", { repoRoot: "/repo", baseCommit: "abc" });
+      expect(useWorkerStore.getState().workers.get(worker.id)).toMatchObject({
+        worktreePath: "/wt",
+        branch: "swarm/x-1",
+        repoRoot: "/repo",
+        baseCommit: "abc",
+      });
+    });
+
     it("does nothing for a non-existent worker id", () => {
       const { setWorktreeInfo } = useWorkerStore.getState();
       expect(() => setWorktreeInfo("non-existent", "/wt", "swarm/x-1")).not.toThrow();

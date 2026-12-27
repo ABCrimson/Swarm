@@ -32,6 +32,7 @@ const sources: ThreadSources = {
       { ...NO_FACTS, seenSeq: seenAt === null ? 0 : recording.log.seqAt(seenAt) },
     ]),
   ),
+  begun: new Map(),
   queued: new Map(),
   running: new Map(),
   streamedAt: new Map(),

@@ -81,6 +81,8 @@ export type TurnItem =
       readonly ran: boolean | null;
       /** The raw result, read only when the step is opened. */
       readonly result: () => unknown;
+      /** Whether only the beginning of that result is here. */
+      readonly cut: () => boolean;
     }
   | {
       readonly kind: "ask";
@@ -458,11 +460,12 @@ function stepsOf(
   newest = -1,
 ): Step[] {
   const states = callStates(calls, provider, partial);
-  return calls.flatMap(({ call, result }, index) => {
+  return calls.flatMap(({ call, result, cut }, index) => {
     const state = states[index] ?? "requested";
     const { seq, at, name, input } = call;
     if (state === "held" || seq <= newest) return [];
-    return [{ kind: "step", seq, at, step: stepKind(name, input), call, ran: RAN[state], result }];
+    const step = stepKind(name, input);
+    return [{ kind: "step", seq, at, step, call, ran: RAN[state], result, cut }];
   });
 }
 

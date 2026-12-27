@@ -227,6 +227,36 @@ const given = (input: unknown, tool: string): string =>
     .lines.map(plain)
     .join("\n");
 
+/** Under a result of which the log's page brought only the beginning (`TOOL_RESULT_CAP` in `log.rs`). */
+const ONLY_FIRST = "Only The First 32 KB Are Here";
+
+/**
+ * Puts that sentence, which stands in `said`, behind what is copied when the selection ends where
+ * the result does: whoever pastes it would take it for the whole. A selection that ends sooner is
+ * a part by choice, and one that goes on has the sentence in it.
+ */
+function sayInCopies(said: HTMLElement | null): (() => void) | undefined {
+  if (said === null) return undefined;
+  const onCopy = (event: ClipboardEvent): void => {
+    const selection = getSelection();
+    // What is copied out of a field is no part of the page's selection.
+    const inField = event.target instanceof Element && event.target.closest("input, textarea");
+    if (inField || selection === null || selection.isCollapsed) return;
+    const { endContainer, endOffset } = selection.getRangeAt(0);
+    const rest = document.createRange();
+    rest.selectNodeContents(said);
+    rest.setStart(endContainer, endOffset);
+    if (rest.toString().trim() !== ONLY_FIRST) return;
+    event.clipboardData?.setData(
+      "text/plain",
+      `${selection.toString().trimEnd()}\n\n${ONLY_FIRST}`,
+    );
+    event.preventDefault();
+  };
+  document.addEventListener("copy", onCopy);
+  return () => document.removeEventListener("copy", onCopy);
+}
+
 /** Of a call in a turn or a thread that is over: nothing says how far it came. */
 const NO_RESULT = "No Result Recorded";
 
@@ -254,6 +284,11 @@ function CallDetail({
         <p className="said">No Output</p>
       ) : (
         live && <p className="said">No Output Recorded Yet</p>
+      )}
+      {item.cut() && (
+        <p ref={sayInCopies} className="said">
+          {ONLY_FIRST}
+        </p>
       )}
       {exit !== null && exit !== 0 && <p className="said">{`Exit Code ${exit}`}</p>}
       <p className="said when">{clockSeconds(call.at)}</p>

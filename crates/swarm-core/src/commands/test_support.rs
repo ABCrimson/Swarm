@@ -25,7 +25,7 @@ use crate::events::{AgentTurnSettledPayload, EventSink, SwarmEvent};
 use crate::git::RepoLocks;
 use crate::metrics::SharedSystem;
 use crate::orchestration::{DomainEvent, EventLog, OrchestrationEngine};
-use crate::runtime::StartupNotices;
+use crate::runtime::{Runtime, RuntimeConfig, StartupNotices};
 use crate::session::SessionManager;
 use crate::worker::registry::WorkerRegistry;
 
@@ -39,6 +39,18 @@ pub(crate) fn test_ctx() -> (
     Receiver<DomainEvent>,
 ) {
     test_ctx_with_claude(ClaudeCodeAdapter::new)
+}
+
+/// A started runtime, its log a file in a fresh temp data directory
+/// (removed when the returned guard drops).
+pub(crate) fn runtime(label: &str) -> (Runtime, DropGuard<PathBuf, impl FnOnce(PathBuf)>) {
+    let (dir, cleanup) = crate::test_support::temp_dir(label);
+    let config = RuntimeConfig {
+        paths: Paths { data_dir: dir },
+        shell_name: "swarm-desktop",
+        bind: None,
+    };
+    (Runtime::start(config, |_| {}).unwrap(), cleanup)
 }
 
 /// [`test_ctx`] whose Claude Code adapter is built by `claude_adapter`

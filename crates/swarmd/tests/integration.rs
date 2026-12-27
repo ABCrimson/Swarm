@@ -37,11 +37,12 @@ use swarm_core::agent::{
     Capabilities, ExitSummary, OpenPermission, OpenTurn, PermissionDecision, PermissionId,
     ProviderId, SessionKey, TrustTier, TurnId, TurnInput,
 };
+use swarm_core::commands::{Ctx, Registry};
 use swarm_core::error::AppError;
 use swarm_core::events::{
-    AgentPermissionRequestPayload, AgentPermissionResolvedPayload, AgentTurnDispatchedPayload,
-    AgentTurnSettledPayload, EventSink, Provenance, ResolvedBy, SwarmEvent, SystemLogPayload,
-    WorkerKilledPayload,
+    AgentPermissionRequestPayload, AgentPermissionResolvedPayload, AgentToolResultPayload,
+    AgentTurnDispatchedPayload, AgentTurnSettledPayload, EventSink, Provenance, ResolvedBy,
+    SwarmEvent, SystemLogPayload, WorkerKilledPayload,
 };
 use swarm_core::lock::LockError;
 use swarm_core::protocol::{ClientFrame, PROTOCOL_VERSION, ServerFrame};
@@ -1991,6 +1992,147 @@ async fn test_ship_outcome_replays_to_a_client_that_reconnects_mid_commit() {
         git(&fixture.worktree, &["rev-parse", "HEAD"]).as_str()
     );
     assert!(commit_ok, "the commit row is replayed; frames: {seen:?}");
+}
+
+// ── Reads of one thread ─────────────────────────────────────────────────
+
+/// The browser and phone version sees what a thread changed, by a path inside
+/// its worktree, and still reads no file of the host.
+#[tokio::test]
+async fn test_a_remote_client_sees_what_a_thread_changed_and_no_other_file() {
+    let server = TestServer::start().await;
+    let fixture = ShipFixture::new(&server);
+    let mut ws = attach(&server).await;
+    let id = fixture.worker_id.to_string();
+
+    let (ok, changes, error) = rpc(&mut ws, "c", "worker_changes", json!({ "workerId": id })).await;
+    assert!(ok, "{error:?}");
+    let changes = changes.unwrap();
+    assert_eq!(changes["files"][0]["path"], "change.txt");
+    assert_eq!(changes["files"].as_array().unwrap().len(), 1);
+
+    let (ok, diff, error) = rpc(
+        &mut ws,
+        "d",
+        "worker_file_diff",
+        json!({ "workerId": id, "path": "change.txt" }),
+    )
+    .await;
+    assert!(ok, "{error:?}");
+    assert!(
+        diff.unwrap()["patch"]
+            .as_str()
+            .unwrap()
+            .ends_with("+work in progress\n")
+    );
+
+    let token = server.data_dir.join("daemon-token").display().to_string();
+    for path in ["../repo/README.md", "../repo/.git/config", token.as_str()] {
+        let (ok, result, error) = rpc(
+            &mut ws,
+            path,
+            "worker_file_diff",
+            json!({ "workerId": id, "path": path }),
+        )
+        .await;
+        assert!(!ok, "{path}: {result:?}");
+        assert_eq!(
+            error,
+            Some(json!(
+                "This File Does Not Differ From Where The Thread Began."
+            )),
+            "{path}"
+        );
+    }
+}
+
+/// A thread whose text is far more than a page comes in pages that a slow
+/// link can take, and together they are all of it.
+#[tokio::test]
+async fn test_a_long_thread_is_read_back_page_by_page() {
+    let server = TestServer::start().await;
+    let worker_id = uuid::Uuid::new_v4();
+    let mut sent = Vec::new();
+    for n in 0..100 {
+        let event = SwarmEvent::AgentToolResult(AgentToolResultPayload {
+            worker_id,
+            turn_id: "t1".to_owned(),
+            tool_use_id: format!("u{n}"),
+            is_error: false,
+            content: json!("x".repeat(40 * 1024)),
+        });
+        let seq = server
+            .runtime
+            .sink
+            .emit_awaiting_seq(event, Provenance::default())
+            .await;
+        sent.push(seq.expect("written"));
+    }
+    let mut ws = attach(&server).await;
+    let (mut before, mut read, mut pages) = (Value::Null, Vec::new(), 0);
+    loop {
+        let args = json!({ "workerId": worker_id, "beforeSeq": before });
+        let (ok, page, error) = rpc(&mut ws, "p", "worker_events", args).await;
+        assert!(ok, "{error:?}");
+        let page = page.unwrap();
+        assert!(
+            page.to_string().len() < 1024 * 1024 + 64 * 1024,
+            "one page is one frame"
+        );
+        let events = page["events"].as_array().unwrap();
+        assert!(
+            events
+                .iter()
+                .all(|event| event["payload"]["truncated"] == true)
+        );
+        read.splice(
+            0..0,
+            events.iter().map(|event| event["seq"].as_u64().unwrap()),
+        );
+        pages += 1;
+        before = page["nextBefore"].clone();
+        if before.is_null() {
+            break;
+        }
+    }
+    assert_eq!(read, sent);
+    assert!(pages >= 4, "{pages}");
+}
+
+/// Two hundred reads at once, as a window that lost its head could ask for
+/// them: each is read or told to try again, and another command is not kept
+/// waiting.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_two_hundred_reads_do_not_hold_up_anything_else() {
+    let server = TestServer::start().await;
+    let registry = Arc::new(Registry::new());
+    let mut reads = tokio::task::JoinSet::new();
+    for _ in 0..200 {
+        let (registry, ctx) = (registry.clone(), Ctx::from_runtime(&server.runtime));
+        reads.spawn(async move {
+            let args = json!({ "workerId": uuid::Uuid::new_v4() });
+            registry.dispatch("worker_events", ctx, args).await
+        });
+    }
+    let ctx = Ctx::from_runtime(&server.runtime);
+    let others = registry.dispatch("list_workers", ctx, json!({}));
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(5), others)
+            .await
+            .unwrap(),
+        Ok(json!([]))
+    );
+    let mut answered = 0;
+    while let Some(read) = reads.join_next().await {
+        match read.unwrap() {
+            Ok(page) => {
+                assert_eq!(page["events"], json!([]));
+                answered += 1;
+            }
+            Err(error) => assert_eq!(error, json!("Too Many Reads Are Running. Try Again.")),
+        }
+    }
+    assert!(answered > 0, "no read was answered");
 }
 
 // ── --serve-ui ──────────────────────────────────────────────────────────

@@ -36,9 +36,12 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::task::JoinError;
 use uuid::Uuid;
 
 use crate::Paths;
@@ -182,7 +185,10 @@ pub enum RemotePolicy {
     /// `docs/architecture.md`'s Runtime Modes section).
     Allowed,
     /// Never reachable remotely, whatever the arguments: a remote client
-    /// gets no file access at all. `read_file`/`write_file` reach the
+    /// names no file of the host to read or to write. What it can see of
+    /// files is what `worker_changes` and `worker_file_diff` show: the
+    /// changed files of a thread's own worktree, by a path inside it,
+    /// without what Ship would refuse. `read_file`/`write_file` reach the
     /// daemon host's filesystem (the data directory and all of `$HOME` for
     /// reads, the data directory and `~/.swarm` for writes); their deny list
     /// keeps out the daemon token, both API key files (`swarm-secrets.json`
@@ -270,6 +276,8 @@ impl Registry {
             entry("git_push", git::git_push, Allowed),
             entry("ship_compare_url", git::ship_compare_url, Allowed),
             entry("ship_context", git::ship_context, Allowed),
+            entry("worker_changes", git::worker_changes, Allowed),
+            entry("worker_file_diff", git::worker_file_diff, Allowed),
             // Sessions
             entry("create_session", session::create_session, Allowed),
             entry("delete_session", session::delete_session, Allowed),
@@ -308,6 +316,7 @@ impl Registry {
             // Metrics, event log, bus
             entry("get_metrics", metrics::get_metrics, Allowed),
             entry("events_since", orchestration::events_since, Allowed),
+            entry("worker_events", orchestration::worker_events, Allowed),
             entry("startup_notices", orchestration::startup_notices, Allowed),
             entry("bus_send", bus::bus_send, Allowed),
             entry("bus_list_channels", bus::bus_list_channels, Allowed),
@@ -425,6 +434,47 @@ pub(crate) fn parse_uuid(raw: &str) -> Result<Uuid, String> {
     Uuid::parse_str(raw).map_err(|e| format!("Invalid UUID \"{raw}\": {e}"))
 }
 
+/// Pages of one worker's events read at the same time. Each holds a thread of
+/// the blocking pool and a connection to the log for a second or two at most.
+pub(crate) static LOG_READS: Semaphore = Semaphore::const_new(4);
+
+/// Comparisons of a worktree with its base at the same time. Each runs git
+/// several times and lasts a minute at most.
+pub(crate) static GIT_READS: Semaphore = Semaphore::const_new(2);
+
+/// How long a log read waits for its place: with the read itself, less than
+/// the 30 s after which a browser gives up (`DEFAULT_RPC_DEADLINE_MS`).
+pub(crate) const LOG_PATIENCE: Duration = Duration::from_secs(10);
+
+/// What a read that found no place answers.
+pub(crate) const TOO_MANY_READS: &str = "Too Many Reads Are Running. Try Again.";
+
+/// Runs `read` on a blocking thread, in a place among `reads`. The permit goes
+/// with it: a caller who left does not free a place whose thread still works.
+pub(crate) async fn read_in_place<T: Send + 'static>(
+    reads: &'static Semaphore,
+    patience: Duration,
+    read: impl FnOnce() -> T + Send + 'static,
+) -> Result<Result<T, JoinError>, Value> {
+    let place = read_place(reads, patience).await?;
+    let reading = tokio::task::spawn_blocking(move || {
+        let _place = place;
+        read()
+    });
+    Ok(reading.await)
+}
+
+/// A place among `reads`.
+async fn read_place(
+    reads: &'static Semaphore,
+    patience: Duration,
+) -> Result<SemaphorePermit<'static>, Value> {
+    match tokio::time::timeout(patience, reads.acquire()).await {
+        Ok(Ok(place)) => Ok(place),
+        Ok(Err(_)) | Err(_) => Err(Value::String(TOO_MANY_READS.to_owned())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -448,10 +498,45 @@ mod tests {
         assert!(keys.is_sorted());
     }
 
-    /// 46 desktop commands minus the 8 [`NATIVE_ONLY`] ones.
+    /// 49 desktop commands minus the 8 [`NATIVE_ONLY`] ones.
     #[test]
-    fn test_registry_has_38_entries() {
-        assert_eq!(Registry::new().keys().len(), 38);
+    fn test_registry_has_41_entries() {
+        assert_eq!(Registry::new().keys().len(), 41);
+    }
+
+    /// The reads that found no place say so instead of waiting for ever, and a
+    /// place comes back when its holder is done.
+    #[tokio::test(start_paused = true)]
+    async fn test_a_read_waits_for_a_place_and_then_says_there_is_none() {
+        static ONE: Semaphore = Semaphore::const_new(1);
+        let patience = Duration::from_secs(10);
+        let held = read_place(&ONE, patience).await.unwrap();
+        assert_eq!(
+            read_place(&ONE, patience).await.unwrap_err(),
+            json!(TOO_MANY_READS)
+        );
+        let (next, ()) = tokio::join!(read_place(&ONE, patience), async {
+            tokio::time::sleep(Duration::from_secs(9)).await;
+            drop(held);
+        });
+        assert!(next.is_ok());
+    }
+
+    #[tokio::test]
+    async fn test_a_caller_who_leaves_does_not_free_the_place_of_a_read_that_goes_on() {
+        static ONE: Semaphore = Semaphore::const_new(1);
+        let (begun, has_begun) = tokio::sync::oneshot::channel();
+        let (end, ended) = std::sync::mpsc::channel::<()>();
+        let caller = tokio::spawn(read_in_place(&ONE, Duration::from_secs(10), move || {
+            begun.send(()).unwrap();
+            let _ = ended.recv();
+        }));
+        has_begun.await.unwrap();
+        caller.abort();
+        assert!(caller.await.unwrap_err().is_cancelled());
+        assert_eq!(ONE.available_permits(), 0, "its thread still works");
+        drop(end);
+        drop(ONE.acquire().await.unwrap());
     }
 
     #[tokio::test]
@@ -542,6 +627,18 @@ mod tests {
             keys_with(RemotePolicy::Denied),
             BTreeSet::from(["read_file", "write_file"])
         );
+    }
+
+    /// What a thread did can be read from a browser elsewhere.
+    #[test]
+    fn test_the_reads_of_one_thread_are_open_to_a_remote_client() {
+        for cmd in ["worker_events", "worker_changes", "worker_file_diff"] {
+            assert_eq!(
+                Registry::new().policy(cmd),
+                Some(RemotePolicy::Allowed),
+                "{cmd}"
+            );
+        }
     }
 
     #[test]

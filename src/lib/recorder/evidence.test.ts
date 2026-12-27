@@ -7,7 +7,7 @@ import {
   type CallState,
   callStates,
   heardCalls,
-  type KnownCall,
+  type JudgedCall,
   type QuestionState,
   recordedCalls,
   recordedStates,
@@ -44,7 +44,7 @@ const INTERRUPTED =
   "[Tool call interrupted: the session ended before this call's result was recorded, so its outcome is unknown. Check whether it took effect before relying on it or running it again.]";
 
 /** A call by its tool, how its question stands, and the words of a failure that came back. */
-function call(name: string, asked: QuestionState | null = null, back?: string): KnownCall {
+function call(name: string, asked: QuestionState | null = null, back?: string): JudgedCall {
   const end = back === undefined ? null : 2;
   const failed = back !== undefined;
   return {
@@ -53,7 +53,7 @@ function call(name: string, asked: QuestionState | null = null, back?: string): 
     asked,
   };
 }
-const claude = (...calls: readonly KnownCall[]) => callStates(calls, "claude_code");
+const claude = (...calls: readonly JudgedCall[]) => callStates(calls, "claude_code");
 
 describe("what became of a call that has a result", () => {
   it.each<[words: string, name: string, asked: QuestionState | null, back: string, CallState]>([
@@ -173,7 +173,7 @@ describe("what became of a call that has a result", () => {
 });
 
 describe("what became of a call that has no result", () => {
-  const states = (provider: string | null, ...names: readonly (string | KnownCall)[]) =>
+  const states = (provider: string | null, ...names: readonly (string | JudgedCall)[]) =>
     callStates(
       names.map((one) => (typeof one === "string" ? call(one) : one)),
       provider,
