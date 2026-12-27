@@ -38,15 +38,26 @@ const SHAPES: Partial<Record<StatusKind, React.ReactNode>> = {
 
 export function StatusMark({
   kind,
+  child = false,
   tip = false,
 }: {
   readonly kind: StatusKind;
+  /** The state is not its own, but one of a thread that it started: hollow where it asks for a person. */
+  readonly child?: boolean;
   /** Says its word under the pointer, where no word stands beside it. */
   readonly tip?: boolean;
 }): React.ReactElement {
+  const words = child ? `A Thread It Started: ${WORDS[kind]}` : WORDS[kind];
   return (
-    <svg className="mark" viewBox="0 0 12 12" role="img" aria-label={WORDS[kind]} data-kind={kind}>
-      {tip && <title>{WORDS[kind]}</title>}
+    <svg
+      className="mark"
+      viewBox="0 0 12 12"
+      role="img"
+      aria-label={words}
+      data-kind={kind}
+      data-child={child ? "" : undefined}
+    >
+      {tip && <title>{words}</title>}
       {SHAPES[kind]}
     </svg>
   );

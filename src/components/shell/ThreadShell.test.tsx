@@ -130,6 +130,27 @@ describe("ThreadShell", () => {
     );
   });
 
+  it("counts no parent that is among those who need you only for a child", async () => {
+    const { backfill } = THREADS;
+    const running = {
+      id: backfill.id,
+      state: "running",
+      startedAt: "2026-12-24T12:00:00Z",
+    } as const;
+    useWorkerStore.setState({ workers: new Map([[backfill.id, running]]) });
+    show();
+    const rail = within(screen.getByRole("navigation", { name: "Threads" }));
+    const asking = within(rail.getByRole("region", { name: "Needs You" }));
+    expect(asking.getAllByRole("button")).toHaveLength(4);
+    const line = screen
+      .getAllByRole("status")
+      .find((one) => one.parentElement?.hasAttribute("data-frame"));
+    expect(line).toHaveTextContent("3 Threads Need You");
+    await userEvent.setup().click(asking.getByRole("button", { name: /Backfill/ }));
+    expect(line).toHaveTextContent("2 Other Threads Need You");
+    expect(screen.getByRole("button", { name: "Back To Threads, 2 Need You" })).toBeVisible();
+  });
+
   it("has nothing open when the thread is in no list any more", () => {
     const store = show();
     act(() =>

@@ -394,11 +394,11 @@ describe("railOrder", () => {
   it("keeps the order on screen when a row is heard of again", () => {
     const held = [THREADS["search-index"].id, THREADS.backfill.id];
     expect(keys(railOrder(rows, held).get("needs_you"))).toEqual([
-      "columnar",
       "loader",
       "stations",
       "search-index",
       "backfill",
+      "columnar",
     ]);
   });
 

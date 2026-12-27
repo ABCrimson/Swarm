@@ -364,15 +364,27 @@ export function needing(
   });
 }
 
-/** `held` is the order on screen: a row keeps its place in it, and a new row comes before them. */
+/**
+ * `held` is the order on screen: a row keeps its place in it, and a new row
+ * comes before them. A new parent that needs you only for a child comes behind
+ * whoever does so themselves and is as urgent: nobody can do anything there.
+ */
 export function railOrder(
   rows: ReadonlyMap<string, ThreadRow>,
   held: readonly string[],
 ): ReadonlyMap<Section, readonly string[]> {
   const place = new Map(held.map((id, index) => [id, index]));
-  const sorted = [...rows.values()].sort(
-    (a, b) => (place.get(a.id) ?? -1) - (place.get(b.id) ?? -1) || byNeed(a, b),
-  );
+  const placeOf = ({ id, family, status }: ThreadRow): number => {
+    const known = place.get(id);
+    if (known !== undefined) return known;
+    if (!LOUD.has(family) || family === status.kind) return -1;
+    const last = held.findLastIndex((other) => {
+      const kind = rows.get(other)?.status.kind;
+      return kind !== undefined && URGENCY.indexOf(kind) <= URGENCY.indexOf(family);
+    });
+    return last === -1 ? -1 : last + 0.5;
+  };
+  const sorted = [...rows.values()].sort((a, b) => placeOf(a) - placeOf(b) || byNeed(a, b));
   const by = Map.groupBy(sorted, sectionOf);
   return new Map(SECTIONS.map((section) => [section, (by.get(section) ?? []).map(({ id }) => id)]));
 }

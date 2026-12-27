@@ -60,7 +60,7 @@ export function RailRow({
         tabIndex={tabbable ? 0 : -1}
         onClick={() => onOpen(id)}
       >
-        {known && <StatusMark kind={family} tip />}
+        {known && <StatusMark kind={family} child={family !== status.kind} tip />}
         <span className="row-title" dir="auto" title={title}>
           {title}
         </span>

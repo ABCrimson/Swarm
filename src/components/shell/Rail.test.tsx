@@ -140,7 +140,12 @@ describe("Rail", () => {
     show({ ...ready, rows: cut, order: railOrder(cut, []) });
     const asking = screen.getByRole("region", { name: "Needs You" });
     const parent = within(asking).getByRole("button", { name: /Not Read$/ });
-    expect(within(parent).getByRole("img", { name: "Needs You" })).toBeVisible();
+    // It asks nothing itself.
+    const mark = within(parent).getByRole("img", { name: "A Thread It Started: Needs You" });
+    expect(mark).toHaveAttribute("data-child");
+    expect(within(asking).getAllByRole("img", { name: "Needs You" })[0]).not.toHaveAttribute(
+      "data-child",
+    );
   });
 
   it("does not say what a thread does when a part of the log after it could not be read", () => {

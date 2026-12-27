@@ -122,6 +122,11 @@
     color: var(--color-rose);
   }
 
+  .mark[data-child] > :is(.mark-wait, .mark-fail) {
+    fill: none;
+    stroke: currentColor;
+  }
+
   .mark-live {
     color: var(--color-live);
   }

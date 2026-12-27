@@ -98,6 +98,38 @@ describe("the list of threads, from a log that says what happened", () => {
     expect(ids).toEqual(order.filter((id) => id !== columnar.id));
   });
 
+  it.each([
+    [
+      ["search-index", "loader", "stations"],
+      ["backfill", "search-index", "columnar", "loader", "stations"],
+    ],
+    [["search-index"], ["backfill", "loader", "stations", "search-index", "columnar"]],
+    // As in a list that is made anew, a failure comes after what a child asks.
+    [
+      ["loader", "stations"],
+      ["backfill", "search-index", "columnar", "loader", "stations"],
+    ],
+    // On screen already, it keeps its place.
+    [
+      ["columnar", "search-index"],
+      ["backfill", "loader", "stations", "columnar", "search-index"],
+    ],
+  ] as const)("a parent comes in behind whoever asks: %j on screen", (held, order) => {
+    const idsOf = (keys: readonly (keyof typeof THREADS)[]) => keys.map((key) => THREADS[key].id);
+    expect(railOrder(rows, idsOf(held)).get("needs_you")).toEqual(idsOf(order));
+  });
+
+  it("counts a parent that failed itself, whatever its child asks", () => {
+    const list = small([
+      [P, "worker_spawned", { name: "Parent" }],
+      [C, "worker_spawned", { name: "Child" }, { originWorker: P }],
+      [P, "agent_turn_settled", { turnId: "p", status: "error", durationMs: 1, error: "Boom" }],
+      [C, "agent_permission_request", { turnId: "c", requestId: "r", tool: "Bash", input: {} }],
+    ]);
+    expect(rowIn(list, P)).toMatchObject({ family: "needs_you", status: { kind: "failed" } });
+    expect(needing(list, railOrder(list, [])).map(({ id }) => id)).toEqual([C, P]);
+  });
+
   it("asks nothing for a child that was put away", () => {
     const facts = new Map(sources.facts).set(backfill.id, { ...NO_FACTS, settledAt: NOW });
     expect(rowIn(threadsOf({ ...sources, facts }), columnar.id).family).toBe("working");

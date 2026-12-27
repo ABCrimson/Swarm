@@ -162,16 +162,9 @@ describe("useThreads", () => {
       THREADS.columnar.id,
       ...(working ?? []),
     ]);
-    // Back again they stand first, not where they once stood.
+    // Back again it stands first, not where it once stood, and the parent behind whoever asks.
     act(() => useAnswers.setState({ answers: new Map() }));
-    const [, ...others] = first.get("needs_you") ?? [];
-    expect(result.current.order).toEqual(
-      new Map(first).set("needs_you", [
-        BACKFILL,
-        THREADS.columnar.id,
-        ...others.filter((id) => id !== THREADS.columnar.id),
-      ]),
-    );
+    expect(result.current.order).toEqual(first);
   });
 
   it("keeps the rows where they are while one of them is heard of", () => {
