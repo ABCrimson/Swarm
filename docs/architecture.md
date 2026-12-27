@@ -551,7 +551,7 @@ Two provider adapters implement one trait pair ([ADR-0013](adr/0013-provider-ada
 reserves `OpenCode`, `Gemini` and `WebviewAnthropic` (the TypeScript chat path) with no adapter.
 `agent_spawn` and `agent_probe` pick the adapter by provider; the commands that act on a live
 session reach its `Arc<dyn AgentSession>` through the
-`AgentSessionRegistry` by worker id. `AgentSpawnSpec` is `workerId, cwd, model, resume, permissionMode`.
+`AgentSessionRegistry` by worker id. `AgentSpawnSpec` is `workerId, cwd, inHome, model, resume, permissionMode`.
 
 | | Claude Code ([ADR-0016](adr/0016-claude-code-control-protocol.md)) | Codex ([ADR-0017](adr/0017-codex-app-server-protocol.md)) |
 | --- | --- | --- |

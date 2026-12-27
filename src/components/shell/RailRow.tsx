@@ -144,22 +144,14 @@ function RowNote({
   );
 }
 
-/** Asks for the name of a thread that began before the loaded log, once its row is in view. */
-function useName({ id, titleFrom, lastSeq }: ThreadRow): React.RefObject<HTMLLIElement | null> {
-  const lineRef = useRef<HTMLLIElement>(null);
-  const isInLog = titleFrom === "log";
-  useEffect(() => {
-    if (!isInLog) return;
-    const named = new AbortController();
-    import("#lib/thread/names").then(
-      ({ lookForName }) => {
-        if (lineRef.current !== null) lookForName(id, lineRef.current, lastSeq, named.signal);
-      },
-      (error: unknown) => console.error("RailRow: could not load what names a thread", error),
-    );
-    return () => named.abort();
-  }, [id, isInLog, lastSeq]);
-  return lineRef;
+/** Asks for the name of the thread `id` once its row `line` is in view, until the answer is called. */
+function askForName(id: string, line: Element, lastSeq: number): () => void {
+  const named = new AbortController();
+  import("#lib/thread/names").then(
+    ({ lookForName }) => lookForName(id, line, lastSeq, named.signal),
+    (error: unknown) => console.error("RailRow: could not load what names a thread", error),
+  );
+  return () => named.abort();
 }
 
 /**
@@ -213,7 +205,14 @@ export function RailRow({
   readonly children?: React.ReactNode;
 }): React.ReactElement {
   const { id, status, unheard } = row;
-  const lineRef = useName(row);
+  const lineRef = useRef<HTMLLIElement>(null);
+  // It began before the loaded log, which would have named it.
+  const isInLog = row.titleFrom === "log";
+  const { lastSeq } = row;
+  useEffect(() => {
+    if (isInLog && lineRef.current !== null) return askForName(id, lineRef.current, lastSeq);
+    return undefined;
+  }, [id, isInLog, lastSeq]);
   const isAway = useLostAt() !== null;
   const family = heardKind(row.family, isAway);
   const own = heardKind(status.kind, isAway);
