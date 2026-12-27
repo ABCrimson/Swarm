@@ -11,7 +11,8 @@ const MOST = 1000;
 /** One beginning is some names and folders. One that is longer than this, as JSON, is not kept. */
 const LONGEST = 16_384;
 
-export const useBeginnings = create<{ readonly threads: ReadonlyMap<string, Beginning> }>()(() => ({
+/** The one that was open last is the last. */
+export const useBeginnings = create<{ readonly threads: Map<string, Beginning> }>()(() => ({
   threads: new Map(),
 }));
 
@@ -19,12 +20,19 @@ export const useBeginnings = create<{ readonly threads: ReadonlyMap<string, Begi
 export function noteBeginning(thread: string, { lanes, log }: Recording): void {
   const lane = lanes.get(thread);
   if (lane === undefined) return;
-  const threads = new Map(useBeginnings.getState().threads);
-  const kept = threads.get(thread);
+  const { threads: known } = useBeginnings.getState();
+  const kept = known.get(thread);
   const spawn = lane.spawn === null ? undefined : log.find(lane.spawn);
   const beginning = beginningOf(lane, spawn?.originWorker ?? null, kept);
   const text = JSON.stringify(beginning);
-  if (text.length > LONGEST || text === JSON.stringify(kept)) return;
+  if (text.length > LONGEST) return;
+  if (kept !== undefined && text === JSON.stringify(kept)) {
+    // It was open last now, which is no news for a reader.
+    known.delete(thread);
+    known.set(thread, kept);
+    return;
+  }
+  const threads = new Map(known);
   threads.delete(thread);
   threads.set(thread, beginning);
   const [oldest] = threads.keys();
