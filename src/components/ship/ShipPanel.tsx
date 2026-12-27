@@ -59,6 +59,7 @@ const ERROR_TITLES = {
   identityMissing: "Git Identity Missing",
   hookFailed: "Commit Rejected",
   pushRejected: "Push Rejected",
+  changed: "The Files Changed",
   authExpired: "Authentication Failed",
   timeout: "Git Timed Out",
   unknown: "Ship Failed",

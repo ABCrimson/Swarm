@@ -945,7 +945,10 @@ async function shipCommand<S extends z.ZodType>(
  * `mode` (the backend defaults to `"all"`): branch/remote/tracking
  * state, working-tree status, the secret/size deny-list preview (a
  * `"staged"` preview covers only what is already indexed, exactly what
- * `gitStageCommit` would commit) and the `canShip`/`blockers` verdict.
+ * `gitStageCommit` would commit), the `canShip`/`blockers` verdict, the
+ * `seal` of what a commit in `mode` would hold, and the commits that a push
+ * would send now (`unpushed`). A page that shows the changes reads them after
+ * it has the seal, and gives the seal back to {@link gitStageCommit}.
  */
 export async function gitShipPreflight(
   workerId: string,
@@ -973,6 +976,12 @@ export async function gitShipPreflight(
  * whose `shipId` is not a UUID, which rejects before it reports a step, or
  * whose backend task panics settles nothing either; a malformed `workerId`
  * with a valid `shipId` still settles, under the nil worker id.
+ * `expectedSeal` is the `ShipPreflight.seal`, of the same `mode`, under which
+ * the changes were shown. The backend compares it with the worktree before it
+ * stages anything and once more when everything is staged, refuses a
+ * difference as `changed` with nothing committed, and says in
+ * `CommitOutcome.asShown` whether the finished commit is what was shown (a
+ * hook runs last). Omitted, nothing is compared.
  */
 export async function gitStageCommit(
   workerId: string,
@@ -980,10 +989,12 @@ export async function gitStageCommit(
   message: string,
   mode: StagingMode,
   finalStep: boolean,
+  expectedSeal?: string,
 ): Promise<CommitOutcome> {
+  const args = { workerId, shipId, message, mode, finalStep };
   return shipCommand(
     "git_stage_commit",
-    { workerId, shipId, message, mode, finalStep },
+    expectedSeal === undefined ? args : { ...args, expectedSeal },
     CommitOutcomeSchema,
     "Git Stage Commit Returned An Unexpected Shape.",
   );
@@ -1004,17 +1015,23 @@ export async function gitStageCommit(
  * refuses a mismatch as `pushRejected` ("The `origin` Push URL Changed
  * After The Preview, So Nothing Was Pushed — Refresh Preflight To Review
  * The New Destination.") before anything is sent. Omitted (or `null`), the
- * push is not bound to a preview.
+ * destination is not bound to a preview. `shown` is the branch and the commit
+ * the user was shown (`ShipPreflight.headSha`, or the `CommitOutcome.sha` of
+ * this attempt): the backend compares them with the checked-out branch and its
+ * tip and refuses a difference as `changed` before anything is sent. They are
+ * never what is pushed. Omitted, they are not compared.
  */
 export async function gitPush(
   workerId: string,
   shipId: string,
   finalStep: boolean,
   expectedRemote?: string | null,
+  shown?: { readonly branch: string; readonly sha: string },
 ): Promise<PushOutcome> {
+  const args = { workerId, shipId, finalStep, expectedRemote };
   return shipCommand(
     "git_push",
-    { workerId, shipId, finalStep, expectedRemote },
+    shown === undefined ? args : { ...args, expectedBranch: shown.branch, expectedSha: shown.sha },
     PushOutcomeSchema,
     "Git Push Returned An Unexpected Shape.",
   );
