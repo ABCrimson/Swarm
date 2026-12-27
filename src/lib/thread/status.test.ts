@@ -63,15 +63,13 @@ function session(workerId: string, openPermissions?: readonly OpenPermission[]):
 }
 
 describe("threadStatus", () => {
-  // Today's log names no children and no queued message, so these two cannot read as designed.
-  const UNKNOWABLE: Readonly<Record<string, string>> = { columnar: "working", compactor: "new" };
+  // What waits for a child or for its turn is an input here: `threads.family.test.ts` reads all 25.
+  const { columnar: _, compactor: __, ...alone } = THREADS;
 
-  it.each(Object.entries(THREADS))("reads %s as the design does", (key, thread) => {
+  it.each(Object.entries(alone))("reads %s as the design does", (_key, thread) => {
     const { alive, seenAt, status } = thread;
     const seenSeq = seenAt === null ? 0 : recording.log.seqAt(seenAt);
-    expect(threadStatus(input(laneOf(thread.id), { alive, seenSeq })).kind).toBe(
-      UNKNOWABLE[key] ?? status,
-    );
+    expect(threadStatus(input(laneOf(thread.id), { alive, seenSeq })).kind).toBe(status);
   });
 
   it("names the request, and when Claude Code denies it by itself", () => {

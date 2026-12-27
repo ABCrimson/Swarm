@@ -148,7 +148,7 @@ describe("useThreads", () => {
     expect(result.current.order).toEqual(railOrder(result.current.rows, []));
   });
 
-  it("moves only the row whose state changed", () => {
+  it("moves only the row whose state changed, and the parent that had it from that row", () => {
     const { result } = show();
     const first = result.current.order;
     const working = first.get("working");
@@ -157,8 +157,12 @@ describe("useThreads", () => {
         answers: new Map([[QUESTION, { state: "sent", decision: "allow", at: NOW }]]),
       }),
     );
-    expect(result.current.order.get("working")).toEqual([BACKFILL, ...(working ?? [])]);
-    // Back again it stands first, not where it once stood.
+    expect(result.current.order.get("working")).toEqual([
+      BACKFILL,
+      THREADS.columnar.id,
+      ...(working ?? []),
+    ]);
+    // Back again it stands first, not where it once stood, and the parent behind whoever asks.
     act(() => useAnswers.setState({ answers: new Map() }));
     expect(result.current.order).toEqual(first);
   });

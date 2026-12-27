@@ -26,7 +26,9 @@ const ready: FeedState = {
   earlierError: null,
 };
 const words = (turns: readonly ThreadTurn[]) =>
-  turns.at(-1)?.items.flatMap((item) => (item.kind === "say" ? [item.text] : [])) ?? [];
+  turns
+    .find(({ id }) => id === OPEN)
+    ?.items.flatMap((item) => (item.kind === "say" ? [item.text] : [])) ?? [];
 
 describe("useThreadTurns", () => {
   beforeEach(() => {

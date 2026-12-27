@@ -105,11 +105,29 @@ function whyOver(
     : null;
 }
 
+/**
+ * What names a question for as long as it is open. Its seq does not: the server's list can name it before the
+ * log does (`unloggedSeq`).
+ */
+export const nameOfQuestion = ({ worker, turn, requestId }: PermissionRequest): string =>
+  `${worker} ${turn} ${requestId}`;
+
 interface AnswersStore {
   /** By the seq of the request, which stays unique when Codex numbers its requests again. */
   readonly answers: ReadonlyMap<number, AnswerState>;
-  /** Sends one answer. The first press wins; a request that failed to send can be answered again. */
-  readonly answer: (request: PermissionRequest, decision: PermissionDecision) => Promise<void>;
+  /** Sends one answer, a denial with the words in `note`. The first press wins; a request that failed to send can be answered again. */
+  readonly answer: (
+    request: PermissionRequest,
+    decision: PermissionDecision,
+    note?: string,
+  ) => Promise<void>;
+  /**
+   * Why each question is denied, by its name, as far as it is written. It is not the card's, because the card
+   * goes when another thread is opened, while an answer is on its way, and when the log takes the question over.
+   */
+  readonly reasons: ReadonlyMap<string, string>;
+  /** Keeps what is written of `request` until an answer went out; null throws it away. */
+  readonly write: (request: PermissionRequest, words: string | null) => void;
 }
 
 export const useAnswers = create<AnswersStore>()((set, get) => {
@@ -117,7 +135,25 @@ export const useAnswers = create<AnswersStore>()((set, get) => {
     set(({ answers }) => ({ answers: new Map(answers).set(seq, answer) }));
   return {
     answers: new Map(),
-    async answer(request, decision) {
+    reasons: new Map(),
+    write(request, words) {
+      const { worker, turn } = request;
+      set(({ reasons }) => {
+        const kept = new Map(reasons);
+        if (words === null) {
+          kept.delete(nameOfQuestion(request));
+          return { reasons: kept };
+        }
+        // A question can end without an answer from here. What was written for it goes when a later turn asks.
+        for (const name of reasons.keys()) {
+          if (name.startsWith(`${worker} `) && !name.startsWith(`${worker} ${turn} `)) {
+            kept.delete(name);
+          }
+        }
+        return { reasons: kept.set(nameOfQuestion(request), words) };
+      });
+    },
+    async answer(request, decision, note) {
       const { seq, worker, requestId } = request;
       const known = get().answers.get(seq);
       if (known !== undefined && known.state !== "failed") return;
@@ -132,14 +168,18 @@ export const useAnswers = create<AnswersStore>()((set, get) => {
         put(seq, { state: "failed", message: "This Request Has No Id To Answer" });
         return;
       }
+      const words = note?.trim();
+      // The command refuses words that come with an allowance.
+      const said = words && decision === "deny" ? ([words] as const) : ([] as const);
       put(seq, { state: "sending", decision });
       moveChatRow(request, "answering");
       try {
-        const reply = await agentPermissionRespond(worker, requestId, decision);
+        const reply = await agentPermissionRespond(worker, requestId, decision, ...said);
         // A daemon that answers nothing took it.
         const applied = reply?.applied !== false;
         const at = Date.now();
         put(seq, applied ? { state: "sent", decision, at } : { state: "late", at });
+        get().write(request, null);
         moveChatRow(request, applied ? decision : "gone");
       } catch (error) {
         put(seq, { state: "failed", message: errorMessage(error) });

@@ -3,6 +3,7 @@
 // that cannot be read. Over the real stores; only the feed is a stand-in.
 
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { getDefaultStore } from "jotai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThreadTile } from "#components/thread/ThreadTile";
 import { useThreads } from "#hooks/useThreads";
@@ -17,6 +18,7 @@ import { foldLog, LogFold } from "#lib/recorder/recording";
 import { agentPermissionRespond, agentSendTurn } from "#lib/tauri";
 import { type AgentTranscriptEvent, useAgentSessionStore } from "#store/agent-sessions";
 import { useAnswers } from "#store/answers";
+import { draftsAtom } from "#store/places";
 import { useWorkerStore } from "#store/workers";
 import { DENIED_PATH, MOVED_AWAY, SHELL_LOST } from "#test/claude-refusals";
 import { DECLINED, PATCH, retryOf } from "#test/codex-retry";
@@ -142,7 +144,8 @@ describe("the tile while its thread lives", () => {
     vi.useFakeTimers({ now: NOW });
     installIntersectionObserver({ intersecting: true });
     log = [];
-    useAnswers.setState({ answers: new Map() });
+    useAnswers.setState({ answers: new Map(), reasons: new Map() });
+    getDefaultStore().set(draftsAtom, new Map());
     useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
     useWorkerStore.setState({
       listed: true,
@@ -272,6 +275,135 @@ describe("the tile while its thread lives", () => {
     expect(card()).toBeNull();
     expect(turns()).toMatchObject([{ now: expect.stringMatching(/^Working/), steps }]);
     expect(spoken()).toBe(said);
+  });
+
+  const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  const why = () => screen.queryByRole<HTMLTextAreaElement>("textbox", { name: "Why Not" });
+  const message = () => screen.getByRole("textbox", { name: "Message" });
+  /** Opens the box of the reason, and types `text` there. */
+  const say = (text: string): void => {
+    press("Say Why");
+    const box = why();
+    if (box === null) throw new Error("No box");
+    fireEvent.change(box, { target: { value: text } });
+  };
+  /** Denies, and hears that it did not go out once `meanwhile` is done. */
+  const failToDeny = async (meanwhile = () => {}): Promise<void> => {
+    const { promise, reject } = Promise.withResolvers<never>();
+    vi.mocked(agentPermissionRespond).mockReturnValueOnce(promise);
+    await act(() => vi.advanceTimersByTimeAsync(1100));
+    screen.getByRole("button", { name: "Deny" }).focus();
+    press("Deny");
+    expect(card()).toBeNull();
+    expect(message()).toHaveFocus();
+    meanwhile();
+    reject(new Error("Gone"));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(card()).toHaveTextContent("Your Answer Was Not Sent. Gone");
+  };
+
+  it("has the reason of a denial that was not sent again, and the focus in it", async () => {
+    hear([spawned, calls(2, "A", "Bash", COMMAND), asks(3, "A")]);
+    render(<Thread />);
+    say("Not Today");
+    await failToDeny();
+    expect(why()).toHaveValue("Not Today");
+    // The next letters are meant for it, and Enter in the message box would send them.
+    expect(why()).toHaveFocus();
+  });
+
+  it("raises no keyboard over a denial that was not sent, where a finger presses", async () => {
+    hear([spawned, calls(2, "A", "Bash", COMMAND), asks(3, "A")]);
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" }));
+    render(<Thread />);
+    say("Not Today");
+    const { promise, reject } = Promise.withResolvers<never>();
+    vi.mocked(agentPermissionRespond).mockReturnValueOnce(promise);
+    await act(() => vi.advanceTimersByTimeAsync(1100));
+    press("Deny");
+    expect(card()).toBeNull();
+    reject(new Error("Gone"));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(card()).toHaveTextContent("Your Answer Was Not Sent. Gone");
+    expect(why()).toHaveValue("Not Today");
+    expect(document.activeElement).not.toBeInstanceOf(HTMLTextAreaElement);
+  });
+
+  it.each([
+    ["wrote no reason", "", () => {}],
+    [
+      "types a message by then",
+      "Not Today",
+      () => fireEvent.change(message(), { target: { value: "Then" } }),
+    ],
+  ])("leaves the focus in the message box to whoever %s", async (_, reason, meanwhile) => {
+    hear([spawned, calls(2, "A", "Bash", COMMAND), asks(3, "A")]);
+    render(<Thread />);
+    if (reason !== "") say(reason);
+    await failToDeny(meanwhile);
+    expect(message()).toHaveFocus();
+  });
+
+  it("keeps a typed reason as it keeps a typed message, to another thread and back", () => {
+    hear([spawned, calls(2, "A", "Bash", COMMAND), asks(3, "A")]);
+    const view = render(<Thread />);
+    fireEvent.change(message(), { target: { value: "Later" } });
+    say("Not Today");
+    view.unmount();
+    render(<Thread />);
+    expect(message()).toHaveValue("Later");
+    expect(why()).toHaveValue("Not Today");
+    // As with any question: what is asked has it first.
+    expect(screen.getByRole("region", { name: /^The Exact Command/ })).toHaveFocus();
+  });
+
+  it("goes on with a reason in the middle of its sentence when the log takes the question over", () => {
+    hear([spawned, calls(2, "A", "Bash", COMMAND)]);
+    const turn = { turnId: "A", startedAtMs: NOW - MIN, cancelling: false };
+    const asked = { requestId: "q3", turnId: "A", tool: "Bash", input: COMMAND };
+    const open = { ...asked, inputTruncated: false, askedAtMs: NOW - 1000, seq: null };
+    act(() =>
+      chat().hydrate({
+        asOfSeq: 2,
+        turns: { limit: 3, running: 1, queued: 0 },
+        sessions: [
+          { ...session, trustTier: "standard", startedAtMs: 0, turn, openPermissions: [open] },
+        ],
+      }),
+    );
+    const { rerender } = render(<Thread />);
+    say("Not Today");
+    why()?.setSelectionRange(3, 3);
+    hear([asks(3, "A")]);
+    rerender(<Thread />);
+    expect(why()).toHaveValue("Not Today");
+    expect(why()).toHaveFocus();
+    expect(why()?.selectionStart).toBe(3);
+  });
+
+  it("does not bring back or send a reason that was thrown away after it failed", async () => {
+    hear([spawned, calls(2, "A", "Bash", COMMAND), asks(3, "A")]);
+    const view = render(<Thread />);
+    say("Use The Production Table");
+    await failToDeny();
+    press("Say Why");
+    expect(why()).toBeNull();
+    view.unmount();
+    render(<Thread />);
+    expect(why()).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(1100));
+    press("Deny");
+    expect(vi.mocked(agentPermissionRespond).mock.lastCall).toEqual([W, "q3", "deny"]);
+  });
+
+  it("does not make a message of a reason that is typed when its question ends", () => {
+    hear([spawned, calls(2, "A", "Bash", COMMAND), asks(3, "A")]);
+    render(<Thread />);
+    fireEvent.click(screen.getByRole("button", { name: "Say Why" }));
+    expect(screen.getByRole("textbox", { name: "Why Not" })).toHaveFocus();
+    hear([settles(4, "A", { status: "error", error: "Cancelled" })]);
+    expect(card()).toBeNull();
+    expect(screen.getByRole("log")).toHaveFocus();
   });
 
   it("says what the classic chat answered", () => {

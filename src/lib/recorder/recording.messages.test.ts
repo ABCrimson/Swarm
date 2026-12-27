@@ -447,9 +447,9 @@ describe("a question", () => {
     ],
     [
       "user",
-      { decision: "deny", note: "Not\u202e Now" },
+      { decision: "deny", note: "Not\u202e Now.\nUse The Copy" },
       "denied",
-      "You Denied It After 1 s: Not\\u202E Now",
+      "You Denied It After 1 s: Not\\u202E Now.\nUse The Copy",
     ],
     ["timeout", {}, "timedOut", "Nobody Answered, So It Was Denied After 1 s"],
     ["turn_cancelled", {}, "abandoned", "The Turn Was Stopped Before Anybody Answered"],

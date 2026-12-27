@@ -83,7 +83,7 @@ export interface StatusInput {
   /** The turn that the live session runs. The log holds it once something of it is recorded, which streamed text is not. */
   readonly running: { readonly turn: string; readonly since: number } | null;
   readonly seenSeq: number;
-  /** Children the open call waits on: empty until a cause is recorded. */
+  /** The children that the open call says it waits for; empty when it names none. */
   readonly waitingOn: readonly string[];
   readonly now: number;
 }

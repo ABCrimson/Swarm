@@ -98,7 +98,7 @@ describe("RequestCard", () => {
     vi.useFakeTimers({ now: NOW });
     installIntersectionObserver({ intersecting: false });
     feed.recording = recording;
-    useAnswers.setState({ answers: new Map() });
+    useAnswers.setState({ answers: new Map(), reasons: new Map() });
     respond.mockReset().mockResolvedValue({ applied: true });
   });
 
@@ -805,5 +805,139 @@ describe("RequestCard", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Your Answer Was Not Sent. No Such Session",
     );
+  });
+
+  it("sends what was written with the denial, and Allow never does", async () => {
+    installIntersectionObserver({ intersecting: true });
+    show();
+    fireEvent.click(button("Say Why"));
+    const box = screen.getByRole("textbox", { name: "Why Not" });
+    expect(box).toHaveFocus();
+    fireEvent.change(box, { target: { value: "Use The Staging Table" } });
+    await wait(ARMED + 500);
+    // Nobody would read the words that come with it, so it waits until they are gone.
+    const allow = button("Allow Once");
+    expect(allow).toHaveAttribute("aria-disabled", "true");
+    expect(allow).toHaveAccessibleDescription("Empty The Box To Allow");
+    expect(button("Deny")).toHaveClass("main");
+    press("Allow Once");
+    expect(respond).not.toHaveBeenCalled();
+    press("Deny");
+    expect(respond).toHaveBeenLastCalledWith(
+      THREADS.backfill.id,
+      REQUEST_ID,
+      "deny",
+      "Use The Staging Table",
+    );
+  });
+
+  it.each([
+    ["is emptied", (box: HTMLElement) => fireEvent.change(box, { target: { value: " \n" } })],
+    ["is closed", () => press("Say Why")],
+  ])("can allow again once the box %s", async (_, empty) => {
+    installIntersectionObserver({ intersecting: true });
+    show();
+    press("Say Why");
+    const box = screen.getByRole("textbox", { name: "Why Not" });
+    fireEvent.change(box, { target: { value: "Later" } });
+    await wait(ARMED + 500);
+    empty(box);
+    expect(button("Allow Once")).toHaveAttribute("aria-disabled", "false");
+    expect(button("Allow Once")).toHaveClass("main");
+    press("Allow Once");
+    expect(respond.mock.lastCall).toEqual([THREADS.backfill.id, REQUEST_ID, "allow"]);
+  });
+
+  it("takes 1,024 letters of a reason, and says so where it is cut", () => {
+    show();
+    press("Say Why");
+    const box = screen.getByRole("textbox", { name: "Why Not" });
+    expect(box).toHaveAttribute("maxlength", "1024");
+    const cut = () => screen.queryByText("1,024 Letters At Most", { selector: ".ask-hold" });
+    fireEvent.change(box, { target: { value: "a".repeat(1023) } });
+    expect(cut()).toBeNull();
+    fireEvent.change(box, { target: { value: "a".repeat(1024) } });
+    expect(cut()).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent("1,024 Letters At Most");
+  });
+
+  it("keeps the Escape that closes the box to itself, and leaves an input method's to that", () => {
+    const heard = vi.fn();
+    document.addEventListener("keydown", heard);
+    show();
+    press("Say Why");
+    const box = () => screen.getByRole("textbox", { name: "Why Not" });
+    fireEvent.change(box(), { target: { value: "\u65E5\u672C" } });
+    for (const init of [{ keyCode: 229 }, { isComposing: true }]) {
+      fireEvent.keyDown(box(), { key: "Escape", ...init });
+      expect(box()).toHaveValue("\u65E5\u672C");
+    }
+    heard.mockClear();
+    fireEvent.keyDown(box(), { key: "Escape" });
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(heard).not.toHaveBeenCalled();
+    document.removeEventListener("keydown", heard);
+  });
+
+  it("answers nothing from the text box", async () => {
+    installIntersectionObserver({ intersecting: true });
+    show();
+    fireEvent.click(button("Say Why"));
+    await wait(ARMED + 500);
+    // Both buttons would answer now.
+    expect(button("Allow Once")).toHaveAttribute("aria-disabled", "false");
+    const box = screen.getByRole("textbox", { name: "Why Not" });
+    for (const init of [{ key: "Enter" }, { key: "Enter", ctrlKey: true }, { key: " " }]) {
+      fireEvent.keyDown(box, init);
+    }
+    expect(respond).not.toHaveBeenCalled();
+  });
+
+  it("closes the reason by the same button or by Escape, empty, with the focus on the button", async () => {
+    installIntersectionObserver({ intersecting: true });
+    show();
+    const why = button("Say Why");
+    const box = () => screen.getByRole("textbox", { name: "Why Not" });
+    for (const close of [
+      () => fireEvent.click(why),
+      () => fireEvent.keyDown(box(), { key: "Escape" }),
+    ]) {
+      fireEvent.click(why);
+      expect(why).toHaveAttribute("aria-expanded", "true");
+      expect(box()).toHaveValue("");
+      fireEvent.change(box(), { target: { value: "Later" } });
+      close();
+      expect(screen.queryByRole("textbox")).toBeNull();
+      expect(why).toHaveAttribute("aria-expanded", "false");
+      expect(why).toHaveFocus();
+    }
+    await wait(ARMED + 500);
+    press("Deny");
+    expect(respond.mock.lastCall).toEqual([THREADS.backfill.id, REQUEST_ID, "deny"]);
+  });
+
+  it("offers no reason where the provider takes none", () => {
+    show(requestAt(492_542)); // Codex
+    expect(screen.queryByRole("button", { name: "Say Why" })).toBeNull();
+  });
+
+  it("takes a key that is held down in the text box for letters", () => {
+    show();
+    fireEvent.click(button("Say Why"));
+    const box = screen.getByRole("textbox", { name: "Why Not" });
+    for (const key of ["Enter", " "]) {
+      expect(fireEvent.keyDown(box, { key, repeat: true })).toBe(true);
+    }
+  });
+
+  it("has what was written again when the denial did not go out", () => {
+    useAnswers.setState({ answers: new Map([[long.seq, { state: "failed", message: "Gone" }]]) });
+    useAnswers.getState().write(long, "Not Today");
+    show();
+    const box = screen.getByRole("textbox", { name: "Why Not" });
+    expect(box).toHaveValue("Not Today");
+    // Whoever types a message meanwhile goes on typing it.
+    expect(box).not.toHaveFocus();
+    expect(button("Say Why")).toHaveAttribute("aria-expanded", "true");
   });
 });
