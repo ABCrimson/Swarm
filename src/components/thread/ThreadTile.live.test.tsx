@@ -312,6 +312,23 @@ describe("the tile while its thread lives", () => {
     expect(why()).toHaveFocus();
   });
 
+  it("raises no keyboard over a denial that was not sent, where a finger presses", async () => {
+    hear([spawned, calls(2, "A", "Bash", COMMAND), asks(3, "A")]);
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" }));
+    render(<Thread />);
+    say("Not Today");
+    const { promise, reject } = Promise.withResolvers<never>();
+    vi.mocked(agentPermissionRespond).mockReturnValueOnce(promise);
+    await act(() => vi.advanceTimersByTimeAsync(1100));
+    press("Deny");
+    expect(card()).toBeNull();
+    reject(new Error("Gone"));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(card()).toHaveTextContent("Your Answer Was Not Sent. Gone");
+    expect(why()).toHaveValue("Not Today");
+    expect(document.activeElement).not.toBeInstanceOf(HTMLTextAreaElement);
+  });
+
   it.each([
     ["wrote no reason", "", () => {}],
     [

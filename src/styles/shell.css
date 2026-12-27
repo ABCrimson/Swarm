@@ -127,6 +127,11 @@
     stroke: currentColor;
   }
 
+  .mark-dot {
+    fill: currentColor;
+    stroke: none;
+  }
+
   .mark-live {
     color: var(--color-live);
   }

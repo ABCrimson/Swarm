@@ -15,7 +15,7 @@ const WORDS: Readonly<Record<StatusKind, string>> = {
   ended: "Ended",
 };
 
-/** Each a different shape, so the state is there without its colour. The last three rest and have none. */
+/** Each a different shape, so the state is there without its colour. The three that rest have none. */
 const SHAPES: Partial<Record<StatusKind, React.ReactNode>> = {
   needs_you: <circle cx="6" cy="6" r="4.5" className="mark-fill mark-wait" />,
   failed: <path d="M6 .9 11.1 6 6 11.1.9 6z" className="mark-fill mark-fail" />,
@@ -42,7 +42,7 @@ export function StatusMark({
   tip = false,
 }: {
   readonly kind: StatusKind;
-  /** The state is not its own, but one of a thread that it started: hollow where it asks for a person. */
+  /** The state is not its own, but one of a thread that it started: hollow, with a dot in the middle. */
   readonly child?: boolean;
   /** Says its word under the pointer, where no word stands beside it. */
   readonly tip?: boolean;
@@ -59,6 +59,14 @@ export function StatusMark({
     >
       {tip && <title>{words}</title>}
       {SHAPES[kind]}
+      {child && (
+        <circle
+          cx="6"
+          cy="6"
+          r="1.3"
+          className={kind === "failed" ? "mark-dot mark-fail" : "mark-dot mark-wait"}
+        />
+      )}
     </svg>
   );
 }

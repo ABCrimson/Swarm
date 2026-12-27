@@ -39,8 +39,8 @@ stopped, new, idle, ended. A new state needs a place in both.
   it, and only that makes a child. A child that was put away, or that is not heard of, counts for nothing, and one whose
   turn ended before its parent was put away does not bring the parent back. What a child asks is known also where a part
   of its parent's log is missing. A parent that needs you only for a child comes in behind whoever needs you as urgently,
-  has a hollow mark, and is not counted among those who need you (`needing`): nobody can do anything there. A row that is
-  on screen keeps its place (`railOrder`).
+  has a hollow mark with a dot in it, and is not counted among those who need you (`needing`): nobody can do anything
+  there. A row that is on screen keeps its place (`railOrder`).
 - **"Waiting" is said only of a parent whose open call names its children** (`waitedFor`), by id or by name, in a tool
   called `wait_for_workers` of any MCP server. Swarm has no such tool itself. Every other open call is work.
 - **A turn that a person stopped is "Stopped", also when its process had to be ended for that.** `cancelled` on its

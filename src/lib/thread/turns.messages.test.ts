@@ -124,6 +124,14 @@ describe("the words over a turn", () => {
     ]);
   });
 
+  it("are still of a message that waits where the chat heard a turn end, and not that it was never sent", () => {
+    const payload = { workerId: A, turnId: "t", requestId: "a", status: "ok", durationMs: 1 };
+    const items = [{ kind: "settled", id: "3", payload } as LiveTail["items"][number]];
+    const recording = log(spawned, sent("a", { prompt: "Fix It" }));
+    const turns = turnsOf(recording, A, { items, streaming: new Map() });
+    expect(turns.map(({ unstarted }) => unstarted)).not.toContain("unsent");
+  });
+
   // A turn that this window began none of, as an event says it or the server's list.
   it.each(["", "listed"])(
     "are not lent to a new turn while another window's message waits before them: %j",
