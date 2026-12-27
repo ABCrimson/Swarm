@@ -51,7 +51,9 @@ function rowOf(name: keyof typeof THREADS): ThreadRow {
 
 const onBack = vi.fn();
 const onWorkers = vi.fn();
-const view = (thread: ThreadRow) => <ThreadTile {...{ thread, onBack, onWorkers }} />;
+const view = (thread: ThreadRow) => (
+  <ThreadTile {...{ thread, onBack, onGoOn: vi.fn(), onWorkers }} />
+);
 const command = () => screen.getByRole("region", { name: /^The Exact Command/ });
 
 describe("ThreadTile", () => {

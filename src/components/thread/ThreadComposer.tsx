@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { PassingButton } from "#components/thread/PassingButton";
+import { QueuedMessages } from "#components/thread/QueuedMessages";
 import { focusTile } from "#hooks/useHandOff";
 import { escapeForDisplay } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
@@ -14,7 +15,7 @@ import {
   useAgentSessionStore,
   useAgentTranscript,
 } from "#store/agent-sessions";
-import { mayHaveArrived, sendNow, stacked, useCompose } from "#store/compose";
+import { sendFailed, sendNow, stacked, stopAndSend, useCompose } from "#store/compose";
 import { useHeardThread } from "#store/heard-turns";
 
 /** The turn that runs by what the log says, as far as `status` holds it. */
@@ -35,14 +36,24 @@ function runningTurn(
 }
 
 /** The message to a thread, the way to send it and the way to stop the turn that runs. */
-function MessageBox({ thread }: { readonly thread: ThreadRow }): React.ReactElement {
+function MessageBox({
+  thread,
+  standing,
+}: {
+  readonly thread: ThreadRow;
+  readonly standing: ReadonlySet<string>;
+}): React.ReactElement {
   const { id, status } = thread;
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const reasonId = useId();
   const draft = useCompose((s) => s.drafts.get(`thread:${id}`)) ?? "";
   const reason = useCompose((s) => s.refusals.get(id)?.reason) ?? null;
   const setDraft = useCompose((s) => s.setDraft);
-  const giveBack = useCompose((s) => s.giveBack);
+  const enqueue = useCompose((s) => s.enqueue);
+  const queue = useCompose((s) => s.queues.get(id));
+  const keeps = useCompose((s) => s.keeps);
+  /** The message of the queue that is being changed. */
+  const [editing, setEditing] = useState<string | null>(null);
   const transcript = useAgentTranscript(id);
   const cancelling = useAgentSessionStore((s) => s.sessions.get(id)?.turn?.cancelling ?? false);
   /** The turn whose cancel was asked for here, and why that was refused. */
@@ -57,10 +68,26 @@ function MessageBox({ thread }: { readonly thread: ThreadRow }): React.ReactElem
   const stopping =
     cancelling || transcript.cancelRequestedFor !== null || (asked !== null && !asked.refused);
   const typed = draft.trim() !== "";
+  const asks = status.kind === "needs_you";
+  /** The message that is being changed may have gone out from under its field. */
+  const isEditing = queue?.messages.some((one) => one.id === editing && !one.sending) === true;
+  /** So many messages stand in the queue that is not drawn. */
+  const waits = asks ? (queue?.messages.filter((one) => !standing.has(one.id)).length ?? 0) : 0;
 
-  const send = (): void => {
+  const send = (now = false): void => {
     const text = draft.trim();
     if (text === "") return;
+    // Behind what goes out by itself, and past what is held and waits for a word. Nothing begins in the transcript yet.
+    if (busy || queue?.held === null) {
+      if (busy && now) {
+        stopAndSend(id, text).catch((error: unknown) => {
+          setCancelled({ turn: running ?? "", refused: errorMessage(error) });
+        });
+      } else enqueue(id, text);
+      setDraft(`thread:${id}`, "");
+      if (document.activeElement !== boxRef.current) focusTile(boxRef.current);
+      return;
+    }
     const bubble = newId();
     const sent = sendNow(id, text, bubble);
     setDraft(`thread:${id}`, "");
@@ -68,12 +95,10 @@ function MessageBox({ thread }: { readonly thread: ThreadRow }): React.ReactElem
     toLatest(boxRef.current);
     if (document.activeElement !== boxRef.current) focusTile(boxRef.current);
     sent.catch((error: unknown) => {
-      // Without a reply that says no it may be recorded and run: it stays where it stands, and what the log says wins.
-      if (mayHaveArrived(error)) return;
       const box = boxRef.current;
       const { selectionStart = 0, selectionEnd = 0, value = "" } = box ?? {};
       // At once: a letter typed into a box that does not hold the text yet would write over it.
-      flushSync(() => giveBack(id, bubble, text, errorMessage(error)));
+      flushSync(() => sendFailed(id, bubble, text, error));
       if (box === null || document.activeElement !== box) return;
       // The text came in above the words that are being typed: the caret stays in those.
       const by = box.value.length - value.length;
@@ -98,14 +123,35 @@ function MessageBox({ thread }: { readonly thread: ThreadRow }): React.ReactElem
     const { key, shiftKey, repeat, nativeEvent } = event;
     // WebKit ends a composition before the key that ends it: 229 is still an input method's key.
     if (nativeEvent.isComposing || nativeEvent.keyCode === 229) return;
+    const last = queue?.messages.findLast(({ sending }) => !sending);
+    const isBare = !shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
+    if (key === "ArrowUp" && isBare && draft === "" && last !== undefined) {
+      event.preventDefault();
+      setEditing(last.id);
+      return;
+    }
     if (key !== "Enter" || shiftKey) return;
     event.preventDefault();
     // The Enter that answered a question a moment ago is still down when the focus comes here.
-    if (!repeat) send();
+    if (!repeat) send(event.ctrlKey || event.metaKey);
   };
 
   return (
     <>
+      {/* A question has the room first: the list is back when it is over, and stays for whoever types in it. */}
+      {(!asks || isEditing) && (
+        <QueuedMessages
+          thread={id}
+          open
+          standing={standing}
+          editing={editing}
+          onEdit={(next) => {
+            setEditing(next);
+            // The field goes, and must not take the focus with it.
+            if (next === null) focusTile(boxRef.current);
+          }}
+        />
+      )}
       {/* biome-ignore lint/a11y/noStaticElementInteractions: a press beside the text is a press on its box */}
       <div
         className="composer"
@@ -124,7 +170,7 @@ function MessageBox({ thread }: { readonly thread: ThreadRow }): React.ReactElem
           aria-describedby={reason === null ? undefined : reasonId}
           placeholder={
             busy
-              ? "Queue The Next Message"
+              ? `Queue The Next Message${waits === 0 ? "" : `, ${waits} Wait${waits === 1 ? "s" : ""}`}`
               : thread.unheard || thread.lastSeq === 0
                 ? "Message"
                 : status.kind === "new"
@@ -146,7 +192,7 @@ function MessageBox({ thread }: { readonly thread: ThreadRow }): React.ReactElem
             className="send"
             aria-label={busy ? "Queue This Message" : "Send"}
             aria-disabled={!typed}
-            onClick={send}
+            onClick={() => send()}
           >
             <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
               <path d="M8 13V3.5M4 7.3 8 3.3l4 4" />
@@ -154,6 +200,12 @@ function MessageBox({ thread }: { readonly thread: ThreadRow }): React.ReactElem
           </button>
         </div>
       </div>
+      {busy && typed && !asks && <p className="hint">Enter Queues, Ctrl+Enter Stops And Sends</p>}
+      {!keeps && typed && (
+        <p className="hint">
+          This Browser Keeps Nothing. What You Type Lasts As Long As This Window
+        </p>
+      )}
       {reason !== null && (
         <p id={reasonId} role="alert" className="refused">
           {`Not Sent. ${escapeForDisplay(reason)}`}
@@ -177,11 +229,14 @@ function MessageBox({ thread }: { readonly thread: ThreadRow }): React.ReactElem
 function Ended({
   id,
   standing,
+  onGoOn,
 }: {
   readonly id: string;
   readonly standing: ReadonlySet<string>;
+  readonly onGoOn: (unsent: readonly string[]) => void;
 }): React.ReactElement {
   const ref = useRef<HTMLDivElement>(null);
+  const queue = useCompose((s) => s.queues.get(id));
   const draft = useCompose((s) => s.drafts.get(`thread:${id}`)) ?? "";
   const returned = useCompose((s) => s.refusals.get(id)?.ids);
   const { items } = useAgentTranscript(id);
@@ -203,6 +258,7 @@ function Ended({
 
   return (
     <div ref={ref} className="over">
+      <QueuedMessages thread={id} open={false} standing={standing} />
       <p>This Thread Has Ended</p>
       {unsent !== "" && (
         <>
@@ -217,6 +273,17 @@ function Ended({
           />
         </>
       )}
+      <button
+        type="button"
+        className="button"
+        onClick={() => {
+          // One that may have gone out is not written out a second time.
+          const queued = queue?.messages.flatMap(({ sending, text }) => (sending ? [] : [text]));
+          onGoOn([...(queued ?? []), unsent]);
+        }}
+      >
+        New Thread With This Context
+      </button>
     </div>
   );
 }
@@ -231,19 +298,22 @@ export function ThreadComposer({
   thread,
   cost,
   standing = NOTHING,
+  onGoOn,
 }: {
   readonly thread: ThreadRow;
   readonly cost: string;
   /** The messages of this window that the transcript shows, by their bubbles. */
   readonly standing?: ReadonlySet<string>;
+  /** Leads an ended thread on in a new one, with what was written here and never went out. */
+  readonly onGoOn: (unsent: readonly string[]) => void;
 }): React.ReactElement {
   const { id, open } = thread;
   return (
     <>
       {open === false ? (
-        <Ended key={id} id={id} standing={standing} />
+        <Ended key={id} id={id} standing={standing} onGoOn={onGoOn} />
       ) : (
-        <MessageBox key={id} thread={thread} />
+        <MessageBox key={id} thread={thread} standing={standing} />
       )}
       <div className="under">{cost}</div>
     </>

@@ -65,7 +65,7 @@ async function draw(row: ThreadRow, width: number, height: number): Promise<void
     root.render(
       <Provider store={createStore()}>
         <div data-frame="threads" data-depth="thread" className="shell">
-          <ThreadTile thread={row} onBack={() => {}} onWorkers={() => {}} />
+          <ThreadTile thread={row} onBack={() => {}} onGoOn={() => {}} onWorkers={() => {}} />
         </div>
       </Provider>,
     ),

@@ -371,6 +371,34 @@
     }
   }
 
+  /* Where the thread has ended, what stands around it has the inset. */
+  .over {
+    > .queue {
+      padding-inline: 0;
+    }
+
+    > .button {
+      margin-top: 4px;
+    }
+  }
+
+  /* The box under it stays on screen, however much waits. */
+  .queue > ol {
+    max-height: min(40dvh, 240px);
+    /* The ring of a focused button is whole at the edges too. */
+    margin: -3px;
+    padding: 3px;
+    overflow: hidden auto;
+    scroll-padding: 3px;
+  }
+
+  /* Together, beside the words or under them. */
+  .queued-acts {
+    display: flex;
+    flex: none;
+    margin-inline-start: auto;
+  }
+
   .queued-when {
     flex: none;
     width: 44px;
@@ -394,6 +422,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 4px;
+    padding-block: 4px;
 
     > textarea {
       flex: 1 1 100%;
@@ -502,7 +531,8 @@
       padding-inline: 34px 8px;
     }
 
-    :is(.rail-ask-acts, .queue, .notice, .new-thread, .details) .button {
+    :is(.rail-ask-acts, .queue, .notice, .new-thread, .details, .over) .button,
+    .button.quote {
       min-width: 44px;
       height: 44px;
       line-height: 44px;

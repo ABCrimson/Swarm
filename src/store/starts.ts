@@ -31,6 +31,21 @@ function put(key: DraftKey, start: Start | null): void {
 }
 
 /**
+ * Takes what the new thread was told as it was written out of what was never sent
+ * to the thread that it goes on from: going on from that one again must not send it again.
+ */
+function isSentNow(key: DraftKey, prompt: string): void {
+  const from = key.slice("new:".length);
+  const { drafts, queues, setDraft, remove } = useCompose.getState();
+  const told = (text: string): boolean => `\n\n${prompt}\n\n`.includes(`\n\n${text}\n\n`);
+  for (const { id, text, sending } of queues.get(from)?.messages ?? []) {
+    if (!sending && told(text)) remove(from, id);
+  }
+  const typed = drafts.get(`thread:${from}`)?.trim();
+  if (typed !== undefined && told(typed)) setDraft(`thread:${from}`, "");
+}
+
+/**
  * Starts what stands in the box `key`, and empties the box once the thread runs.
  * Resolves with its id; with null when nothing was started, nobody can say, or
  * the box starts one already.
@@ -43,6 +58,7 @@ export async function beginThread(key: DraftKey, request: NewThread): Promise<st
     const { drafts, setDraft } = useCompose.getState();
     // Words that came in from another window since are not what was sent.
     if (drafts.get(key)?.trim() === request.prompt) setDraft(key, "");
+    isSentNow(key, request.prompt);
     put(key, null);
     return id;
   } catch (error) {

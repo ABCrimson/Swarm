@@ -140,20 +140,28 @@ export function nameOf(prompt: string): string {
   return (space > 0 ? head.slice(0, space) : head).trim();
 }
 
+/** What an ended thread leaves for the one that goes on from it. */
+export interface LeftOver {
+  /** What it was asked last; null when that was not recorded. */
+  readonly request: string | null;
+  /** Whether only the beginning of that was. */
+  readonly isCut: boolean;
+  /** What was written to it and never went out. */
+  readonly unsent: readonly string[];
+}
+
 /** What the box of a new thread begins with when it goes on from another: all of it is there to be read and changed. */
 export function goOnText({
   request,
+  isCut,
   unsent,
   branch,
-}: {
-  /** The last message the old thread was given; null when it was not recorded. */
-  readonly request: string | null;
-  /** What was written to it and never went out. */
-  readonly unsent: readonly string[];
-  readonly branch: string | null;
-}): string {
+}: LeftOver & { readonly branch: string | null }): string {
   const where = branch === null ? "" : `The work so far is on the branch ${branch}.`;
-  return stacked(request ?? "", ...unsent, where);
+  const cut = isCut ? "The message above is only the beginning of what was written." : "";
+  // A message that was refused after it was recorded stands in both.
+  const more = unsent.filter((text) => text !== request);
+  return stacked(request ?? "", cut, ...more, where);
 }
 
 /** Nobody can say whether the thread was started, so nothing may start it again by itself. */

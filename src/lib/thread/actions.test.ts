@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as z from "zod";
 import { AgentSpawnCommandError, agentSendTurn, agentSpawn } from "#lib/tauri";
 import {
+  goOnText,
   type NewThread,
   nameOf,
   pin,
@@ -305,5 +306,27 @@ describe("nameOf", () => {
     const marks = `a${"\u0301".repeat(90)}`;
     expect(nameOf(marks.repeat(200))).toBe(marks.repeat(5));
     expect(nameOf(`a${"\u0301".repeat(9000)}`).length).toBeLessThanOrEqual(500);
+  });
+});
+
+describe("goOnText", () => {
+  it("holds the request, what was never sent and the branch, and says that a request is cut", () => {
+    const all = {
+      request: "Fix it",
+      isCut: true,
+      unsent: ["", "Then test"],
+      branch: "swarm/tides",
+    };
+    expect(goOnText(all)).toBe(
+      [
+        "Fix it",
+        "The message above is only the beginning of what was written.",
+        "Then test",
+        "The work so far is on the branch swarm/tides.",
+      ].join("\n\n"),
+    );
+    expect(goOnText({ request: null, isCut: false, unsent: [], branch: null })).toBe("");
+    const refused = { request: "Fix it", isCut: false, unsent: ["Fix it"], branch: null };
+    expect(goOnText(refused)).toBe("Fix it");
   });
 });

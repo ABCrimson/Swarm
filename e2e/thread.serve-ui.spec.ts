@@ -52,7 +52,17 @@ test("a question from the daemon is read to its end, answered once, and the thre
         args: { workerId: AGENT_WORKER, requestId: "req-1", decision: "allow" },
       },
     ]);
+  // A message to a turn that runs would wait for it in this browser.
+  const end = {
+    workerId: AGENT_WORKER,
+    turnId: "turn-1",
+    status: "ok",
+    durationMs: 1,
+    numTurns: 1,
+  };
+  daemon.publish([{ ...events.event("agent_turn_settled", end), ts: Date.now() }]);
   const box = tile.getByRole("textbox", { name: "Message" });
+  await expect(tile.getByRole("button", { name: "Stop" })).toHaveCount(0);
   await box.fill("Then the release notes");
   await box.press("Enter");
   await expect

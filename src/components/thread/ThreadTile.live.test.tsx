@@ -15,6 +15,7 @@ import type { DomainEvent } from "#lib/event-bus";
 import type { FeedState } from "#lib/recorder/feed";
 import { foldLog, LogFold } from "#lib/recorder/recording";
 import { agentPermissionRespond, agentSendTurn } from "#lib/tauri";
+import { RpcTimeoutError } from "#lib/transport";
 import { type AgentTranscriptEvent, useAgentSessionStore } from "#store/agent-sessions";
 import { useAnswers } from "#store/answers";
 import { useCompose } from "#store/compose";
@@ -117,7 +118,7 @@ function Thread(): React.ReactNode {
   return row === undefined ? null : (
     <>
       <output aria-label="State">{row.status.kind}</output>
-      <ThreadTile thread={row} onBack={() => {}} onWorkers={() => {}} />
+      <ThreadTile thread={row} onBack={() => {}} onGoOn={() => {}} onWorkers={() => {}} />
     </>
   );
 }
@@ -225,6 +226,33 @@ describe("the tile while its thread lives", () => {
     act(() => chat().failUserTurn(W, "own-a", "unknown"));
     expect(turns()).toMatchObject([{ asked: "Deploy It", now: null }]);
     expect(document.querySelector(".ending")).toHaveTextContent(
+      "Swarm Does Not Know Whether The Agent Received This Message.",
+    );
+  });
+
+  it("shows a message of which nobody knows once: in the queue while that is drawn, else in the transcript", async () => {
+    hear([spawned]);
+    const { rerender } = render(<Thread />);
+    vi.mocked(agentSendTurn).mockRejectedValue(new RpcTimeoutError("agent_send_turn", 1));
+    const box = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(box, { target: { value: "Deploy It" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    // Its reply has not come.
+    expect(screen.getAllByText("Deploy It")).toHaveLength(1);
+    await act(async () => {});
+    const queue = () => screen.queryByRole("region", { name: "Queued Messages" });
+    expect(queue()).toHaveTextContent(/^Sent\?Deploy It/);
+    expect(turns()).toEqual([]);
+    hear([asks(2, "A")]);
+    rerender(<Thread />);
+    expect(queue()).toBeNull();
+    expect(turns().map(({ asked }) => asked)).toContain("Deploy It");
+    act(() => chat().removeSession(W, 50));
+    hear([event(51, "worker_killed")]);
+    rerender(<Thread />);
+    expect(queue()).toBeNull();
+    expect(screen.getAllByText("Deploy It")).toHaveLength(1);
+    expect(document.body).toHaveTextContent(
       "Swarm Does Not Know Whether The Agent Received This Message.",
     );
   });

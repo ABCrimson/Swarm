@@ -131,7 +131,7 @@ function logHolds(events: readonly DomainEvent[], torn = false): void {
 function Thread(): React.ReactNode {
   const row = useThreads().rows.get(W);
   return row === undefined ? null : (
-    <ThreadTile thread={row} onBack={() => {}} onWorkers={() => {}} />
+    <ThreadTile thread={row} onBack={() => {}} onGoOn={() => {}} onWorkers={() => {}} />
   );
 }
 

@@ -20,6 +20,8 @@ export type DraftKey = `thread:${string}` | `new:${string}` | `ship:${string}`;
 
 const DRAFT = "swarm.draft.";
 const QUEUE = "swarm.queue.";
+/** Messages that a window has handed over past its queue, each until the answer comes: `<thread>.<id>`. */
+const PAST = "swarm.past.";
 /** Where a stored queue that this version cannot read whole is put before it is written over. */
 const UNREAD = "swarm.unread.";
 /** What is typed is written this often, and when the window goes. */
@@ -55,6 +57,9 @@ const StoredSchema = z.object({
 });
 type Stored = Readonly<z.output<typeof StoredSchema>>;
 
+/** A message under `PAST`, as the window wrote it that sent it. */
+const PastSchema = z.object({ owner: z.string(), text: z.string(), at: z.number() });
+
 export interface ThreadQueue {
   readonly messages: readonly QueuedMessage[];
   /**
@@ -64,6 +69,8 @@ export interface ThreadQueue {
    */
   readonly held: "restored" | "failed" | null;
   readonly why: string | null;
+  /** The window that sends it: this one, another that runs, or one that is gone. */
+  readonly sender: "here" | "elsewhere" | "gone";
 }
 
 interface Refusal {
@@ -107,6 +114,9 @@ const ran = new Map<string, string>();
 const LOST = "No Answer Came. It May Have Gone Out Already";
 /** Why it waits when the turn before is over, and its end has not come. It goes on by itself once that says "ok". */
 const UNTOLD = "Nobody Has Said How The Turn Before It Ended";
+/** Whether nobody can say if `message` arrived: a person decides. One that is on its way out of a held queue is in no doubt. */
+export const isInDoubt = ({ sender, why }: ThreadQueue, { sending }: QueuedMessage): boolean =>
+  sending && (sender === "gone" || why === LOST);
 /** Threads where this window sends, with the message that it has handed over; null before that. */
 const going = new Map<string, string | null>();
 
@@ -133,8 +143,9 @@ function stored(thread: string): Stored | null {
 
 /** A queue as it is shown and judged here. */
 function viewOf({ owner, why, messages }: Stored): ThreadQueue {
-  const held = why !== null ? "failed" : lives.get(owner) === true ? null : "restored";
-  return { messages, held, why };
+  const sender = owner === PAGE_ID ? "here" : lives.get(owner) === true ? "elsewhere" : "gone";
+  const held = why !== null ? "failed" : sender === "gone" ? "restored" : null;
+  return { messages, held, why, sender };
 }
 
 function showQueue(thread: string, queue: Stored | null): void {
@@ -214,7 +225,9 @@ function queueOf(thread: string): Stored | null {
   const messages = queue.messages.map((one) =>
     one.sending || out.get(one.id) !== "unknown" ? one : { ...one, sending: true },
   );
-  return judged(thread, { ...queue, messages });
+  // Whoever wrote it back wrote why it was held before.
+  const isOlder = messages.some((one, at) => one !== queue.messages[at]) && !going.has(thread);
+  return judged(thread, { ...(isOlder ? doubted(queue) : queue), messages });
 }
 
 /** What a queue waits for, in words, for when another window goes on with it; null when for nothing. */
@@ -348,6 +361,11 @@ export const mayHaveArrived = (error: unknown): boolean =>
  */
 export async function sendNow(thread: string, text: string, id: string): Promise<void> {
   const { addUserTurn, failUserTurn, recordSend } = useAgentSessionStore.getState();
+  // The queue keeps its own messages. Of any other only this window knows, and it can go before the answer comes.
+  const past = going.get(thread) === id ? null : `${PAST}${thread}.${id}`;
+  if (past !== null) {
+    pageWrite(past, JSON.stringify({ owner: PAGE_ID, text, at: Date.now() }));
+  }
   addUserTurn(thread, id, text);
   try {
     const reply = await agentSendTurn(thread, text, id);
@@ -364,6 +382,8 @@ export async function sendNow(thread: string, text: string, id: string): Promise
     }
     failUserTurn(thread, id, lost ? "unknown" : "unsent");
     throw error;
+  } finally {
+    if (past !== null) pageWrite(past, null);
   }
 }
 
@@ -387,8 +407,13 @@ function askChat(thread: string): void {
   wentOut(thread, new Set(named.map(({ id }) => id)));
 }
 
+/** The log as it was asked last. */
+let asked: Pick<Recording, "lanes"> | null = null;
+
 /** Asks the log itself: after a reload no chat knows what an earlier page sent. */
-export function askLog({ lanes }: Pick<Recording, "lanes">): void {
+export function askLog(log: Pick<Recording, "lanes">): void {
+  asked = log;
+  const { lanes } = log;
   for (const thread of useCompose.getState().queues.keys()) {
     const prompts = lanes.get(thread)?.prompts ?? [];
     wentOut(thread, new Set(prompts.flatMap(({ client }) => client ?? [])));
@@ -404,6 +429,43 @@ function inQueue(thread: string, id: string): void {
   });
 }
 
+/** Puts a message that may have gone out past the queue of `thread` at its head, as "Sent?". */
+function doubt(thread: string, message: Pick<QueuedMessage, "id" | "text" | "at">): void {
+  out.set(message.id, "unknown");
+  change(thread, (queue) => {
+    const mine = doubted(taken(queue));
+    const others = mine.messages.filter(({ id }) => id !== message.id);
+    return { ...mine, messages: [{ ...message, sending: true, now: false }, ...others] };
+  });
+}
+
+/** Takes in what a window handed over past a queue, and was gone before the answer came. */
+async function takeOver(): Promise<void> {
+  let took = false;
+  for (const key of pageKeys(PAST)) {
+    const read = (): z.output<typeof PastSchema> | null => {
+      try {
+        return PastSchema.parse(JSON.parse(pageRead(key) ?? "null"));
+      } catch {
+        return null;
+      }
+    };
+    const name = key.slice(PAST.length);
+    const end = name.lastIndexOf(".");
+    const [thread, id] = [name.slice(0, end), name.slice(end + 1)];
+    const owner = read()?.owner;
+    if (owner === undefined || (await pageLives(owner))) continue;
+    // Another window may have taken it in meanwhile, or this one, and a person has decided on it.
+    const past = read();
+    if (past === null || out.has(id)) continue;
+    doubt(thread, { id, text: past.text, at: past.at });
+    // Where the queue found no room, the next window has only this to go by.
+    if (!unkept.has(thread)) pageWrite(key, null);
+    took = true;
+  }
+  if (took && asked !== null) askLog(asked);
+}
+
 /**
  * What becomes of a message that was sent past the queue and failed: refused, it
  * goes back to its box; when nobody can say, it stands in the queue as "Sent?".
@@ -414,12 +476,7 @@ export function sendFailed(thread: string, id: string, text: string, error: unkn
     return;
   }
   inQueue(thread, id);
-  out.set(id, "unknown");
-  const message = { id, text, at: Date.now(), sending: true, now: false };
-  change(thread, (queue) => {
-    const mine = doubted(taken(queue));
-    return { ...mine, messages: [message, ...mine.messages] };
-  });
+  doubt(thread, { id, text, at: Date.now() });
   // The log may have named it before its reply was lost.
   askChat(thread);
 }
@@ -719,6 +776,7 @@ const elsewhere = (): ThreadQueue[] =>
 
 /** Asks which windows still run, and shows each queue again that does not stand as it is shown. */
 async function judgeOwners(): Promise<void> {
+  await takeOver();
   const threads = () => [...useCompose.getState().queues.keys()];
   const owners = new Set(threads().flatMap((thread) => queueOf(thread)?.owner ?? []));
   for (const owner of owners) lives.set(owner, await pageLives(owner));
@@ -734,10 +792,10 @@ async function judgeOwners(): Promise<void> {
 export function runQueues(): () => void {
   const stop = new AbortController();
   const { signal } = stop;
-  let asked = Number.NEGATIVE_INFINITY;
+  let judgedAt = Number.NEGATIVE_INFINITY;
   let again: ReturnType<typeof setTimeout> | undefined;
   const judge = async (): Promise<void> => {
-    asked = performance.now();
+    judgedAt = performance.now();
     clearTimeout(again);
     again = undefined;
     await judgeOwners();
@@ -745,7 +803,7 @@ export function runQueues(): () => void {
     if (elsewhere().some(({ held }) => held === null)) askLater();
   };
   const askLater = (): void => {
-    const rest = asked + ASK_AGAIN_MS - performance.now();
+    const rest = judgedAt + ASK_AGAIN_MS - performance.now();
     if (signal.aborted) return;
     if (rest <= 0) void judge();
     else again ??= setTimeout(() => void judge(), rest);

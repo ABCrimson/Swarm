@@ -679,6 +679,68 @@ describe("the queue of a thread", () => {
   });
 });
 
+describe("a message that was handed over past the queue", () => {
+  const PAST = `swarm.past.${A}.1`;
+  /** It goes out, and no answer comes. */
+  async function handOver() {
+    installPageLocks();
+    const before = await openWindow();
+    send.mockReturnValue(new Promise(() => {}));
+    void before.sendNow(A, "Once", "1");
+    return before;
+  }
+
+  it("is held as one that may have gone out when its window goes before the answer comes", async () => {
+    const after = await reload(await handOver());
+    const messages = [{ id: "1", text: "Once", sending: true }];
+    expect(after.queue()).toMatchObject({ why: DOUBT, sender: "here", messages });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem(PAST)).toBeNull();
+  });
+
+  it("stands nowhere but in the log once that names it, whichever is read first", async () => {
+    const before = await handOver();
+    const log = { lanes: new Map([[A, { prompts: [{ client: "1" }] }]]) } as never;
+    before.stop();
+    installPageLocks();
+    const after = await openWindow();
+    after.askLog(log);
+    await settle();
+    expect(after.queue()).toBeUndefined();
+  });
+
+  it("is its own window's for as long as that lives", async () => {
+    await handOver();
+    const second = await openWindow();
+    await settle();
+    expect(second.queue()).toBeUndefined();
+    expect(localStorage.getItem(PAST)).not.toBeNull();
+  });
+
+  it.each([
+    ["taken", null],
+    ["refused", new Error("Refused")],
+    ["lost", lost()],
+  ])("leaves nothing behind once it is %s", async (_, error) => {
+    installPageLocks();
+    const { sendNow } = await openWindow();
+    if (error !== null) send.mockRejectedValueOnce(error);
+    await sendNow(A, "Once", "1").catch(() => {});
+    expect(localStorage.getItem(PAST)).toBeNull();
+  });
+
+  it("does not come back while the storage is full, once a person has decided on it", async () => {
+    const before = await handOver();
+    fill();
+    const after = await reload(before);
+    expect(after.texts()).toEqual(["Once"]);
+    after.remove(A, "1");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await settle();
+    expect(after.queue()).toBeUndefined();
+  });
+});
+
 describe("a storage without room", () => {
   it("never makes a message go out twice: the disk says that it was handed over", async () => {
     installPageLocks();
@@ -900,6 +962,20 @@ describe("a queue that another window wrote over", () => {
 });
 
 describe("the doubt about a message", () => {
+  it.each([
+    ["here, whose answer was lost", "here", DOUBT, true],
+    ["here, out of a held queue", "here", "The Turn Before It Did Not Finish", false],
+    ["elsewhere", "elsewhere", null, false],
+    ["in a window that is gone", "gone", null, true],
+    ["in a window that is gone, out of a held queue", "gone", "The Queue Is Full", true],
+  ] as const)("is there for one that was sent %s: %s", async (_, sender, why, isIt) => {
+    const { isInDoubt } = await openWindow();
+    const message = { ...waiting("Once"), sending: true };
+    const queue = { messages: [message], held: null, why, sender };
+    expect(isInDoubt(queue, message)).toBe(isIt);
+    expect(isInDoubt(queue, waiting("Next"))).toBe(false);
+  });
+
   /** "First" was handed over and no answer came; "Second" stands behind it. */
   async function inDoubt() {
     installPageLocks();

@@ -9,7 +9,7 @@ import "@fontsource/ibm-plex-sans-hebrew/hebrew-500.css";
 import "#styles/shell.css";
 import "#styles/rail.css";
 import { useAtom, useAtomValue } from "jotai";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Home } from "#components/home/Home";
 import { focusRail, Rail } from "#components/shell/Rail";
 import { NewThread } from "#components/thread/NewThread";
@@ -17,9 +17,15 @@ import { ThreadTile } from "#components/thread/ThreadTile";
 import { useColorTheme } from "#hooks/useColorTheme";
 import { useKeptFocus } from "#hooks/useKeptFocus";
 import { useNavigate } from "#hooks/useNavigate";
+import { useRecorderFeed } from "#hooks/useRecorderFeed";
 import { useThreads } from "#hooks/useThreads";
-import { needing } from "#lib/thread/threads";
+import { appLog } from "#lib/recorder/feed";
+import { goOnText, type LeftOver } from "#lib/thread/actions";
+import { startThreads } from "#lib/thread/start";
+import { needing, type ThreadRow } from "#lib/thread/threads";
 import { needYou } from "#lib/thread/words";
+import { askLog, useCompose } from "#store/compose";
+import { useNotices } from "#store/notices";
 import { type Place, reduceTiles, tilesAtom } from "#store/places";
 import { classicPageAtom } from "#store/ui";
 
@@ -63,6 +69,25 @@ export function ThreadShell(): React.ReactElement {
   /** Whether a control of the frame has the focus, for as long as nobody takes it away on purpose. */
   const heldRef = useRef(false);
   useKeptFocus(frameRef);
+
+  // It has no cleanup: a hidden `<Activity>` would stop the queues each time the classic view is opened.
+  useEffect(startThreads, []);
+  const { recording } = useRecorderFeed(appLog).state;
+  // What an earlier page sent is known to the log alone.
+  useEffect(() => {
+    if (recording !== null) askLog(recording);
+  }, [recording]);
+
+  const goOn = (row: ThreadRow, left: LeftOver): void => {
+    const { drafts, setDraft } = useCompose.getState();
+    const key = `new:${row.id}` as const;
+    // What was typed there before is not written over.
+    if (!drafts.has(key)) {
+      setDraft(key, goOnText({ ...left, branch: row.branch }));
+      if (left.request === null) useNotices.getState().say("Its Last Message Was Not Recorded");
+    }
+    go({ kind: "new", project: row.repoRoot, from: row.id });
+  };
 
   // What was pressed on the way in is hidden with its frame, where `<Activity>`
   // writes the style, and the way back from a thread leaves with its tile, which
@@ -118,6 +143,7 @@ export function ThreadShell(): React.ReactElement {
           thread={thread}
           waiting={waiting}
           onBack={goHome}
+          onGoOn={(left) => goOn(thread, left)}
           onWorkers={() => navigate("workers")}
         />
       ) : place?.kind === "new" ? (

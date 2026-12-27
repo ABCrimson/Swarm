@@ -166,6 +166,11 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
   died, the server of an idle thread died before the first word (`unknown` in `heard-turns.ts`), or Codex never
   acknowledged it (`isUnacknowledged`). Whoever reads "Not Sent" sends it again, and work would be done twice, so
   under those words it says to look for the work first.
+- **A message stands in one place: the box, the queue over it, or the transcript.** Nothing but the queue may send one
+  by itself, and never one that may have gone out. That one is "Sent?" in the queue, where a person sends it again or
+  removes it, and the transcript leaves it out (`withoutQueued` in `ThreadTile.tsx`); under a question, and once the
+  thread has ended, it is the other way round. Of a message that went past the queue only the window that sent it
+  knows, so `compose.ts` keeps a note of it until the answer comes: a window that opens after that one is gone lists it as "Sent?".
 - **What was typed for a worker that is gone is shown once.** Its chat goes with it, so `heard-turns.ts` keeps the text.
   What is proven unsent stands in the box "Not Sent" unless the transcript has it. An older log ends such a message with a receipt that is
   a whole turn and names nobody (`onlyReceipt`), so `unheardReceipts` gives those out in order. A server that dies says

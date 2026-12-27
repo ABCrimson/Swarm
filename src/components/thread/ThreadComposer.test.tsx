@@ -41,7 +41,7 @@ const idle: ThreadRow = {
 
 const view = (thread = idle, cost = "$0.20 So Far") => (
   <main data-tile={thread.id}>
-    <ThreadComposer thread={thread} cost={cost} />
+    <ThreadComposer thread={thread} cost={cost} onGoOn={vi.fn()} />
   </main>
 );
 const box = () => screen.getByRole("textbox", { name: "Message" });

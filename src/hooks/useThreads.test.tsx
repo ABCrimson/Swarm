@@ -196,7 +196,7 @@ describe("useThreads", () => {
   it("counts the messages that go out by themselves, and no others", () => {
     const { result } = show();
     const message = { id: "m", text: "Next", at: NOW - 9, sending: false, now: false };
-    const queue = { messages: [message], held: null, why: null };
+    const queue = { messages: [message], held: null, why: null, sender: "here" as const };
     const say = (held: ThreadQueue["held"]) =>
       act(() =>
         useCompose.setState({ queues: new Map([[THREADS.hebrew.id, { ...queue, held }]]) }),
@@ -217,7 +217,9 @@ describe("useThreads", () => {
     const message = { id: "m", text: "Next", at: NOW - 9, sending: false, now: false };
     act(() =>
       useCompose.setState({
-        queues: new Map([[id, { messages: [message], held: null, why: null }]]),
+        queues: new Map([
+          [id, { messages: [message], held: null, why: null, sender: "here" as const }],
+        ]),
       }),
     );
     expect(kindOf(result.current, id)).toBe("queued");
@@ -235,7 +237,9 @@ describe("useThreads", () => {
     act(() => {
       useAgentSessionStore.getState().addUserTurn(id, "m1", "Next");
       useCompose.setState({
-        queues: new Map([[id, { messages: [message, behind], held: null, why: null }]]),
+        queues: new Map([
+          [id, { messages: [message, behind], held: null, why: null, sender: "here" as const }],
+        ]),
       });
     });
     expect(result.current.rows.get(id)?.status).toEqual({
