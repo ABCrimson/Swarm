@@ -13,6 +13,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { AgentChat } from "#components/ai/AgentChat";
+import { ARMING_DELAY_MS } from "#hooks/useArmed";
 import { agentPermissionRespond, listAgentSessions } from "#lib/tauri";
 import { useAgentSessionStore } from "#store/agent-sessions";
 import { isLive } from "#test/is-live";
@@ -33,6 +34,7 @@ let root: Root | undefined;
 let host: HTMLElement | undefined;
 
 afterEach(() => {
+  vi.useRealTimers();
   root?.unmount();
   root = undefined;
   host?.remove();
@@ -173,6 +175,8 @@ describe("an answer", () => {
     await expect.poll(() => isLive(allowOf(0))).toBe(true);
     await expect.poll(() => isLive(allowOf(1))).toBe(true);
     const place = middleOf(allowOf(0));
+    // The driver's press can take longer than the half second that it has to come before, so that one waits for it.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     // A third question pushes the others up: another Allow stands under the pointer.
     ask("q3", "make three");
     await expect
@@ -181,7 +185,12 @@ describe("an answer", () => {
     await pressAt(place);
     expect(answers()).toEqual([]);
     // Where it stands now it can be allowed again.
-    await expect.poll(() => isLive(allowOf(1))).toBe(true);
+    await expect
+      .poll(() => {
+        vi.advanceTimersByTime(ARMING_DELAY_MS);
+        return isLive(allowOf(1));
+      })
+      .toBe(true);
     await pressAt(middleOf(allowOf(1)));
     expect(answers()).toEqual([["q2", "allow"]]);
   });
