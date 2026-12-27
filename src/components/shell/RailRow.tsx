@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { StatusMark } from "#components/thread/StatusMark";
 import { useRecorderFeed } from "#hooks/useRecorderFeed";
 import { escapeForDisplay } from "#lib/display-escape";
@@ -58,8 +58,9 @@ export function TitleField({
   /** `typed` is null when nothing is to be changed. `stay`: a key ended it, and the focus goes back to the row. */
   readonly onDone: (typed: string | null, stay: boolean) => void;
 }): React.ReactElement {
-  // A field of one line drops the breaks, and that alone changes no title.
-  const line = title.replaceAll(/[\r\n]+/g, " ");
+  // What the field began with: its thread may get another name while it is open. A field of one
+  // line drops the breaks, and that alone changes no title.
+  const [line] = useState(() => title.replaceAll(/[\r\n]+/g, " "));
   const done = useRef(false);
   const end = (typed: string, stay: boolean): void => {
     // The field leaves when it is done, and a field that leaves is blurred once more.
