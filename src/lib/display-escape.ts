@@ -232,6 +232,10 @@ export function escapeForDisplay(value: string): string {
   return escapeWith(value, false);
 }
 
+/** The same for a text whose own lines stand where it is drawn (`white-space: pre-wrap`): only its line breaks stay. */
+export const escapeLines = (value: string): string =>
+  value.split("\n").map(escapeForDisplay).join("\n");
+
 /**
  * The same escaping for a value the call site knows is a path (a worktree
  * path, a project root, a file path from the backend), so a Windows path

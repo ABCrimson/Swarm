@@ -2,9 +2,9 @@
 // invented projects, seen on 24 December 2026 at 07:01 in UTC-6. The rows are
 // envelopes as the log keeps them, in seq order (`threads-fixture.ndjson`, one
 // per line). Left out are most of the old turns; the spawns stay, so a thread
-// numbers its turns from the first one that is here. It is the log of an older
-// build, which recorded no message, no start of a turn and no end of a question:
-// a suite about those writes its own rows.
+// numbers its turns from the first one that is here. It holds the message and the
+// start of each agent's turn but the oldest ("tabs"), which a build that recorded
+// neither ran; two messages that wait; and who or what ended a question.
 
 import type { DomainEvent } from "#lib/event-bus";
 import { foldLog, type Recording } from "#lib/recorder/recording";

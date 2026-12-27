@@ -110,6 +110,28 @@ describe("the words over a turn", () => {
     expect(brief(turnsOf(recording, A, answeredBy("t", "a")))).toEqual([["t", 1, "Mine a", null]]);
   });
 
+  it("are not those of another window's message that was taken back, before the recording knows it", () => {
+    const theirs = (id: string) =>
+      sent(id, { clientRequestId: `theirs-${id}`, prompt: `For ${id}` });
+    const { items, streaming } = answeredBy("t");
+    const payload = { workerId: A, turnId: "x", requestId: "a", ...STOP, durationMs: 0 };
+    const back = { kind: "settled", id: "29", payload, unsent: true } as LiveTail["items"][number];
+    const tail = { items: [back, ...items], streaming, turnBubbles: new Map([["t", ""]]) };
+    const recording = log(spawned, theirs("a"), theirs("b"));
+    expect(brief(turnsOf(recording, A, tail))).toEqual([
+      ["a", null, "For a", "unsent"],
+      ["t", 1, "For b", null],
+    ]);
+  });
+
+  it("are still of a message that waits where the chat heard a turn end, and not that it was never sent", () => {
+    const payload = { workerId: A, turnId: "t", requestId: "a", status: "ok", durationMs: 1 };
+    const items = [{ kind: "settled", id: "3", payload } as LiveTail["items"][number]];
+    const recording = log(spawned, sent("a", { prompt: "Fix It" }));
+    const turns = turnsOf(recording, A, { items, streaming: new Map() });
+    expect(turns.map(({ unstarted }) => unstarted)).not.toContain("unsent");
+  });
+
   // A turn that this window began none of, as an event says it or the server's list.
   it.each(["", "listed"])(
     "are not lent to a new turn while another window's message waits before them: %j",

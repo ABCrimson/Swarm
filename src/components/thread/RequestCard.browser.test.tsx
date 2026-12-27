@@ -90,6 +90,12 @@ function asking(input: object, reason: string | null = null): PermissionRequest 
 
 const allow = page.getByRole("button", { name: "Allow Once" });
 const deny = page.getByRole("button", { name: "Deny" });
+/** A press in this very task, which no driver is as quick as. */
+const clickNow = (name: string): void => {
+  const button = [...host.querySelectorAll("button")].find((one) => one.textContent === name);
+  if (button === undefined) throw new Error(`No ${name}`);
+  button.click();
+};
 const well = page.getByRole("region", { name: "The Exact Command, 17 Lines" });
 const live = "false";
 const answers = () =>
@@ -111,7 +117,7 @@ function needQuick(context: TestContext): void {
 describe("RequestCard in a browser", () => {
   beforeEach(async () => {
     vi.mocked(agentPermissionRespond).mockReset().mockResolvedValue({ applied: true });
-    useAnswers.setState({ answers: new Map() });
+    useAnswers.setState({ answers: new Map(), reasons: new Map() });
     log = recording;
     presses = [];
     window.addEventListener("click", note, true);
@@ -592,6 +598,37 @@ describe("RequestCard in a browser", () => {
     expect(answers()).toEqual([]);
     await expect.element(allow).toHaveAttribute("aria-disabled", live);
   });
+
+  it("starts the half second again when the text box opens and pushes the buttons", async () => {
+    mount();
+    await expect.element(deny).toHaveAttribute("aria-disabled", live);
+    const before = deny.element().getBoundingClientRect().top;
+    clickNow("Say Why");
+    expect(deny.element().getBoundingClientRect().top).toBeGreaterThan(before + 2);
+    clickNow("Deny");
+    expect(answers()).toEqual([]);
+    await userEvent.keyboard("Not Today");
+    await expect.element(deny).toHaveAttribute("aria-disabled", live);
+    await userEvent.click(deny);
+    expect(vi.mocked(agentPermissionRespond).mock.lastCall?.slice(2)).toEqual([
+      "deny",
+      "Not Today",
+    ]);
+  });
+
+  it.each(["{Enter}", " "])(
+    "opens an empty text box with the key %j, which is no letter of it",
+    async (key) => {
+      mount();
+      const why = page.getByRole("button", { name: "Say Why" }).element();
+      if (!(why instanceof HTMLElement)) throw new Error("No Say Why");
+      why.focus();
+      await userEvent.keyboard(key);
+      const box = page.getByRole("textbox", { name: "Why Not" });
+      await expect.element(box).toHaveFocus();
+      await expect.element(box).toHaveValue("");
+    },
+  );
 
   it("answers nothing when the card moved under a Space that was down", async () => {
     mount();

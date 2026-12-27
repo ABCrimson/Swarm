@@ -654,6 +654,24 @@ describe("a long name", () => {
     expect(pane.scrollHeight).toBe(pane.clientHeight);
   });
 
+  it("shows the reason of a denial on the lines it was written on", async () => {
+    const asked = EVENTS.find(({ seq }) => seq === night.seqOf("stillWaiting"));
+    if (asked === undefined) throw new Error("Nothing waits");
+    await mount(1220, 824);
+    await page.getByRole("button", { name: "Show It" }).click();
+    await expect.poll(() => host?.querySelector(".rec-card")).toBeTruthy();
+    const { workerId, turnId, requestId } = Object(asked.payload);
+    const ended = { workerId, turnId, requestId, by: "user", decision: "deny" };
+    const payload = { ...ended, note: "Not Now.\nUse The Copy" };
+    say({ seq: LAST + 1, ts: Date.now(), type: "agent_permission_resolved", payload });
+    const answer = () =>
+      [...(host?.querySelectorAll<HTMLElement>(".rec-card dd") ?? [])].find((field) =>
+        field.textContent.startsWith("You Denied It"),
+      );
+    await expect.poll(() => answer()?.textContent).toMatch(/: Not Now\.\nUse The Copy$/);
+    expect(answer()?.clientHeight).toBeGreaterThan(30);
+  });
+
   it.each([880, 1060])("has at most two lines of the card in a box %i wide", async (width) => {
     const name = "Customer Statement Importer";
     await mount(width, 824, { source: logOf(renamed("Search Index", name)) });

@@ -59,6 +59,12 @@ describe("a question that the log ends", () => {
       ["Denied", "ls -la", "Not\\u202E Now"],
       "Denied By You At 07:05: Not\\u202E Now",
     ],
+    // One line has no room for the second, and opened it has both.
+    [
+      ended("user", "denied", "Not Now.\n\nUse The Copy"),
+      ["Denied", "ls -la", "Not Now. Use The Copy"],
+      "Denied By You At 07:05: Not Now. Use The Copy",
+    ],
     [
       ended("timeout", "timedOut"),
       ["Auto-Denied", "ls -la"],

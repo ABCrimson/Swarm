@@ -1,7 +1,7 @@
 // The shell's words for time and money. The Recorder's `elapsed` floors to one
 // unit; a deadline and a receipt need the seconds.
 
-import { escapeForDisplay } from "#lib/display-escape";
+import { escapeForDisplay, escapeLines } from "#lib/display-escape";
 import { clock } from "#lib/recorder/clock";
 import type { PermissionRequest } from "#lib/recorder/recording";
 import { dollars, providerName } from "#lib/recorder/words";
@@ -40,7 +40,8 @@ export function endedWords(
   const name = provider === null ? "The Provider" : providerName(provider);
   switch (by) {
     case "user": {
-      const why = note === null ? "" : `: ${escapeForDisplay(note)}`;
+      // The box it is written in takes more than one line.
+      const why = note === null ? "" : `: ${escapeLines(note)}`;
       return `${outcome === "allowed" ? "Allowed" : "Denied"} By You${at}${why}`;
     }
     case "timeout":
@@ -85,7 +86,8 @@ const short = (tokens: number): string => THOUSANDS.format(tokens).replace("K", 
 /**
  * The line under the message box. A price is said only as far as the provider
  * reported one; `reports` is the lane's `priced`: false when it never does.
- * `ended`: no turn follows, and none that is open will report a price.
+ * `ended`: no turn follows, and none that is open will report a price. Nor does
+ * one follow messages that were all withdrawn, until another is sent.
  */
 export function costLine(
   turns: readonly ThreadTurn[],
@@ -97,10 +99,12 @@ export function costLine(
   const priced = settled.flatMap(({ receipt }) => receipt.dollars ?? []);
   const window = context && `${short(context.used)} Of ${short(context.window)} Tokens`;
   const whole = turns.every(({ number, unstarted }) => number !== null || unstarted !== null);
+  const over =
+    ended || (turns.length > 0 && turns.every(({ unstarted }) => unstarted === "unsent"));
   const price =
     priced.length > 0
       ? `${dollars(priced.reduce((sum, one) => sum + one, 0))} ${!whole ? "In What Is Loaded" : ended ? "In Total" : "So Far"}`
-      : settled.length > 0 || reports === false || ended
+      : settled.length > 0 || reports === false || over
         ? "No Price Reported"
         : "The Price Shows When The Turn Ends";
   return [window, price].filter((part) => part !== null).join(", ");

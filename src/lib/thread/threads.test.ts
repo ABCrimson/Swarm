@@ -85,7 +85,7 @@ describe("threadsOf", () => {
       kind: "agent",
       provider: "claude_code",
       model: "claude-opus-5-6",
-      tier: null,
+      tier: "write_enabled",
       open: null,
       repoRoot: "/home/dev/src/almanac",
       baseCommit: "31aec663836a56f68c43fb5304371088879c31f7",
@@ -384,6 +384,8 @@ describe("railOrder", () => {
     expect(keys(railOrder(rows, []).get("needs_you"))).toEqual([
       "backfill",
       "search-index",
+      // It waits for the first.
+      "columnar",
       "loader",
       "stations",
     ]);
@@ -396,6 +398,7 @@ describe("railOrder", () => {
       "stations",
       "search-index",
       "backfill",
+      "columnar",
     ]);
   });
 

@@ -1083,6 +1083,8 @@
     dd {
       min-width: 0;
       overflow-wrap: anywhere;
+      /* The reason of a denial can have more than one line. */
+      white-space: pre-wrap;
     }
 
     h3 {
