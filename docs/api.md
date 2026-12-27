@@ -1955,7 +1955,7 @@ for (;;) {
 }
 ```
 
-The log has no index on the worker, so a call reads through every row of the stretch it covers: use it for one opened thread, never for each row of a list ([Reading One Thread](performance.md#reading-one-thread)).
+The log has no index on the worker, so a call without `types` reads through every row of the stretch it covers: use it for one opened thread, never for each row of a list ([Reading One Thread](performance.md#reading-one-thread)). A call for `worker_spawned` alone reads the rows of that type only, and names a thread that began long ago (`src/lib/thread/names.ts`).
 
 **Errors:** plain strings. `Invalid Arguments: ...`, also `Invalid Arguments: At Most 64 Event Types`; ``Invalid UUID "<workerId>": ...``; `Too Many Reads Are Running. Try Again.` when four of these reads run and none ends within 10 s; and the text of a log that cannot be read.
 

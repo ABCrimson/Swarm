@@ -125,7 +125,15 @@ describe("a thread in the home folder", () => {
 
 describe("a thread whose beginning only its own read has", () => {
   it("is called and placed by it once nobody else tells of its worker", () => {
-    expect(rowIn([killed], null)).toMatchObject({ title: ME.slice(0, 8), titleFrom: "id" });
+    expect(rowIn([killed], null)).toMatchObject({ title: "Older Thread", titleFrom: "log" });
+    // What it was asked tells it from others until its name is read.
+    const prompt = "\nMend the table\nof the tides";
+    const asked = event(890, "agent_turn_requested", { requestId: "r9", prompt });
+    const words = { title: "Mend the table", titleFrom: "log" };
+    expect(rowIn([asked, killed], null)).toMatchObject(words);
+    // A log that is here from its first event on has no name for it.
+    const recording = foldLog([asked, killed]);
+    expect(rowIn([], null, { recording })).toMatchObject({ ...words, titleFrom: "nothing" });
     expect(rowIn([killed], learned(OLD))).toMatchObject({
       title: "Old Tides",
       titleFrom: "worker",

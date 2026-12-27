@@ -5,12 +5,14 @@ import { fields } from "#lib/recorder/payload";
 import {
   type Lane,
   onlyReceipt,
+  type Prompt,
   type Recording,
   SILENT_AFTER_MS,
   tornAfter,
 } from "#lib/recorder/recording";
 import { type Beginning, beginningOf, modelOf } from "#lib/thread/beginning";
 import type { LiveSession } from "#lib/thread/live";
+import { nameOf } from "#lib/thread/name";
 import {
   mostUrgent,
   type StatusInput,
@@ -49,7 +51,11 @@ export interface ThreadRow {
   readonly id: string;
   /** As recorded: escape it where it is drawn. */
   readonly title: string;
-  readonly titleFrom: "person" | "worker" | "id";
+  /**
+   * `log`: its name is in the part of the log before the one that is loaded (`names.ts`). Until it is
+   * read, and where a thread has none, the title is what the thread was asked, or a word for it.
+   */
+  readonly titleFrom: "person" | "worker" | "log" | "nothing";
   readonly kind: "agent" | "chat" | "terminal" | "unknown";
   readonly status: ThreadStatus;
   /** Whether `status` is only what was so before a part of the log that could not be read: say that, not the status. */
@@ -185,6 +191,20 @@ function waitedFor(
   });
 }
 
+/** What a message would have named its thread, which every publication of the log asks anew. */
+const nameBy = new WeakMap<Prompt, string>();
+
+/** What stands for the name of a thread that has none here: the first that is known of what it was asked. */
+function wordsFor(lane: Lane | null): string {
+  const asked = lane?.prompts.find(({ text }) => text !== null && text.trim() !== "");
+  if (asked?.text == null) {
+    return lane !== null && lane.spawn === null ? "Older Thread" : "Unnamed Thread";
+  }
+  const known = nameBy.get(asked) ?? nameOf(asked.text);
+  nameBy.set(asked, known);
+  return known;
+}
+
 function rowOf(
   id: string,
   sources: ThreadSources,
@@ -214,6 +234,8 @@ function rowOf(
   const gone = over || sources.sessionsListed || agentGone(lane);
   const beginning = beginningOf(lane, parent, sources.begun.get(id));
   const name = worker?.name ?? beginning.name;
+  const { recording } = sources;
+  const isPart = recording !== null && (recording.earlier || recording.tears.length > 0);
   // The live session says where it stands also where the log that has its start is not here.
   const { root, inHome } =
     beginning.root === null && session !== undefined
@@ -221,8 +243,15 @@ function rowOf(
       : beginning;
   return {
     id,
-    title: facts.title ?? name ?? id.slice(0, 8),
-    titleFrom: facts.title !== null ? "person" : name !== null ? "worker" : "id",
+    title: facts.title ?? name ?? wordsFor(lane),
+    titleFrom:
+      facts.title !== null
+        ? "person"
+        : name !== null
+          ? "worker"
+          : worker === undefined && lane?.spawn === null && isPart
+            ? "log"
+            : "nothing",
     kind: session === undefined ? beginning.kind : "agent",
     status,
     // What the live session said last is not the log's to miss.

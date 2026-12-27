@@ -588,3 +588,14 @@ async function append(
     }
   }
 }
+
+const feeds = new WeakMap<LogSource, RecorderFeed>();
+
+/** The one reader of a log, for as many recorders as are mounted on it. */
+export function feedOf(source: LogSource): RecorderFeed {
+  const known = feeds.get(source);
+  if (known !== undefined) return known;
+  const feed = new RecorderFeed(source);
+  feeds.set(source, feed);
+  return feed;
+}

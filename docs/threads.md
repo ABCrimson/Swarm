@@ -442,10 +442,19 @@ own (`ThreadHistory` in `history.ts`), which pages back through `worker_events` 
   nothing of the state.
 - **Nobody has to load every turn for that** (`tell` in `history.ts`). A thread that is open and read only in part has
   the few events that say it asked for by their types, once, and again at the next visit or the next page when that read
-  failed. Without them the thread would turn into its id when its worker is killed. They fill no gap and show no turn.
+  failed. Without them the thread would lose its name when its worker is killed. They fill no gap and show no turn.
 - **What was learned is kept for as long as the window lives** (`beginnings.ts`), also when the pages of the thread were
   let go, for the 1,000 threads that were open last or whose worker left the list last. A thread whose beginning could
   not be read has it only from the shared log, its worker and the live session.
+- **A row whose thread was named before the loaded log asks for the name once it is in view** (`names.ts`): the one
+  `worker_spawned`, which the server finds by its type. One row asks at a time, while the page is idle, the newest first,
+  at most 200 in the life of a window, and never again after an answer, also one without a name. None asks while the
+  shared log still reads, earlier events or what a tear lacks, because that may bring the name. A read that failed is
+  tried once more when the stream attaches anew, and a server that does not know the command is asked no more.
+- **Only the name is taken from it** (`noteName`). The repository and the parent of the thread would move its row to
+  another group while somebody aims at it; they come when the thread is opened. Until the name is here the row says
+  what the thread was asked first of what is loaded (`nameOf`, which names a new thread), or "Older Thread". A worker
+  that was started without a name is an "Unnamed Thread" where nothing says what it was asked.
 
 ## Who Sends What Waits
 

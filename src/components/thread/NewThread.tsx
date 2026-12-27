@@ -16,7 +16,7 @@ import { onAttached } from "#lib/event-bus";
 import { errorMessage } from "#lib/is-error";
 import { getPersistedRepoRoot } from "#lib/project-root";
 import { hasCapability, validateRepoRoot } from "#lib/tauri";
-import { nameOf } from "#lib/thread/actions";
+import { nameOf } from "#lib/thread/name";
 import {
   AGENT_PROVIDERS,
   type AgentProvider,

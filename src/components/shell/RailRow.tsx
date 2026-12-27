@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { StatusMark } from "#components/thread/StatusMark";
 import { useRecorderFeed } from "#hooks/useRecorderFeed";
 import { escapeForDisplay } from "#lib/display-escape";
@@ -144,6 +144,24 @@ function RowNote({
   );
 }
 
+/** Asks for the name of a thread that began before the loaded log, once its row is in view. */
+function useName({ id, titleFrom, lastSeq }: ThreadRow): React.RefObject<HTMLLIElement | null> {
+  const lineRef = useRef<HTMLLIElement>(null);
+  const isInLog = titleFrom === "log";
+  useEffect(() => {
+    if (!isInLog) return;
+    const named = new AbortController();
+    import("#lib/thread/names").then(
+      ({ lookForName }) => {
+        if (lineRef.current !== null) lookForName(id, lineRef.current, lastSeq, named.signal);
+      },
+      (error: unknown) => console.error("RailRow: could not load what names a thread", error),
+    );
+    return () => named.abort();
+  }, [id, isInLog, lastSeq]);
+  return lineRef;
+}
+
 /**
  * One thread on one line: its mark, its title and its age. A list with room for it says under them what it
  * asks (`asks`), and the rail puts the question itself there (`children`), beside the button and not in it.
@@ -195,6 +213,7 @@ export function RailRow({
   readonly children?: React.ReactNode;
 }): React.ReactElement {
   const { id, status, unheard } = row;
+  const lineRef = useName(row);
   const isAway = useLostAt() !== null;
   const family = heardKind(row.family, isAway);
   const own = heardKind(status.kind, isAway);
@@ -204,7 +223,7 @@ export function RailRow({
   const tab = tabbable ? 0 : -1;
   return (
     // The field of a title is no row, and the digits count it as one.
-    <li data-row={id}>
+    <li ref={lineRef} data-row={id}>
       {onRenamed !== undefined ? (
         <TitleField title={row.title} onDone={onRenamed} />
       ) : (

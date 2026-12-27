@@ -138,7 +138,12 @@ describe("threadsOf", () => {
     const id = "0f4d3c2b-1a09-4877-a665-544332211000";
     const worker: Worker = { id, state: "running", startedAt: "2026-12-24T12:00:00Z" };
     const row = threadsOf({ ...sources, workers: new Map([...workers, [id, worker]]) }).get(id);
-    expect(row).toMatchObject({ title: "0f4d3c2b", titleFrom: "id", kind: "unknown", open: null });
+    expect(row).toMatchObject({
+      title: "Unnamed Thread",
+      titleFrom: "nothing",
+      kind: "unknown",
+      open: null,
+    });
     expect(row?.status.kind).toBe("new");
   });
 

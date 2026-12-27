@@ -27,6 +27,12 @@ export function noteBeginning(thread: string, { lanes, log }: Recording): void {
   keep(thread, beginningOf(lane, spawn?.originWorker ?? null, kept));
 }
 
+/** Keeps that `thread` is called `name`, by its start: nothing else of it, or its row would go to another group. */
+export function noteName(thread: string, name: string): void {
+  const kept = useBeginnings.getState().threads.get(thread) ?? NOTHING;
+  keep(thread, { ...kept, name: kept.name ?? name });
+}
+
 /** Keeps what the list of workers said of one that has left it. */
 function noteWorker({ id, name, worktreePath, branch, repoRoot, baseCommit }: Worker): void {
   const kept = useBeginnings.getState().threads.get(id) ?? NOTHING;
