@@ -34,15 +34,17 @@
 //!
 //! # A damaged file is never overwritten blindly
 //!
-//! A missing file is an empty config. [`read_value_checked`]
-//! (`read_config`) reports a file that cannot be read or parsed as an
-//! error, never as an unset key. [`read_value`] reads it as "not
+//! A missing file is an empty config, and a blank one is not: Swarm never
+//! leaves one, so what it held is lost. [`read_value_checked`]
+//! (`read_config`) reports a file that cannot be read or parsed, a blank
+//! one included, as an error, never as an unset key. [`read_value`] reads it as "not
 //! configured", for the backend's own reads, which go on without the value;
 //! `unread_notice` then tells the user, at startup and at a ship commit.
 //! [`write_value`] rewrites the whole file, so it is strict: it
 //! refuses when the file exists but cannot be read, and it moves a
 //! malformed file aside (`swarm-config.json.corrupt-<unix ms>`) before
 //! writing, so a hand-edit typo can never silently cost every other key.
+//! A blank file has nothing to keep, and is written over.
 //!
 //! # Concurrency and durability
 //!
@@ -92,7 +94,7 @@ fn holds_secret(map: &Map<String, Value>) -> bool {
 }
 
 /// The secret entries `swarm-config.json` holds; none when the file is
-/// missing, malformed or unreadable.
+/// missing, blank, malformed or unreadable.
 fn file_secrets(paths: &Paths) -> Map<String, Value> {
     let _guard = CONFIG_LOCK.lock();
     match state_file::read_object(&config_path(paths)) {
@@ -296,8 +298,8 @@ pub fn read_value(paths: &Paths, key: &str) -> Option<Value> {
 
 /// Like [`read_value`], for the `read_config` command.
 ///
-/// A file that cannot be read or parsed is an error, so the caller does
-/// not take a locked, permission-denied or damaged file for an unset key.
+/// A file that cannot be read or parsed is an error, so the caller does not
+/// take a locked, permission-denied, damaged or blank file for an unset key.
 ///
 /// # Errors
 ///
@@ -331,6 +333,7 @@ fn read_file(paths: &Paths) -> Result<Map<String, Value>, AppError> {
     let why = match state_file::read_object(&path) {
         Ok(StoredObject::Object(map)) => return Ok(map),
         Ok(StoredObject::Missing) => return Ok(Map::new()),
+        Ok(StoredObject::Blank) => "It Is Empty".to_owned(),
         Ok(StoredObject::Malformed) => "It Is Not A JSON Object".to_owned(),
         Err(e) => e.to_string(),
     };
@@ -392,7 +395,7 @@ fn write_plain(paths: &Paths, key: &str, value: Value) -> Result<bool, AppError>
 
     let mut map = match state_file::read_object(&path) {
         Ok(StoredObject::Object(map)) => map,
-        Ok(StoredObject::Missing) => Map::new(),
+        Ok(StoredObject::Missing | StoredObject::Blank) => Map::new(),
         Ok(StoredObject::Malformed) => {
             let aside = state_file::quarantine(&path)
                 .map_err(|e| config_error("Move Aside The Malformed", e))?;
@@ -528,6 +531,33 @@ mod tests {
             Some(json!("sk-ant-stored"))
         );
         assert_eq!(config_text(&paths), "[1, 2]", "the file is untouched");
+    }
+
+    /// A file that is there and blank, as a cut write or a full disk leaves
+    /// it, holds no settings and is not read as "nothing is set" either. A
+    /// write begins a new file in its place, with nothing to keep.
+    #[test]
+    fn test_a_blank_file_is_an_error_until_a_write_begins_a_new_one() {
+        let (dir, _cleanup) = temp_dir("config");
+        let paths = paths(&dir);
+        for blank in ["", " \r\n\t"] {
+            fs::write(config_path(&paths), blank).unwrap();
+            for key in ["max_workers", API_KEY] {
+                assert_matches!(
+                    read_value_checked(&paths, key),
+                    Err(AppError::Config(msg)) if msg.starts_with("Failed To Read")
+                        && msg.ends_with(": It Is Empty")
+                );
+            }
+            assert_eq!(read_value(&paths, "max_workers"), None);
+
+            write_value(&paths, "max_workers", json!(8)).unwrap();
+            assert_eq!(
+                read_value_checked(&paths, "max_workers").unwrap(),
+                Some(json!(8))
+            );
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "nothing set aside");
+        }
     }
 
     /// A non-object top level (e.g. `[]`) is malformed too, never

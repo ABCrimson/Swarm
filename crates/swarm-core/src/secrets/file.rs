@@ -46,7 +46,7 @@ impl FileStore {
     fn read(&self) -> Result<serde_json::Map<String, Value>, AppError> {
         match state_file::read_object(&self.path) {
             Ok(StoredObject::Object(map)) => Ok(map),
-            Ok(StoredObject::Missing) => Ok(serde_json::Map::new()),
+            Ok(StoredObject::Missing | StoredObject::Blank) => Ok(serde_json::Map::new()),
             Ok(StoredObject::Malformed) => {
                 tracing::warn!("swarm-secrets.json is malformed; reading it as holding no secrets");
                 Ok(serde_json::Map::new())
@@ -64,7 +64,7 @@ impl FileStore {
         let _guard = SECRETS_LOCK.lock();
         let mut map = match state_file::read_object(&self.path) {
             Ok(StoredObject::Object(map)) => map,
-            Ok(StoredObject::Missing) => serde_json::Map::new(),
+            Ok(StoredObject::Missing | StoredObject::Blank) => serde_json::Map::new(),
             Ok(StoredObject::Malformed) => {
                 let aside = state_file::quarantine(&self.path)
                     .map_err(|e| self.error("Move Aside The Malformed", &e))?;
