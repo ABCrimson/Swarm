@@ -39,10 +39,14 @@ describe("Home", () => {
   it("says how many threads need you, and opens one", async () => {
     const onOpen = vi.fn();
     render(<Home threads={threads} onOpen={onOpen} />);
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^\d Threads Need You$/);
+    // The rail has a fourth there: a parent that only waits for one of these.
+    expect(rows.get(THREADS.columnar.id)?.family).toBe("needs_you");
+    expect(threads.order.get("needs_you")).toHaveLength(4);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("3 Threads Need You");
     // The list has its name on screen.
-    const count = screen.getAllByRole("listitem").length;
-    expect(screen.getByRole("list", { name: `${count} Threads Need You` })).toBeVisible();
+    expect(screen.getByRole("list", { name: "3 Threads Need You" })).toBeVisible();
+    expect(screen.getAllByRole("listitem")).toHaveLength(3);
+    expect(screen.queryByRole("button", { name: /Columnar Segments For/ })).toBeNull();
     const first = screen.getAllByRole("listitem")[0];
     expect(first).toHaveTextContent("Backfill");
     // What the rail beside it does not say.

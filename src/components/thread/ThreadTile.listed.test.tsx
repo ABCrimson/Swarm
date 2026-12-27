@@ -150,7 +150,7 @@ describe("the card of a question that the server's list names", () => {
     vi.useFakeTimers({ now: NOW });
     installIntersectionObserver({ intersecting: true });
     fold = new LogFold();
-    useAnswers.setState({ answers: new Map() });
+    useAnswers.setState({ answers: new Map(), reasons: new Map() });
     useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
     useWorkerStore.setState({
       listed: true,

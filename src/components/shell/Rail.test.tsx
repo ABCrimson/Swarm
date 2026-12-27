@@ -134,6 +134,22 @@ describe("Rail", () => {
     expect(ready.retry).toHaveBeenCalledOnce();
   });
 
+  it("marks a parent by the child that asks, also when a part of the log after the parent is missing", () => {
+    const { id } = THREADS.columnar;
+    const row = rows.get(id);
+    if (row === undefined) throw new Error("No parent");
+    const cut = new Map(rows).set(id, { ...row, unheard: true });
+    show({ ...ready, rows: cut, order: railOrder(cut, []) });
+    const asking = screen.getByRole("region", { name: "Needs You" });
+    const parent = within(asking).getByRole("button", { name: /Not Read$/ });
+    // It asks nothing itself.
+    const mark = within(parent).getByRole("img", { name: "A Thread It Started: Needs You" });
+    expect(mark).toHaveAttribute("data-child");
+    expect(within(asking).getAllByRole("img", { name: "Needs You" })[0]).not.toHaveAttribute(
+      "data-child",
+    );
+  });
+
   it("does not say what a thread does when a part of the log after it could not be read", () => {
     const [id, row] = [...rows].find(([, { status }]) => status.kind === "working") ?? [];
     if (id === undefined || row === undefined) throw new Error("Nobody works");

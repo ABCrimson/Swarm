@@ -16,6 +16,7 @@ import { useColorTheme } from "#hooks/useColorTheme";
 import { useKeptFocus } from "#hooks/useKeptFocus";
 import { useNavigate } from "#hooks/useNavigate";
 import { useThreads } from "#hooks/useThreads";
+import { needing } from "#lib/thread/threads";
 import { needYou } from "#lib/thread/words";
 import { type Place, reduceTiles, tilesAtom } from "#store/places";
 import { classicPageAtom } from "#store/ui";
@@ -36,7 +37,7 @@ export function ThreadShell(): React.ReactElement {
   const thread = place?.kind === "thread" ? threads.rows.get(place.id) : undefined;
   const focused = thread?.id ?? null;
   // The open thread says by itself that it waits.
-  const waiting = (threads.order.get("needs_you") ?? []).filter((id) => id !== focused).length;
+  const waiting = needing(threads.rows, threads.order).filter(({ id }) => id !== focused).length;
   const go = (to: Place): void => setTiles((was) => reduceTiles(was, { do: "open", place: to }));
   const open = (id: string): void => go({ kind: "thread", id });
   const goHome = (): void => go({ kind: "home" });

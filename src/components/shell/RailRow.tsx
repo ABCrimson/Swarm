@@ -47,7 +47,8 @@ export function RailRow({
 }): React.ReactElement {
   const { id, family, status, unheard } = row;
   const title = escapeForDisplay(row.title);
-  const known = !unread && !unheard;
+  // What a child of it asks is known, whatever is not known of the thread itself.
+  const known = !unread && (!unheard || family !== status.kind);
   return (
     <li>
       <button
@@ -59,7 +60,7 @@ export function RailRow({
         tabIndex={tabbable ? 0 : -1}
         onClick={() => onOpen(id)}
       >
-        {known && <StatusMark kind={family} tip />}
+        {known && <StatusMark kind={family} child={family !== status.kind} tip />}
         <span className="row-title" dir="auto" title={title}>
           {title}
         </span>

@@ -288,7 +288,8 @@ describe("nextNeeding", () => {
       // Its failure was seen when what it stands under was put to sleep.
       rowOf("q", "failed", rests, { snoozedUntil: NOW + 1, seenSeq: ended }),
       rowOf("e", "failed", { status: failed, parent: "q" }),
-      rowOf("r", "failed", rests, { settledAt: NOW }),
+      // One that failed before its parent was put away does not count for it.
+      rowOf("r", "idle", {}, { settledAt: NOW }),
       rowOf("f", "failed", { status: failed, parent: "r" }),
     ];
     const rows = new Map(all.map((row) => [row.id, row]));

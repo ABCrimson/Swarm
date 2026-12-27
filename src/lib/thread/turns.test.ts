@@ -24,6 +24,14 @@ function turnOf(id: string): ThreadTurn {
 const { id: TIDES } = THREADS.tides;
 const OPEN = "e85f9766-dea2-413b-b0ad-0c88b21800f9";
 
+/** The log of a daemon that records no message: only the order says whose words are whose. */
+const unnamed = foldLog(
+  threadEvents.flatMap(({ causeSeq: _, ...event }) =>
+    /^agent_turn_(?:requested|dispatched)$/.test(event.type) ? [] : [event],
+  ),
+  NOW,
+);
+
 function tail(more: Partial<LiveTail>): LiveTail {
   return { items: [], streaming: new Map(), ...more };
 }
@@ -794,10 +802,10 @@ describe("stepKind", () => {
 describe("turnsOf", () => {
   it("numbers the turns only when the first of them is loaded", () => {
     const numbers = (log: Recording) => turnsOf(log, TIDES, null).map(({ number }) => number);
-    expect(numbers(recording)).toEqual([1, 2]);
+    expect(numbers(recording)).toEqual([1, 2, 3]);
     // The first page of a long log begins after the spawn.
     const page = threadEvents.filter(({ type }) => type !== "worker_spawned");
-    expect(numbers(foldLog(page, NOW))).toEqual([null, null]);
+    expect(numbers(foldLog(page, NOW))).toEqual([null, null, null]);
   });
 
   it("does not number a turn that comes after a part that could not be read", () => {
@@ -868,7 +876,9 @@ describe("turnsOf", () => {
     const event = block(seq, words);
     const key = `${OPEN}:0`;
     const said = (turns: readonly ThreadTurn[]) =>
-      turns.at(-1)?.items.flatMap((item) => (item.kind === "say" ? [item.text] : [])) ?? [];
+      turns
+        .find(({ id }) => id === OPEN)
+        ?.items.flatMap((item) => (item.kind === "say" ? [item.text] : [])) ?? [];
     const before = said(turnsOf(recording, TIDES, null));
 
     // Streaming, then the block itself, then the recording that holds it: the words are there once, always.
@@ -885,7 +895,7 @@ describe("turnsOf", () => {
 
   it("puts what was typed here above its turn, and at the end until the turn begins", () => {
     const asked = { kind: "user", id: "mine", text: "And the moon?", failure: null } as const;
-    const early = turnsOf(recording, TIDES, tail({ items: [asked] }));
+    const early = turnsOf(unnamed, TIDES, tail({ items: [asked] }));
     expect(early.at(-1)).toMatchObject({
       id: "mine",
       number: 3,
@@ -895,7 +905,7 @@ describe("turnsOf", () => {
     const seq = recording.log.seqAt(Number.POSITIVE_INFINITY) + 1;
     const payload = block(seq, "It Is Full.", "next").payload as AgentBlockPayload;
     const later = turnsOf(
-      recording,
+      unnamed,
       TIDES,
       tail({ items: [asked, { kind: "block", id: `${seq}`, payload }] }),
     );
@@ -922,7 +932,7 @@ describe("turnsOf", () => {
         payload: block(newest + 1, "Still At It.").payload as AgentBlockPayload,
       },
     ];
-    const turns = turnsOf(recording, TIDES, tail({ items }));
+    const turns = turnsOf(unnamed, TIDES, tail({ items }));
     expect(turns.find(({ id }) => id === OPEN)?.prompt).toBeNull();
     expect(turns.at(-1)).toMatchObject({ id: "mine", prompt: { text: "And the moon?" } });
     // The store knows it too, for a turn the log has no event of yet.
@@ -931,13 +941,13 @@ describe("turnsOf", () => {
     );
     for (const nobody of ["", "listed"]) {
       const theirs = tail({ items: next, turnBubbles: new Map([["next", nobody]]) });
-      expect(turnsOf(recording, TIDES, theirs).at(-2)).toMatchObject({ id: "next", prompt: null });
+      expect(turnsOf(unnamed, TIDES, theirs).at(-2)).toMatchObject({ id: "next", prompt: null });
     }
   });
 
   it("puts a message above its turn when the turn begins with a question", () => {
     const { id } = THREADS.backfill;
-    const turn = turnsOf(recording, id, null).at(-1);
+    const turn = turnsOf(unnamed, id, null).at(-1);
     const payload = {
       workerId: id,
       turnId: turn?.id ?? "",
@@ -949,7 +959,7 @@ describe("turnsOf", () => {
       { kind: "user", id: "mine", text: "Go On", failure: null },
       { kind: "permission", id: "494568", payload, state: "pending" },
     ];
-    const turns = turnsOf(recording, id, tail({ items }));
+    const turns = turnsOf(unnamed, id, tail({ items }));
     expect(turns.at(-1)).toMatchObject({ id: turn?.id, prompt: { text: "Go On" } });
   });
 

@@ -36,6 +36,14 @@ stopped, new, idle, ended. A new state needs a place in both.
 - **The queue holds the messages of every window** (`queueOf` in `threads.ts`): those that the log leaves waiting,
   what this window sent that the log does not hold yet, and what this browser still holds back (`withQueues` in
   `useThreads.ts`). A queue that waits for a word is not counted, because nothing of it goes out by itself.
+- **A parent stands where its most urgent child puts it** (`family` in `threads.ts`). A start names the worker that made
+  it, and only that makes a child. A child that was put away, or that is not heard of, counts for nothing, and one whose
+  turn ended before its parent was put away does not bring the parent back. What a child asks is known also where a part
+  of its parent's log is missing. A parent that needs you only for a child comes in behind whoever needs you as urgently,
+  has a hollow mark with a dot in it, and is not counted among those who need you (`needing`): nobody can do anything
+  there. A row that is on screen keeps its place (`railOrder`).
+- **"Waiting" is said only of a parent whose open call names its children** (`waitedFor`), by id or by name, in a tool
+  called `wait_for_workers` of any MCP server. Swarm has no such tool itself. Every other open call is work.
 - **A turn that a person stopped is "Stopped", also when its process had to be ended for that.** `cancelled` on its
   settlement says so. Only without it is a process that ended in the middle of a turn a failure.
 - **The state is said at the turn it speaks of,** which is not always the last one: a message that waits stands behind
@@ -99,6 +107,18 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
   command its directory and its description, which is a remark of the agent's, and beside a request of Codex's the
   reason. To every other tool a description is input to act on, so all of its fields are lines, those that are null
   too. Codex alone writes null for what it leaves out.
+- **A denial can say why, and an allowance never does.** "Say Why" opens a box over the answers, only for Claude Code:
+  Codex takes no words with an answer, and Swarm refuses a note for it. No key in the box answers anything. The box
+  moves the buttons, or takes its room from what is asked, so the card holds them as it does when anything else moves.
+  While words stand in it, Deny is the main button and Allow is held ("Empty The Box To Allow"): whoever wrote a reason
+  must not believe that it was read.
+- **What is written of a reason is not the card's.** The card goes when another thread is opened, while an answer is on
+  its way, and when the log takes over a question that the server's list named first. So `useAnswers` holds the words by
+  the name of the question (`nameOfQuestion`), which has no seq in it, until an answer went out or the box is closed.
+- **The focus never carries a reason into a message.** A question that ends by itself while somebody types hands the
+  focus to the transcript and not to the message box, whose Enter would send the rest of the sentence (`useHandOff`).
+  The next card of the same question gives it back to the box, also after a denial that did not go out, unless somebody
+  has typed a message by then.
 - **What a request does not say cannot be allowed** (`unsaidOf`, for the card and the classic chat). Codex may leave the
   command out, or blank, which is right only where it names a host to reach instead, and a question about a patch may
   have no changes (below). Such a card asks "For Permission", Allow is held for good, and Deny works.
@@ -304,8 +324,9 @@ their stylesheet are a chunk of their own that loads with the first visit.
   only the first gives way (`.ask-body` and `.ask-foot` in `shell.css`). A draft gives way before the command does, down
   to one line, and is back when the question is over. One part scrolls and not two: the command, or, in a window lower
   than 500 px, or lower than 660 px and narrower than 560 px, all that is asked, with the whole command in it. Below
-  420 px of height, or 480 px beside an answer that was not sent, the lines of the thread go first. "The card at every
-  size" (`RequestCard.sizes.browser.test.tsx`) measures this around every size at which the card changes its
+  420 px of height, or 480 px beside an answer that was not sent, the lines of the thread go first. The box for the
+  reason of a denial takes 84 px more, and in a window lower than 760 px one part scrolls while it is open. "The card
+  at every size" (`RequestCard.sizes.browser.test.tsx`) measures this around every size at which the card changes its
   layout.
 
 ## Colours

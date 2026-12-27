@@ -5,7 +5,7 @@ import { useNow } from "#hooks/useNow";
 import type { Threads } from "#hooks/useThreads";
 import { escapeForDisplay } from "#lib/display-escape";
 import { askedInShort } from "#lib/thread/ask";
-import type { ThreadRow } from "#lib/thread/threads";
+import { needing, type ThreadRow } from "#lib/thread/threads";
 import { needYou } from "#lib/thread/words";
 
 /** An age under a minute is in seconds. */
@@ -45,7 +45,7 @@ export function Home({
 }): React.ReactElement {
   const { status, rows, order } = threads;
   const now = useNow(TICK_MS);
-  const waiting = (order.get("needs_you") ?? []).flatMap((id) => rows.get(id) ?? []);
+  const waiting = needing(rows, order);
   return (
     <main className="tile" tabIndex={-1}>
       <div className="home">
