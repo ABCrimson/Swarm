@@ -1,8 +1,9 @@
 import { useAtomValue, useSetAtom } from "jotai";
+import { useLayoutEffect, useRef } from "react";
 import { type PageId, useNavigate } from "#hooks/useNavigate";
 import { useWaitingWorkers } from "#hooks/useWaitingWorkers";
 import {
-  currentPageAtom,
+  classicPageAtom,
   narrowWindowAtom,
   sidebarCollapsedAtom,
   sidebarIconsAtom,
@@ -35,7 +36,7 @@ function NavIcon({ children }: { readonly children: React.ReactNode }): React.Re
   );
 }
 
-/** Every page, in display order (matches the page host's order). */
+/** Every page in the page host's order, then the threads, which are a frame of their own. */
 const NAV_ITEMS: readonly NavItem[] = [
   {
     id: "dashboard",
@@ -131,6 +132,12 @@ const NAV_ITEMS: readonly NavItem[] = [
       </>
     ),
   },
+  {
+    // Swarm's own mark: lines of a log, each begun at its own moment.
+    id: "threads",
+    label: "Threads",
+    icon: <path d="M7.5 3.75h12.75M3.75 7.9h7.5M6 12h12M12.75 16.1h7.5M3.75 20.25H16.5" />,
+  },
 ];
 
 /** Index of the item the Arrow/Home/End keys move focus to, or `null` for other keys. */
@@ -158,12 +165,13 @@ function nextNavIndex(key: string, index: number): number | null {
  * Keyboard: the nav is one Tab stop (roving tabindex on the current
  * page's button, or the first button if the current page has none);
  * Arrow Up/Down, Home and End move between buttons, and the collapse button
- * is a Tab stop of its own after it. Navigation runs in
+ * is a Tab stop of its own after it. A focus on the page that is left goes to
+ * the new one's button. Navigation runs in
  * a transition (`useNavigate`), so the current page stays on screen
  * until the next one is ready.
  */
 export function Sidebar(): React.ReactElement {
-  const currentPage = useAtomValue(currentPageAtom);
+  const currentPage = useAtomValue(classicPageAtom);
   const collapsed = useAtomValue(sidebarIconsAtom);
   const narrow = useAtomValue(narrowWindowAtom);
   const setCollapsed = useSetAtom(sidebarCollapsedAtom);
@@ -173,6 +181,18 @@ export function Sidebar(): React.ReactElement {
     0,
     NAV_ITEMS.findIndex((item) => item.id === currentPage),
   );
+
+  const navRef = useRef<HTMLElement>(null);
+  const lastStopRef = useRef(tabStop);
+
+  // The page can change without a press here: from the palette, or while the
+  // threads hid this frame, which hears of it only once it is back.
+  useLayoutEffect(() => {
+    const buttons = navRef.current?.querySelectorAll<HTMLButtonElement>(":scope > button");
+    const left = buttons?.[lastStopRef.current];
+    lastStopRef.current = tabStop;
+    if (left !== undefined && left === document.activeElement) buttons?.[tabStop]?.focus();
+  }, [tabStop]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, index: number): void => {
     const next = nextNavIndex(e.key, index);
@@ -194,7 +214,11 @@ export function Sidebar(): React.ReactElement {
         </span>
       </div>
 
-      <nav className="flex flex-1 flex-col gap-0.5 px-2.5 py-3" aria-label="Page Navigation">
+      <nav
+        ref={navRef}
+        className="flex flex-1 flex-col gap-0.5 px-2.5 py-3"
+        aria-label="Page Navigation"
+      >
         {NAV_ITEMS.map((item, index) => {
           const isActive = item.id === currentPage;
           const waiting = item.id === "workers" ? waitingCount : 0;

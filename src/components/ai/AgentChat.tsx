@@ -3,14 +3,19 @@ import { toast } from "sonner";
 import { Button } from "#components/ui/Button";
 import { CodeText } from "#components/ui/CodeText";
 import { Pill, type PillTone } from "#components/ui/Pill";
-import { useArmed } from "#hooks/useArmed";
+import { ARMING_DELAY_MS, useArmed } from "#hooks/useArmed";
+import { useShownRows } from "#hooks/useShownRows";
+import { useShownToEnd } from "#hooks/useShownToEnd";
 import { useWholeRequest, type WholeRequest } from "#hooks/useWholeRequest";
-import { changesOf, readAfterDeadline, readSessionList } from "#lib/agent-attach";
+import { readAfterDeadline, readSessionList } from "#lib/agent-attach";
 import type { PermissionDecision, ResolvedBy } from "#lib/agent-events";
 import { PROVIDER_LABELS } from "#lib/agent-events";
 import { escapeForDisplay, settledStreamText, spellInvisibleInCode } from "#lib/display-escape";
+import { pluralize } from "#lib/format";
 import { errorMessage } from "#lib/is-error";
+import { isUnacknowledged } from "#lib/recorder/recording";
 import { agentCancel, agentPermissionRespond, agentSendTurn } from "#lib/tauri";
+import { unsaidOf } from "#lib/thread/ask";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
 import { isOutcomeUnknown } from "#lib/transport";
 import {
@@ -25,10 +30,11 @@ import {
   ApprovalArgList,
   ApprovalBlockedReason,
   HOLD_REASON,
+  type Unshown,
   useApprovalReview,
 } from "./ApprovalArgs.tsx";
 import { Composer } from "./Composer.tsx";
-import { type Endings, endingsOf, namedCall } from "./endings.ts";
+import { type Endings, endingsOf } from "./endings.ts";
 import { ToolCallDisplay } from "./ToolCallDisplay.tsx";
 
 interface AgentChatProps {
@@ -62,9 +68,10 @@ const FAILURE_LABELS = {
 
 /** What the log says ended a question comes first; the state alone covers the rest, and a log that does not say. */
 function permissionLabel(
-  { state, by }: Pick<PermissionItem, "state" | "by">,
+  { state, by, why }: Pick<PermissionItem, "state" | "by" | "why">,
   subclass: string | null | undefined,
 ): string {
+  if (why !== undefined) return "Declined By Swarm";
   if (by !== undefined && by !== "user") return ENDED_LABELS[by];
   switch (state) {
     case "report":
@@ -146,14 +153,14 @@ function blockText(kind: string, content: unknown): string {
  * `round()` keeps the chat whole pixels tall in a pane the splitter leaves a
  * fraction tall. The transcript takes its height from here, and WebKit can
  * unpin a `column-reverse` scroller from its newest row as a row in it grows
- * when the scroller's height is not whole: in a 1024 by 768 window the line that
- * says why Allow is held then moves Allow and Deny partly out of sight.
+ * when the scroller's height is not whole. A question grows by the line that says
+ * why Allow is held, where that has no room beside the buttons.
  */
 const CONTAINER = "@container-size flex h-[round(down,100%,1px)] flex-col overflow-hidden";
 
-/** `column-reverse` pins the scroll position to the newest row natively, and leaves it alone once the user scrolls up. `scroll-area` marks it as a house scroller (`src/styles/components.css`). The container clips overflow, so the focus ring is drawn inside the scroller (`-outline-offset-2`). The top 12px fade out under the pane label, so a row is never cut hard mid-line there; the mask drops while the scroller or a row in it has keyboard focus, so no ring is faded. */
+/** `column-reverse` pins the scroll position to the newest row natively, and leaves it alone once the user scrolls up. `scroll-area` marks it as a house scroller (`src/styles/components.css`). The container clips overflow, so the focus ring is drawn inside the scroller (`-outline-offset-2`). The top 12px fade out under the pane label, so a row is never cut hard mid-line there, and the scroll padding says so: what is scrolled to stops below them, and a line under them does not count as shown (`fades` in `useShownToEnd.ts`). A chat under 200px has no fade: its transcript is a few lines high, and Allow needs the last of them. The mask drops while the scroller or a row in it has keyboard focus, so no ring is faded. */
 const SCROLLER =
-  "scroll-area flex flex-1 flex-col-reverse overflow-y-auto -outline-offset-2 mask-t-from-[calc(100%-12px)] focus-visible:mask-none has-focus-visible:mask-none";
+  "scroll-area flex flex-1 flex-col-reverse overflow-y-auto -outline-offset-2 [@container(height>=200px)]:scroll-pt-3 [@container(height>=200px)]:mask-t-from-[calc(100%-12px)] focus-visible:mask-none has-focus-visible:mask-none";
 
 const TRANSCRIPT = "flex flex-col gap-2 p-3";
 
@@ -199,9 +206,11 @@ const PERMISSION_FRAME: Readonly<Record<PermissionState, string>> = {
   gone: PERMISSION_QUIET,
 };
 
-const PERMISSION_HEADER = "flex items-center gap-2";
+const PERMISSION_HEADER = "relative flex items-center gap-2";
 
-const PERMISSION_TOOL = "font-mono text-(length:--text-xs) text-[oklch(0.85_0.12_60)]";
+/** The row clips what leaves it, so a name of any length wraps. */
+const PERMISSION_TOOL =
+  "min-w-0 wrap-anywhere font-mono text-(length:--text-xs) text-[oklch(0.85_0.12_60)]";
 
 const PERMISSION_MESSAGE =
   "font-mono text-[12px] leading-[1.4] wrap-anywhere whitespace-pre-wrap text-[oklch(0.88_0.06_60)]";
@@ -245,16 +254,21 @@ function useFocusHandoff(
 
 /**
  * One answer to a request the provider is waiting on. Mounted only while it
- * waits, so every request starts unarmed (`useArmed`): a new row pushes the
- * others up and puts its buttons where the last ones were, and a press aimed
- * at those must not answer this one.
+ * waits, so every request starts unarmed (`useArmed`), and it starts again
+ * whenever its row moves: a new row pushes the others up and puts its buttons
+ * where the last ones were, and another row's where the one before it stood. A
+ * press aimed at what stood there must answer neither. `ready` is asked when a
+ * press begins and when it ends.
  */
 function AnswerButton({
   children,
   variant,
   held = false,
+  waits = false,
+  ready,
   answering,
   describedBy,
+  rowRef,
   inputRef,
   onPress,
 }: {
@@ -262,25 +276,40 @@ function AnswerButton({
   readonly variant: "primary" | "secondary" | "danger";
   /** The answer stays off, whatever the arming says. */
   readonly held?: boolean;
+  /** The answer is off for as long as what it answers is not on the glass. The button keeps its place in the Tab order: focus scrolls it into view, and what stands above it with it. */
+  readonly waits?: boolean;
+  /** Whether what it answers is on the glass at this very moment. */
+  readonly ready?: () => boolean;
   /** An answer is in flight. */
   readonly answering: boolean;
   /** The ids of the texts saying why the answer is held. */
   readonly describedBy?: string | undefined;
+  /** The request's row. */
+  readonly rowRef: React.RefObject<HTMLElement | null>;
   readonly inputRef: React.RefObject<HTMLTextAreaElement | null>;
   readonly onPress: () => void;
 }): React.ReactElement {
   const button = useFocusHandoff(inputRef);
-  const { armed, armedNow } = useArmed();
-  // Whether the pointer press under way began while the button was unarmed:
-  // the click at pointerup goes to the button as it is then, so a slow press
-  // aimed at what was there before would answer the request once it arms.
-  const pressedUnarmed = useRef(false);
+  const { armed, armedNow, round } = useArmed(rowRef);
+  // How the button was armed when the press under way began. The click goes to
+  // the button as it is when the press ends, so a slow press aimed at what was
+  // there before the button was armed, or before it was armed again, would
+  // answer the request.
+  const began = useRef<{ readonly armed: boolean; readonly round: number } | null>(null);
+  const note = (): void => {
+    began.current = { armed: armedNow.current && ready?.() !== false, round: round.current };
+  };
   return (
     // The wrapper takes the pointerdown: a disabled button never gets one.
     <span
       className="flex"
-      onPointerDownCapture={() => {
-        pressedUnarmed.current = !armedNow.current;
+      onPointerDownCapture={note}
+      onKeyDownCapture={(event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        if (!event.repeat) note();
+        // A browser clicks a button on every repeat of a held Enter, and at the end of a held Space that only
+        // repeats here because the focus came while it was down. Neither click says so.
+        else event.preventDefault();
       }}
     >
       <Button
@@ -288,13 +317,18 @@ function AnswerButton({
         size="sm"
         variant={variant}
         loading={answering}
-        disabled={!armed || held}
+        disabled={held}
+        // Never `disabled` for the half second: what Tab scrolls to moves the row, and the next Tab would pass the button by.
+        aria-disabled={answering || !armed || waits || undefined}
+        className="scroll-mt-7"
         aria-describedby={describedBy}
-        onClick={(event) => {
-          // Nothing answers while unarmed, even before the render that disables the button.
-          if (!armedNow.current || held) return;
-          // A pointer click has detail > 0; a key press has 0 and no pointerdown.
-          if (event.detail > 0 && pressedUnarmed.current) return;
+        onClick={() => {
+          const press = began.current;
+          // Each press is asked once.
+          began.current = null;
+          // Nothing answers while unarmed, even before the render that says so.
+          if (!armedNow.current || held || ready?.() === false) return;
+          if (press !== null && (!press.armed || press.round !== round.current)) return;
           onPress();
         }}
       >
@@ -351,46 +385,97 @@ function MissingPart({
   );
 }
 
+/** What the scroll hold's sentence says of a part that has to be read, by where that part is. */
+const unshownAt = (
+  known: boolean,
+  at: ReturnType<typeof useShownToEnd>["at"],
+  away: Unshown,
+): Unshown | null => (!known || at === "glass" ? null : at === "away" ? away : at);
+
+/**
+ * One request. Allow waits until its head, with all of the tool's name, was on
+ * the glass for the arming time once, and the last line of its arguments too;
+ * that line has to be there when Allow is pressed as well. Whoever scrolled
+ * past lines may allow, and is told how many.
+ */
 function PermissionRow({
   workerId,
   item,
+  scrollerRef,
   inputRef,
 }: {
   readonly workerId: string;
+  readonly scrollerRef: React.RefObject<HTMLElement | null>;
   readonly inputRef: React.RefObject<HTMLTextAreaElement | null>;
   readonly item: PermissionItem;
 }): React.ReactElement {
   const { payload, state } = item;
   const waiting = state === "pending" || state === "answering";
-  const { items } = useAgentTranscript(workerId);
-  // Codex's fileChange request names only its item: the paths and diff being approved are on that item's own tool call (same id, sent first).
-  // A result whose call is not here makes a row without the changes.
-  const isPatch = payload.tool === "fileChange";
-  const request = toRecord(payload.input);
-  const { command, networkApprovalContext } = request;
-  const changes = isPatch ? changesOf(namedCall(items, item)?.payload.input) : null;
   // The exact arguments are what the user approves; the provider's message
   // is only prose beside them (Codex sends none).
-  const review = useApprovalReview(
-    payload.tool,
-    isPatch
-      ? {
-          ...request,
-          changes: changes ?? "(Not Received Yet)",
-        }
-      : payload.input,
-  );
+  const review = useApprovalReview(payload.tool, payload.input);
 
-  const whole = useWholeRequest(item, isPatch && changes === null);
+  const whole = useWholeRequest(item);
   const missingId = useId();
-  // Codex may leave the command out, which is right only for a request that names a host to reach instead.
-  const unnamed =
-    waiting &&
-    whole.kind === "whole" &&
-    payload.tool === "commandExecution" &&
-    networkApprovalContext == null &&
-    !(typeof command === "string" && command.trim() !== "");
-  const unnamedId = useId();
+  const unsaid = waiting && whole.kind === "whole" ? unsaidOf(payload.tool, payload.input) : null;
+  const unsaidId = useId();
+  // The transcript is pinned to its end, so the head of a tall request can lie above it.
+  const rowRef = useRef<HTMLFieldSetElement>(null);
+  const watch = { dwell: ARMING_DELAY_MS, live: true, aroundRef: scrollerRef, fades: true };
+  const hasArgs = review.args.length > 0;
+  /** The `revision` whose head was shown. */
+  const [begunAt, setBegunAt] = useState<number | null>(null);
+  const begun = begunAt === review.revision;
+  const {
+    shown: headShown,
+    known: headKnown,
+    at: headAt,
+    readable: isHeadThere,
+    end: headRef,
+  } = useShownToEnd(rowRef, {
+    ...watch,
+    revision: review.revision,
+    // A request without arguments ends with its head.
+    whole: waiting && !(begun && hasArgs),
+  });
+  if (headShown && !begun) setBegunAt(review.revision);
+  // Each Show All uncovers what nobody has seen.
+  const drawn = review.revision + review.expansions;
+  const {
+    shown: tailShown,
+    known: tailKnown,
+    at: tailAt,
+    readable: isTailThere,
+    end: tailRef,
+  } = useShownToEnd(rowRef, { ...watch, revision: drawn, whole: waiting && hasArgs });
+  const endShown = hasArgs ? tailShown : headShown;
+  /** The `drawn` whose last line was shown while no value was cut. */
+  const [readAt, setReadAt] = useState<number | null>(null);
+  const read = readAt === drawn;
+  if (endShown && review.collapsed.length === 0 && !read) setReadAt(drawn);
+  const { passed } = useShownRows(rowRef, {
+    count: review.args.length,
+    whole: waiting && hasArgs,
+    dwell: ARMING_DELAY_MS,
+    aroundRef: scrollerRef,
+    endRef: tailRef,
+    fades: true,
+    revision: review.revision,
+    cut: new Set(review.collapsed.map((arg) => review.args.indexOf(arg))),
+    unit: "row",
+  });
+  // Of what is on screen, and has not been for long enough, nothing is said.
+  const unshown: Unshown | null =
+    (hasArgs && !tailShown ? unshownAt(tailKnown, tailAt, read ? "left" : "end") : null) ??
+    (headShown || (begun && hasArgs) ? null : unshownAt(headKnown, headAt, "start"));
+  // Once shown, the sentence keeps its room: the row would move as it goes, and start its half second again.
+  // The start's and the end's are the longest: what is said later stands in their room.
+  const [boxKept, setBoxKept] = useState(unshown);
+  const isLong = unshown === "start" || unshown === "end";
+  if (unshown !== null && unshown !== boxKept && (isLong || boxKept === null)) setBoxKept(unshown);
+  const held = review.blocked || whole.kind !== "whole" || unsaid !== null || !begun || !read;
+  const note =
+    !held && endShown && passed > 0 ? `You Scrolled Past ${pluralize("Line", passed)}` : null;
   const { expiresAtMs } = item;
   useEffect(() => {
     if (!waiting || expiresAtMs == null) return;
@@ -399,7 +484,11 @@ function PermissionRow({
     return () => stop.abort();
   }, [waiting, expiresAtMs]);
   const describedBy =
-    [review.blocked && review.reasonId, whole.kind !== "whole" && missingId, unnamed && unnamedId]
+    [
+      (review.blocked || unshown !== null || note !== null) && review.reasonId,
+      whole.kind !== "whole" && missingId,
+      unsaid !== null && unsaidId,
+    ]
       .filter((id) => id !== false)
       .join(" ") || undefined;
 
@@ -429,6 +518,7 @@ function PermissionRow({
   return (
     // A fieldset groups the request with its answer buttons; `loading`, not `disabled`, holds them while an answer is in flight, so keyboard focus stays on the pressed button.
     <fieldset
+      ref={rowRef}
       aria-label={`Permission Request: ${escapeForDisplay(payload.tool)}`}
       className={`${PERMISSION_FRAME[state]} ${ROW}`}
     >
@@ -437,29 +527,41 @@ function PermissionRow({
           {permissionLabel(item, payload.denialSubclass)}
         </Pill>
         <span className={PERMISSION_TOOL}>{escapeForDisplay(payload.tool)}</span>
+        {waiting && (
+          <div ref={headRef} className="pointer-events-none absolute inset-0 flex justify-between">
+            <i className="size-px" />
+            <i className="size-px self-end" />
+          </div>
+        )}
       </div>
-      {review.args.length > 0 && <ApprovalArgList review={review} />}
+      {/* Prose of the provider's, of any length: between the arguments and Allow it would push their last line off the glass. */}
       {payload.message && (
         <span className={PERMISSION_MESSAGE}>{escapeForDisplay(payload.message)}</span>
       )}
-      {waiting && <ApprovalBlockedReason review={review} />}
+      {item.why !== undefined && (
+        <span className={PERMISSION_MESSAGE}>{escapeForDisplay(item.why)}</span>
+      )}
+      {hasArgs && <ApprovalArgList review={review} endRef={waiting ? tailRef : undefined} />}
       {waiting && whole.kind !== "whole" && (
         <MissingPart id={missingId} whole={whole} inputRef={inputRef} />
       )}
-      {unnamed && (
-        <p id={unnamedId} className={HOLD_REASON}>
-          The Request Does Not Say What It Would Run, So It Cannot Be Allowed. Deny Still Works.
+      {unsaid !== null && (
+        <p id={unsaidId} className={HOLD_REASON}>
+          {`The Request Does Not Say What It Would ${unsaid}, So It Cannot Be Allowed. Deny Still Works.`}
         </p>
       )}
       {waiting && (
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-start gap-x-2">
           {/* Keyed by what the request shows and whether that is all of it, so whatever a read or an event brings is on screen for the arming time before Allow answers it; Deny keeps its focus. */}
           <AnswerButton
             key={whole.kind === "whole" ? `whole:${review.revision}` : "part"}
             variant="primary"
-            held={review.blocked || whole.kind !== "whole" || unnamed}
+            held={held}
+            waits={!endShown}
+            ready={() => endShown && (hasArgs ? isTailThere() : isHeadThere())}
             answering={state === "answering"}
             describedBy={describedBy}
+            rowRef={rowRef}
             inputRef={inputRef}
             onPress={() => void answer("allow")}
           >
@@ -468,11 +570,21 @@ function PermissionRow({
           <AnswerButton
             variant="danger"
             answering={state === "answering"}
+            rowRef={rowRef}
             inputRef={inputRef}
             onPress={() => void answer("deny")}
           >
             Deny
           </AnswerButton>
+          {/* Beside the buttons, or under them where there is no room: above them it would stand between Allow and the last line. */}
+          <div className="min-w-0 flex-[1_1_16rem]">
+            <ApprovalBlockedReason
+              review={review}
+              scrollHeld={unshown}
+              keepBox={boxKept}
+              note={note}
+            />
+          </div>
         </div>
       )}
     </fieldset>
@@ -483,9 +595,11 @@ function TranscriptRow({
   workerId,
   item,
   endings,
+  scrollerRef,
   inputRef,
 }: {
   readonly workerId: string;
+  readonly scrollerRef: React.RefObject<HTMLElement | null>;
   readonly endings: Endings;
   readonly inputRef: React.RefObject<HTMLTextAreaElement | null>;
   readonly item: AgentTranscriptItem;
@@ -495,13 +609,14 @@ function TranscriptRow({
       if (item.failure !== null) {
         // The red tint is not the only sign of a failure: the words tell a refused send, a turn that ran and failed, and a message nobody can speak for.
         const stopped = endings.stopped.has(item.id);
-        const quiet = stopped || item.failure === "unknown";
+        const failure = endings.unknown.has(item.id) ? "unknown" : item.failure;
+        const quiet = stopped || failure === "unknown";
         return (
           <div className={`${quiet ? USER_BUBBLE_QUIET : USER_BUBBLE_FAILED} ${ROW}`}>
             <span className="sr-only">You: </span>
             {item.text}
             <div className={quiet ? SETTLED : SETTLED_ERROR}>
-              {stopped && item.failure === "turn" ? "Turn Stopped" : FAILURE_LABELS[item.failure]}
+              {stopped && failure === "turn" ? "Turn Stopped" : FAILURE_LABELS[failure]}
             </div>
           </div>
         );
@@ -532,6 +647,9 @@ function TranscriptRow({
         </div>
       );
     }
+    case "model":
+      // The badge over the chat names the model that answers.
+      return null;
     case "tool_call":
       // The card has no class of its own to take; the wrapper is the row.
       return (
@@ -540,22 +658,31 @@ function TranscriptRow({
             name={item.payload.name}
             input={toRecord(item.payload.input)}
             result={item.result ? toResultString(item.result.content) : undefined}
-            status={
-              endings.calls.get(item.id) ??
-              (item.result ? (item.result.isError ? "error" : "complete") : "executing")
-            }
+            status={endings.calls.get(item.id) ?? "requested"}
           />
         </div>
       );
     case "permission":
-      return <PermissionRow workerId={workerId} item={item} inputRef={inputRef} />;
+      return (
+        <PermissionRow
+          workerId={workerId}
+          item={item}
+          scrollerRef={scrollerRef}
+          inputRef={inputRef}
+        />
+      );
     case "settled": {
       const { status, error, cancelled, durationMs, numTurns, costUsd } = item.payload;
       const why = error ? `: ${escapeForDisplay(error)}` : "";
       if (item.unsent) {
+        const unknown = isUnacknowledged(error ?? null);
         return (
-          <div className={`${cancelled ? SETTLED : SETTLED_ERROR} ${ROW}`}>
-            {cancelled ? "Message Stopped Before It Was Sent" : `Message Not Sent${why}`}
+          <div className={`${cancelled || unknown ? SETTLED : SETTLED_ERROR} ${ROW}`}>
+            {unknown
+              ? `What Became Of The Message Is Not Known${why}`
+              : cancelled
+                ? "Message Stopped Before It Was Sent"
+                : `Message Not Sent${why}`}
           </div>
         );
       }
@@ -610,8 +737,14 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
   const session = useAgentSessionStore((s) => s.sessions.get(workerId));
   const ended = useAgentSessionStore((s) => s.ended.get(workerId));
   const { items, currentTurnId } = transcript;
-  const endings = endingsOf(items, currentTurnId, ended !== undefined);
+  const endings = endingsOf(items, {
+    provider: session?.provider ?? ended?.provider ?? null,
+    root: session?.cwd ?? null,
+    turn: currentTurnId,
+    over: ended !== undefined,
+  });
   const [draftEmpty, setDraftEmpty] = useState(true);
+  const scrollerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const providerId = session?.provider ?? ended?.provider;
@@ -621,6 +754,12 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
   // A turn this window did not send (it was reloaded mid-turn, or another client sent it) has no pending count, only an id.
   const busy = transcript.pendingTurns > 0 || transcript.currentTurnId !== null;
   const streaming = [...transcript.streaming].filter(([, block]) => block.text.trim());
+  // The turn waits for a person then, and a line under the question would take the room that the last line of its
+  // arguments needs beside Allow. The note over the message box and Cancel go on saying that the turn is not over.
+  const asking = items.some(
+    (item) =>
+      item.kind === "permission" && (item.state === "pending" || item.state === "answering"),
+  );
 
   const send = (formData: FormData) => {
     if (ended) return;
@@ -662,6 +801,7 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
   return (
     <div className={CONTAINER}>
       <div
+        ref={scrollerRef}
         role="log"
         aria-label={`${provider} Chat`}
         // biome-ignore lint/a11y/noNoninteractiveTabindex: WebKit (macOS, Linux) never makes a scroll container focusable on its own, and the transcript must scroll from the keyboard (WCAG 2.1.1).
@@ -679,6 +819,7 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
               workerId={workerId}
               item={item}
               endings={endings}
+              scrollerRef={scrollerRef}
               inputRef={inputRef}
             />
           ))}
@@ -695,7 +836,7 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
               </div>
             ),
           )}
-          {busy && streaming.length === 0 && <div className={SETTLED}>Working…</div>}
+          {busy && !asking && streaming.length === 0 && <div className={SETTLED}>Working…</div>}
         </div>
       </div>
 

@@ -1,6 +1,8 @@
 // The fold: what each recorded shape becomes, the traps the log sets, and that
 // folding it in pieces or from the middle gives what folding it whole gives.
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type DomainEvent, DomainEventSchema } from "#lib/event-bus";
 import { EVENT_PAYLOAD_SCHEMAS, isEventType } from "#lib/event-payloads";
@@ -8,8 +10,10 @@ import { momentOf } from "#lib/recorder/as-of";
 import {
   FOLD_AFTER_MS,
   foldLog,
+  isUnacknowledged,
   LogFold,
   modelAt,
+  neverRan,
   type Recording,
   SILENT_AFTER_MS,
 } from "#lib/recorder/recording";
@@ -50,6 +54,14 @@ const session = (provider: string, sessionKey = "s") => ({
     capabilities: { nativeCost: provider === "claude_code" },
   },
 });
+
+const STOPPED_AT_THE_QUESTION =
+  "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.";
+
+/** What Claude Code adds to those words when the call ran already. */
+const STOPPED_WHILE_RUNNING = `${STOPPED_AT_THE_QUESTION}
+
+Correction to the text above: this call was stopped while running, not refused before it ran. It may have run in part or in full, and its changes may have been written. No permission prompt was involved. Work it started elsewhere (a remote command, a background process) may still be running, so check before starting the same work again. The instruction to stop and wait still stands.`;
 
 /** A recording as plain data, for comparing two of them. */
 const plain = ({ log: rows, ...rest }: Recording) => ({ ...rest, rows: [...rows] });
@@ -256,6 +268,64 @@ describe("turns", () => {
   });
 });
 
+describe("a message that never ran", () => {
+  const killed = { type: "worker_killed", payload: { workerId: A } };
+  const died = settled({ status: "error", error: "Process Exited Without A Receipt" });
+  const unsent = (turnId: string, error = "No Live Session For This Worker: gone") =>
+    settled({ status: "error", error }, turnId);
+
+  it("does not take a kill from the turn that it cut", () => {
+    const { moments } = foldLog(log(died, unsent("u"), unsent("v"), killed));
+    expect(moments.at(-1)).toMatchObject({ kind: "killed", turn: "t" });
+  });
+
+  it.each([
+    ["No Live Session For This Worker: gone", true],
+    ["Turn Rejected: full", true],
+    ["Process Exited Without A Receipt", false],
+    ["The Turn Rejected: x", false],
+    // Codex had been given the message, and nobody knows what became of it (`send_turn`, `codex.rs`).
+    [
+      "Turn Rejected: AI Error: codex did not acknowledge turn/start within 30s; the session was shut down",
+      false,
+    ],
+    [
+      "Turn Rejected: AI Error: codex acknowledged turn/start without a turn: missing field `turn`; the session was shut down",
+      false,
+    ],
+    [
+      "Turn Rejected: IPC Error: codex session closed before acknowledging the turn (exit code: 1)",
+      false,
+    ],
+    [
+      "Turn Rejected: AI Error: codex acknowledged turn/start with a turn that had ended (0199); the session was shut down",
+      false,
+    ],
+    ["Turn Rejected: IPC Error: codex session already shut down", true],
+  ])("is told by its receipt, which is all there is of it: %s", (error, never) => {
+    const { turns } = foldLog(log(unsent("u", error), call("c", "Bash"), unsent("t", error)));
+    const [alone, worked] = [turns.get("u"), turns.get("t")];
+    expect(alone && neverRan(alone)).toBe(never);
+    expect(worked && neverRan(worked)).toBe(false);
+  });
+});
+
+describe("isUnacknowledged", () => {
+  it("knows every text that the adapter has for a message whose fate it does not know", () => {
+    const source = readFileSync(
+      join(process.cwd(), "crates/swarm-core/src/agent/codex.rs"),
+      "utf8",
+    );
+    const texts = [...source.matchAll(/"(codex [^"\n]*acknowledg[^"\n]*)"/g)].map(
+      ([, text]) => text,
+    );
+    expect(texts).toHaveLength(4);
+    for (const text of texts) {
+      expect(isUnacknowledged(`Turn Rejected: AI Error: ${text}`), text).toBe(true);
+    }
+  });
+});
+
 describe("a shell that exits under a running agent", () => {
   const exit = { type: "worker_state", payload: { workerId: A, state: "error" } };
 
@@ -439,6 +509,19 @@ describe("permission requests", () => {
     expect(requests.get(1)).toMatchObject({ call: "c", outcome: "allowed", end: 3000 });
   });
 
+  it("ties it to a call whose path was typed in another form, from the worker's folder", () => {
+    const place = { type: "worktree_created", payload: { workerId: A, worktreePath: "C:\\w" } };
+    const asked = ask({ file_path: "C:\\w\\n.txt", content: "x" }, { tool: "Write" });
+    const typed = (file_path: string) => call("c", "Write", { file_path, content: "x" });
+    for (const path of ["n.txt", "C:/w/n.txt", "c:/w/sub/../n.txt"]) {
+      const before = foldLog(log(place, typed(path), asked)).requests;
+      const after = foldLog(log(place, asked, typed(path))).requests;
+      expect([...before.values(), ...after.values()].map((one) => one.call)).toEqual(["c", "c"]);
+    }
+    const other = foldLog(log(place, typed("sub/n.txt"), asked)).requests;
+    expect([...other.values()].map((one) => one.call)).toEqual([null]);
+  });
+
   it("gives a result to the newest call of its turn with its id that has none", () => {
     const ends = (...rows: Parameters<typeof log>) =>
       [...foldLog(log(...rows)).turns.values()].flatMap(({ calls }) =>
@@ -472,12 +555,86 @@ describe("permission requests", () => {
     expect(ends(run("b"), came("a"), came("b"))).toEqual([3]);
   });
 
+  it("gives each of two file changes under one id its own result, whichever came first", () => {
+    const files = (path: string) => ({ changes: [{ path, kind: { type: "add" }, diff: "x" }] });
+    const back = (path: string, failed: boolean) =>
+      result("c", { ...files(path), status: failed ? "failed" : "completed" }, failed);
+    const { turns, files: written } = foldLog(
+      log(
+        call("c", "fileChange", files("/w/a")),
+        call("c", "fileChange", files("/w/b")),
+        back("/w/a", false),
+        back("/w/b", true),
+      ),
+    );
+    const calls = turns.get("t")?.calls.map(({ endSeq, failed }) => [endSeq, failed]);
+    expect(calls).toEqual([
+      [3, false],
+      [4, true],
+    ]);
+    expect(written.map(({ path }) => path)).toEqual(["/w/a"]);
+  });
+
+  it("gives the result of a file change to the call with the same whole changes first", () => {
+    const patch = (diff: string, type = "update", path = "/w/a") => ({
+      changes: [{ path, kind: { type }, diff }],
+    });
+    const run = (changes: object) => call("c", "fileChange", changes);
+    const came = (changes: object) => result("c", { ...changes, status: "completed" });
+    const ends = (...rows: Parameters<typeof log>) =>
+      [...foldLog(log(...rows)).turns.values()].flatMap(({ calls }) =>
+        calls.map(({ endSeq }) => endSeq),
+      );
+    const [one, two, gone] = [patch("+1"), patch("+2"), patch("+1", "delete")];
+    expect(ends(run(one), run(two), came(one), came(two))).toEqual([3, 4]);
+    expect(ends(run(one), run(two), came(two), came(one))).toEqual([4, 3]);
+    expect(ends(run(one), run(gone), came(one), came(gone))).toEqual([3, 4]);
+    expect(ends(run(one), run(two), run(one), came(one), came(one), came(two))).toEqual([5, 6, 4]);
+    // None is the same to the letter: the newest that changes the same files.
+    expect(ends(run(one), run(two), came(patch("+3")))).toEqual([null, 3]);
+    expect(ends(run(one), came(patch("+1", "update", "/w/b")))).toEqual([null]);
+  });
+
   it("does not close a request by the result of another call that has its call's id", () => {
     const asked = ask({ itemId: "c" }, { tool: "commandExecution" });
     const first = foldLog(log(call("c", "Bash"), asked, call("c", "Bash"), result("c")));
     expect(first.requests.get(2)).toMatchObject({ callSeq: 1, outcome: "waiting" });
     const second = foldLog(log(call("c", "Bash"), call("c", "Bash"), asked, result("c")));
     expect(second.requests.get(3)).toMatchObject({ callSeq: 2, outcome: "allowed" });
+  });
+
+  it("ties a Codex request to the call that waits, and of two that do to the one whose command it names", () => {
+    const run = (command: string) => call("c", "commandExecution", { command });
+    const asked = (command: string) =>
+      ask({ itemId: "c", command }, { tool: "commandExecution", requestId: command });
+    const tied = (...rows: Parameters<typeof log>) =>
+      [...foldLog(log(...rows)).requests.values()].map(({ callSeq }) => callSeq);
+    expect(tied(run("a"), run("b"), asked("a"), asked("b"))).toEqual([1, 2]);
+    // A shell can ask about a part of what it runs.
+    expect(tied(run("a"), run("b"), asked("part of b"))).toEqual([2]);
+    const came = result("c", { command: "b", exitCode: 0 });
+    expect(tied(run("a"), run("b"), came, asked("part of a"))).toEqual([1]);
+  });
+
+  it("closes each of two Codex requests whose calls are not loaded by its own command's result", () => {
+    const asked = (command: string) =>
+      ask({ itemId: "c", command }, { tool: "commandExecution", requestId: command });
+    const came = (command: string, exitCode: number | null) =>
+      result(
+        "c",
+        { command, exitCode, status: exitCode === null ? "declined" : "completed" },
+        true,
+      );
+    const { requests } = foldLog(log(asked("a"), asked("b"), came("b", null), came("a", 1)));
+    expect(requests.get(1)).toMatchObject({ outcome: "allowed", endSeq: 4 });
+    expect(requests.get(2)).toMatchObject({ outcome: "denied", endSeq: 3 });
+  });
+
+  it("does not close a Codex request by a result that names another command than its call", () => {
+    const asked = ask({ itemId: "c" }, { tool: "commandExecution" });
+    const came = result("c", { command: "a", exitCode: 0 });
+    const { requests } = foldLog(log(call("c", "commandExecution", { command: "b" }), asked, came));
+    expect(requests.get(2)).toMatchObject({ callSeq: 1, outcome: "waiting" });
   });
 
   it("ties no Codex request to a call with its id that began after it", () => {
@@ -506,10 +663,39 @@ describe("permission requests", () => {
     ["Denied By The User", "denied"],
     ["No Decision Arrived In Time; Denied Automatically", "timedOut"],
     [[{ type: "text", text: "Denied By The User" }], "denied"],
+    ["Denied By The User: Not Now", "denied"],
+    // Only the adapter's own words say it: what a call found or was told may hold them too.
+    ["The File Says: Denied By The User", "unclear"],
+    ["Denied By The Users Table", "unclear"],
+    ["Upstream: No Decision Arrived In Time; Denied Automatically", "unclear"],
     [{ status: "declined", exitCode: null }, "denied"],
     [{ status: "failed", exitCode: 2 }, "allowed"],
     ["Exit code 1\nboom", "allowed"],
     ["something else", "unclear"],
+    // Claude Code's words for a call whose question was open when its turn was stopped.
+    [STOPPED_AT_THE_QUESTION, "abandoned"],
+    [`Exit code 1\n${STOPPED_AT_THE_QUESTION}`, "allowed"],
+    // A command prints what it likes.
+    ["Exit code 1\nDenied By The User", "allowed"],
+    // It opens with the same words, and ran.
+    [STOPPED_WHILE_RUNNING, "allowed"],
+    // What Claude Code writes where nobody stopped the turn.
+    [
+      "[Tool call not completed: an approval request expired with no answer, so the action awaiting approval did not run. Nobody refused it, so this is not the user's decision; ask again if it is still needed.]",
+      "abandoned",
+    ],
+    [
+      "[Tool call skipped: the turn paused before this call ran. Nothing refused it and it had no effects; re-run it if still needed.]",
+      "abandoned",
+    ],
+    [
+      "[Tool call not completed: your task was stopped. The call may have run in part or in full. Run it again only if a later message tells you to continue.]",
+      "unclear",
+    ],
+    [
+      "A safety monitor blocked this turn, so this tool call was cancelled. If it had already started, some of its effects may have happened.",
+      "unclear",
+    ],
   ])("reads the answer from a failed result: %j", (content, outcome) => {
     const { requests } = foldLog(log(ask({ itemId: "c" }), result("c", content, true)));
     expect(requests.get(1)?.outcome).toBe(outcome);

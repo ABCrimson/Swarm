@@ -21,7 +21,7 @@ export interface IpcScript {
   readonly replies?: Readonly<Record<string, unknown>>;
   /** `read_config` results per config key (`swarm-config.json`, or the keychain for the API key). */
   readonly config?: Readonly<Record<string, unknown>>;
-  /** The persisted events `events_since` pages through, in seq order; without them the log is empty. */
+  /** The persisted events `events_since` pages through, in seq order; what is emitted later joins them. */
   readonly log?: readonly DomainEventFrame[];
 }
 
@@ -70,6 +70,7 @@ export async function installTauriIpc(page: Page, script: IpcScript = {}): Promi
       const callbacks = new Map<number, Callback>();
       const listeners = new Map<string, Set<number>>();
       const calls: IpcProbe["calls"] = [];
+      const written = [...log];
       let nextId = 1;
 
       const unregisterCallback = (id: number): void => {
@@ -99,7 +100,7 @@ export async function installTauriIpc(page: Page, script: IpcScript = {}): Promi
           }
           case "events_since": {
             const { afterSeq = 0, limit = pageLimit } = args;
-            const after = log.filter(({ seq }) => seq > Number(afterSeq));
+            const after = written.filter(({ seq }) => seq > Number(afterSeq));
             return structuredClone(after.slice(0, Math.min(Number(limit), pageLimit)));
           }
           default:
@@ -135,6 +136,19 @@ export async function installTauriIpc(page: Page, script: IpcScript = {}): Promi
         __swarmIpc: {
           calls,
           emit(event: string, payload: unknown): void {
+            // The backend persists an event before it emits it, but for these (`is_persistent` in
+            // `crates/swarm-core/src/orchestration/engine.rs`).
+            const frame = payload as DomainEventFrame;
+            const {
+              type,
+              payload: { source },
+            } = frame;
+            const passing =
+              ["worker_output", "system_metrics", "system_log", "agent_turn_delta"].includes(
+                type,
+              ) ||
+              (type === "worker_input" && source === "terminal");
+            if (event === "swarm://events" && !passing) written.push(frame);
             for (const id of listeners.get(event) ?? []) {
               callbacks.get(id)?.({ event, id, payload });
             }

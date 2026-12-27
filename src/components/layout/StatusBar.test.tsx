@@ -20,7 +20,9 @@ function renderBar(store = createStore()) {
 afterEach(() => {
   act(() => {
     useSystemStore.setState((s) => ({ metrics: { ...s.metrics, cpuPercent: 0, workerCount: 0 } }));
-    useAiStore.setState((s) => ({ cumulativeUsage: { ...s.cumulativeUsage, totalCostUsd: 0 } }));
+    useAiStore.setState((s) => ({
+      cumulativeUsage: { ...s.cumulativeUsage, totalInputTokens: 0, totalCostUsd: 0 },
+    }));
   });
 });
 
@@ -58,17 +60,27 @@ describe("StatusBar", () => {
     expect(screen.getByRole("status")).toHaveTextContent(/^Nominal$/);
   });
 
-  it("shows the recorded AI spend instead of a projection", () => {
+  // Claude Code reports its cost turn by turn and Codex none; a "$0.00" here
+  // would read as if the agents had cost nothing.
+  it("names no spend until the API chat has used tokens", () => {
+    renderBar();
+
+    expect(screen.getByRole("contentinfo")).not.toHaveTextContent(/Spend|\$/);
+  });
+
+  it("shows the recorded API chat spend instead of a projection", () => {
     act(() =>
       useAiStore.setState((s) => ({
-        cumulativeUsage: { ...s.cumulativeUsage, totalCostUsd: 1.234 },
+        cumulativeUsage: { ...s.cumulativeUsage, totalInputTokens: 900, totalCostUsd: 1.234 },
       })),
     );
     renderBar();
 
     expect(
-      screen.getByTitle("Anthropic API Spend Recorded Since The App Started"),
-    ).toHaveTextContent("AI Spend $1.23");
+      screen.getByTitle(
+        "What The Anthropic API Chat Has Cost Since The App Started, Without Claude Code And Codex",
+      ),
+    ).toHaveTextContent("API Chat Spend $1.23");
   });
 
   it("toggles the GPU readout through the shared theme setting", async () => {

@@ -3277,6 +3277,9 @@ async fn an_input_too_long_for_the_list_is_flagged_and_whole_in_its_event() {
     };
     assert_eq!(asked.request_id, open.request_id);
     assert_eq!(asked.input["command"], command);
+    // Its input names the call already.
+    assert_eq!((&asked.tool_use_id, &open.tool_use_id), (&None, &None));
+    assert_eq!(asked.input["itemId"], "cmd-1");
 
     session
         .respond_permission(open.request_id, PermissionDecision::Deny, None)
@@ -4860,7 +4863,8 @@ fn two_items_of_a_turn_that_share_an_id_are_both_in_the_log() {
     );
 
     // Codex runs two calls of one response at once, and starts only one of them
-    // (measured, 0.181.0-alpha.18, 2026-12-26). `true` starts a call.
+    // (measured, 0.181.0-alpha.18, 2026-12-26): the other one's row is written
+    // with its end. `true` starts a call.
     let after_each_other = [(true, "one"), (false, "one"), (true, "two"), (false, "two")];
     let the_same = [(true, "one"), (false, "one"), (true, "one"), (false, "one")];
     let at_once = [(true, "two"), (false, "two"), (false, "one")];
@@ -4873,8 +4877,8 @@ fn two_items_of_a_turn_that_share_an_id_are_both_in_the_log() {
     for (wire, calls, results) in [
         (&after_each_other[..], 2, ["one", "two"]),
         (&the_same, 2, ["one", "one"]),
-        (&at_once, 1, ["two", "one"]),
-        (&and_repeated, 1, ["two", "one"]),
+        (&at_once, 2, ["two", "one"]),
+        (&and_repeated, 2, ["two", "one"]),
     ] {
         let (shared, rows) = waiting_session();
         for &(starts, output) in wire {
@@ -4898,6 +4902,727 @@ fn two_items_of_a_turn_that_share_an_id_are_both_in_the_log() {
             .collect();
         assert_eq!(told, results, "{wire:?}");
         assert_eq!(of("agent_tool_call"), calls, "{wire:?}");
+    }
+}
+
+/// What the rows say of calls, questions and how those ended, in their order.
+fn told_calls(rows: &[Value]) -> Vec<String> {
+    rows.iter()
+        .filter_map(|row| {
+            let p = &row["payload"];
+            let of = |value: &Value| value.as_str().unwrap_or("-").to_owned();
+            Some(match row["type"].as_str()? {
+                "agent_tool_call" if p["input"]["command"].is_null() => {
+                    format!("call {}", of(&p["input"]["changes"][0]["path"]))
+                }
+                "agent_tool_call" => format!("call {}", of(&p["input"]["command"])),
+                "agent_tool_result" => format!("result {}", of(&p["content"]["command"])),
+                "agent_permission_request" => format!("asks {}", of(&p["requestId"])),
+                "agent_permission_resolved" => {
+                    let note = if p["note"].is_null() { "" } else { " why" };
+                    format!("ends {} {}{note}", of(&p["requestId"]), of(&p["by"]))
+                }
+                _ => return None,
+            })
+        })
+        .collect()
+}
+
+/// An item of Codex's under the id `c`: a command, or a patch of the file.
+fn shared_item(patch: bool, what: &str, status: &str) -> Value {
+    if patch {
+        let changes = json!([{ "path": what, "kind": { "type": "add" }, "diff": "x" }]);
+        return json!({ "type": "fileChange", "id": "c", "changes": changes, "status": status });
+    }
+    json!({
+        "type": "commandExecution", "id": "c", "command": what, "cwd": "/w", "status": status,
+    })
+}
+
+/// The completion `item` as Codex writes it, with the millisecond of its end.
+fn timed(mut item: Value, at: i64) -> Value {
+    item["completedAtMs"] = json!(at);
+    item
+}
+
+/// Codex asks about the item `c` of turn `t`, with `more` of what it says.
+fn ask_shared(shared: &Shared, id: i64, patch: bool, more: &Value) {
+    let kind = if patch {
+        "fileChange"
+    } else {
+        "commandExecution"
+    };
+    let mut params = json!({ "threadId": THREAD, "turnId": "t", "itemId": "c" });
+    for (key, value) in more.as_object().expect("fields") {
+        params[key] = value.clone();
+    }
+    let method = format!("item/{kind}/requestApproval");
+    line(
+        shared,
+        json!({ "id": id, "method": method, "params": params }),
+    );
+}
+
+/// The answers that wait for the stdin thread: which question, and what.
+fn sent(lines: &mut tokio::sync::mpsc::UnboundedReceiver<WriteJob>) -> Vec<(i64, String)> {
+    std::iter::from_fn(|| lines.try_recv().ok())
+        .filter(|job| {
+            job.delivery
+                .as_ref()
+                .is_none_or(|delivery| delivery.begin())
+        })
+        .map(|job| {
+            let answer: Value = serde_json::from_str(&job.line).expect("JSON");
+            let decision = answer["result"]["decision"].as_str().expect("a decision");
+            (answer["id"].as_i64().expect("an id"), decision.to_owned())
+        })
+        .collect()
+}
+
+/// Codex keeps one waiting answer for each item id, and a model service can give
+/// one id to two calls of a response. An answer to either question could run the
+/// other one's call, so both are declined, and the rows say why. Patches are
+/// declined like that also when they are the same; when they differ, the first
+/// question is declined already
+/// ([`a_question_that_could_mean_two_patches_is_declined`]).
+#[test]
+fn two_questions_that_wait_under_one_id_are_both_declined() {
+    for patch in [false, true] {
+        let (shared, rows, mut lines) = asking_session();
+        rows.try_iter().count();
+        let says = |what: &str| match patch {
+            true => json!({ "reason": null }),
+            false => json!({ "command": what, "cwd": "/w" }),
+        };
+        let item = |what: &str, status: &str| {
+            let what = if patch && what != "four" { "one" } else { what };
+            shared_item(patch, what, status)
+        };
+        let start = |what: &str| {
+            item_line(&shared, "item/started", "t", &item(what, "inProgress"));
+        };
+        start("one");
+        if patch {
+            start("two");
+        }
+        ask_shared(&shared, 0, patch, &says("one"));
+        // An answer that has not left yet is taken back.
+        shared
+            .state
+            .lock()
+            .approvals
+            .get_mut("0")
+            .and_then(|approval| approval.open.answer(PermissionDecision::Allow, None))
+            .expect("an open question");
+        ask_shared(&shared, 1, patch, &says("two"));
+        assert_eq!(
+            sent(&mut lines),
+            [(0, "decline".to_owned()), (1, "decline".to_owned())]
+        );
+        assert_eq!(
+            open_questions(&shared),
+            ["3"],
+            "another item's question stays"
+        );
+        let told = told_calls(&wire_rows(&rows));
+        let questions = [
+            "asks 0",
+            "ends 0 provider why",
+            "asks 1",
+            "ends 1 provider why",
+        ];
+        if patch {
+            assert_eq!(told[..2], ["call one", "call one"]);
+            assert_eq!(told[2..], questions);
+        } else {
+            // Codex told of the first command alone.
+            let of_calls = ["call one", "asks 0", "call two", "ends 0 provider why"];
+            assert_eq!(told[..4], of_calls);
+            assert_eq!(told[4..], questions[2..]);
+        }
+
+        // Until both calls are over, a third question could still get an answer to them.
+        item_line(&shared, "item/completed", "t", &item("one", "declined"));
+        if patch {
+            start("three");
+        }
+        ask_shared(&shared, 2, patch, &says("three"));
+        assert_eq!(sent(&mut lines), [(2, "decline".to_owned())]);
+        for (at, what) in [(2, "two"), (3, "three")] {
+            let item = timed(item(what, "declined"), at);
+            item_line(&shared, "item/completed", "t", &item);
+        }
+        start("four");
+        ask_shared(&shared, 4, patch, &says("four"));
+        assert_eq!(sent(&mut lines), []);
+        assert_eq!(open_questions(&shared), ["3", "4"]);
+        tell(&shared, "turn/completed", "t");
+        assert!(shared.state.lock().contested.is_empty());
+    }
+}
+
+/// One change of a patch.
+fn change(path: &str, diff: &str) -> Value {
+    json!({ "path": path, "kind": { "type": "add" }, "diff": diff })
+}
+
+/// A patch of Codex's under the id `c`.
+fn patch(changes: &Value, status: &str) -> Value {
+    json!({ "type": "fileChange", "id": "c", "changes": changes, "status": status })
+}
+
+/// The patch that each question of `rows` carries, by its request id.
+fn asked_patches(rows: &[Value]) -> Vec<(&str, &Value)> {
+    rows.iter()
+        .filter(|row| row["type"] == "agent_permission_request")
+        .map(|row| &row["payload"])
+        .map(|ask| {
+            (
+                ask["requestId"].as_str().expect("an id"),
+                &ask["input"]["changes"],
+            )
+        })
+        .collect()
+}
+
+/// The ids of the questions that wait for an answer.
+fn open_questions(shared: &Shared) -> Vec<String> {
+    let mut ids: Vec<_> = shared.state.lock().approvals.keys().cloned().collect();
+    ids.sort();
+    ids
+}
+
+/// The lines of the real Codex (0.181.0-alpha.18, 2026-12-26; paths shortened)
+/// about patches of one item id. A question carries the patch it is about; one
+/// that could be about either of two is declined, with any that waits there.
+#[test]
+fn a_question_about_a_patch_carries_its_changes() {
+    let files = |patch: &Value| -> Vec<String> {
+        let changes = patch.as_array().map_or(&[][..], Vec::as_slice);
+        changes
+            .iter()
+            .map(|change| change["path"].as_str().expect("a path").to_owned())
+            .collect()
+    };
+    let no_file: &[&str] = &[];
+    for (wire, asks, declined) in [
+        (
+            "patches_one_after_the_other",
+            &[&["/work/harmless.txt"][..], &["/work/harmful.txt"]][..],
+            0,
+        ),
+        ("patches_at_once", &[no_file, no_file], 2),
+        (
+            "patches_overlapping",
+            &[&["/work/harmless.txt"][..], no_file],
+            2,
+        ),
+        ("patch_retry", &[&["/work/a.txt", "/work/d/old.txt"][..]], 0),
+    ] {
+        let (shared, rows) = waiting_session();
+        let (writer, mut lines) = tokio::sync::mpsc::unbounded_channel();
+        shared.state.lock().writer = Some(writer);
+        let sent_by_codex =
+            std::fs::read_to_string(fixture(&format!("{wire}.wire"))).expect("the wire");
+        for sent in sent_by_codex.lines() {
+            if sent.contains("item/completed") {
+                // Codex says so once it has an answer; the recording left it out.
+                for id in open_questions(&shared) {
+                    let id: i64 = id.parse().expect("a number");
+                    let params = json!({ "threadId": THREAD, "requestId": id });
+                    let method = method::SERVER_REQUEST_RESOLVED;
+                    line(&shared, json!({ "method": method, "params": params }));
+                }
+            }
+            handle_line(&shared, &sent.replace("@THREAD", THREAD));
+        }
+        let rows = wire_rows(&rows);
+        let shown: Vec<_> = asked_patches(&rows)
+            .iter()
+            .map(|(_, patch)| files(patch))
+            .collect();
+        assert_eq!(shown, asks, "{wire}");
+        assert_eq!(sent(&mut lines).len(), declined, "{wire}");
+        assert_eq!(question_faults(&rows), [""; 0], "{wire}");
+        // As the call's row has it, with what the client does not know.
+        for (_, patch) in asked_patches(&rows) {
+            let of_a_call = |row: &&Value| {
+                row["type"] == "agent_tool_call" && row["payload"]["input"]["changes"] == *patch
+            };
+            assert!(patch.is_null() || rows.iter().any(|row| of_a_call(&row)));
+        }
+        let shared = shared.state.lock();
+        assert!(shared.running_calls.is_empty(), "{wire}");
+        assert!(shared.contested.is_empty(), "{wire}");
+    }
+}
+
+/// Calls of one id that would all do the same are no riddle, however many run and
+/// in whatever order they end. As soon as one that runs would do something else, no
+/// question under the id reaches a person, and none stays open.
+#[test]
+fn a_question_that_could_mean_two_patches_is_declined() {
+    let one = json!([change("a", "1")]);
+    let more = json!([change("a", "1"), change("b", "1")]);
+    let elsewhere = json!([change("b", "1")]);
+    let otherwise = json!([change("a", "2")]);
+    let removed = json!([{ "path": "a", "kind": { "type": "delete" }, "diff": "1" }]);
+    let start = |shared: &Shared, changes| {
+        item_line(shared, "item/started", "t", &patch(changes, "inProgress"));
+    };
+    let ended = std::cell::Cell::new(0);
+    let end = |shared: &Shared, changes| {
+        ended.update(|at| at + 1);
+        let item = timed(patch(changes, "completed"), ended.get());
+        item_line(shared, "item/completed", "t", &item);
+    };
+    let decline = |id: i64| (id, "decline".to_owned());
+
+    for alike in 1..=3 {
+        let (shared, rows, mut lines) = asking_session();
+        for _ in 0..alike {
+            start(&shared, &one);
+        }
+        for left in (0..alike).rev() {
+            ask_shared(&shared, 7, true, &json!({}));
+            let rows = wire_rows(&rows);
+            assert_eq!(asked_patches(&rows).last(), Some(&("7", &one)));
+            assert_eq!(open_questions(&shared), ["3", "7"]);
+            line(
+                &shared,
+                json!({ "method": method::SERVER_REQUEST_RESOLVED, "params": { "threadId": THREAD, "requestId": 7 } }),
+            );
+            end(&shared, &one);
+            assert_eq!(shared.state.lock().running_calls.len(), left);
+        }
+        assert_eq!(sent(&mut lines), []);
+    }
+
+    for other in [&more, &elsewhere, &otherwise, &removed] {
+        for calls in [
+            &[&one, other][..],
+            &[other, &one],
+            &[&one, &one, other],
+            &[&one, other, &one],
+            &[other, &one, &one],
+        ] {
+            // In the order they began, and turned round.
+            for backwards in [false, true] {
+                let (shared, rows, mut lines) = asking_session();
+                rows.try_iter().count();
+                for changes in calls {
+                    start(&shared, changes);
+                }
+                let mut left = calls.to_vec();
+                if backwards {
+                    left.reverse();
+                }
+                // Asked again and again, while fewer and fewer run.
+                for id in 40.. {
+                    ask_shared(&shared, id, true, &json!({ "reason": "Again?" }));
+                    let rows = wire_rows(&rows);
+                    let asked = asked_patches(&rows);
+                    let alike = left.iter().all(|changes| *changes == left[0]);
+                    if !left.is_empty() && !alike {
+                        assert_eq!(asked[0].1, &Value::Null, "{calls:?}");
+                        assert_eq!(sent(&mut lines), [decline(id)]);
+                        assert_eq!(open_questions(&shared), ["3"]);
+                        let told = told_calls(&rows);
+                        assert_eq!(told.last(), Some(&format!("ends {id} provider why")));
+                    } else {
+                        let whole = left.first().map_or(&Value::Null, |changes| *changes);
+                        assert_eq!(asked[0].1, whole, "{calls:?}");
+                        assert_eq!(sent(&mut lines), []);
+                        assert_eq!(open_questions(&shared), ["3".to_owned(), id.to_string()]);
+                        shared
+                            .state
+                            .lock()
+                            .approvals
+                            .retain(|open, _| *open != id.to_string());
+                    }
+                    if left.is_empty() {
+                        break;
+                    }
+                    end(&shared, left.remove(0));
+                }
+            }
+        }
+    }
+
+    // One that waits already is declined as well: its answer could reach the other.
+    let (shared, rows, mut lines) = asking_session();
+    start(&shared, &one);
+    ask_shared(&shared, 4, true, &json!({}));
+    start(&shared, &elsewhere);
+    ask_shared(&shared, 5, true, &json!({}));
+    assert_eq!(sent(&mut lines), [decline(4), decline(5)]);
+    assert_eq!(open_questions(&shared), ["3"]);
+    let rows = wire_rows(&rows);
+    let asked = asked_patches(&rows);
+    assert_eq!(asked[1..], [("4", &one), ("5", &Value::Null)]);
+    // Codex names a place of its own for the answer: still nobody knows the patch.
+    ask_shared(&shared, 6, true, &json!({ "approvalId": "x" }));
+    assert_eq!(sent(&mut lines), [decline(6)]);
+    assert_eq!(open_questions(&shared), ["3"]);
+}
+
+/// A completion ends the call it tells of, by what that changes, and no other:
+/// the result has a call of its own then, and what is left running is in doubt.
+#[test]
+fn a_completion_ends_only_the_patch_it_tells_of() {
+    let (shared, rows, mut lines) = asking_session();
+    rows.try_iter().count();
+    let one = json!([change("a", "1")]);
+    let other = json!([change("a", "2")]);
+    item_line(&shared, "item/started", "t", &patch(&one, "inProgress"));
+    item_line(&shared, "item/completed", "t", &patch(&other, "completed"));
+    assert_eq!(
+        told_calls(&wire_rows(&rows)),
+        ["call a", "call a", "result -"]
+    );
+    ask_shared(&shared, 4, true, &json!({}));
+    assert_eq!(asked_patches(&wire_rows(&rows)), [("4", &one)]);
+    item_line(&shared, "item/started", "t", &patch(&other, "inProgress"));
+    ask_shared(&shared, 5, true, &json!({}));
+    assert_eq!(asked_patches(&wire_rows(&rows)), [("5", &Value::Null)]);
+    assert_eq!(sent(&mut lines).len(), 2);
+
+    // Each part of what it changes counts, and so does the number of changes.
+    for (began, told) in [
+        (
+            json!([change("a", "1")]),
+            json!([{ "path": "a", "kind": { "type": "delete" }, "diff": "1" }]),
+        ),
+        (
+            json!([change("a", "1")]),
+            json!([change("a", "1"), change("b", "1")]),
+        ),
+        (
+            json!([change("a", "1"), change("b", "1")]),
+            json!([change("a", "1")]),
+        ),
+        (json!([change("a", "1")]), json!([])),
+    ] {
+        let (shared, rows, _lines) = asking_session();
+        rows.try_iter().count();
+        item_line(&shared, "item/started", "t", &patch(&began, "inProgress"));
+        item_line(&shared, "item/completed", "t", &patch(&told, "completed"));
+        ask_shared(&shared, 4, true, &json!({}));
+        assert_eq!(
+            asked_patches(&wire_rows(&rows)),
+            [("4", &began)],
+            "{told} came back"
+        );
+    }
+
+    // Of two that change the same, the one that is the same to the letter ends.
+    let at = |uri: &str| {
+        let mut changes = one.clone();
+        changes[0]["pathUri"] = json!(uri);
+        changes
+    };
+    let (here, there) = (at("env://local/a"), at("env://other/a"));
+    for (ends, left) in [(&here, &there), (&there, &here)] {
+        let (shared, rows, _lines) = asking_session();
+        rows.try_iter().count();
+        for changes in [&here, &there] {
+            item_line(&shared, "item/started", "t", &patch(changes, "inProgress"));
+        }
+        item_line(&shared, "item/completed", "t", &patch(ends, "completed"));
+        ask_shared(&shared, 4, true, &json!({}));
+        assert_eq!(asked_patches(&wire_rows(&rows)), [("4", left)]);
+    }
+
+    // The path, the kind and the diff are what it changes, not what else is said.
+    let (shared, rows, _lines) = asking_session();
+    rows.try_iter().count();
+    let mut said_more = one.clone();
+    said_more[0]["pathUri"] = json!("env://local/a");
+    item_line(&shared, "item/started", "t", &patch(&one, "inProgress"));
+    item_line(
+        &shared,
+        "item/completed",
+        "t",
+        &patch(&said_more, "completed"),
+    );
+    assert_eq!(told_calls(&wire_rows(&rows)), ["call a", "result -"]);
+    assert!(shared.state.lock().running_calls.is_empty());
+}
+
+/// The wire does not tell a completion that comes twice from those of two equal
+/// patches that ended in the same millisecond, so the second patch that one ends may
+/// run on until its turn is over. A question is about it as long as no other patch
+/// runs under the id. Beside one that differs nobody knows which is meant, also where
+/// that one began later.
+#[test]
+fn a_patch_that_a_completion_ended_again_may_run_on() {
+    let one = json!([change("a", "1")]);
+    let twin = json!([change("b", "1")]);
+    let start = |shared: &Shared, changes| {
+        item_line(shared, "item/started", "t", &patch(changes, "inProgress"));
+    };
+    let end = |shared: &Shared, changes, at: i64| {
+        item_line(
+            shared,
+            "item/completed",
+            "t",
+            &timed(patch(changes, "completed"), at),
+        );
+    };
+    for later in [false, true] {
+        let (shared, rows, mut lines) = asking_session();
+        if !later {
+            start(&shared, &one);
+        }
+        for _ in 0..2 {
+            start(&shared, &twin);
+        }
+        for _ in 0..2 {
+            end(&shared, &twin, 1);
+        }
+        if later {
+            rows.try_iter().count();
+            ask_shared(&shared, 4, true, &json!({ "approvalId": "x" }));
+            assert_eq!(asked_patches(&wire_rows(&rows)), [("4", &twin)]);
+            assert_eq!(sent(&mut lines), []);
+            start(&shared, &one);
+        }
+        rows.try_iter().count();
+        ask_shared(&shared, 5, true, &json!({}));
+        assert_eq!(asked_patches(&wire_rows(&rows)), [("5", &Value::Null)]);
+        assert_eq!(sent(&mut lines), [(5, "decline".to_owned())]);
+        tell(&shared, "turn/completed", "t");
+        assert!(shared.state.lock().lingering.is_empty());
+    }
+
+    // Two that ended apart are over, and a line that came again and ended nothing is
+    // dropped.
+    let (shared, rows, _lines) = asking_session();
+    for changes in [&one, &twin, &twin] {
+        start(&shared, changes);
+    }
+    for at in [1, 2, 2] {
+        end(&shared, &twin, at);
+    }
+    rows.try_iter().count();
+    ask_shared(&shared, 4, true, &json!({}));
+    assert_eq!(asked_patches(&wire_rows(&rows)), [("4", &one)]);
+}
+
+/// Nothing is made up: a question about no patch that runs, one of a sub-agent and
+/// one under another turn, id or kind go out as Codex sent them. If Codex ever says
+/// what a question would change, its own word stands.
+#[test]
+fn a_question_that_no_running_patch_belongs_to_goes_out_as_it_came() {
+    let one = json!([change("a", "1")]);
+    let own = json!([change("b", "2")]);
+    let (shared, rows, mut lines) = asking_session();
+    rows.try_iter().count();
+    ask_shared(&shared, 4, true, &json!({}));
+    item_line(&shared, "item/started", "t", &patch(&one, "inProgress"));
+    for (id, more) in [
+        (5, json!({ "threadId": "a sub-agent", "turnId": "sub" })),
+        (6, json!({ "turnId": "u" })),
+        (7, json!({ "itemId": "d" })),
+        (8, json!({ "itemId": null })),
+    ] {
+        ask_shared(&shared, id, true, &more);
+    }
+    ask_shared(&shared, 9, false, &json!({ "approvalId": "x" }));
+    let log = wire_rows(&rows);
+    for (id, changes) in asked_patches(&log) {
+        assert_eq!(changes, &Value::Null, "question {id}");
+    }
+    assert_eq!(asked_patches(&log).len(), 6);
+
+    // Also a sub-agent's that names this thread's own turn. `null` is no word of Codex's.
+    for (more, carried) in [
+        (json!({ "threadId": "a sub-agent" }), &Value::Null),
+        (json!({ "changes": null }), &one),
+    ] {
+        let (shared, rows, _lines) = asking_session();
+        rows.try_iter().count();
+        item_line(&shared, "item/started", "t", &patch(&one, "inProgress"));
+        ask_shared(&shared, 4, true, &more);
+        assert_eq!(asked_patches(&wire_rows(&rows)), [("4", carried)]);
+        assert_eq!(open_questions(&shared), ["3", "4"]);
+    }
+
+    let (shared, rows, _lines) = asking_session();
+    rows.try_iter().count();
+    for changes in [&one, &json!([change("c", "3")])] {
+        item_line(&shared, "item/started", "t", &patch(changes, "inProgress"));
+    }
+    ask_shared(&shared, 4, true, &json!({ "changes": own }));
+    assert_eq!(asked_patches(&wire_rows(&rows)), [("4", &own)]);
+    assert_eq!(open_questions(&shared), ["3", "4"]);
+    assert_eq!(sent(&mut lines), []);
+}
+
+/// A list holds a part of a long question, and says so; its event holds the whole
+/// patch, byte for byte as its call has it.
+#[test]
+fn a_long_patch_is_whole_in_the_event_and_left_out_of_the_list() {
+    let (shared, rows, _lines) = asking_session();
+    rows.try_iter().count();
+    let long = json!([change("a", &"語\n".repeat(20_000)), change("b", "1")]);
+    item_line(&shared, "item/started", "t", &patch(&long, "inProgress"));
+    ask_shared(&shared, 4, true, &json!({ "reason": "Why" }));
+    let log = wire_rows(&rows);
+    assert_eq!(asked_patches(&log), [("4", &long)]);
+    assert_eq!(log[0]["payload"]["input"]["changes"], long);
+    let listed = shared
+        .state
+        .lock()
+        .approvals
+        .get_mut("4")
+        .and_then(|approval| approval.open.listed())
+        .expect("an open question");
+    assert!(listed.input_truncated);
+    assert_eq!(listed.input["reason"], "Why");
+    assert_eq!(listed.input.get("changes"), None);
+
+    // A short one is in both.
+    let short = json!([change("a", "1")]);
+    item_line(&shared, "item/completed", "t", &patch(&long, "completed"));
+    shared.state.lock().approvals.clear();
+    item_line(&shared, "item/started", "t", &patch(&short, "inProgress"));
+    ask_shared(&shared, 5, true, &json!({}));
+    let mut inner = shared.state.lock();
+    let open = &mut inner.approvals.get_mut("5").expect("it waits").open;
+    let listed = open.listed().expect("nobody answered");
+    assert_eq!(
+        (&listed.input["changes"], listed.input_truncated),
+        (&short, false)
+    );
+}
+
+/// Nothing asks about a patch once its turn is over, so none is kept; how it ended
+/// is logged all the same.
+#[test]
+fn a_patch_is_not_kept_after_its_turn() {
+    let one = json!([change("a", "1")]);
+    for replaced in [false, true] {
+        let (shared, rows) = waiting_session();
+        tell(&shared, "turn/started", "g");
+        if replaced {
+            shared.state.lock().begin_unasked(&shared, &"t".to_owned());
+        }
+        item_line(&shared, "item/started", "t", &patch(&one, "inProgress"));
+        if replaced {
+            shared.state.lock().begin_unasked(&shared, &"u".to_owned());
+        } else {
+            tell(&shared, "turn/completed", "t");
+        }
+        assert!(
+            !format!("{:?}", shared.state.lock().running_calls).contains("diff"),
+            "{replaced}"
+        );
+        for _ in 0..2 {
+            item_line(&shared, "item/completed", "t", &patch(&one, "failed"));
+        }
+        assert_eq!(told_calls(&wire_rows(&rows)), ["call a", "result -"]);
+    }
+}
+
+/// Questions under one id that cannot take each other's answer are asked: one
+/// after the other, a part or a retry of a command, which has an id of its own,
+/// and a retry of a patch, whose first question is answered by then.
+#[test]
+fn questions_under_one_id_that_codex_can_tell_apart_are_asked() {
+    let (shared, rows, mut lines) = asking_session();
+    rows.try_iter().count();
+    item_line(
+        &shared,
+        "item/started",
+        "t",
+        &shared_item(false, "one", "inProgress"),
+    );
+    ask_shared(&shared, 0, false, &json!({ "command": "one" }));
+    ask_shared(
+        &shared,
+        1,
+        false,
+        &json!({ "command": "a part", "approvalId": "x" }),
+    );
+    // It asks about a host, not about what the command line is.
+    let host = json!({ "command": "curl", "approvalId": "y", "networkApprovalContext": {} });
+    ask_shared(&shared, 2, false, &host);
+    assert_eq!(sent(&mut lines), []);
+    assert_eq!(shared.state.lock().approvals.len(), 4);
+    assert_eq!(
+        told_calls(&wire_rows(&rows)),
+        ["call one", "asks 0", "asks 1", "asks 2"]
+    );
+
+    let (shared, rows, mut lines) = asking_session();
+    rows.try_iter().count();
+    item_line(
+        &shared,
+        "item/started",
+        "t",
+        &shared_item(true, "one", "inProgress"),
+    );
+    ask_shared(&shared, 0, true, &json!({}));
+    let delivery = shared
+        .state
+        .lock()
+        .approvals
+        .get_mut("0")
+        .and_then(|approval| approval.open.answer(PermissionDecision::Allow, None))
+        .expect("an open question");
+    // Written, and the row of the answer has not come yet.
+    assert!(delivery.begin());
+    ask_shared(
+        &shared,
+        1,
+        true,
+        &json!({ "reason": "Retry Without Sandbox?" }),
+    );
+    assert_eq!(sent(&mut lines), []);
+    assert_eq!(
+        told_calls(&wire_rows(&rows)),
+        ["call one", "asks 0", "asks 1"]
+    );
+}
+
+/// Of two commands that a response gives one id Codex starts one and completes
+/// both, so the log takes the other one from its question or its end. It holds
+/// each call once.
+#[test]
+fn a_command_that_codex_did_not_start_has_its_call_in_the_log() {
+    for asks in [false, true] {
+        let (shared, rows) = waiting_session();
+        item_line(
+            &shared,
+            "item/started",
+            "t",
+            &shared_item(false, "one", "inProgress"),
+        );
+        if asks {
+            ask_shared(&shared, 0, false, &json!({ "command": "two", "cwd": "/w" }));
+        }
+        for what in ["two", "one"] {
+            item_line(
+                &shared,
+                "item/completed",
+                "t",
+                &shared_item(false, what, "completed"),
+            );
+        }
+        let rows = wire_rows(&rows);
+        let told = told_calls(&rows);
+        let calls: Vec<_> = told.iter().filter(|row| !row.starts_with("asks")).collect();
+        assert_eq!(calls, ["call one", "call two", "result two", "result one"]);
+        let two = rows
+            .iter()
+            .find(|row| row["payload"]["input"]["command"] == "two");
+        let call = two.filter(|row| row["type"] == "agent_tool_call");
+        assert_eq!(
+            call.expect("its call")["payload"]["input"],
+            json!({ "command": "two", "cwd": "/w" })
+        );
+        assert!(shared.state.lock().running_calls.is_empty());
     }
 }
 
@@ -5113,7 +5838,12 @@ async fn an_item_that_completes_late_is_written_once() {
     let kinds: Vec<_> = rows.iter().map(|row| &row["type"]).collect();
     assert_eq!(
         kinds,
-        ["agent_turn_dispatched", "agent_block", "agent_tool_result"]
+        [
+            "agent_turn_dispatched",
+            "agent_block",
+            "agent_tool_call",
+            "agent_tool_result"
+        ]
     );
 
     // What still streams for an item that has completed is no second block.

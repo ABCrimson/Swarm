@@ -94,6 +94,9 @@ pub(super) enum End {
     Cancelled,
     /// The provider took it back: no answer counts any more.
     Withdrawn,
+    /// SWARM declines it, for this reason: its provider could take the answer to
+    /// it for the answer to another question.
+    Refused(&'static str),
     /// The provider closed it or its turn, perhaps because of the answer.
     Settled(ResolvedBy),
     /// The process is gone, or the app closes its log before that.
@@ -200,7 +203,7 @@ impl OpenAsk {
 
     /// The answer was written: the event that says so.
     pub(super) fn answered(self) -> (SwarmEvent, Provenance) {
-        self.resolved(ResolvedBy::User)
+        self.resolved(ResolvedBy::User, None)
     }
 
     /// The event of a question that `end` ends, or `None` when the answer on
@@ -212,7 +215,8 @@ impl OpenAsk {
         let by = match end {
             End::Timeout if unsent() => ResolvedBy::Timeout,
             End::Cancelled if unsent() => ResolvedBy::TurnCancelled,
-            End::Timeout | End::Cancelled => return None,
+            End::Refused(_) if unsent() => ResolvedBy::Provider,
+            End::Timeout | End::Cancelled | End::Refused(_) => return None,
             End::Withdrawn => {
                 if let Some(delivery) = delivery {
                     delivery.void();
@@ -229,11 +233,16 @@ impl OpenAsk {
             }
             End::Closed => ResolvedBy::User,
         };
-        Some(self.resolved(by))
+        let why = match end {
+            End::Refused(why) => Some(why),
+            _ => None,
+        };
+        Some(self.resolved(by, why))
     }
 
-    /// The event that names `by`, with the answer when a person ended it.
-    fn resolved(&self, by: ResolvedBy) -> (SwarmEvent, Provenance) {
+    /// The event that names `by`, with the answer when a person ended it, and
+    /// else with `why` SWARM did.
+    fn resolved(&self, by: ResolvedBy, why: Option<&str>) -> (SwarmEvent, Provenance) {
         let answer = self.answer.as_ref().filter(|_| by == ResolvedBy::User);
         let event = SwarmEvent::AgentPermissionResolved(AgentPermissionResolvedPayload {
             worker_id: self.worker_id,
@@ -241,7 +250,10 @@ impl OpenAsk {
             request_id: self.listed.request_id.clone(),
             decision: answer.map(|answer| answer.decision),
             by,
-            note: answer.and_then(|answer| answer.note.clone()),
+            note: match answer {
+                Some(answer) => answer.note.clone(),
+                None => why.map(str::to_owned),
+            },
         });
         (event, self.origin.provenance())
     }
@@ -355,6 +367,7 @@ mod tests {
             request_id: request_id.to_owned(),
             seq: None,
             turn_id: "t1".to_owned(),
+            tool_use_id: None,
             tool: "Bash".to_owned(),
             input: Value::Null,
             input_truncated: false,
@@ -422,8 +435,12 @@ mod tests {
             let row = event.payload_json().expect("a row");
             let row: Value = serde_json::from_str(&row).expect("JSON");
             let by = row["by"].as_str().expect("what ended it").to_owned();
-            let said = (by == "user").then_some(("deny", "why"));
-            assert_eq!(row["decision"].as_str().zip(row["note"].as_str()), said);
+            let said = match end {
+                _ if by == "user" => (Some("deny"), Some("why")),
+                End::Refused(why) => (None, Some(why)),
+                _ => (None, None),
+            };
+            assert_eq!((row["decision"].as_str(), row["note"].as_str()), said);
             by
         });
         (by, delivery)
@@ -443,6 +460,10 @@ mod tests {
                 &["turn_cancelled", "turn_cancelled", "", "", "turn_cancelled"],
             ),
             (End::Withdrawn, &["provider"; 5]),
+            (
+                End::Refused("two under one id"),
+                &["provider", "provider", "", "", "provider"],
+            ),
             (
                 End::Settled(ResolvedBy::TurnEnded),
                 &["turn_ended", "turn_ended", "user", "user", "turn_ended"],

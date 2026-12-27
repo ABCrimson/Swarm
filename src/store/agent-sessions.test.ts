@@ -138,6 +138,30 @@ describe("useSessionModel", () => {
     expect(model()).toBe(live);
   });
 
+  it("puts a change within a turn into the chat once, in its place, and none of a worker that is gone", () => {
+    const at = (seq: number, turnId: string | null = "t1"): void =>
+      store().changeModel(
+        { workerId: W, turnId, from: "opus", to: "haiku", scope: "session", reason: "x" },
+        seq,
+      );
+    const rows = () =>
+      store()
+        .transcripts.get(W)
+        ?.items.map(({ id, kind }) => [id, kind]);
+    store().applyEvent(settle(5, "t1"));
+    at(3);
+    at(3);
+    // Between turns it is no turn's.
+    at(7, null);
+    expect(rows()).toEqual([
+      ["3", "model"],
+      ["5", "settled"],
+    ]);
+    store().removeSession(W, 8);
+    at(9);
+    expect(rows()).toBeUndefined();
+  });
+
   it("forgets a turn's model when the session is replaced", () => {
     change("turn", "haiku");
     store().setSession(W, SESSION);

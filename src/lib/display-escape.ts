@@ -7,21 +7,42 @@
 // `spellInvisibleInCode` returns that text with the runs that are spellings,
 // and `spellInvisibleInRow` the one-line form a log row shows, so a view can
 // mark them. All of them keep raw the few invisible characters that are part
-// of what real text says (`keptInvisibles`) and spell out every other one.
+// of what real text says (`keptInvisibles`) and spell out every other one,
+// and with them the marks that pile up on one letter (`PILED`).
 
 /** Control, format, line/paragraph separator and default-ignorable characters (bidi, zero-width, tag, variation selector) that must never reach the screen raw, except where `keptInvisibles` keeps one. */
 const INVISIBLE_CLASS = String.raw`[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]`;
 
 const INVISIBLE = new RegExp(INVISIBLE_CLASS, "u");
 
-/** A backslash or an invisible character: what `escapeForDisplay` and `escapePathForDisplay` may change. */
-const NEEDS_ESCAPE = new RegExp(String.raw`\\|${INVISIBLE_CLASS}`, "u");
+/** The most combining marks that stay on one letter, when they may belong to any script: Greek writes three. */
+const MAX_MARKS = 3;
 
-/** What `spellInvisibleInCode` replaces: a lone carriage return, or any invisible character except tab, newline and carriage return. */
-const INVISIBLE_IN_CODE = new RegExp(String.raw`\r(?!\n)|(?![\t\n\r])${INVISIBLE_CLASS}`, "gu");
+/**
+ * A mark on a letter that bears `MAX_MARKS` already, or one more where the
+ * script has marks of its own, as Burmese and Hebrew do. An engine draws each
+ * over the one before it, so a pile of them covers the lines above and below,
+ * where nothing on the page can tell that they are hidden.
+ */
+const PILED = [
+  String.raw`(?=\p{Script=Inherited})\p{Grapheme_Extend}(?<=\p{Grapheme_Extend}{${MAX_MARKS + 1}})`,
+  String.raw`\p{Grapheme_Extend}(?<=\p{Grapheme_Extend}{${MAX_MARKS + 2}})`,
+].join("|");
 
-/** What `spellInvisibleInRow` replaces: every invisible character, newline, carriage return and tab included. */
-const INVISIBLE_IN_ROW = new RegExp(INVISIBLE_CLASS, "gu");
+/** Every mark that `PILED` finds. */
+const PILED_MARKS = new RegExp(PILED, "gu");
+
+/** A backslash, an invisible character or a piled mark: what `escapeForDisplay` and `escapePathForDisplay` may change. */
+const NEEDS_ESCAPE = new RegExp(String.raw`\\|${INVISIBLE_CLASS}|${PILED}`, "u");
+
+/** What `spellInvisibleInCode` replaces: a lone carriage return, any invisible character except tab, newline and carriage return, or a piled mark. */
+const INVISIBLE_IN_CODE = new RegExp(
+  String.raw`\r(?!\n)|(?![\t\n\r])${INVISIBLE_CLASS}|${PILED}`,
+  "gu",
+);
+
+/** What `spellInvisibleInRow` replaces: every invisible character, newline, carriage return and tab included, and a piled mark. */
+const INVISIBLE_IN_ROW = new RegExp(`${INVISIBLE_CLASS}|${PILED}`, "gu");
 
 /** What follows a backslash when it begins a `\uXXXX` or `\u{X…}` escape. */
 const UNICODE_ESCAPE_TAIL = /^u(?:\{|[0-9A-Fa-f]{4})/;
@@ -32,11 +53,10 @@ const NAMED_ESCAPES: Readonly<Record<string, string>> = {
   "\t": "\\t",
 };
 
-/** The `\n`, `\r`, `\t`, `\uXXXX` or `\u{XXXXX}` spelling of an invisible character, or `undefined` for a visible one. */
-function invisibleEscape(char: string): string | undefined {
+/** The `\n`, `\r`, `\t`, `\uXXXX` or `\u{XXXXX}` spelling of a character. */
+function spellingOf(char: string): string {
   const named = NAMED_ESCAPES[char];
   if (named !== undefined) return named;
-  if (!INVISIBLE.test(char)) return undefined;
   const code = char.codePointAt(0) ?? 0;
   const hex = code.toString(16).toUpperCase();
   return code > 0xffff ? `\\u{${hex}}` : `\\u${hex.padStart(4, "0")}`;
@@ -75,9 +95,6 @@ const JOINING_SCRIPTS = [
 
 /** How many code units before a joiner `joinsOneWord` reads: a letter and up to `MAX_MARKS` marks, each at most two code units. */
 const JOIN_LOOKBEHIND = 32;
-
-/** The most combining marks on the letter before a joiner that `joinsOneWord` reads past. */
-const MAX_MARKS = 8;
 
 /**
  * A joiner inside a word of one joining script, tested on the text up to and
@@ -182,13 +199,17 @@ function escapeWith(value: string, pathAware: boolean): string {
   // Most text holds neither: one native scan, and the walk below would return it unchanged.
   if (!NEEDS_ESCAPE.test(value)) return value;
   const kept = keptInvisibles(value);
+  const piled = new Set([...value.matchAll(PILED_MARKS)].map(({ index }) => index));
   // biome-ignore lint/nursery/noMisusedSpread: the escaper works per code point on purpose; a grapheme split would hide a zero-width joiner, variation selector or tag character inside a cluster from the per-character escape, so `keptInvisibles` picks the clusters to keep instead.
   const chars = [...value];
   let out = "";
   let offset = 0;
   for (const [index, char] of chars.entries()) {
     if (char === "\\") out += !pathAware || startsEscape(chars, index + 1) ? "\\\\" : "\\";
-    else out += kept.has(offset) ? char : (invisibleEscape(char) ?? char);
+    else {
+      const spelled = !kept.has(offset) && (INVISIBLE.test(char) || piled.has(offset));
+      out += spelled ? spellingOf(char) : char;
+    }
     offset += char.length;
   }
   return out;
@@ -198,7 +219,8 @@ function escapeWith(value: string, pathAware: boolean): string {
  * Makes a model- or filesystem-controlled string safe to show, in one pass so an escape
  * is never escaped again: a backslash becomes `\\`; newline, carriage
  * return and tab become `\n`, `\r`, `\t`; every other control,
- * format, line/paragraph separator or default-ignorable character becomes a visible
+ * format, line/paragraph separator or default-ignorable character, and every
+ * combining mark that piles up on a letter (`PILED`), becomes a visible
  * `\uXXXX` (`\u{XXXXX}` above U+FFFF), except the joiners, emoji variation
  * selectors and tag characters that are part of an RGI emoji or of an Arabic,
  * Syriac or Indic word (`keptInvisibles`), which stay raw.
@@ -240,8 +262,8 @@ export function escapePathForDisplay(value: string): string {
  * stay as they are, and so does a carriage return directly before a newline
  * (a CRLF line ending). A lone carriage return becomes `\r`, and every other
  * control, format, bidi, zero-width, tag, variation-selector, separator or
- * default-ignorable character becomes `\uXXXX` (`\u{XXXXX}` above U+FFFF),
- * spelled as `escapeForDisplay` spells it.
+ * default-ignorable character and every piled mark becomes `\uXXXX`
+ * (`\u{XXXXX}` above U+FFFF), spelled as `escapeForDisplay` spells it.
  *
  * Backslashes are not doubled, so the output is readable code but not
  * lossless: a literal `\u202E` written in the source reads the same as an
@@ -265,7 +287,7 @@ interface SpelledRun {
   readonly codePoint: number;
 }
 
-/** Escaped text and, in order, the runs in it that spell an invisible character (`#components/ui/CodeText` marks them). */
+/** Escaped text and, in order, the runs in it that spell an invisible character or a piled mark (`#components/ui/CodeText` marks them). */
 export interface SpelledText {
   readonly text: string;
   readonly runs: readonly SpelledRun[];
@@ -278,8 +300,8 @@ function spellWith(value: string, pattern: RegExp): SpelledText {
   // How much longer the spelled text is than the input so far.
   let grown = 0;
   const text = value.replace(pattern, (char, offset: number) => {
-    const spelled = kept.has(offset) ? undefined : invisibleEscape(char);
-    if (spelled === undefined) return char;
+    if (kept.has(offset)) return char;
+    const spelled = spellingOf(char);
     const start = offset + grown;
     runs.push({ start, end: start + spelled.length, codePoint: char.codePointAt(0) ?? 0 });
     grown += spelled.length - char.length;

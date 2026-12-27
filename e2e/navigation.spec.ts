@@ -40,9 +40,68 @@ test.describe("Navigation", () => {
 
   test("clicking each sidebar item navigates to the corresponding page", async ({ app }) => {
     for (const name of SIDEBAR_PAGES) {
+      if (name === "Threads") continue;
       await app.goTo(name);
       await expect(app.nav.getByRole("button", { name })).toHaveAttribute("aria-current", "page");
     }
+  });
+
+  test("Threads takes the place of the whole frame, and leads back to the same page", async ({
+    app,
+    page,
+  }) => {
+    await app.goTo("Logs");
+    await app.nav.getByRole("button", { name: "Threads" }).click();
+    const rail = page.getByRole("navigation", { name: "Threads" });
+    await expect(rail).toBeVisible();
+    await expect(app.nav).toBeHidden();
+    await expect(page.locator("html")).toHaveAttribute("data-shell", "");
+    // A press never leaves the focus on the page's body.
+    await expect(rail.getByRole("button").first()).toBeFocused();
+    await rail.getByRole("button", { name: "Classic View" }).click();
+    await expect(app.heading("Logs")).toBeVisible();
+    await expect(page.locator("html")).not.toHaveAttribute("data-shell");
+    await expect(app.nav.getByRole("button", { name: "Logs" })).toBeFocused();
+  });
+
+  test("the classic view comes back whole, without its entrance", async ({ app, page }) => {
+    // The specs run with reduced motion, which has no entrance.
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await app.nav.getByRole("button", { name: "Threads" }).click();
+    const rail = page.getByRole("navigation", { name: "Threads" });
+    const back = rail.getByRole("button", { name: "Classic View" });
+    await expect(back).toBeVisible();
+    const least = await back.evaluate(async (button: HTMLButtonElement) => {
+      const area = document.querySelector("#main-content");
+      if (area === null) throw new Error("No page area");
+      button.click();
+      const seen: number[] = [];
+      while (seen.length < 10) {
+        await new Promise(requestAnimationFrame);
+        if (area.checkVisibility()) seen.push(Number(getComputedStyle(area).opacity));
+      }
+      return Math.min(...seen);
+    });
+    expect(least).toBe(1);
+  });
+
+  test("the palette leads into the threads and out to another page, and the focus follows", async ({
+    app,
+    page,
+  }) => {
+    await app.goTo("Logs");
+    let palette = await app.openPalette();
+    await palette.getByRole("option", { name: "Go To Threads" }).click();
+    const rail = page.getByRole("navigation", { name: "Threads" });
+    await expect(rail.getByRole("button").first()).toBeFocused();
+
+    palette = await app.openPalette();
+    await palette.getByRole("option", { name: "Go To Metrics" }).click();
+    await expect(app.heading("Metrics")).toBeVisible();
+    await expect(rail).toBeHidden();
+    const metrics = app.nav.getByRole("button", { name: "Metrics" });
+    await expect(metrics).toHaveAttribute("aria-current", "page");
+    await expect(metrics).toBeFocused();
   });
 
   test("arrow keys move focus between sidebar nav items", async ({ app, page }) => {

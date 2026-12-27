@@ -13,6 +13,8 @@ import { resetPersistedSettingsCache } from "#store/persisted";
 import {
   agentConcurrencySyncAtom,
   appSettingsAtom,
+  classicPageAtom,
+  currentPageAtom,
   DEFAULT_APP_SETTINGS,
   keybindingsAtom,
   paneSizesAtom,
@@ -203,5 +205,18 @@ describe("reducedMotionAtom", () => {
 
     unsub();
     expect(media.listeners.size).toBe(0);
+  });
+});
+
+describe("the two frames", () => {
+  it("keeps the classic view's page while the threads are on screen", () => {
+    const store = createStore();
+    expect(store.get(currentPageAtom)).toBe("dashboard");
+    store.set(currentPageAtom, "recorder");
+    store.set(currentPageAtom, "threads");
+    expect(store.get(currentPageAtom)).toBe("threads");
+    expect(store.get(classicPageAtom)).toBe("recorder");
+    store.set(currentPageAtom, "logs");
+    expect(store.get(currentPageAtom)).toBe("logs");
   });
 });

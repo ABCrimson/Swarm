@@ -145,6 +145,16 @@ describe("ToolApprovalPrompt", () => {
     expect(screen.queryByRole("group", { name: "Tool Approval" })).toBeNull();
   });
 
+  it.each(["Enter", " "])("lets no repeat of a held key press a button: %j", async (key) => {
+    render(<ToolApprovalPrompt workerId={W} />);
+    void executeTool("read_file", { path: "/home/u/a.txt" }, { originWorker: W, causeSeq: 1 });
+    const deny = await screen.findByRole("button", { name: "Deny" });
+    arm();
+    // The browser presses on one that is not prevented, and fireEvent returns false for one that is.
+    expect(fireEvent.keyDown(deny, { key, repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(deny, { key })).toBe(true);
+  });
+
   it("moves focus to the next call's heading when that call has no arguments", async () => {
     const user = userEvent.setup();
     const onResolved = vi.fn();
@@ -1277,6 +1287,53 @@ describe("ToolApprovalPrompt arming", () => {
     fireEvent.pointerDown(deny);
     fireEvent.click(deny, { detail: 1 });
     expect(await second).toMatchObject({ success: false });
+  });
+
+  it.each(["Deny", "Allow Once", "Allow For Session"])(
+    "drops a press of %s held over a restart of the arming, by pointer and by key",
+    async (name) => {
+      render(<ToolApprovalPrompt workerId={W} />);
+      const [result] = await show("/home/u/a.txt");
+      arm();
+      const button = screen.getByRole("button", { name });
+      const restart = () => act(() => window.dispatchEvent(new Event("focus")));
+
+      fireEvent.pointerDown(button);
+      restart();
+      arm();
+      expect(button).toBeEnabled();
+      fireEvent.click(button, { detail: 1 });
+
+      // Space answers when it comes up.
+      fireEvent.keyDown(button, { key: " " });
+      restart();
+      arm();
+      fireEvent.keyDown(button, { key: " ", repeat: true });
+      fireEvent.click(button, { detail: 0 });
+
+      // And one that went down before the call was live.
+      restart();
+      fireEvent.keyDown(button, { key: " " });
+      arm();
+      fireEvent.click(button, { detail: 0 });
+      expect(getPendingToolApprovals()).toHaveLength(1);
+
+      fireEvent.keyDown(button, { key: " " });
+      fireEvent.click(button, { detail: 0 });
+      expect(await result).toMatchObject({ success: name !== "Deny" });
+    },
+  );
+
+  it("takes a held Enter for one press", async () => {
+    render(<ToolApprovalPrompt workerId={W} />);
+    const [result] = await show("/home/u/a.txt");
+    arm();
+    const button = screen.getByRole("button", { name: "Allow Once" });
+    // A browser clicks on every Enter that is not prevented, the repeated ones too.
+    expect(fireEvent.keyDown(button, { key: "Enter", repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(button, { key: "Enter" })).toBe(true);
+    fireEvent.click(button, { detail: 0 });
+    expect(await result).toMatchObject({ success: true });
   });
 
   it("counts the delay from the frames, so a call whose frames never come never arms", async () => {

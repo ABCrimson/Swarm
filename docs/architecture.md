@@ -90,7 +90,7 @@ Principles that hold throughout:
 | `src/` | The frontend. `boot.ts` → `main.tsx` → `App.tsx`; `components/`, `hooks/`, `lib/`, `store/`, `pages/`, `workers/elk.worker.ts`, `styles/`, `test/`. |
 | `e2e/` | Playwright specs against the web build; no Tauri backend (the transcript and recorder specs stand one in at the IPC boundary, `e2e/tauri-ipc.ts`), and `serve-ui.spec.ts` drives the `--mode web` bundle against a stand-in for the `swarmd` socket (`e2e/swarmd-ws.ts`). Chromium by default locally, WebKit and Firefox as opt-in projects; CI runs the Chromium and WebKit projects with `--shuffle` ([e2e.md](e2e.md)). |
 | `biome-plugins/` | The raw-OKLCH GritQL plugins, their fixtures and `check-raw-oklch.ts` (`pnpm check:raw-oklch`). |
-| `scripts/`, `site/` | The React Compiler gate (`check-react-compiler.ts`), `sync-reference-repos.ts` (pinned upstream sources into the gitignored `.repos/`) and the documentation site build. |
+| `scripts/`, `site/` | The React Compiler gate (`check-react-compiler.ts`), the first screen's weight gate (`check-first-screen.ts`), `sync-reference-repos.ts` (pinned upstream sources into the gitignored `.repos/`) and the documentation site build. |
 | `docs/` | This file, [api.md](api.md), [daemon.md](daemon.md), [adr/](adr/README.md), and the rest. |
 
 The Rust workspace (`Cargo.toml`, `Cargo.lock`, `clippy.toml`, `deny.toml`, `rust-toolchain.toml`) is
@@ -493,6 +493,11 @@ session reach its `Arc<dyn AgentSession>` through the
   answer in flight does not close its question: `Delivery` (`agent/delivery.rs`) says how far the line to the
   provider got, and both the row and the reply of `agent_permission_respond` follow it, so they agree when an
   answer races the end of its turn.
+- **Two Codex questions that wait under one item id are both declined.** Codex keeps one waiting answer for each id, so
+  the answer to one can run what the other asks about. `is_contested` (`agent/codex/reader.rs`) declines both, and
+  every further one under that id until their calls have completed; the rows say `by: "provider"` with the reason in
+  `note`. Codex also announces only one of two commands that share an id. The adapter writes the other one's
+  `agent_tool_call` from its question or its completion, so that each result has its call.
 - **Session state has three owners:** the provider CLI owns the conversation (SWARM keeps an opaque
   `SessionKey` and the cwd), the event log owns normalised history, the registry owns the live process.
 - **Piped substrate** (`worker/proc.rs`, [ADR-0014](adr/0014-piped-stdio-for-json-providers.md)):
@@ -751,8 +756,8 @@ than every event at or below its `asOfSeq`, and older than every event above it.
 ahead of queued events, so an event the list already covers can still arrive after it; such an event adds its
 row and neither starts a turn nor opens a question. A list can miss a session that was still being attached, so
 the first event past the list from a session the store does not know reads the list again. A listed question can
-lack its seq, a part of its input or a file change's patch. `src/hooks/useWholeRequest.ts` takes the seq from
-the next lists and the other two from `events_since`, and Allow is held until all of it is there, because Allow
+lack its seq or a part of its input, such as a long patch. `src/hooks/useWholeRequest.ts` takes the seq from
+the next lists and the input from `events_since`, and Allow is held until all of it is there, because Allow
 runs the input the session holds and not the one on screen. `agent_permission_resolved` closes a question's row
 in every window and says who or what ended it. A daemon of 0.14.1 or older sends none: until the turn settles,
 only a list that no longer names the question closes its row there, so a row that has its deadline from a list
@@ -785,10 +790,19 @@ writes rows and its settle until its process is dead. So where the message's own
 reply to its send, only a list that names the session tells that a settle with no other row of its turn here
 ended a message that was never sent. A question is known by its request id, its turn and its seq, because a
 provider can ask again under the same id in the same turn. A tool call is not known by its `toolUseId` either: a
-model service can give one id to several calls, also in one turn. A result belongs to the newest call of its own
-turn that has the id, has no result yet and names no other command (a Codex result names its own), else to a call
-that is not here; and a Codex question belongs to the newest one when it was asked, never to a later one. The
-Recorder joins them in the same way.
+model service can give one id to several calls, also in one turn. A result belongs to a call of its own turn that has
+the id and no result yet: the newest that names the same command or the same whole changes, else the newest that names
+no other command and no other files (a Codex result names its own), else one that is not here. A question belongs to
+the call it names among those that had begun, of which one about a patch means no command, nor the other way round:
+one that still waited when it was asked before one that was over, then one with the command it names, then one that was
+not denied before one that was, then one that no earlier question was about (a retry outside the sandbox asks
+about the same one again), then the newest. A Codex question is never about a later call; Claude Code can ask before
+its call is in the log, so there a call that comes later stands before one that was over. The threads, the Recorder
+and the chat join them in the same way (`namedCall` and `openCall` in `src/lib/recorder/payload.ts`, `callOfResult` in
+the store). None of that decides what stands beside Allow: a Codex question about a patch names only the id, so the
+adapter, which knows what runs under it at that moment, puts the changes into the question (`asked_patch` in
+`crates/swarm-core/src/agent/codex/reader.rs`), and declines it when patches that differ run there, or may run
+(`lingering` in `state.rs`). A question that has no changes keeps Allow off.
 
 `useSettingsBridge` only starts and stops `src/lib/settings-sync.ts`, which subscribes to the jotai store with
 `store.sub` (a settings change re-renders no component), pushes persisted settings into the zustand stores and the backend,
@@ -927,7 +941,8 @@ whose endpoint is gone without deleting them.
   worker is killed; renders the `agent_*` stream and answers permission requests (Allow/Deny only for
   requests with no `suggestedDecision`, gated on `interactive_permissions`). Those buttons arm as the
   webview prompt's do: nothing answers for a request's first 500 ms on screen, or for 500 ms after the
-  window comes back or a dialog or the command palette closes.
+  window comes back or a dialog or the command palette closes, and here also after the row moved. Allow
+  waits until the head of the request and the end of its arguments have been on screen.
 - **Needs Approval marks** (`useWaitingWorkers`): the graph node, the list row, the sidebar and the top bar
   show which workers wait for an answer in either chat. The top bar is in the startup chunk, so the webview
   chat's pending calls live in the import-free `src/lib/tool-approvals.ts`; reading them through `tools.ts`

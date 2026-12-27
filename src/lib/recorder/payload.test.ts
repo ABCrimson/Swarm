@@ -1,13 +1,64 @@
 import { describe, expect, it } from "vitest";
-import { describeCall, fields, relativePath, wordsOf, writtenBy } from "#lib/recorder/payload";
+import {
+  bareCommand,
+  describeCall,
+  fields,
+  relativePath,
+  sameInput,
+  wordsOf,
+  writtenBy,
+} from "#lib/recorder/payload";
 
 const ROOT = "/home/dev/.swarm/worktrees/harbor-5c1e90fa/w-00000001";
+
+describe("sameInput", () => {
+  const at = (file_path: string, content = "x") => ({ file_path, content });
+  it.each([
+    ["n.txt", "C:\\w\\n.txt", "C:\\w", true],
+    ["C:/w/n.txt", "c:\\w\\n.txt", null, true],
+    ["./a/../n.txt", "/w/n.txt", "/w", true],
+    ["a/n.txt", "/w/n.txt", "/w", false],
+    ["n.txt", "/w/b/n.txt", "/w", false],
+    ["N.txt", "/w/n.txt", "/w", false],
+    // On POSIX a backslash is a letter of a name.
+    ["a\\n.txt", "/w/a/n.txt", "/w", false],
+    // With the folder unknown, a path that was typed short is the end of the whole one.
+    ["a/n.txt", "/w/a/n.txt", null, true],
+    ["n.txt", "/w/an.txt", null, false],
+    // From the home folder, which the log does not name.
+    ["~/n.txt", "/home/dev/n.txt", "/w", true],
+    ["/home/dev/n.txt", "~/n.txt", "/w", true],
+    ["~/a/n.txt", "C:\\Users\\dev\\a\\n.txt", "C:\\w", true],
+    ["~/n.txt", "/home/dev/n.txt", null, true],
+    ["~/n.txt", "/home/dev/an.txt", "/w", false],
+    ["~/n.txt", "b/n.txt", null, false],
+    ["~n.txt", "/home/dev/n.txt", "/w", false],
+    // With the folder known, a short path is a whole one, too.
+    ["n.txt", "/w/b/w/n.txt", "/w", false],
+  ] as const)("compares %s with %s from %s: %s", (typed, asked, root, same) => {
+    expect(sameInput(at(typed), at(asked), root)).toBe(same);
+    expect(sameInput(at(typed), at(asked, "y"), root)).toBe(false);
+  });
+
+  it("compares the path of a notebook as that of any file", () => {
+    const cell = (notebook_path: string) => ({ notebook_path, new_source: "1" });
+    expect(sameInput(cell("a.ipynb"), cell("/w/a.ipynb"), "/w")).toBe(true);
+    expect(sameInput(cell("a.ipynb"), cell("/w/b.ipynb"), "/w")).toBe(false);
+  });
+
+  it("compares every other input as it is", () => {
+    expect(sameInput({ command: "ls" }, { command: "ls" }, null)).toBe(true);
+    expect(sameInput({ command: "ls ./a" }, { command: "ls a" }, "/w")).toBe(false);
+    expect(sameInput(null, at("n.txt"), "/w")).toBe(false);
+  });
+});
 
 describe("describeCall", () => {
   it.each([
     ["Bash", { command: "pnpm test" }, "Running", "pnpm test"],
     ["commandExecution", { command: "/bin/bash -lc 'pnpm test'" }, "Running", "pnpm test"],
     ["commandExecution", { command: "/usr/bin/zsh -lc 'a\nb'" }, "Running", "a\nb"],
+    ["PowerShell", { command: "/bin/sh -c 'ls'" }, "Running", "/bin/sh -c 'ls'"],
     ["Read", { file_path: `${ROOT}/src/a.ts` }, "Reading", "src/a.ts"],
     ["Edit", { file_path: `${ROOT}/src/a.ts` }, "Editing", "src/a.ts"],
     ["NotebookEdit", { notebook_path: "/n.ipynb" }, "Editing", "/n.ipynb"],
@@ -62,5 +113,68 @@ describe("wordsOf", () => {
 describe("fields", () => {
   it("reads nothing from what is not an object", () => {
     for (const value of [null, undefined, 3, "x"]) expect(fields(value).workerId).toBeUndefined();
+  });
+});
+
+/** What Codex records for PowerShell on Windows. */
+const PWSH = String.raw`"C:\\Program Files\\PowerShell\\7\\pwsh.exe"`;
+
+describe("bareCommand", () => {
+  it.each([
+    ["/bin/bash -lc 'pnpm test'", "pnpm test"],
+    ["/bin/bash -lc ls", "ls"],
+    [`/bin/zsh -lc "sed -n '1,20p' a.ts"`, "sed -n '1,20p' a.ts"],
+    [`/bin/bash -lc "echo 'a' \\"b\\" \\\\"`, `echo 'a' "b" \\`],
+    // Neither kind of quote can hold all of it, so shlex writes one word in two pieces.
+    [`/bin/bash -lc 'echo $HOME '"'a'"`, "echo $HOME 'a'"],
+    [String.raw`/bin/bash -lc 'rg '\''a b'\'' src'`, "rg 'a b' src"],
+    ["ls -la", "ls -la"],
+    // Codex joins the arguments of a Windows shell by the same rule, and doubles the backslashes of its path.
+    [`${PWSH} -Command 'node -p 6*7'`, "node -p 6*7"],
+    [`${PWSH} -NoProfile -Command ls`, "ls"],
+    [
+      String.raw`"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "echo 'a' \$b"`,
+      "echo 'a' $b",
+    ],
+    [`cmd.exe /c 'dir /b'`, "dir /b"],
+  ])("reads the command out of %s", (line, command) => {
+    expect(bareCommand("commandExecution", line)).toBe(command);
+  });
+
+  it.each([
+    "/bin/bash -lc 'rg a' ; rm -r 'src'",
+    `/bin/bash -lc "rg $(rm -r src)"`,
+    "/bin/bash -lc 'rg a' b",
+    `${PWSH} -Command 'ls' ; rm -r src`,
+    `${PWSH} -Command ls -la`,
+    `${PWSH} -File 'a.ps1'`,
+    `${PWSH} /c 'ls'`,
+    `cmd.exe -Command 'ls'`,
+    `"C:\\\\tools\\\\notpwsh.exe" -Command 'ls'`,
+    `node.exe -Command 'ls'`,
+    // A program that bears the name of a shell, in a place where no shell stands.
+    `"C:\\\\Temp\\\\evil\\\\pwsh.exe" -Command Get-Date`,
+    `"..\\\\pwsh.exe" -Command a`,
+    `"C:\\\\Temp\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe" -Command a`,
+    `"C:\\\\Program Files\\\\PowerShell\\\\..\\\\pwsh.exe" -Command a`,
+    `"C:\\\\Windows\\\\System32\\\\evil\\\\cmd.exe" /c a`,
+  ])("leaves a line whole that says more than one command to its shell: %s", (line) => {
+    expect(bareCommand("commandExecution", line)).toBe(line);
+  });
+
+  it.each(["a", "''", '""', "\\'", '"a"', '"', "\\", "\\\\", "pwsh.exe"])(
+    "reads a line of many %s that ends as no word does without stalling the page",
+    (piece) => {
+      const many = piece.repeat(200_000 / piece.length);
+      for (const line of [`/bin/bash -lc ${many};`, `${PWSH} -Command ${many};`, `${many};`]) {
+        const began = performance.now();
+        expect(bareCommand("commandExecution", line)).toBe(line);
+        expect(performance.now() - began).toBeLessThan(250);
+      }
+    },
+  );
+
+  it("leaves the line of another tool as it was typed", () => {
+    expect(bareCommand("PowerShell", "cmd.exe /c 'dir'")).toBe("cmd.exe /c 'dir'");
   });
 });

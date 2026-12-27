@@ -37,13 +37,19 @@ import { __napiBindingTarget, transformSync } from "oxc-transform-react";
 import type { Plugin, Rolldown } from "vite";
 import { build } from "vite";
 
-/** Modules that must always carry a memo cache — shared UI primitives rendered on every page, and the WebGPU hook behind the particle background. */
+/** Modules that must always carry a memo cache — shared UI primitives rendered on every page, a row of the threads' rail, which renders on every event and every second, the question of a thread with the two hooks that arm it, a turn of a thread and a step of it, of which a long thread has many, and the WebGPU hook behind the particle background. */
 const REQUIRED = [
   "src/components/ui/Button.tsx",
   "src/components/ui/Pill.tsx",
   "src/components/ui/Spinner.tsx",
   "src/components/metrics/MetricCard.tsx",
   "src/components/layout/SplitPane.tsx",
+  "src/components/shell/RailRow.tsx",
+  "src/components/thread/RequestCard.tsx",
+  "src/components/thread/StepRow.tsx",
+  "src/components/thread/Turn.tsx",
+  "src/hooks/useArmed.ts",
+  "src/hooks/useShownToEnd.ts",
   "src/hooks/useWebGPU.ts",
 ] as const;
 

@@ -29,7 +29,7 @@ import {
 } from "#lib/recorder/recording";
 import type { Scale } from "#lib/recorder/scale";
 import type { Step, Thread } from "#lib/recorder/thread";
-import { callLine, spoken } from "#lib/recorder/words";
+import { callName } from "#lib/recorder/words";
 
 const MINUTE = 60_000;
 /** From this many pixels a minute on, a tool call is drawn as long as it took. */
@@ -689,8 +689,7 @@ function paintWords(pen: Pen): Written {
       const fit = Math.floor(
         (Math.min(width, next === undefined ? width : pen.x(next.at)) - x - 10) / advance,
       );
-      const { words, quote } = callLine(call.name, call.input, row.lane.root);
-      const full = words === "Running" ? (quote ?? words) : spoken({ words, quote, code: true });
+      const full = callName(call, row.lane.root);
       if (fit < Math.min(18, full.length)) continue;
       const shown = full.length > fit ? `${full.slice(0, fit - 1)}…` : full;
       const w = shown.length * advance;

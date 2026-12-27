@@ -31,7 +31,8 @@ inferred one.
   (`unsent`), unless the start may lie in a part that is not loaded. Any other settlement is its turn's. The row
   holds the message's text, redacted and cut at 256 KiB; a row written before the log kept it has none, and there
   the details say "Not Recorded".
-- **An answer can be cut.** An `agent_block` with `partial` holds what the agent had written when its turn ended.
+- **An answer can be cut.** An `agent_block` with `partial` holds what the agent had written when its turn ended,
+  or when Codex went on to another item under the same id.
   Text is among the turn's words (`said`, with the same mark), and the details call it "Cut Off". Thinking, cut or
   whole, is not among them.
 - **A crash of Swarm leaves a message without an ending,** and nothing writes it later. The fold calls a message
@@ -92,12 +93,17 @@ inferred one.
   `worker_killed`. The exit can also come first: a shell can die while its agent is still starting, and the
   agent's start can lie before what is loaded. So the agent's next event takes a recorded exit back
   (`LaneDraft.runs`), and the worker has ended with the second of the two exits, whichever that is.
-- **The adapters record one cause: the message.** Every event of a CLI turn names its `agent_turn_requested` in
-  `causeSeq` (rows of 0.14.1 and older name none), which does not say what led to what inside the turn. So a
-  link in the details is either the log's own `causeSeq` or a join on an id both events carry (tool call, turn,
-  ship), and it always says which. An inferred link must never be drawn like a recorded one. Several calls of a
-  turn can share an id, so only the fold joins by it (`#returned`, `#ask`). Everything after it goes by the call's
-  seq (`PermissionRequest.callSeq`, `callAt`).
+- **The adapters record one cause: the message.** Every event of a CLI turn names its `agent_turn_requested`
+  in `causeSeq` (rows of 0.14.1 and older name none), which does not say what led to what inside the turn. So
+  a link in the details is either the log's own `causeSeq` or a join on an id both events carry (tool call,
+  turn, ship), and it always says which. An inferred link must never be drawn like a recorded one. Several
+  calls of a turn can share an id, so the rules for joining by one stand in two functions of `payload.ts`: `openCall` for
+  a result, and `namedCall` for a question or a refusal. Where a call comes after its question or is not loaded, `#adopt`
+  and `#askedUnloaded` in the fold, `calledSo` in `evidence.ts` and `callOfResult` in the store apply them. Where the
+  tie of a question to one patch is a guess, `asksOf` in `evidence.ts` says so of each that it may be about, for the
+  whole log and for the swarm at an instant (`as-of.ts`) alike.
+  They say what became of a call, and never what a question asks for: that is in its own `input`, the patch included.
+  Everything after them goes by the call's seq (`PermissionRequest.callSeq`, `callAt`).
 - **Codex reports no price,** and its token usage is a running total over the thread. Take the last value;
   never sum it.
 - **The model can change inside a session.** `agent_model_changed` moves one turn (a Codex reroute) or every
@@ -134,7 +140,7 @@ inferred one.
 - A stretch of more than five minutes in which no worker recorded anything folds, with its length on the
   crease. Pixels are therefore not proportional to time across a fold. Go through `Scale`, never through a
   factor.
-- `Recording`'s types are the seam for the server-side projection of [0.15.0](roadmap.md#0150-durable-spine):
+- `Recording`'s types are the seam for the server-side projection of [0.15.0](roadmap.md#0150-thread-shell-and-durable-spine):
   code that reads only them, and not the log, survives it.
 
 ## When You Were Away

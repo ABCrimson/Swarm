@@ -1,7 +1,7 @@
 import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
 import { computeFrecencyBonus } from "modern-cmdk";
 import { Command } from "modern-cmdk/react";
-import { useEffectEvent, useLayoutEffect, useState } from "react";
+import { startTransition, useEffectEvent, useLayoutEffect, useState } from "react";
 import { toast } from "sonner";
 import { useShallow } from "zustand/react/shallow";
 import type { PageId } from "#hooks/useNavigate";
@@ -19,22 +19,16 @@ import {
   commandPaletteOpenAtom,
   currentPageAtom,
   detailPanelOpenAtom,
+  frameCommandsAtom,
   graphViewAtom,
   keybindingsAtom,
   narrowWindowAtom,
+  type PaletteCommand,
   selectedWorkerIdAtom,
   sidebarCollapsedAtom,
 } from "#store/ui";
 import { useWorkerAgentStore } from "#store/worker-agents";
 import { useWorkerStore } from "#store/workers";
-
-interface CommandDef {
-  readonly id: string;
-  readonly label: string;
-  readonly group: string;
-  readonly keywords: readonly string[];
-  readonly action: () => void;
-}
 
 type FrecencyStorage = NonNullable<
   NonNullable<React.ComponentProps<typeof Command.Dialog>["frecency"]>["storage"]
@@ -53,10 +47,11 @@ function toRecord(entry: FrecencyEntry): { frequency: number; lastUsed: number }
 
 /**
  * Global command palette (the remappable Command Palette binding,
- * Ctrl+K by default) built on `modern-cmdk`: navigation, worker spawn
- * (a real backend spawn under the first free `Worker N` name), open and kill
- * (a real backend kill, asked first through `useRequestKill`), the graph/list
- * view toggle and session snapshots.
+ * Ctrl+K by default) built on `modern-cmdk`: navigation, the commands of the
+ * frame on screen (`frameCommandsAtom`), worker spawn (a real backend spawn
+ * under the first free `Worker N` name), open and kill (a real backend kill,
+ * asked first through `useRequestKill`), the graph/list view toggle and session
+ * snapshots.
  *
  * Ranking uses `modern-cmdk`'s own frecency engine, persisted through
  * {@link frecencyAtom}: a typed query is scored by the machine's
@@ -165,6 +160,7 @@ function PaletteBody({
   readonly onRun: () => void;
 }): React.ReactElement {
   const setPage = useSetAtom(currentPageAtom);
+  const frameCommands = useAtomValue(frameCommandsAtom);
   const setSidebarCollapsed = useSetAtom(sidebarCollapsedAtom);
   const narrow = useAtomValue(narrowWindowAtom);
   const setSelectedWorkerId = useSetAtom(selectedWorkerIdAtom);
@@ -218,15 +214,15 @@ function PaletteBody({
     }
   };
 
-  const navigate = (page: PageId, label: string, keywords: readonly string[]): CommandDef => ({
-    id: `nav:${page}`,
+  const navigate = (to: PageId, label: string, keywords: readonly string[]): PaletteCommand => ({
+    id: `nav:${to}`,
     label: `Go To ${label}`,
     group: "Navigation",
     keywords: ["navigate", ...keywords],
-    action: () => setPage(page),
+    action: () => setPage(to),
   });
 
-  const commands: readonly CommandDef[] = [
+  const commands: readonly PaletteCommand[] = [
     navigate("dashboard", "Dashboard", ["home"]),
     navigate("workers", "Workers", ["agents"]),
     navigate("recorder", "Recorder", ["timeline", "replay", "history", "waiting"]),
@@ -236,6 +232,12 @@ function PaletteBody({
     navigate("tools", "Tools", ["custom", "builder"]),
     navigate("workspace", "Workspace", ["files", "project"]),
     navigate("settings", "Settings", ["preferences", "config"]),
+    {
+      ...navigate("threads", "Threads", ["agents", "conversation", "approve"]),
+      // The classic view stays on screen until the threads' chunk has loaded.
+      action: () => startTransition(() => setPage("threads")),
+    },
+    ...frameCommands,
     // A narrow window shows the sidebar's icons alone, whatever the choice.
     ...(narrow
       ? []
@@ -246,7 +248,7 @@ function PaletteBody({
             group: "UI",
             keywords: ["panel", "collapse", "expand"],
             action: () => setSidebarCollapsed((prev) => !prev),
-          } satisfies CommandDef,
+          } satisfies PaletteCommand,
         ]),
     // The command spawns a webview worker, whose Claude client only the desktop app has;
     // agent CLI workers spawn from the Spawn Worker dialog.
@@ -258,10 +260,10 @@ function PaletteBody({
             group: "Workers",
             keywords: ["create", "new", "add", "agent"],
             action: () => void spawn(),
-          } satisfies CommandDef,
+          } satisfies PaletteCommand,
         ]
       : []),
-    ...workerIds.flatMap((id, index): CommandDef[] => {
+    ...workerIds.flatMap((id, index): PaletteCommand[] => {
       const name = escapeForDisplay(workerNames[index] ?? id.slice(0, 8));
       return [
         {
@@ -300,7 +302,7 @@ function PaletteBody({
             group: "Sessions",
             keywords: ["snapshot", "save", "backup", "state"],
             action: () => void snapshot(),
-          } satisfies CommandDef,
+          } satisfies PaletteCommand,
         ]
       : []),
   ];

@@ -1,0 +1,195 @@
+// What a question asks for, whole: the text a person reads before Allow. It
+// comes from the loaded recording, or, for a question the server lists and the
+// loaded log does not hold, from the log by the event's own seq. Pure but for
+// the reader that is passed in.
+
+import type { LogSource } from "#lib/recorder/feed";
+import { fields, text } from "#lib/recorder/payload";
+import { CODEX_ASKS, type PermissionRequest, type Recording } from "#lib/recorder/recording";
+
+/** The whole input. */
+export type Evidence = Readonly<Record<string, unknown>>;
+
+/** The tools whose `command` is a shell's. Another tool's field of that name means what that tool says. */
+export const SHELLS: ReadonlySet<string> = new Set(["Bash", "PowerShell", "commandExecution"]);
+/** Codex's request for a patch, which is the `changes` of its input. */
+const PATCH = "fileChange";
+
+/** The command of an input; null where it is missing or blank, which would be drawn as nothing. */
+function commandOf(input: unknown): string | null {
+  const typed = text(fields(input).command);
+  return typed?.trim() ? typed : null;
+}
+
+const runsCommand = (tool: string, input: unknown): boolean =>
+  SHELLS.has(tool) && commandOf(input) !== null;
+
+/**
+ * What a request of Codex's leaves out of what it would do; null where it says it. Codex may leave the command
+ * out, which is right only for one that names a host to reach instead, and a request about a patch has no
+ * changes where the adapter knew of none: a sub-agent's, or one of an older build. Nobody may allow what is
+ * not said.
+ */
+export function unsaidOf(tool: string, input: unknown): "Run" | "Change" | null {
+  const { changes, networkApprovalContext } = fields(input);
+  if (tool === PATCH) return Array.isArray(changes) && changes.length > 0 ? null : "Change";
+  const isUnsaid =
+    tool === "commandExecution" && commandOf(input) === null && networkApprovalContext == null;
+  return isUnsaid ? "Run" : null;
+}
+
+/** What is asked for, in the shell's words. */
+export function askedFor({ tool, input }: PermissionRequest): string {
+  if (runsCommand(tool, input)) return "To Run A Command";
+  return tool === PATCH ? "To Change Files" : "For Permission";
+}
+
+/** Whether those words say what the tool does. */
+const isNamed = (tool: string, input: unknown): boolean =>
+  tool === PATCH || runsCommand(tool, input);
+
+/**
+ * What is asked for, on the one line that a list has for it: the start of a command, or the name of a tool.
+ * It says which question it is, and nobody answers by it.
+ */
+export function askedInShort({ tool, input }: PermissionRequest): string | null {
+  if (tool === PATCH) return null;
+  const command = SHELLS.has(tool) ? commandOf(input) : null;
+  return (command ?? tool).slice(0, 400).trim().replace(/\s+/g, " ");
+}
+
+function evidence(input: unknown): Evidence {
+  return typeof input === "object" && input !== null ? { ...input } : { input };
+}
+
+/** The evidence as far as `recording` holds all of it; null when the log must be read. */
+export function recordedEvidence(
+  request: PermissionRequest,
+  recording: Recording | null,
+): Evidence | null {
+  // A question made from the server's list may be cut at 64 KiB.
+  const known = recording?.requests.get(request.seq);
+  if (known === undefined) return null;
+  return evidence(known.input);
+}
+
+/** The evidence read from the log. Rejects, in words a person can read, when it is not there. */
+export async function readEvidence(
+  request: PermissionRequest,
+  read: LogSource["read"],
+): Promise<Evidence> {
+  const { seq, worker, requestId } = request;
+  const [event] = (await read(seq - 1, 1)).events;
+  const asked = fields(event?.payload);
+  if (
+    event?.seq !== seq ||
+    event.type !== "agent_permission_request" ||
+    asked.workerId !== worker ||
+    asked.requestId !== requestId
+  ) {
+    throw new Error("The Log Does Not Hold This Request");
+  }
+  return evidence(asked.input);
+}
+
+/** Codex's fields that only say which request it is. */
+const CODEX_NAMES = new Set(["approvalId", "itemId", "startedAtMs", "threadId", "turnId"]);
+
+/** The fields beside a shell's command, or a patch of Codex's, that a card says in words of its own. */
+export type CardSays = ReadonlySet<"cwd" | "description" | "reason">;
+
+/**
+ * Whether a field beside a command or a patch may be left out of the lines: the
+ * card says it, as text. A directory and a description say where a shell runs
+ * and what the agent thinks of it; to another tool they are what it acts on.
+ * Such a tool's field may bear one of Codex's names, too, and change what runs,
+ * so those, and the reason, count only in a request of Codex's. Its `kind` is left out only for a command: `writeStdin` types into a
+ * terminal that already runs.
+ */
+function saidElsewhere(name: string, value: unknown, tool: string, card: CardSays): boolean {
+  const codex = CODEX_ASKS.has(tool);
+  const isRemark = name === "cwd" || name === "description" ? SHELLS.has(tool) : codex;
+  if (name === "cwd" || name === "description" || name === "reason") {
+    return isRemark && card.has(name) && text(value) !== null;
+  }
+  return codex && (CODEX_NAMES.has(name) || (name === "kind" && value === "command"));
+}
+
+/**
+ * What Codex sends beside a command for the program that asks, and no answer here turns on: the answers
+ * it takes, its own reading of the command, and the rule that an answer for good would add. This one is
+ * allowed once. A name that is not here stays in full view.
+ */
+const FOR_PROGRAMS = new Set([
+  "availableDecisions",
+  "commandActions",
+  "proposedExecpolicyAmendment",
+]);
+
+/** The place where a command runs is one of them only while it is this machine. */
+const isForPrograms = (name: string, value: unknown): boolean =>
+  FOR_PROGRAMS.has(name) || (name === "environmentId" && value === "local");
+
+export interface Exact {
+  readonly what: "Command" | "Patch" | "Request";
+  /**
+   * As recorded: spell the invisible where it is drawn. The first is the name of the tool where the title of
+   * the card does not say what it does, bare as no field is.
+   */
+  readonly lines: readonly string[];
+  /** The lines of each field that says nothing to decide on: they stand folded, and are said to be there. */
+  readonly folded: readonly (readonly string[])[];
+}
+
+/** A line break in a file's name would draw the rest of it as a change of its own. */
+const oneLine = (value: string): string => value.replaceAll("\n", "\\n");
+const linesOf = (value: string): string[] => value.replace(/\n$/, "").split("\n");
+const shown = (value: unknown): string =>
+  typeof value === "string" ? value : (JSON.stringify(value, null, 2) ?? String(value));
+
+/** Whether every change names its file; any other list is shown field by field. */
+function isPatch(changes: unknown): changes is readonly unknown[] {
+  return Array.isArray(changes) && changes.every((change) => text(fields(change).path) !== null);
+}
+
+function changeLines(change: unknown): string[] {
+  const { path, diff, kind } = fields(change);
+  const { type, move_path } = fields(kind);
+  const verb = text(type) ?? "change";
+  const moved = text(move_path) === null ? "" : `, Moved To ${shown(move_path)}`;
+  const name = `${verb.slice(0, 1).toUpperCase()}${verb.slice(1)} ${shown(path)}${moved}`;
+  return [oneLine(name), ...linesOf(shown(diff ?? ""))];
+}
+
+const NOTHING: CardSays = new Set();
+
+/**
+ * Everything that `tool` would run or write, in one text whose last line is the last thing to read. Without
+ * `card` the lines stand alone, beside a name of the tool.
+ */
+export function exactOf(all: Evidence, tool: string, card?: CardSays): Exact {
+  const { changes } = fields(all);
+  const typed = commandOf(all);
+  const patch = tool === PATCH && isPatch(changes) ? changes : null;
+  const first = typed !== null ? "command" : patch !== null ? "changes" : null;
+  const folds = typed !== null && tool === "commandExecution" && card !== undefined;
+  const name = card === undefined || isNamed(tool, all) ? [] : [oneLine(tool)];
+  const rest: string[] = [];
+  const folded: string[][] = [];
+  for (const [field, value] of Object.entries(all)) {
+    // Codex writes null for a field that it leaves out. To any other tool null is what it is given.
+    if (value === undefined || (value === null && CODEX_ASKS.has(tool)) || field === first)
+      continue;
+    if (first !== null && saidElsewhere(field, value, tool, card ?? NOTHING)) continue;
+    const lines = linesOf(`${field}: ${shown(value)}`);
+    if (folds && isForPrograms(field, value)) folded.push(lines);
+    else rest.push(...lines);
+  }
+  if (typed !== null) {
+    return { what: "Command", lines: [...name, ...linesOf(typed), ...rest], folded };
+  }
+  if (patch !== null) {
+    return { what: "Patch", lines: [...patch.flatMap(changeLines), ...rest], folded };
+  }
+  return { what: "Request", lines: [...name, ...rest], folded };
+}

@@ -1,0 +1,438 @@
+import { useAtomValue } from "jotai";
+import { Fragment, type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { PassingButton } from "#components/thread/PassingButton";
+import { askTitle, RequestCard } from "#components/thread/RequestCard";
+import { ThreadComposer } from "#components/thread/ThreadComposer";
+import { ThreadHeader } from "#components/thread/ThreadHeader";
+import { ToLatest } from "#components/thread/ToLatest";
+import { Quiet, Turn, type TurnProps } from "#components/thread/Turn";
+import { useBeyond } from "#hooks/useBeyond";
+import { focusTile } from "#hooks/useHandOff";
+import { useRecorderFeed } from "#hooks/useRecorderFeed";
+import { type ThreadTurns, useThreadTurns } from "#hooks/useThreadTurns";
+import type { PermissionDecision } from "#lib/agent-events";
+import { escapeForDisplay } from "#lib/display-escape";
+import { day } from "#lib/recorder/clock";
+import { appLog } from "#lib/recorder/feed";
+import { neverRan, type Recording } from "#lib/recorder/recording";
+import { holdLine } from "#lib/thread/hold";
+import { pagesOf, type TurnPage } from "#lib/thread/pages";
+import type { ThreadStatus } from "#lib/thread/status";
+import type { ThreadRow } from "#lib/thread/threads";
+import { contextOf, killedTurn, type ThreadTurn } from "#lib/thread/turns";
+import { costLine } from "#lib/thread/words";
+import { onTranscriptKeyDown } from "#lib/transcript-keys";
+import { readingPlacesAtom } from "#store/places";
+
+const DECIDED: Readonly<Record<PermissionDecision, string>> = {
+  allow: "Allowed",
+  deny: "Denied",
+};
+
+/** Why nobody is written to here. A thread of any other kind can be. */
+const ELSEWHERE: Partial<Record<ThreadRow["kind"], string>> = {
+  chat: "This Is A Built-In Chat. The Log Holds Its Actions, Not Its Words.",
+  terminal: "This Is A Plain Terminal.",
+};
+
+/** Why the transcript has nothing, or not all; null where it is said above it or below. */
+function hollowWords({ turns, loading, error, earlier, torn }: ThreadTurns): string | null {
+  if (error !== null) return null;
+  // What this window heard by itself stands there already.
+  if (loading) return "Reading The Log";
+  if (turns.length > 0) return null;
+  return earlier || torn ? "No Turn Is In What Is Loaded" : "Nothing Asked Yet";
+}
+
+/** What of the log is not here, and the way to it. */
+function Missing({
+  log,
+  unread,
+}: {
+  readonly log: ThreadTurns;
+  /** Whether nothing of the log is here. */
+  readonly unread: boolean;
+}): React.ReactElement | null {
+  const { earlier, loadingEarlier, earlierError, error, torn } = log;
+  if (!earlier && !torn && error === null) return null;
+  return (
+    <div className="missing">
+      {(torn || error !== null) && (
+        <div className="acts">
+          <p role="alert">
+            {!unread || error === null
+              ? "Part Of The Log Could Not Be Read. This Thread May Not Be Whole."
+              : `The Log Could Not Be Read. ${escapeForDisplay(error)}`}
+          </p>
+          <PassingButton className="button" onClick={log.retry}>
+            Read It Again
+          </PassingButton>
+        </div>
+      )}
+      {earlier && (
+        <div className="acts">
+          <PassingButton
+            className="button"
+            aria-busy={loadingEarlier}
+            onClick={() => log.loadEarlier()}
+          >
+            Load Earlier Turns
+          </PassingButton>
+          {earlierError !== null && (
+            <p role="alert">
+              {`Earlier Turns Could Not Be Read. ${escapeForDisplay(earlierError)}`}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** When the last event of `turn` was heard. */
+const lastOf = ({ turn }: ThreadTurn): number => turn.end ?? turn.last;
+
+/**
+ * One turn in the transcript, as wide as the tile: off the screen it is not
+ * drawn, and what such a box holds is cut at its edge, so it reaches past the
+ * column to what stands beside it.
+ */
+function TurnRow({
+  previous,
+  ...props
+}: Omit<TurnProps, "day" | "beside"> & {
+  readonly previous: ThreadTurn | null;
+}): React.ReactElement {
+  const { turn, partial } = props;
+  const { start } = turn.turn;
+  const at = day(start);
+  return (
+    <div className="turn-row">
+      {previous !== null && !partial && <Quiet from={lastOf(previous)} to={start} />}
+      <Turn
+        {...props}
+        day={previous !== null && day(previous.turn.start) === at ? null : at}
+        beside
+      />
+    </div>
+  );
+}
+
+/**
+ * The turn that `status` speaks of: the one it names, or else the last that has
+ * begun. It is never a message that waits behind the turn that runs.
+ */
+function spokenOf(status: ThreadStatus, turns: readonly ThreadTurn[]): string | null {
+  const named =
+    status.kind === "needs_you"
+      ? status.request.turn
+      : "turn" in status
+        ? (status.turn?.id ?? null)
+        : null;
+  const turn =
+    turns.findLast(({ id }) => id === named) ??
+    turns.findLast(({ unstarted }) => unstarted === null) ??
+    null;
+  return turn?.id ?? null;
+}
+
+/**
+ * Lays out the rows from `first` on that fill `height`, before they are on
+ * screen: by the height that is guessed until then the place of a reader can
+ * lie beyond the end, and the end would be painted first.
+ */
+function layOutFrom(first: Element | null, height: number): void {
+  const rows: HTMLElement[] = [];
+  let left = height;
+  for (let row = first; row instanceof HTMLElement && left > 0; row = row.nextElementSibling) {
+    row.style.contentVisibility = "visible";
+    left -= row.offsetHeight;
+    rows.push(row);
+  }
+  // By the second frame they are on screen, and stay laid out by themselves.
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      for (const row of rows) row.style.removeProperty("content-visibility");
+    }),
+  );
+}
+
+/** The transcript's scroller. It keeps its place for a reader who leaves the thread and comes back. */
+function Scroller({
+  id,
+  asks,
+  scrollerRef,
+  children,
+}: {
+  readonly id: string;
+  /** What is asked stands on the end of the transcript, which is then what is read. */
+  readonly asks: boolean;
+  readonly scrollerRef: RefObject<HTMLDivElement | null>;
+  readonly children: React.ReactNode;
+}): React.ReactElement {
+  const places = useAtomValue(readingPlacesAtom);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a question that comes or goes moves nobody who reads
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (scroller === null) return;
+    const topOf = (turn: Element): number =>
+      turn.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    const place = places.get(id);
+    places.delete(id);
+    const turn =
+      place && !asks ? scroller.querySelector(`[data-turn="${CSS.escape(place.turn)}"]`) : null;
+    if (place && turn instanceof HTMLElement) {
+      layOutFrom(turn.closest(".turn-row"), scroller.clientHeight - place.top);
+      holdLine(turn, place.top);
+    }
+    // This runs before the element leaves the page; behind a hidden frame it has no boxes.
+    return () => {
+      if (scroller.getClientRects().length === 0 || scroller.scrollTop > -1) return;
+      const first = [...scroller.querySelectorAll<HTMLElement>("[data-turn]")].find(
+        (one) => topOf(one) + one.offsetHeight > 0,
+      );
+      const name = first?.getAttribute("data-turn");
+      if (first && name) places.set(id, { turn: name, top: topOf(first) });
+    };
+  }, [id, places, scrollerRef]);
+  return (
+    <div
+      ref={scrollerRef}
+      className="scroller"
+      role="log"
+      aria-label="Transcript"
+      aria-live="off"
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: a scroller must take the focus so that it scrolls without a mouse (WCAG 2.1.1)
+      tabIndex={0}
+      onKeyDown={onTranscriptKeyDown}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** Some of the turns that follow each other. */
+function Page({
+  page,
+  spoken,
+  status,
+  killed,
+  unsent,
+  foreign,
+  ended,
+  root,
+  provider,
+}: {
+  readonly page: TurnPage;
+  /** The turn of this page that `status` speaks of; both are null on every other page. */
+  readonly spoken: string | null;
+  readonly status: ThreadStatus | null;
+  /** The turn that a kill ended. */
+  readonly killed: string | null;
+  /** Whether what never ran waited for a worker that was killed. */
+  readonly unsent: boolean;
+  /** Whether another worker killed it, and no person. */
+  readonly foreign: boolean;
+  readonly ended: boolean;
+  readonly root: string | null;
+  readonly provider: string | null;
+}): React.ReactElement {
+  return (
+    // The key makes it a node of React's own, at which it turns back when the page is the same;
+    // without one it goes through every row to find that out.
+    <Fragment key="page">
+      {page.map((one) => (
+        <TurnRow
+          key={one.turn.id}
+          {...one}
+          status={one.turn.id === spoken ? status : null}
+          killed={one.turn.id === killed || (unsent && neverRan(one.turn.turn))}
+          foreign={foreign}
+          ended={ended}
+          root={root}
+          provider={provider}
+        />
+      ))}
+    </Fragment>
+  );
+}
+
+/** What the pages are made of, and the pages. */
+interface Paged {
+  readonly turns: readonly ThreadTurn[];
+  readonly recording: Recording | null;
+  readonly pages: readonly TurnPage[];
+}
+
+/** What the thread did, turn by turn. */
+function Transcript({
+  thread: { id, kind, status, open, provider },
+  recording,
+  log,
+}: {
+  readonly thread: ThreadRow;
+  readonly recording: Recording | null;
+  readonly log: ThreadTurns;
+}): React.ReactElement {
+  const { turns } = log;
+  const [known, setKnown] = useState<Paged>({ turns: [], recording: null, pages: [] });
+  const current =
+    known.turns === turns && known.recording === recording
+      ? known
+      : { turns, recording, pages: pagesOf(turns, recording, known.pages) };
+  if (current !== known) setKnown(current);
+  const { pages } = current;
+  const lane = recording?.lanes.get(id);
+  const root = lane?.root ?? null;
+  const end = lane?.ends.at(-1);
+  const over = end?.how === "killed";
+  const hollow = kind in ELSEWHERE ? null : hollowWords(log);
+  const spoken = spokenOf(status, turns);
+  const killed = recording === null ? null : killedTurn(recording, id);
+  return (
+    <div className="sheet">
+      <Missing log={log} unread={recording === null} />
+      {hollow !== null && <p className="hollow">{hollow}</p>}
+      {pages.map((page) => {
+        const here = page.some(({ turn }) => turn.id === spoken);
+        return (
+          <Page
+            key={page[0]?.turn.id}
+            page={page}
+            spoken={here ? spoken : null}
+            status={here ? status : null}
+            killed={killed}
+            unsent={over}
+            foreign={over && end.by !== null}
+            ended={open === false}
+            root={root}
+            provider={provider}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * Under the transcript: the question, and the message box. In a window of one
+ * column, or in a low one, the box rests at one line without its controls while
+ * a question is open, and shows them when it takes the focus (shell.css). It
+ * rests again only when the focus leaves the dock: a held Allow takes a few
+ * presses at one place, and the first of them, which takes the focus from the
+ * box, must not move it.
+ */
+function Dock({ children }: { readonly children: React.ReactNode }): React.ReactElement {
+  const [held, setHeld] = useState(false);
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: it only hears where the focus is
+    <div
+      className="dock"
+      data-held={held ? "" : undefined}
+      onFocus={({ target }) => {
+        if (target.closest("[data-ask]") === null) setHeld(true);
+      }}
+      onBlur={({ target, relatedTarget, currentTarget }) => {
+        // A window that is left keeps its focused element.
+        if (document.activeElement === target || currentTarget.contains(relatedTarget)) return;
+        setHeld(false);
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** What was answered here to the newest question of the thread's last turns, while the log does not say so. */
+function answeredIn(
+  turns: readonly ThreadTurn[],
+): { readonly seq: number; readonly decision: PermissionDecision } | null {
+  const last = turns.findLast(({ unstarted }) => unstarted === null);
+  const ask = last?.later.at(-1) ?? last?.items.findLast((item) => item.kind === "ask");
+  return ask?.kind === "ask" && ask.answer !== null && ask.request.outcome === "waiting"
+    ? { seq: ask.seq, decision: ask.answer }
+    : null;
+}
+
+/** One thread: what it is, what it did, what it asks, and what is said to it next. */
+export function ThreadTile({
+  thread,
+  waiting = 0,
+  onBack,
+  onWorkers,
+}: {
+  readonly thread: ThreadRow;
+  /** How many other threads need you. */
+  readonly waiting?: number;
+  readonly onBack: () => void;
+  /** To the Workers page of the classic view. */
+  readonly onWorkers: () => void;
+}): React.ReactElement {
+  const { id, kind, status } = thread;
+  const tileRef = useRef<HTMLElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  useBeyond(scrollerRef, id);
+  const elsewhere = ELSEWHERE[kind];
+  const request = status.kind === "needs_you" && elsewhere === undefined ? status.request : null;
+  const { recording } = useRecorderFeed(appLog).state;
+  const log = useThreadTurns(id);
+  const answered = request === null ? answeredIn(log.turns) : null;
+  /** This window's own messages that stand in the transcript. */
+  const standing = new Set(log.turns.flatMap(({ prompt }) => prompt?.own ?? []));
+  // Until the log is read nobody knows what the thread cost.
+  const cost =
+    recording === null
+      ? ""
+      : costLine(
+          log.turns,
+          contextOf(recording, id),
+          recording.lanes.get(id)?.priced ?? null,
+          thread.open === false,
+        );
+
+  // Opening a thread gives it the focus, and first the question it waits on. A question that
+  // comes to a thread that is open does not: whoever types there would answer it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs again whenever another thread is open
+  useLayoutEffect(() => {
+    // A dialog over both frames gives its focus back by itself.
+    if (document.activeElement?.closest('dialog, [role="dialog"]')) return;
+    const tile = tileRef.current;
+    const question = tile?.querySelector<HTMLElement>("[data-ask] .exact");
+    if (question) question.focus({ preventScroll: true });
+    else focusTile(tile);
+  }, [id]);
+
+  return (
+    // A press on its words takes the focus to the tile, never to `<body>`.
+    <main ref={tileRef} className="tile" data-tile={id} tabIndex={-1}>
+      <ThreadHeader thread={thread} waiting={waiting} onBack={onBack} />
+      {/* A question that comes while the thread is open takes no focus, so it is said, and so is
+          the answer, with which the card goes. A line that stands before its words come is read
+          out; the key makes the next question, in the same words, a new one. */}
+      <p role="status" className="sr-only">
+        {request !== null && <span key={request.seq}>{askTitle(thread, request)}</span>}
+        {answered !== null && (
+          <span key={`answer-${answered.seq}`}>{DECIDED[answered.decision]}</span>
+        )}
+      </p>
+      {/* The key: another thread's transcript is not scrolled to where this one was. */}
+      <Scroller key={id} id={id} asks={request !== null} scrollerRef={scrollerRef}>
+        <Transcript thread={thread} recording={recording} log={log} />
+      </Scroller>
+      <ToLatest key={`latest-${id}`} scrollerRef={scrollerRef} />
+      {elsewhere !== undefined ? (
+        <div className="tile-note">
+          <p>{elsewhere}</p>
+          <button type="button" className="button" onClick={onWorkers}>
+            Open In Classic View
+          </button>
+        </div>
+      ) : (
+        <Dock key={`dock-${id}`}>
+          {request !== null && <RequestCard key={request.seq} thread={thread} request={request} />}
+          <ThreadComposer thread={thread} cost={cost} standing={standing} />
+        </Dock>
+      )}
+    </main>
+  );
+}

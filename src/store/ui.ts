@@ -10,11 +10,23 @@ import { atomWithSettings } from "#store/persisted";
 /** Whether the command palette modal is open. */
 export const commandPaletteOpenAtom = atom(false);
 
+/** What the command palette lists and runs. */
+export interface PaletteCommand {
+  readonly id: string;
+  readonly label: string;
+  readonly group: string;
+  readonly keywords: readonly string[];
+  readonly action: () => void;
+}
+
+/** The commands of a frame that loads after the first screen, for as long as it is on screen. */
+export const frameCommandsAtom = atom<readonly PaletteCommand[]>([]);
+
 /** Currently selected worker UUID, or `null` if none selected. */
 export const selectedWorkerIdAtom = atom<string | null>(null);
 
-/** Active page identifier for client-side routing. */
-export const currentPageAtom = atom<
+/** A page of the classic view. */
+export type ClassicPage =
   | "dashboard"
   | "workers"
   | "recorder"
@@ -23,15 +35,29 @@ export const currentPageAtom = atom<
   | "logs"
   | "tools"
   | "workspace"
-  | "settings"
->("dashboard");
+  | "settings";
+
+const classicPlaceAtom = atom<ClassicPage>("dashboard");
+const threadsOpenAtom = atom(false);
+
+/** The classic view's page. It keeps its place while the threads are on screen. */
+export const classicPageAtom = atom((get) => get(classicPlaceAtom));
+
+/** What is on screen: the threads, or a page of the classic view. */
+export const currentPageAtom = atom(
+  (get): ClassicPage | "threads" => (get(threadsOpenAtom) ? "threads" : get(classicPlaceAtom)),
+  (_get, set, page: ClassicPage | "threads") => {
+    set(threadsOpenAtom, page === "threads");
+    if (page !== "threads") set(classicPlaceAtom, page);
+  },
+);
 
 /**
  * Whether a media query matches. Starts from the answer at module load, so
  * the very first frame already honors it, and follows its changes for as
  * long as any component reads it.
  */
-function mediaAtom(condition: string): PrimitiveAtom<boolean> {
+export function mediaAtom(condition: string): PrimitiveAtom<boolean> {
   const query = globalThis.matchMedia?.(condition);
   const matches = atom(query?.matches ?? false);
   matches.onMount = (set) => {

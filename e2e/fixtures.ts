@@ -11,8 +11,10 @@ export const SIDEBAR_PAGES = [
   "Tools",
   "Workspace",
   "Settings",
+  "Threads",
 ] as const;
-export type SidebarPage = (typeof SIDEBAR_PAGES)[number];
+/** Every page of the classic view: Threads is a frame of its own and has no heading in its `<main>`. */
+export type SidebarPage = Exclude<(typeof SIDEBAR_PAGES)[number], "Threads">;
 
 /**
  * The frontend shell as the specs drive it: landmarks, navigation and the
@@ -80,7 +82,9 @@ export class SwarmApp {
  * - `pageErrors` is automatic: every spec records the page's uncaught errors
  *   and fails at teardown if any is left after `allowedPageErrors`. A spec
  *   that provokes an error on purpose declares it with
- *   `test.use({ allowedPageErrors: [/message/] })`.
+ *   `test.use({ allowedPageErrors: [/message/] })`. An event that the app
+ *   refuses because its payload is not a real one counts as an error, too: a
+ *   spec that emits it would test nothing.
  * - `app` has already opened the app and waited for it to be ready, so no
  *   spec presses a key into a half-mounted shell.
  */
@@ -94,6 +98,9 @@ export const test = base.extend<{
     async ({ page, allowedPageErrors }, use) => {
       const errors: Error[] = [];
       page.on("pageerror", (error) => errors.push(error));
+      page.on("console", (message) => {
+        if (message.text().startsWith("event-bus: invalid")) errors.push(new Error(message.text()));
+      });
       await use(errors);
       const unexpected = errors.filter((error) =>
         allowedPageErrors.every((pattern) => !pattern.test(error.message)),

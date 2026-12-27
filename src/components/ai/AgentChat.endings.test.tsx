@@ -10,6 +10,7 @@ import { useAgentSessionEvents } from "#hooks/useAgentSessionEvents";
 import { agentCancel, agentSendTurn } from "#lib/tauri";
 import { RpcTimeoutError } from "#lib/transport";
 import { useAgentSessionStore } from "#store/agent-sessions";
+import { DECLINED, PATCH, retryOf } from "#test/codex-retry";
 import type { LooseHandler } from "#test/mock-types";
 
 type Handler = LooseHandler<{ seq: number; payload: unknown }>;
@@ -33,6 +34,8 @@ vi.mock(import("#lib/tauri"), async (importOriginal) => ({
 
 const W = "11111111-2222-4333-8444-555555555555";
 const RED = /oklch\(0\.(?:45_0\.18|72_0\.20)_25\)/;
+const REJECTED =
+  "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file).";
 const STDERR = "Process Exited Without A Receipt (Stderr: close time.busy=5.50µs)";
 
 let seq = 0;
@@ -270,6 +273,22 @@ describe("a message", () => {
     expect(red()).toBe(false);
   });
 
+  it.each([undefined, true])(
+    "that Codex had and never acknowledged is not said to be unsent, stopped or not: %s",
+    async (cancelled) => {
+      render(<Harness />);
+      start("codex");
+      const bubble = await say("Deploy It");
+      const error =
+        "Turn Rejected: AI Error: codex acknowledged turn/start with a turn that had ended (x); the session was shut down";
+      settled({ turnId: "fresh", requestId: "r1", error, durationMs: 0, cancelled });
+      expect(within(bubble).getByText("Outcome Unknown")).toBeInTheDocument();
+      expect(line(`What Became Of The Message Is Not Known: ${error}`)).toBeInTheDocument();
+      expect(screen.queryByText(/Not Sent|Before It Was Sent/)).toBeNull();
+      expect(red()).toBe(false);
+    },
+  );
+
   it("that the log could not take is one, with its reason", async () => {
     render(<Harness />);
     const bubble = await say("first");
@@ -391,6 +410,18 @@ describe("a question", () => {
   });
 });
 
+it("a question that Swarm declined by itself says so, and why", () => {
+  const why = "Two Calls Share One Id, So An Answer Could Reach The Wrong One";
+  render(<Harness />);
+  start("codex");
+  ask("q");
+  resolved("q", "provider", { note: why });
+  const question = screen.getByRole("group", { name: "Permission Request: Bash" });
+  expect(within(question).getByText("Declined By Swarm")).toBeInTheDocument();
+  expect(within(question).getByText(why)).toBeInTheDocument();
+  expect(within(question).queryByText("Withdrawn By The Agent")).toBeNull();
+});
+
 describe("a tool call", () => {
   it("runs while its turn does, and is stopped with it", () => {
     render(<Harness />);
@@ -461,6 +492,92 @@ describe("a tool call", () => {
       "Tool Call: commandExecution, Error",
       "Tool Call: commandExecution, Not Run",
     ]);
+  });
+
+  describe("that changes files and that Codex asks to try again outside its sandbox", () => {
+    const of = { turnId: "t1", toolUseId: "call_0" };
+    const asked = (reason: string | null) => {
+      render(<Harness />);
+      start("codex");
+      fire("agent_tool_call", { ...of, name: "fileChange", input: PATCH });
+      const input = { ...retryOf(W, "t1"), reason };
+      fire("agent_permission_request", { ...of, requestId: "0", tool: "fileChange", input });
+    };
+    const { reason } = retryOf(W, "t1");
+    const card = () => screen.getByLabelText(/^Tool Call/).getAttribute("aria-label");
+
+    it.each([
+      ["user", { decision: "deny" }],
+      ["user", { decision: "allow" }],
+      ["timeout", {}],
+      ["provider", {}],
+    ])("ran and failed, though it comes back as declined: %s %j", (by, more) => {
+      asked(reason);
+      resolved("0", by, more);
+      result("call_0", DECLINED);
+      expect(card()).toBe("Tool Call: fileChange, Error");
+    });
+
+    it("ran and failed also before the word that its question is over", () => {
+      asked(reason);
+      expect(card()).toBe("Tool Call: fileChange, Waiting For Your Answer");
+      result("call_0", DECLINED);
+      expect(card()).toBe("Tool Call: fileChange, Error");
+    });
+
+    it.each([
+      ["turn_cancelled", {}, "Stopped"],
+      ["session_closed", { cancelled: undefined, error: STDERR }, "Outcome Unknown"],
+    ])("had begun where its turn ended at the question: %s", (by, end, words) => {
+      asked(reason);
+      resolved("0", by);
+      settled(end);
+      expect(card()).toBe(`Tool Call: fileChange, ${words}`);
+    });
+
+    it("may have run where another patch under its id was asked about, and Swarm declined that", () => {
+      render(<Harness />);
+      start("codex");
+      const other = { changes: [{ path: "/w/b.txt", kind: { type: "add" }, diff: "B\n" }] };
+      for (const input of [PATCH, other]) {
+        fire("agent_tool_call", { ...of, name: "fileChange", input });
+      }
+      const { changes: _, ...input } = { ...retryOf(W, "t1"), reason: null };
+      fire("agent_permission_request", { ...of, requestId: "0", tool: "fileChange", input });
+      resolved("0", "provider", { note: "Two Patches Differ" });
+      result("call_0", DECLINED);
+      settled({});
+      const cards = screen.getAllByLabelText(/^Tool Call/);
+      expect(cards.map((one) => one.getAttribute("aria-label"))).toEqual([
+        "Tool Call: fileChange, Not Run",
+        "Tool Call: fileChange, Requested",
+      ]);
+    });
+
+    it("did not run where the question gives no reason, as the first one does", () => {
+      asked(null);
+      resolved("0", "user", { decision: "deny" });
+      result("call_0", DECLINED);
+      expect(card()).toBe("Tool Call: fileChange, Not Run");
+    });
+  });
+
+  it("is known by the id that a Claude Code question names, also where two are alike", () => {
+    render(<Harness />);
+    start();
+    call("c1");
+    call("c2");
+    fire("agent_permission_request", {
+      turnId: "t1",
+      requestId: "q1",
+      toolUseId: "c2",
+      tool: "Bash",
+      input: { command: "ls" },
+    });
+    resolved("q1", "user", { decision: "deny" });
+    result("c2", "Denied By The User");
+    const names = screen.getAllByLabelText(/^Tool Call/).map((el) => el.getAttribute("aria-label"));
+    expect(names).toEqual([expect.not.stringContaining("Not Run"), "Tool Call: Bash, Not Run"]);
   });
 
   it("was not run where only its question and its result are here, and the question was denied", () => {
@@ -546,6 +663,49 @@ describe("a tool call", () => {
     settled();
     const names = screen.getAllByLabelText(/^Tool Call/).map((el) => el.getAttribute("aria-label"));
     expect(names).toEqual(["Tool Call: Bash, Error", "Tool Call: Bash, Not Run"]);
+  });
+
+  const cards = () =>
+    screen
+      .getAllByLabelText(/^Tool Call/)
+      .map((card) => card.getAttribute("aria-label")?.replace("Tool Call: Bash, ", ""));
+
+  it("behind another is not said to execute, nor to have failed when its turn is stopped", () => {
+    render(<Harness />);
+    start();
+    call("a", "t1", { command: "sleep 8" });
+    call("b", "t1", { command: "rm -rf old" });
+    expect(cards()).toEqual(["Executing", "Requested"]);
+    settled();
+    expect(cards()).toEqual(["Stopped", "Requested"]);
+    result("b", REJECTED);
+    expect(cards()).toEqual(["Stopped", "Not Run"]);
+    expect(red()).toBe(false);
+  });
+
+  it("waits for an answer while its question is open", () => {
+    render(<Harness />);
+    start();
+    call("c");
+    ask("q");
+    expect(cards()).toEqual(["Waiting For Your Answer"]);
+    expect(row("Waiting For Your Answer").querySelector(".animate-\\[tool-pulse\\]")).toBeNull();
+    resolved("q", "user", { decision: "allow" });
+    expect(cards()).toEqual(["Executing"]);
+    // Whether it had begun when its turn was stopped, these words do not say.
+    result("c", REJECTED);
+    settled();
+    expect(cards()).toEqual(["Requested"]);
+  });
+
+  it("that was stopped while it ran was stopped, and is no error", () => {
+    render(<Harness />);
+    start();
+    call("c");
+    result("c", `${REJECTED}\n\nCorrection: this call was stopped while running.`);
+    settled();
+    expect(cards()).toEqual(["Stopped"]);
+    expect(red()).toBe(false);
   });
 
   it("asked about again after the agent withdrew its question goes by the later one", () => {

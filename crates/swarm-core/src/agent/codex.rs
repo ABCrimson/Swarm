@@ -100,7 +100,11 @@
 //!    whichever thread it ran: a sub-agent's question names the sub-agent's
 //!    turn, so it outlives this session's turn and not its own. A question
 //!    about a turn of this thread that has ended is refused (`-32602`) without
-//!    a row, because nothing would end it.
+//!    a row, because nothing would end it. A question about a file change
+//!    names only the item, so the changes of the call that runs under it join
+//!    the question's `input` as `changes`. A model service can give one id to
+//!    two calls: where an answer could reach the wrong one, or the patches that
+//!    run under the id differ, SWARM declines by itself and says so.
 //! 5. **Cancel** sends `turn/interrupt`; the turn settles `interrupted`
 //!    and the thread stays open for the next turn. A refusal
 //!    (`no active turn to interrupt`) races a turn finishing on its own,
@@ -192,6 +196,9 @@ const TURN_INTERRUPTED: &str = "Turn Interrupted";
 const TURN_REPLACED: &str = "Codex Began Another Turn Before This One Ended";
 /// Settlement error for a failed turn that carries no message.
 const TURN_FAILED: &str = "Codex Reported A Failed Turn";
+/// Why SWARM declined a question by itself: another one waits under its item id,
+/// or it could be about either of two patches.
+const ONE_ID_FOR_TWO: &str = "Two Calls Share One Id, So An Answer Could Reach The Wrong One";
 
 /// Model names that belong to Claude, not Codex. A Codex thread accepts
 /// any model string at `thread/start` and only fails at the first turn,

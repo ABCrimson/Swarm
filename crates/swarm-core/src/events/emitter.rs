@@ -853,11 +853,24 @@ pub struct AgentPermissionRequestPayload {
     /// Correlation id for this specific permission request, echoed
     /// back by `agent_permission_respond`.
     pub request_id: PermissionId,
+    /// The provider's id of the call that it is about: the
+    /// [`AgentToolCallPayload::tool_use_id`] of that call, where the call
+    /// is recorded (a Claude Code subagent's is not). Omitted from the wire
+    /// for Codex, whose `input` names the call itself, as `itemId`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_use_id: Option<String>,
     /// Name of the tool awaiting approval.
     pub tool: String,
     /// The tool's proposed input, for display before approval.
     /// `Value::Null` when the provider did not report it (some denial
     /// reports carry only the tool's name).
+    ///
+    /// As the provider sent it, but for a file change of Codex's
+    /// (`fileChange`), which names only the item: `changes` holds the whole
+    /// patch then, as the `input` of the [`AgentToolCallPayload`] that runs
+    /// under that id has it. It is absent when none runs, as for a subagent's
+    /// question, and in rows of older builds: nobody can say then what Allow
+    /// would allow.
     pub input: serde_json::Value,
     /// The provider's own suggested decision, when it has one —
     /// advisory only, never auto-applied by SWARM. Always
@@ -921,7 +934,8 @@ pub struct AgentPermissionResolvedPayload {
     pub decision: Option<PermissionDecision>,
     /// What ended the question.
     pub by: ResolvedBy,
-    /// What the person wrote with a denial, redacted.
+    /// What the person wrote with a denial, redacted; with
+    /// [`ResolvedBy::Provider`], why SWARM declined the question by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
@@ -2047,6 +2061,7 @@ mod tests {
             worker_id: Uuid::nil(),
             turn_id: "turn-1".to_string(),
             request_id: "perm-1".to_string(),
+            tool_use_id: Some("toolu-1".to_string()),
             tool: "Bash".to_string(),
             input: serde_json::json!({"command": "rm -rf /"}),
             suggested_decision: Some(PermissionDecision::Deny),
@@ -2057,6 +2072,7 @@ mod tests {
         let json = serde_json::to_string(&event).expect("serialize");
         assert!(json.contains("\"type\":\"agent_permission_request\""));
         assert!(json.contains("\"suggestedDecision\":\"deny\""));
+        assert!(json.contains("\"toolUseId\":\"toolu-1\""));
         let deserialized: SwarmEvent = serde_json::from_str(&json).expect("deserialize");
         if let SwarmEvent::AgentPermissionRequest(p) = deserialized {
             assert_eq!(p.suggested_decision, Some(PermissionDecision::Deny));
@@ -2169,7 +2185,7 @@ mod tests {
         assert_eq!((read.cancelled, read.request_id), (None, None));
         assert_eq!(serde_json::to_string(&read).unwrap(), settled);
         let read: AgentPermissionRequestPayload = serde_json::from_str(asked).unwrap();
-        assert_eq!(read.expires_at_ms, None);
+        assert_eq!((read.expires_at_ms, &read.tool_use_id), (None, &None));
         assert_eq!(serde_json::to_string(&read).unwrap(), asked);
 
         let bare = serde_json::to_value(AgentTurnRequestedPayload {
@@ -2378,6 +2394,7 @@ mod tests {
                 worker_id: id,
                 turn_id: "t".to_string(),
                 request_id: "p".to_string(),
+                tool_use_id: None,
                 tool: "Bash".to_string(),
                 input: serde_json::json!({}),
                 suggested_decision: Some(PermissionDecision::Deny),

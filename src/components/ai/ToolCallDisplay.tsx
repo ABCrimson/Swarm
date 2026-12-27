@@ -9,9 +9,12 @@ import { HighlightedJson } from "./HighlightedJson.tsx";
 /**
  * `not_run`, `stopped` and `unknown` are the calls that are over without a
  * result to judge them by: never allowed, stopped by a person, and with an
- * outcome nobody knows. None of the three is a fault.
+ * outcome nobody knows. `requested` is one of which nobody knows whether it
+ * began, and `held` one whose question is open. None of these is a fault, and
+ * none is said to run.
  */
-type ToolStatus = "executing" | "complete" | "error" | "not_run" | "stopped" | "unknown";
+export type ToolStatus =
+  "executing" | "complete" | "error" | "not_run" | "stopped" | "unknown" | "requested" | "held";
 
 interface ToolCallDisplayProps {
   /** Tool name (e.g., "spawn_worker"). */
@@ -31,10 +34,18 @@ const STATUS_LABEL: Record<ToolStatus, string> = {
   not_run: "Not Run",
   stopped: "Stopped",
   unknown: "Outcome Unknown",
+  requested: "Requested",
+  held: "Waiting For Your Answer",
 };
 
 /** The statuses that the card also says in words: their marks alone would leave a reader guessing. */
-const SPOKEN: ReadonlySet<ToolStatus> = new Set(["not_run", "stopped", "unknown"]);
+const SPOKEN: ReadonlySet<ToolStatus> = new Set([
+  "not_run",
+  "stopped",
+  "unknown",
+  "requested",
+  "held",
+]);
 
 // ── Styles (utilities; literals with no token wait for the W4.8 design direction (docs/roadmap.md)) ──
 
@@ -174,6 +185,18 @@ function StatusGlyph({ status }: { readonly status: ToolStatus }): React.ReactEl
       return (
         <GlyphIcon className="text-fg-dim">
           <path d="M8 9a4 4 0 1 1 5.6 3.7c-1 .5-1.6 1.2-1.6 2.3M12 19h.01" />
+        </GlyphIcon>
+      );
+    case "requested":
+      return (
+        <GlyphIcon className="text-fg-dim">
+          <circle cx="12" cy="12" r="5" />
+        </GlyphIcon>
+      );
+    case "held":
+      return (
+        <GlyphIcon className="text-amber">
+          <path d="M12 6v7M12 18h.01" />
         </GlyphIcon>
       );
   }

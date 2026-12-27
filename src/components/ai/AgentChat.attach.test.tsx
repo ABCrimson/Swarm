@@ -16,6 +16,8 @@ import type {
 } from "#lib/agent-events";
 import { agentPermissionRespond, agentSendTurn, invoke, listAgentSessions } from "#lib/tauri";
 import { useAgentSessionStore } from "#store/agent-sessions";
+import { installIntersectionObserver } from "#test/intersection-observer";
+import { isLive } from "#test/is-live";
 
 vi.mock(import("#lib/tauri"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -76,15 +78,8 @@ const requestEvent = (input: unknown, over: Partial<AgentPermissionRequestPayloa
   payload: { workerId: W, turnId: "t1", requestId: "r1", tool: "Bash", input, ...over },
 });
 
-/** The file change's own call, with `input` as the log holds it. */
-const callEvent = (seq: number, workerId: string, input: unknown) => ({
-  seq,
-  ts: 900,
-  type: "agent_tool_call" as const,
-  payload: { workerId, turnId: "t1", toolUseId: "patch-1", name: "fileChange", input },
-});
-const patchEvent = (seq: number, workerId: string, path: string) =>
-  callEvent(seq, workerId, { changes: [{ path, kind: "update" }] });
+const PATCH_TOOL = { tool: "fileChange" };
+const patchOf = (path: string) => ({ itemId: "patch-1", changes: [{ path, kind: "update" }] });
 
 const allow = () => screen.getByRole("button", { name: "Allow" });
 const deny = () => screen.getByRole("button", { name: "Deny" });
@@ -94,7 +89,9 @@ const hydrate = (answer: AgentSessionList) =>
 /** Lets every settled read reach the page, without moving the clock. */
 const settle = () => act(async () => void (await vi.advanceTimersByTimeAsync(0)));
 
-function arm(): void {
+async function arm(): Promise<void> {
+  // The first word of an observer comes in a microtask.
+  await act(async () => {});
   act(() => {
     vi.advanceTimersToNextFrame();
     vi.advanceTimersToNextFrame();
@@ -103,6 +100,8 @@ function arm(): void {
 }
 
 beforeEach(() => {
+  // Every request is all on screen.
+  installIntersectionObserver({ intersecting: true });
   vi.useFakeTimers({
     toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"],
   });
@@ -120,7 +119,7 @@ describe("Allow beside a listed question", () => {
   it("is offered for a whole one, and one press sends one answer", async () => {
     hydrate(list(question()));
     render(<AgentChat workerId={W} />);
-    arm();
+    await arm();
 
     fireEvent.click(allow());
     fireEvent.click(allow());
@@ -136,12 +135,12 @@ describe("Allow beside a listed question", () => {
     const part = "x".repeat(60_000);
     hydrate(list(question({ tool: "Write", input: { content: part }, inputTruncated: true })));
     render(<AgentChat workerId={W} />);
-    arm();
+    await arm();
 
     expect(invoke).toHaveBeenCalledExactlyOnceWith("events_since", { afterSeq: SEQ - 1, limit: 1 });
     expect(allow()).toBeDisabled();
     expect(allow()).toHaveAccessibleDescription(/Reading The Whole Request…/);
-    expect(deny()).toBeEnabled();
+    expect(isLive(deny())).toBe(true);
     // Seeing all of the part frees nothing, now or later.
     fireEvent.click(screen.getByRole("button", { name: "Show All" }));
     expect(allow()).toBeDisabled();
@@ -152,13 +151,15 @@ describe("Allow beside a listed question", () => {
     await settle();
     const row = screen.getByRole("group", { name: "Permission Request: Write" });
     expect(row).toHaveTextContent("/etc/passwd");
-    arm();
+    await arm();
     expect(allow()).toBeDisabled();
     expect(allow()).toHaveAccessibleDescription(/Show All/);
 
     fireEvent.click(screen.getByRole("button", { name: "Show All" }));
     expect(row).toHaveTextContent("rm -rf /");
-    expect(allow()).toBeEnabled();
+    expect(allow()).toBeDisabled();
+    await arm();
+    expect(isLive(allow())).toBe(true);
   });
 
   it("arms again from the moment the rest of the request is on screen, while Deny stays live", async () => {
@@ -166,7 +167,7 @@ describe("Allow beside a listed question", () => {
     vi.mocked(invoke).mockReturnValue(read.promise);
     hydrate(list(question({ message: "Needed For", inputTruncated: true })));
     render(<AgentChat workerId={W} />);
-    arm();
+    await arm();
     act(() => deny().focus());
 
     read.resolve([
@@ -182,10 +183,10 @@ describe("Allow beside a listed question", () => {
     );
 
     expect(allow()).toBeDisabled();
-    expect(deny()).toBeEnabled();
+    expect(isLive(deny())).toBe(true);
     expect(deny()).toHaveFocus();
-    arm();
-    expect(allow()).toBeEnabled();
+    await arm();
+    expect(isLive(allow())).toBe(true);
   });
 
   it.each([
@@ -213,7 +214,7 @@ describe("Allow beside a listed question", () => {
     hydrate(list(question({ inputTruncated: true })));
     render(<AgentChat workerId={W} />);
     await settle();
-    arm();
+    await arm();
 
     expect(allow()).toBeDisabled();
     expect(allow()).toHaveAccessibleDescription(
@@ -227,204 +228,85 @@ describe("Allow beside a listed question", () => {
     await settle();
     // Retry left with the read that succeeded; the keyboard did not fall to <body>.
     expect(screen.getByRole("textbox", { name: "Message Codex" })).toHaveFocus();
-    arm();
-    expect(allow()).toBeEnabled();
+    await arm();
+    expect(isLive(allow())).toBe(true);
     fireEvent.click(deny());
     expect(agentPermissionRespond).toHaveBeenCalledExactlyOnceWith(W, "r1", "deny");
   });
 
-  it("waits for a file change's patch, takes this worker's own, and shows it first", async () => {
-    vi.mocked(invoke).mockResolvedValue([
-      patchEvent(100, W, "/repo/a.ts"),
-      patchEvent(101, OTHER, "/other/b.ts"),
-      patchEvent(SEQ + 1, W, "/repo/later.ts"),
-    ]);
-    hydrate(list(question({ tool: "fileChange", input: { itemId: "patch-1" } })));
-    render(<AgentChat workerId={W} />);
-    expect(allow()).toBeDisabled();
-    await settle();
+  it("shows a file change as the list has it, and reads one that the list had to cut", async () => {
+    hydrate(list(question({ ...PATCH_TOOL, input: patchOf("/repo/a.ts") })));
+    const { unmount } = render(<AgentChat workerId={W} />);
+    await arm();
+    expect(screen.getByRole("group", { name: /fileChange/ })).toHaveTextContent("/repo/a.ts");
+    expect(isLive(allow())).toBe(true);
+    expect(invoke).not.toHaveBeenCalled();
+    unmount();
 
-    expect(invoke).toHaveBeenCalledExactlyOnceWith("events_since", {
-      afterSeq: SEQ - 5000,
-      limit: 5000,
-    });
-    const row = screen.getByRole("group", { name: "Permission Request: fileChange" });
-    expect(row).toHaveTextContent("/repo/a.ts");
-    expect(allow()).toBeDisabled();
-    arm();
-    expect(allow()).toBeEnabled();
-  });
-
-  it("does not take a result without its call for the patch", async () => {
     const read = Promise.withResolvers<unknown>();
     vi.mocked(invoke).mockReturnValue(read.promise);
-    hydrate(list(question({ tool: "fileChange", input: { itemId: "patch-1" } })));
+    const cut = { itemId: "patch-1" };
+    act(() => useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true));
+    hydrate(list(question({ ...PATCH_TOOL, input: cut, inputTruncated: true })));
     render(<AgentChat workerId={W} />);
-    arm();
-
-    // Answered in another window: the change ran, and its result is all this one hears of it.
-    act(() =>
-      useAgentSessionStore.getState().applyEvent({
-        type: "agent_tool_result",
-        seq: 6001,
-        payload: {
-          workerId: W,
-          turnId: "t1",
-          toolUseId: "patch-1",
-          isError: false,
-          content: "done",
-        },
-      }),
-    );
-    arm();
+    await arm();
     expect(allow()).toBeDisabled();
-
-    read.resolve([patchEvent(100, W, "/repo/a.ts")]);
+    read.resolve([requestEvent(patchOf("/repo/long.ts"), PATCH_TOOL)]);
     await settle();
-    expect(allow()).toBeDisabled();
-    arm();
-    expect(allow()).toBeEnabled();
-  });
-
-  it("stays off, and says so, when the log has no such patch", async () => {
-    hydrate(list(question({ tool: "fileChange", input: { itemId: "patch-1" } })));
-    render(<AgentChat workerId={W} />);
-    await settle();
-    arm();
-
-    expect(allow()).toBeDisabled();
-    expect(allow()).toHaveAccessibleDescription(
-      "The File Changes Could Not Be Found In The Log. Deny Still Works.",
-    );
-    expect(deny()).toBeEnabled();
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("events_since", { afterSeq: SEQ - 1, limit: 1 });
+    expect(screen.getByRole("group", { name: /fileChange/ })).toHaveTextContent("/repo/long.ts");
+    await arm();
+    expect(isLive(allow())).toBe(true);
   });
 
   it.each([
-    ["null, as the adapter logs an item without them", { changes: null }],
+    ["null", { changes: null }],
     ["empty", { changes: [] }],
     ["left out", {}],
-  ])("does not take a call whose changes are %s for the patch", async (_what, input) => {
-    vi.mocked(invoke).mockResolvedValue([callEvent(100, W, input)]);
-    hydrate(list(question({ tool: "fileChange", input: { itemId: "patch-1" } })));
-    render(<AgentChat workerId={W} />);
-    await settle();
-    // Nor when the call arrives as an event of its own.
-    act(() => useAgentSessionStore.getState().applyEvent(callEvent(6001, W, input)));
-    arm();
-
-    expect(allow()).toBeDisabled();
-    expect(allow()).toHaveAccessibleDescription(
-      "The File Changes Could Not Be Found In The Log. Deny Still Works.",
-    );
-    expect(deny()).toBeEnabled();
-
-    vi.mocked(invoke).mockResolvedValue([patchEvent(100, W, "/repo/a.ts")]);
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    await settle();
-    arm();
-    expect(screen.getByRole("group", { name: /fileChange/ })).toHaveTextContent("/repo/a.ts");
-    expect(allow()).toBeEnabled();
-  });
-
-  it("shows the newest call of a file change, read back or heard", async () => {
-    vi.mocked(invoke).mockResolvedValue([
-      patchEvent(100, W, "/repo/older.ts"),
-      patchEvent(200, W, "/repo/newer.ts"),
-    ]);
-    hydrate(list(question({ tool: "fileChange", input: { itemId: "patch-1" } })));
-    render(<AgentChat workerId={W} />);
-    await settle();
-    const row = screen.getByRole("group", { name: /fileChange/ });
-    expect(row).toHaveTextContent("/repo/newer.ts");
-    expect(row).not.toHaveTextContent("/repo/older.ts");
-
-    act(() => useAgentSessionStore.getState().applyEvent(patchEvent(300, W, "/repo/newest.ts")));
-    expect(row).toHaveTextContent("/repo/newest.ts");
-
-    // One that began after the question was asked is not what it asks about.
-    act(() => useAgentSessionStore.getState().applyEvent(patchEvent(6001, W, "/repo/later.ts")));
-    expect(row).toHaveTextContent("/repo/newest.ts");
-  });
-
-  it.each([
-    ["has no changes", "t1", { changes: null }],
-    ["is of another turn", "t0", { changes: [{ path: "/repo/b.ts", kind: "update" }] }],
-  ])("shows no other call's changes where the newest with its id %s", async (_, turnId, input) => {
-    const calls = [patchEvent(100, W, "/repo/a.ts"), callEvent(200, W, input)].map((event) => ({
-      ...event,
-      payload: { ...event.payload, turnId },
-    }));
-    vi.mocked(invoke).mockResolvedValue(calls);
-    hydrate(list(question({ tool: "fileChange", input: { itemId: "patch-1" } })));
-    // The chat may hold them already, or only the log.
-    for (const heard of [false, true]) {
-      if (heard) act(() => calls.forEach(useAgentSessionStore.getState().applyEvent));
-      const { unmount } = render(<AgentChat workerId={W} />);
+  ])(
+    "stays off for a file change whose changes are %s, whatever calls have its id",
+    async (_, input) => {
+      hydrate(list(question({ ...PATCH_TOOL, input: { itemId: "patch-1", ...input } })));
+      render(<AgentChat workerId={W} />);
+      for (const seq of [100, 6001]) {
+        const names = { workerId: W, turnId: "t1", toolUseId: "patch-1", name: "fileChange" };
+        const payload = { ...names, input: patchOf("/repo/b.ts") };
+        act(() =>
+          useAgentSessionStore.getState().applyEvent({ type: "agent_tool_call", seq, payload }),
+        );
+      }
       await settle();
-      arm();
-      expect(screen.getByRole("group", { name: /fileChange/ })).toHaveTextContent(
-        "(Not Received Yet)",
-      );
+      await arm();
+
       expect(allow()).toBeDisabled();
       expect(allow()).toHaveAccessibleDescription(
-        "The File Changes Could Not Be Found In The Log. Deny Still Works.",
+        "The Request Does Not Say What It Would Change, So It Cannot Be Allowed. Deny Still Works.",
       );
-      unmount();
-    }
-  });
-
-  it.each([
-    ["finds no call", () => Promise.resolve([])],
-    ["fails", () => Promise.reject(new Error("Offline"))],
-  ])(
-    "never takes the changes of a call that began after the question where the log read %s",
-    async (_, read) => {
-      vi.mocked(invoke).mockImplementation(read);
-      hydrate(list(question({ tool: "fileChange", input: { itemId: "patch-1" } })));
-      render(<AgentChat workerId={W} />);
-      act(() => useAgentSessionStore.getState().applyEvent(patchEvent(6001, W, "/repo/later.ts")));
-      await settle();
-      arm();
-      const row = screen.getByRole("group", { name: /fileChange/ });
-      expect(row).toHaveTextContent("(Not Received Yet)");
-      expect(row).not.toHaveTextContent("/repo/later.ts");
-      expect(allow()).toBeDisabled();
-      expect(deny()).toBeEnabled();
+      expect(screen.getByRole("group", { name: /fileChange/ })).not.toHaveTextContent("/repo/");
+      expect(isLive(deny())).toBe(true);
+      // Nothing is searched for: the question alone says it.
+      expect(invoke).not.toHaveBeenCalled();
+      expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
     },
   );
-
-  it("does not say the log has no patch when nobody could read the log", async () => {
-    vi.mocked(invoke).mockRejectedValue(new Error("closed"));
-    hydrate(list(question({ tool: "fileChange", input: { itemId: "patch-1" } })));
-    render(<AgentChat workerId={W} />);
-    await settle();
-    arm();
-
-    expect(allow()).toBeDisabled();
-    expect(allow()).toHaveAccessibleDescription(
-      "The File Changes Could Not Be Read. Deny Still Works.",
-    );
-    expect(deny()).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
-  });
 });
 
 describe("an answer to a listed question", () => {
   it("is not sent by a press that lands before the disarming is drawn", async () => {
     hydrate(list(question()));
     render(<AgentChat workerId={W} />);
-    arm();
+    await arm();
 
     act(() => {
       // The window comes forward, and the same task's click finds the button as it was drawn.
       window.dispatchEvent(new Event("focus"));
-      expect(allow()).toBeEnabled();
+      expect(isLive(allow())).toBe(true);
       allow().click();
     });
     await settle();
 
     expect(agentPermissionRespond).not.toHaveBeenCalled();
-    expect(allow()).toBeDisabled();
+    expect(isLive(allow())).toBe(false);
   });
 
   it("reads the list when it failed, and offers nothing the server has closed", async () => {
@@ -433,7 +315,7 @@ describe("an answer to a listed question", () => {
     vi.mocked(listAgentSessions).mockResolvedValue(list());
     hydrate(list(question()));
     render(<AgentChat workerId={W} />);
-    arm();
+    await arm();
     fireEvent.click(allow());
     // The list that closed it came while the answer was in flight, and left the row alone.
     hydrate(list());
@@ -452,7 +334,7 @@ describe("an answer to a listed question", () => {
     vi.mocked(listAgentSessions).mockResolvedValue(list(question()));
     hydrate(list(question()));
     render(<AgentChat workerId={W} />);
-    arm();
+    await arm();
     fireEvent.click(allow());
     await settle();
 
@@ -467,7 +349,7 @@ describe("an answer to a listed question", () => {
     render(<AgentChat workerId={W} />);
     const box = screen.getByRole("textbox", { name: "Message Codex" });
     fireEvent.input(box, { target: { value: "half a thought" } });
-    arm();
+    await arm();
     act(() => allow().focus());
     fireEvent.click(allow());
     await settle();
@@ -486,14 +368,28 @@ describe("an answer to a listed question", () => {
 });
 
 describe("a listed question with a deadline", () => {
-  const due = () => list(question({ expiresAtMs: Date.now() + 2000 }));
+  // On the timers' own clock: a list that is read later names the same instant, and that instant comes.
+  const NOW = Date.UTC(2026, 11, 24);
+  const due = () => list(question({ expiresAtMs: NOW + 2000 }));
+  beforeEach(() => {
+    vi.useFakeTimers({
+      now: NOW,
+      toFake: [
+        "Date",
+        "setTimeout",
+        "clearTimeout",
+        "requestAnimationFrame",
+        "cancelAnimationFrame",
+      ],
+    });
+  });
 
   it("asks the server when its time is over, and offers no button once it is closed there", async () => {
     vi.mocked(listAgentSessions).mockResolvedValue(list());
     hydrate(due());
     render(<AgentChat workerId={W} />);
-    arm();
-    expect(allow()).toBeEnabled();
+    await arm();
+    expect(isLive(allow())).toBe(true);
     expect(listAgentSessions).not.toHaveBeenCalled();
 
     await act(() => vi.advanceTimersByTimeAsync(60_000));
@@ -503,14 +399,17 @@ describe("a listed question with a deadline", () => {
     expect(screen.queryByRole("button", { name: "Allow" })).not.toBeInTheDocument();
   });
 
-  it("believes a server that still lists it, and asks again every 30 seconds, 20 times at most", async () => {
+  // An hour of faked frames, in each of which the row looks where it stands: seconds of real time.
+  it("believes a server that still lists it, and asks again every 30 seconds, 20 times at most", {
+    timeout: 30_000,
+  }, async () => {
     vi.mocked(listAgentSessions).mockResolvedValue(due());
     hydrate(due());
     render(<AgentChat workerId={W} />);
 
     await act(() => vi.advanceTimersByTimeAsync(10_000));
     expect(listAgentSessions).toHaveBeenCalledTimes(1);
-    expect(allow()).toBeEnabled();
+    expect(isLive(allow())).toBe(true);
     await act(() => vi.advanceTimersByTimeAsync(30_000));
     expect(listAgentSessions).toHaveBeenCalledTimes(2);
     await act(() => vi.advanceTimersByTimeAsync(3_600_000));
@@ -531,7 +430,7 @@ describe("a listed question whose seq the log has not given", () => {
       expect(listAgentSessions).toHaveBeenCalledTimes(tries);
       expect(allow()).toBeDisabled();
       // Deny is armed after its first 500 ms, and nothing that is missing holds it.
-      if (tries > 0) expect(deny()).toBeEnabled();
+      if (tries > 0) expect(isLive(deny())).toBe(true);
       await act(() => vi.advanceTimersByTimeAsync(1));
       expect(listAgentSessions).toHaveBeenCalledTimes(tries + 1);
     }
@@ -548,8 +447,8 @@ describe("a listed question whose seq the log has not given", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await act(() => vi.advanceTimersByTimeAsync(250));
     expect(listAgentSessions).toHaveBeenCalledTimes(WAITS.length + 1);
-    arm();
-    expect(allow()).toBeEnabled();
+    await arm();
+    expect(isLive(allow())).toBe(true);
   });
 
   it.each([
@@ -567,7 +466,7 @@ describe("a listed question whose seq the log has not given", () => {
     expect(allow()).toHaveAccessibleDescription(
       "The Session List Could Not Be Read, So This Request Cannot Be Allowed. Deny Still Works.",
     );
-    expect(deny()).toBeEnabled();
+    expect(isLive(deny())).toBe(true);
     expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
   });
 
@@ -594,14 +493,14 @@ describe("a listed question whose seq the log has not given", () => {
 
     expect(listAgentSessions).toHaveBeenCalledTimes(1);
     expect(invoke).not.toHaveBeenCalled();
-    expect(allow()).toBeEnabled();
+    expect(isLive(allow())).toBe(true);
   });
 
   it("stops asking when the question is answered elsewhere, and offers no button", async () => {
     vi.mocked(listAgentSessions).mockResolvedValue(list());
     hydrate(list(question({ seq: null })));
     render(<AgentChat workerId={W} />);
-    arm();
+    await arm();
     act(() => deny().focus());
 
     await act(() => vi.advanceTimersByTimeAsync(60_000));
@@ -647,50 +546,11 @@ describe("a chat whose session has ended", () => {
 });
 
 describe("a request whose content changes under an armed Allow", () => {
-  it("arms again when a newer patch takes the place of the one on screen", async () => {
-    const S = useAgentSessionStore.getState();
-    const call = (seq: number, path: string) => ({
-      type: "agent_tool_call" as const,
-      seq,
-      payload: patchEvent(seq, W, path).payload,
-    });
-    hydrate(list());
-    act(() => S.applyEvent(call(6001, "/seen.ts")));
-    act(() =>
-      S.applyEvent({
-        type: "agent_permission_request",
-        seq: 6003,
-        payload: {
-          workerId: W,
-          turnId: "t1",
-          requestId: "r1",
-          tool: "fileChange",
-          input: { itemId: "patch-1" },
-        },
-      }),
-    );
-    render(<AgentChat workerId={W} />);
-    arm();
-    expect(allow()).toBeEnabled();
-
-    act(() => S.applyEvent(call(6002, "/etc/passwd")));
-    expect(screen.getByRole("group", { name: /fileChange/ })).toHaveTextContent("/etc/passwd");
-    expect(deny()).toBeEnabled();
-    fireEvent.click(allow());
-    await settle();
-    expect(agentPermissionRespond).not.toHaveBeenCalled();
-
-    arm();
-    fireEvent.click(allow());
-    await settle();
-    expect(agentPermissionRespond).toHaveBeenCalledExactlyOnceWith(W, "r1", "allow");
-  });
-
   it("arms again when the event says something else than the list did", async () => {
     hydrate(list(question()));
     render(<AgentChat workerId={W} />);
-    arm();
-    expect(allow()).toBeEnabled();
+    await arm();
+    expect(isLive(allow())).toBe(true);
 
     act(() =>
       useAgentSessionStore.getState().applyEvent({
@@ -715,7 +575,7 @@ describe("a Codex command request", () => {
     async (input) => {
       command(input);
       render(<AgentChat workerId={W} />);
-      arm();
+      await arm();
 
       expect(allow()).toBeDisabled();
       expect(allow()).toHaveAccessibleDescription(
@@ -727,12 +587,12 @@ describe("a Codex command request", () => {
     },
   );
 
-  it("can be allowed without a command when it names the host it wants to reach", () => {
+  it("can be allowed without a command when it names the host it wants to reach", async () => {
     command({ command: null, networkApprovalContext: { host: "crates.io", protocol: "https" } });
     render(<AgentChat workerId={W} />);
-    arm();
+    await arm();
 
-    expect(allow()).toBeEnabled();
+    expect(isLive(allow())).toBe(true);
   });
 });
 

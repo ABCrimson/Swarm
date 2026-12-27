@@ -1,15 +1,10 @@
 import { useEffect, useState } from "react";
-import {
-  pause,
-  RETRY_WAITS_MS,
-  readPatchCall,
-  readSessionList,
-  readWholeRequest,
-} from "#lib/agent-attach";
+import { pause, RETRY_WAITS_MS, readSessionList } from "#lib/agent-attach";
+import { readWholeRequest } from "#lib/whole-request";
 import { askSeq, type PermissionItem, useAgentSessionStore } from "#store/agent-sessions";
 
 /** What a request still lacks, in the order it is fetched: each read needs the one before it. */
-type Need = "seq" | "input" | "patch";
+type Need = "seq" | "input";
 
 /** Whether every part of a request is on this page, and what is being done about it. */
 export type WholeRequest =
@@ -30,17 +25,12 @@ const REASONS: Readonly<Record<Need, Readonly<Record<Exclude<Fetched, "found">, 
     absent: "The Whole Request Could Not Be Read.",
     unread: "The Whole Request Could Not Be Read.",
   },
-  patch: {
-    absent: "The File Changes Could Not Be Found In The Log.",
-    unread: "The File Changes Could Not Be Read.",
-  },
 };
 
-function needOf(item: PermissionItem, patchMissing: boolean): Need | null {
+function needOf(item: PermissionItem): Need | null {
   if (item.state !== "pending" && item.state !== "answering") return null;
   if (askSeq(item) === null) return "seq";
-  if (item.inputTruncated === true) return "input";
-  return patchMissing ? "patch" : null;
+  return item.inputTruncated === true ? "input" : null;
 }
 
 /**
@@ -67,7 +57,7 @@ async function findSeq(item: PermissionItem, signal: AbortSignal): Promise<Fetch
           candidate.payload.requestId === requestId &&
           candidate.payload.turnId === turnId,
       );
-    if (row === undefined || needOf(row, false) !== "seq") return "found";
+    if (row === undefined || needOf(row) !== "seq") return "found";
   }
   return read ? "absent" : "unread";
 }
@@ -77,30 +67,20 @@ async function fetchNeed(need: Need, item: PermissionItem, signal: AbortSignal):
   if (need === "seq") return findSeq(item, signal);
   const seq = askSeq(item);
   if (seq === null) return "absent";
-  const { completeRequest, addPatchCall } = useAgentSessionStore.getState();
-  if (need === "input") {
-    const payload = await readWholeRequest(seq, item.payload);
-    if (payload === null) return "absent";
-    completeRequest(seq, payload);
-    return "found";
-  }
-  const { input } = item.payload;
-  const itemId =
-    typeof input === "object" && input !== null && "itemId" in input ? input.itemId : undefined;
-  const call = typeof itemId === "string" ? await readPatchCall(seq, item.payload, itemId) : null;
-  if (call === null) return "absent";
-  addPatchCall(call.seq, call.payload);
+  const payload = await readWholeRequest(seq, item.payload);
+  if (payload === null) return "absent";
+  useAgentSessionStore.getState().completeRequest(seq, payload);
   return "found";
 }
 
 /**
  * Completes a waiting request that is not all here, and says whether it is:
- * the seq of a question the list named before the log had it, an input the
- * server cut, and the patch of a file change (`patchMissing`). Allow must stay
- * off for anything but `whole`; Deny needs none of it.
+ * the seq of a question the list named before the log had it, and an input the
+ * server cut. Allow must stay off for anything but `whole`; Deny needs none of
+ * it.
  */
-export function useWholeRequest(item: PermissionItem, patchMissing: boolean): WholeRequest {
-  const need = needOf(item, patchMissing);
+export function useWholeRequest(item: PermissionItem): WholeRequest {
+  const need = needOf(item);
   const [failed, setFailed] = useState<{ readonly need: Need; readonly reason: string } | null>(
     null,
   );

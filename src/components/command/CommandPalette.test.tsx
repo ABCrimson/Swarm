@@ -5,21 +5,24 @@
 // feed modern-cmdk's frecency engine through the persisted frecency atom.
 
 import "#test/top-layer-shim";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { getDefaultStore } from "jotai";
 import { Profiler, useLayoutEffect } from "react";
 import { toast } from "sonner";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { CommandPalette } from "#components/command/CommandPalette";
 import { KillWorkerDialog } from "#components/worker/KillWorkerDialog";
+import { useColorTheme } from "#hooks/useColorTheme";
 import { killWorker } from "#lib/tauri";
 import { spawnWorkerFromSpec } from "#lib/worker-spawn";
+import { colorThemeAtom } from "#store/color-theme";
 import { frecencyAtom } from "#store/frecency";
 import {
   commandPaletteOpenAtom,
   currentPageAtom,
   detailPanelOpenAtom,
+  frameCommandsAtom,
   graphViewAtom,
   narrowWindowAtom,
   selectedWorkerIdAtom,
@@ -41,6 +44,7 @@ beforeEach(() => {
   web.on = false;
   store.set(commandPaletteOpenAtom, false);
   store.set(currentPageAtom, "dashboard");
+  store.set(frameCommandsAtom, []);
   store.set(graphViewAtom, "graph");
   store.set(selectedWorkerIdAtom, null);
   store.set(detailPanelOpenAtom, false);
@@ -202,6 +206,39 @@ describe("CommandPalette", () => {
     expect(store.get(selectedWorkerIdAtom)).toBe("w-1");
     expect(store.get(detailPanelOpenAtom)).toBe(true);
     expect(store.get(commandPaletteOpenAtom)).toBe(false);
+  });
+
+  it("Go To Threads leaves the classic view for the threads", async () => {
+    const user = userEvent.setup();
+    render(<CommandPalette />);
+    act(() => store.set(commandPaletteOpenAtom, true));
+
+    await user.click(await screen.findByRole("option", { name: "Go To Threads" }));
+
+    await vi.waitFor(() => expect(store.get(currentPageAtom)).toBe("threads"));
+    expect(store.get(commandPaletteOpenAtom)).toBe(false);
+  });
+
+  it("offers no theme over the classic view, which has its own colours", async () => {
+    render(<CommandPalette />);
+    act(() => store.set(commandPaletteOpenAtom, true));
+    expect(await screen.findByRole("option", { name: "Go To Threads" })).toBeVisible();
+    expect(screen.queryByRole("option", { name: /^Theme: / })).toBeNull();
+  });
+
+  it("Theme: Light sets the color theme of the threads", async () => {
+    const user = userEvent.setup();
+    const threads = renderHook(() => useColorTheme());
+    onTestFinished(() => store.set(colorThemeAtom, "system"));
+    render(<CommandPalette />);
+    act(() => store.set(commandPaletteOpenAtom, true));
+
+    await user.click(await screen.findByRole("option", { name: "Theme: Light" }));
+
+    await vi.waitFor(() => expect(store.get(colorThemeAtom)).toBe("light"));
+    expect(store.get(commandPaletteOpenAtom)).toBe(false);
+    threads.unmount();
+    expect(store.get(frameCommandsAtom)).toHaveLength(0);
   });
 
   it("Kill <worker> asks first, then kills the backend process before dropping the worker", async () => {

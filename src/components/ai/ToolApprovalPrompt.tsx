@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "#components/ui/Button";
 import { useArmed } from "#hooks/useArmed";
+import { useShownToEnd } from "#hooks/useShownToEnd";
 import {
   getPendingToolApprovals,
   subscribeToolApprovals,
@@ -43,49 +44,6 @@ const COUNTER =
 const ARGS_SCROLLER =
   "approval-args scroll-area -mx-4 mt-1 min-h-[calc(1lh+0.5rem)] shrink overflow-y-auto px-4 text-[12px] leading-normal -outline-offset-2";
 
-/**
- * The scroll hold on Allow. `seen` is true once both 1 px corners of `end`
- * (laid over the list's last pixel row: a zero-height row on a fractional
- * clip edge never intersects) have been on screen at once since the last Show All
- * growth (`grown`), judged by an IntersectionObserver with no root, so every
- * clip counts; it stays true when scrolled back. No observer runs
- * while a value is shown cut (`whole` false: a cut list's end is not the
- * value's) or without IntersectionObserver, so the hold stays on. `known` is
- * true while a value is cut, without IntersectionObserver, or once the
- * current content's first observation has arrived; it is false from mount
- * for a call with nothing cut and from each growth that leaves nothing cut,
- * until that observation, so the hold's sentence waits and arguments that
- * fit never flash it.
- */
-function useEndSeen(grown: number, whole: boolean) {
-  const end = useRef<HTMLDivElement>(null);
-  const [seenAt, setSeenAt] = useState<number | null>(null);
-  // The `grown` count of the last observation, so a growth waits for its own.
-  const [observedAt, setObservedAt] = useState<number | null>(null);
-  useEffect(() => {
-    const edge = end.current;
-    if (!whole || edge === null || typeof IntersectionObserver !== "function") return;
-    const corners = [...edge.children];
-    // Each corner's latest entry: the row counts as seen only while both are on screen at once.
-    const onScreen = new Map<Element, boolean>();
-    const observer = new IntersectionObserver((entries) => {
-      for (const entry of entries) onScreen.set(entry.target, entry.isIntersecting);
-      if (onScreen.size < corners.length) return;
-      setObservedAt(grown);
-      if (![...onScreen.values()].every(Boolean)) return;
-      setSeenAt(grown);
-      observer.disconnect();
-    });
-    for (const corner of corners) observer.observe(corner);
-    return () => observer.disconnect();
-  }, [grown, whole]);
-  return {
-    seen: seenAt === grown,
-    known: !whole || observedAt === grown || typeof IntersectionObserver !== "function",
-    end,
-  };
-}
-
 function ApprovalRow({
   request,
   waiting,
@@ -101,9 +59,14 @@ function ApprovalRow({
   readonly onHandOff: () => void;
 }): React.ReactElement {
   const review = useApprovalReview(request.tool, request.input);
-  const { armed, armedNow } = useArmed();
-  const { seen, known, end } = useEndSeen(review.expansions, review.collapsed.length === 0);
-  const scrollHeld = review.args.length > 0 && !seen;
+  const { armed, armedNow, round } = useArmed();
+  const scroller = useRef<HTMLDivElement>(null);
+  const { shown, known, end } = useShownToEnd(scroller, {
+    revision: review.expansions,
+    whole: review.collapsed.length === 0,
+    dwell: 0,
+  });
+  const scrollHeld = review.args.length > 0 && !shown;
   const held = review.blocked || scrollHeld;
   // The scroll hold's reason line, and the buttons' description pointing at it, wait for `known`.
   const explained = review.blocked || (scrollHeld && known);
@@ -114,24 +77,29 @@ function ApprovalRow({
   if (explained && !boxKept) setBoxKept(true);
   const row = useRef<HTMLFieldSetElement>(null);
   const heading = useRef<HTMLDivElement>(null);
-  const scroller = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (takeFocus) (scroller.current ?? heading.current)?.focus();
   }, [takeFocus]);
-  // Whether the pointer press under way began while the call was unarmed.
-  // The engines dispatch pointerdown to a disabled button, but the click at
-  // pointerup goes to the button as it is then, so a slow press aimed at what
-  // was there before the call appeared would answer it once armed.
-  const pressedUnarmed = useRef(false);
+  // How the call stood when the press under way began; null for a click that
+  // no press began (assistive technology). The engines dispatch pointerdown to
+  // a disabled button, but the click goes to the button as it is when the
+  // press ends, so a slow press aimed at what was there before the call was
+  // armed, or before it was armed again, would answer it.
+  const began = useRef<{ readonly armed: boolean; readonly round: number } | null>(null);
+  const note = (): void => {
+    began.current = { armed: armedNow.current, round: round.current };
+  };
   // Answering removes this row, so focus inside it would drop to <body>; the prompt hands it on.
   // Where focus is decides, not the button: a mouse click focuses the button
   // in Chromium but leaves focus on <body> in WebKit. Focus outside the row
   // (the message box, another panel) stays where it is.
-  const answer = (choice: ApprovalChoice, event: React.MouseEvent): void => {
+  const answer = (choice: ApprovalChoice): void => {
+    const press = began.current;
+    // Each press is asked once.
+    began.current = null;
     // Nothing answers while unarmed, even before the render that disables the buttons.
     if (!armedNow.current) return;
-    // A pointer click (detail > 0) whose press began unarmed answers nothing; a key press is detail 0.
-    if (event.detail > 0 && pressedUnarmed.current) return;
+    if (press !== null && (!press.armed || press.round !== round.current)) return;
     const active = document.activeElement;
     const handOff =
       active === null || active === document.body || row.current?.contains(active) === true;
@@ -143,8 +111,17 @@ function ApprovalRow({
       ref={row}
       aria-label={`Approve ${request.tool}`}
       className={ROW}
-      onPointerDownCapture={() => {
-        pressedUnarmed.current = !armedNow.current;
+      onPointerDownCapture={note}
+      onKeyDownCapture={(event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        if (!event.repeat) note();
+        // A browser clicks a button on every repeat of a held Enter, and at the end of a held Space that only
+        // repeats here because the focus came while it was down. Neither click says so.
+        else event.preventDefault();
+      }}
+      onKeyUpCapture={({ target }) => {
+        // A key that comes up beside the buttons (in the arguments) clicks nothing: its press is over.
+        if (!(target instanceof HTMLButtonElement)) began.current = null;
       }}
     >
       <div ref={heading} tabIndex={review.args.length > 0 ? undefined : -1} className={HEADING}>
@@ -174,14 +151,18 @@ function ApprovalRow({
           </div>
         </div>
       )}
-      <ApprovalBlockedReason review={review} scrollHeld={scrollHeld && known} keepBox={boxKept} />
+      <ApprovalBlockedReason
+        review={review}
+        scrollHeld={scrollHeld && known ? "end" : null}
+        keepBox={boxKept ? "end" : null}
+      />
       <div className={ACTIONS}>
         <Button
           size="sm"
           variant="primary"
           disabled={!armed || held}
           aria-describedby={explained ? review.reasonId : undefined}
-          onClick={(event) => answer("once", event)}
+          onClick={() => answer("once")}
         >
           Allow Once
         </Button>
@@ -191,17 +172,12 @@ function ApprovalRow({
             variant="secondary"
             disabled={!armed || held}
             aria-describedby={explained ? review.reasonId : undefined}
-            onClick={(event) => answer("session", event)}
+            onClick={() => answer("session")}
           >
             Allow For Session
           </Button>
         )}
-        <Button
-          size="sm"
-          variant="danger"
-          disabled={!armed}
-          onClick={(event) => answer("deny", event)}
-        >
+        <Button size="sm" variant="danger" disabled={!armed} onClick={() => answer("deny")}>
           Deny
         </Button>
       </div>
@@ -222,7 +198,8 @@ function ApprovalRow({
  * window comes back or a dialog or the command palette closes (see
  * `useArmed`): all three buttons are disabled, so a double click or a key
  * repeat cannot answer the next call as it takes the previous one's place,
- * and a pointer press that began then answers nothing when it ends. Once
+ * and a press, by pointer or by key, that began then or before a restart
+ * answers nothing when it ends. Once
  * armed, Allow Once and Allow For Session stay off until each cut value has
  * been expanded once and the arguments' end, with no value cut, has been on
  * screen (scrolled to, or fitting without scrolling), again after Show All

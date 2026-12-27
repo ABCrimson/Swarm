@@ -50,7 +50,7 @@ describe("CodeText", () => {
       <pre>
         <CodeText
           text={spellInvisibleInRow(
-            `\n\r\t${RLO}${char(0x00ad)}${char(0x0000)}${char(0x2028)}${char(0xe0001)}${char(0xfeff)}`,
+            `\n\r\ta${char(0x0310, 0x0310, 0x0310, 0x0310)}${RLO}${char(0x00ad)}${char(0x0000)}${char(0x2028)}${char(0xe0001)}${char(0xfeff)}`,
           )}
         />
       </pre>,
@@ -60,6 +60,7 @@ describe("CodeText", () => {
       "Line Feed U+000A",
       "Carriage Return U+000D",
       "Tab U+0009",
+      "Combining Mark U+0310",
       "Invisible Character U+202E",
       "Invisible Character U+00AD",
       "Invisible Character U+0000",

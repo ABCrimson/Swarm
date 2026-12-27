@@ -5,6 +5,7 @@
 import { escapeForDisplay } from "#lib/display-escape";
 import { elapsed } from "#lib/recorder/clock";
 import {
+  isUnacknowledged,
   type Moment,
   type Recording,
   tornAfter,
@@ -105,9 +106,10 @@ export function keyOf({ kind, seq }: Moment): string {
   return `${kind}:${seq}`;
 }
 
-/** A log identifier such as `worker_paused` as a label. */
+/** A log identifier such as `worker_paused` or `webSearch` as a label. */
 export function titled(name: string): string {
   return escapeForDisplay(name)
+    .replaceAll(/([a-z])([A-Z])/g, "$1 $2")
     .split(/[_\s-]+/)
     .filter((word) => word !== "")
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
@@ -167,12 +169,12 @@ export function markOf(
         moment.kind,
         recording.turns.get(moment.turn)?.cancelled ? STOPPED : LABELS[moment.kind],
       );
-    case "unsent":
+    case "unsent": {
+      const { cancelled = false, error = null } = recording.prompts.get(moment.prompt) ?? {};
+      if (isUnacknowledged(error)) return plain("interrupted", "Message Outcome Unknown");
       // One that a person took back is no failure to send it.
-      return plain(
-        recording.prompts.get(moment.prompt)?.cancelled ? "interrupted" : "unsent",
-        LABELS.unsent,
-      );
+      return plain(cancelled ? "interrupted" : "unsent", LABELS.unsent);
+    }
     case "called":
       return plain("other", "Tool Call");
     case "result":

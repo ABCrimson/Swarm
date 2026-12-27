@@ -34,6 +34,43 @@ export async function openWorkerChat(app: SwarmApp, workerName: string): Promise
   return log;
 }
 
+/** Longer than a request takes to count as read, and its buttons to arm (`ARMING_DELAY_MS`, 500 ms). */
+export const READ_MS = 700;
+
+/**
+ * Answers a permission request of the agent chat as a person does: the pane is
+ * low, so what the request would run is scrolled into view first, from its head
+ * to the end of its arguments, and then the button.
+ */
+export async function answerRequest(request: Locator, answer: "Allow" | "Deny"): Promise<void> {
+  const page = request.page();
+  const button = request.getByRole("button", { name: answer });
+  if (answer === "Allow") {
+    await readRequest(request);
+  }
+  // At the lower edge, where the last line of the arguments has room over it: Allow answers only beside that line.
+  await button.evaluate((element) => element.scrollIntoView({ block: "end" }));
+  await page.waitForTimeout(READ_MS);
+  await expect(button).toBeEnabled();
+  // A bare press: `click()` centers the button first in WebKit, and a row that has just moved answers nothing.
+  const { x, y, width, height } = await button.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return { x: box.x, y: box.y, width: box.width, height: box.height };
+  });
+  await page.mouse.click(x + width / 2, y + height / 2);
+}
+
+/** Scrolls the head of `request`, and then the end of its arguments, into view, and stays at each. */
+export async function readRequest(request: Locator): Promise<void> {
+  for (const [part, block] of [
+    [request, "start"],
+    [request.getByRole("definition").last(), "end"],
+  ] as const) {
+    await part.evaluate((element, to) => element.scrollIntoView({ block: to }), block);
+    await request.page().waitForTimeout(READ_MS);
+  }
+}
+
 /**
  * Sends each message through the webview chat's composer and waits for its
  * turn to commit (its user bubble is in the log and the composer offers
@@ -202,6 +239,7 @@ export class EventLog {
       workerId,
       turnId,
       requestId: `req_${turnId}`,
+      toolUseId: `toolu_${turnId}_push`,
       tool: "Bash",
       input: { command: "git push origin swarm/lint-fixer" },
       message: "Claude wants to run: git push origin swarm/lint-fixer",

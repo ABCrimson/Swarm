@@ -50,10 +50,14 @@
 import { mayBeResultOf, mayBeUnsent } from "#lib/agent-events";
 import type { DomainEvent } from "#lib/event-bus";
 import {
+  askedCall,
   count,
   fields,
+  namedCall,
+  openCall,
   relativePath,
   SUBAGENT_TOOLS,
+  sameInput,
   text,
   wordsOf,
   writtenBy,
@@ -75,7 +79,11 @@ export const CLAUDE_ASK_EXPIRES_MS = 10 * 60_000;
  * What Codex's adapter calls the things it asks for (`agent/codex/reader.rs`).
  * They tell its requests from Claude Code's where no session start is loaded.
  */
-const CODEX_ASKS = new Set(["commandExecution", "fileChange", "permissions"]);
+export const CODEX_ASKS: ReadonlySet<string> = new Set([
+  "commandExecution",
+  "fileChange",
+  "permissions",
+]);
 /** The states in which a Codex sub-agent asks for nothing more (`CollabAgentStatus`, `SubAgentActivityKind`). */
 const SUBAGENT_OVER = new Set(["completed", "errored", "interrupted", "shutdown", "notFound"]);
 /** A turn cut off this shortly before its worker was killed was cut off by the kill. */
@@ -88,9 +96,45 @@ const INTERRUPTED = new Set(["Turn Cancelled", "Turn Interrupted"]);
  * adapter wrote, for a process that died or for one still running when the app closed its log.
  */
 const CUT_OFF = ["Process Exited Without A Receipt", "The App Closed Before This Turn Ended"];
-/** `PERMISSION_TIMED_OUT` and `DENIED_BY_USER` (`agent/claude_code.rs`), as the tool result quotes them. */
-const TIMED_OUT = "No Decision Arrived In Time";
-const DENIED_BY_USER = "Denied By The User";
+/**
+ * `PERMISSION_TIMED_OUT` and `DENIED_BY_USER` (`agent/claude_code.rs`), the latter with the note that
+ * may follow it: all that the result says then. Within other words they are a call's own.
+ */
+const TIMED_OUT = /^No Decision Arrived In Time(?:; Denied Automatically)?$/;
+const DENIED_BY_USER = /^Denied By The User(?:: |$)/;
+/** How Claude Code's result for a call begins whose turn was stopped, whether the call still waited or ran. */
+const REJECTED =
+  /^The user doesn't want to proceed with this tool use\. The tool use was rejected\b/;
+/** How its result for a call begins that it left out where nobody stopped the turn. */
+const LEFT_OUT =
+  /^\[Tool call (?:skipped|not run|not completed): [^\]]*\b(?:before this call ran|did not run|had no effects)\b/;
+/** How it begins for a call that it refused for its tool or its input, before anything of it was begun. */
+const REFUSED_INPUT = /^<tool_use_error>(?:InputValidationError:|Error: No such tool available\b)/;
+/** All that it says for a call of a tool of its own on a file that a rule of its settings denies. Nothing else says so before the turn ends. */
+const DENIED_FILE =
+  /^<tool_use_error>File is (?:in a directory that is denied by your permission settings|covered by a Read deny rule in your permission settings and cannot be (?:edited|written))\.<\/tool_use_error>$/;
+/** All that it says for a command whose folder moved between its question and its start. */
+const MOVED_AWAY =
+  /^The working directory no longer leads where it did when this call was permission-checked \([^)]*\), so the call was not run\. Make the call again to have it checked afresh\.$/;
+/** How it begins for a call that was approved and that it still did not run: its shell was lost, or the answer was not for it. */
+const HELD_BACK =
+  /^This (?:call was not run\. Claude Code (?:could not|tried)|tool call was refused and did not run: the permission answer for it could not be matched)\b/;
+/** How it begins for a call whose tool looked at its input and did nothing with it. A tool that threw, and one that was cancelled, may have acted. */
+const LOOKED_ONLY = /^<tool_use_error>(?!Error calling tool|Error: Streaming fallback|Cancelled\b)/;
+/**
+ * How its result for a call begins that it stopped while it ran, or what it goes on to say after the words of
+ * a rejection, which are wrong then. What a tool found or printed may hold the same words anywhere else.
+ */
+const STOPPED_RUNNING =
+  /^(?:\[Tool call stopped while running:|The user doesn't want to proceed with this tool use\. The tool use was rejected\b[\s\S]*?\bCorrection\b[^:]*: this call was stopped while running\b)/;
+/** How it begins for a call that was given up, with its task, its session or its turn, whether it had begun or not. */
+const LEAVES_OPEN =
+  /^(?:\[Tool call not completed: [^\]]*\bmay have run in part or in full\b|\[Tool call interrupted: [^\]]*\bso its outcome is unknown\b|[^.\n]*, so this tool call was cancelled\. If it had already started, some of its effects may have happened\b)/;
+/** The scheduler's words for a message that no session ran to its end (`agent/scheduler.rs`). */
+const RECEIPT = /^(?:No Live Session For This Worker|Turn Rejected)(?::|$)/;
+/** What follows them where Codex had been given the message and did not say which turn it began (`send_turn`, `agent/codex.rs`). */
+const UNACKNOWLEDGED =
+  /\bcodex (?:did not acknowledge turn\/start|acknowledged turn\/start with(?:out a turn| a turn that had ended)|session closed before acknowledging)\b/;
 
 // ── The recording ───────────────────────────────────
 //
@@ -195,10 +239,10 @@ export interface Turn {
 /**
  * How a request ended: as its own row says ({@link PermissionRequest.by}), or
  * inferred. Inferred, `allowed` ran, `denied` and `timedOut` say so in the tool
- * result, and `abandoned` outlived its turn, its sub-agent or its worker. Two
- * are only ever inferred: `unclear` closed with an error that names no
- * decision, and `unanswered` is a sub-agent's, asked before a turn of its
- * worker ended, where nothing tells whether it still waits.
+ * result, and `abandoned` outlived its turn, its sub-agent or its worker, or was
+ * open when the turn was stopped. Two are only ever inferred: `unclear` closed
+ * with an error that names no decision, and `unanswered` is a sub-agent's, asked
+ * before a turn of its worker ended, where nothing tells whether it still waits.
  */
 type RequestOutcome =
   "waiting" | "allowed" | "denied" | "timedOut" | "abandoned" | "unclear" | "unanswered";
@@ -206,6 +250,8 @@ type RequestOutcome =
 /** A request that blocked an agent until a person answered. */
 export interface PermissionRequest {
   readonly seq: number;
+  /** The provider's own id, which the answer names; null when the event has none. Codex counts from 0 again in every process, so only `seq` is unique. */
+  readonly requestId: string | null;
   readonly at: number;
   readonly worker: string;
   /** The turn of its worker it was asked in; null between turns. */
@@ -237,7 +283,7 @@ export interface PermissionRequest {
   readonly answeredAt: number | null;
   /** What ended it, by its own row; null while it is open and where `outcome` is inferred. */
   readonly by: EndedBy | null;
-  /** What a person wrote to the agent with a denial. */
+  /** What a person wrote to the agent with a denial; with `provider`, why Swarm declined it by itself. */
   readonly note: string | null;
 }
 
@@ -365,10 +411,16 @@ export interface Lane {
   readonly provider: string | null;
   /** In log order; read it through {@link modelAt}. */
   readonly models: readonly ModelUse[];
+  /** What its agent may do unasked, by its last start; null where no start that says so is loaded. */
+  readonly tier: string | null;
   /** Whether its provider reports a price; null when its session start is not loaded. */
   readonly priced: boolean | null;
   /** Its worktree. */
   readonly root: string | null;
+  /** The branch checked out there, the repository it belongs to and the commit it began from; null without a `worktree_created`. */
+  readonly branch: string | null;
+  readonly repoRoot: string | null;
+  readonly baseCommit: string | null;
   readonly first: number;
   readonly last: number;
   readonly turns: readonly Turn[];
@@ -502,6 +554,15 @@ class LogView implements Iterable<DomainEvent> {
   seqAt(at: number): number {
     const upTo = search(this.length, (i) => (this.#times[i] ?? Number.POSITIVE_INFINITY) <= at);
     return this.#rows[upTo - 1]?.seq ?? -1;
+  }
+
+  /** The events from the seq `first` to the seq `last`, both included. */
+  *between(first: number, last: number): Generator<DomainEvent, void> {
+    const end = this.#upTo(last);
+    for (let i = this.#upTo(first - 1); i < end; i++) {
+      const row = this.#rows[i];
+      if (row !== undefined) yield row;
+    }
   }
 
   *[Symbol.iterator](): Generator<DomainEvent, void> {
@@ -655,8 +716,12 @@ class LaneDraft {
   name: string | null = null;
   spawn: number | null = null;
   provider: string | null = null;
+  tier: string | null = null;
   priced: boolean | null = null;
   root: string | null = null;
+  branch: string | null = null;
+  repoRoot: string | null = null;
+  baseCommit: string | null = null;
   chats = false;
   /** Whether an agent session runs: it is a process of its own, which its worker's shell can go before. */
   agent = false;
@@ -726,8 +791,12 @@ class LaneDraft {
       kind: this.#kind(torn),
       provider: this.provider,
       models: this.models.slice(),
+      tier: this.tier,
       priced: this.priced,
       root: this.root,
+      branch: this.branch,
+      repoRoot: this.repoRoot,
+      baseCommit: this.baseCommit,
       first: this.first,
       last: this.last,
       turns: this.turns.map((turn) => turn.publish()),
@@ -779,19 +848,77 @@ function tokensOf(usage: unknown): { total: number; running: boolean } | null {
     : null;
 }
 
-function requestOutcome(failed: boolean, content: unknown): RequestOutcome {
+/** Why a request is made: Codex says it in the input, and Claude Code beside it or as a description. */
+export function reasonOf(input: unknown, message: string | null): string | null {
+  const { reason, description } = fields(input);
+  return text(reason) ?? message ?? text(description);
+}
+
+/** What the result of a call says of the question that held it up, or would have. */
+export function requestOutcome(failed: boolean, content: unknown): RequestOutcome {
   const result = fields(content);
   if (result.status === "declined") return "denied";
   // A failed command still ran, so it was allowed; Codex records its exit code.
   if (!failed || count(result.exitCode) !== null) return "allowed";
   const words = wordsOf(content) ?? "";
-  if (words.includes(TIMED_OUT)) return "timedOut";
-  if (words.includes(DENIED_BY_USER)) return "denied";
-  // Claude Code opens a failed command's result with its exit code.
-  return /^Exit code \d+/i.test(words) ? "allowed" : "unclear";
+  // Claude Code opens a failed command's result with its exit code. What follows is the command's own.
+  if (/^Exit code \d+/i.test(words)) return "allowed";
+  if (TIMED_OUT.test(words)) return "timedOut";
+  if (DENIED_BY_USER.test(words)) return "denied";
+  if (isStoppedRunning(content)) return "allowed";
+  return isNeverAnswered(content) ? "abandoned" : "unclear";
 }
 
-function turnOutcome(
+/** Whether a failed result says that its call was stopped while it ran: what it did until then stands. */
+export const isStoppedRunning = (content: unknown): boolean =>
+  STOPPED_RUNNING.test(wordsOf(content) ?? "");
+
+/** Whether a failed result says neither that its call began nor that it did not, where it does not say that it was stopped while it ran. */
+export const leavesOpen = (content: unknown): boolean => LEAVES_OPEN.test(wordsOf(content) ?? "");
+
+/** Whether a failed result that does not say more says that its call still waited, for an answer or for its turn to run, when it was given up: it never ran. */
+const isNeverAnswered = (content: unknown): boolean => {
+  const words = wordsOf(content) ?? "";
+  return REJECTED.test(words) || LEFT_OUT.test(words);
+};
+
+/** Whether a failed result says itself that its call never began, which holds for one that was allowed, too. */
+export const isNeverBegun = (content: unknown): boolean => {
+  const words = wordsOf(content) ?? "";
+  return LEFT_OUT.test(words) || REFUSED_INPUT.test(words);
+};
+
+/** Whether a failed result of a tool of Claude Code's own is its word that it did not run the call. From a server the same words are the server's. */
+export const isHeldBack = (content: unknown): boolean => {
+  const words = wordsOf(content) ?? "";
+  return [DENIED_FILE, MOVED_AWAY, HELD_BACK].some((form) => form.test(words));
+};
+
+/** Whether a failed result is known to come before its tool wrote anything. */
+export const isBeforeWriting = (content: unknown): boolean =>
+  LOOKED_ONLY.test(wordsOf(content) ?? "");
+
+/** Whether `error` of a settlement is the scheduler's own: no agent reported anything of the turn. */
+export const isReceipt = (error: string | null | undefined): boolean => RECEIPT.test(error ?? "");
+
+/** Whether `error`, the end of a message that never became a turn, leaves open whether an agent began it. */
+export const isUnacknowledged = (error: string | null): boolean => UNACKNOWLEDGED.test(error ?? "");
+
+type Settled = Pick<Turn, "seq" | "endSeq" | "error">;
+
+/** Whether a turn is only the receipt for a message: its worker had no session any more, or did not take it. */
+export const onlyReceipt = ({ seq, endSeq, error }: Settled): boolean =>
+  seq === endSeq && isReceipt(error);
+
+/** Whether a turn is such a receipt and leaves open whether an agent began the message. */
+export const mayHaveRun = (turn: Settled): boolean =>
+  onlyReceipt(turn) && isUnacknowledged(turn.error);
+
+/** Whether a turn is such a receipt and says that no agent began the message. */
+export const neverRan = (turn: Settled): boolean => onlyReceipt(turn) && !mayHaveRun(turn);
+
+/** How the settlement of a turn says that it ended. */
+export function turnOutcome(
   status: unknown,
   error: string | null,
   cancelled: boolean,
@@ -823,14 +950,15 @@ function resolvedOutcome(by: EndedBy, decision: unknown): RequestOutcome | null 
   return decision === "deny" ? "denied" : decision === "allow" ? "allowed" : null;
 }
 
+/** Whether the log says that nobody allowed what `request` asks. Swarm says why where it declined by itself. */
+export function isDenied({ by, outcome, note }: PermissionRequest): boolean {
+  if (outcome === "denied" || outcome === "timedOut") return true;
+  return outcome === "abandoned" && by !== null && (by !== "provider" || note !== null);
+}
+
 /** What tells a request apart: Codex uses an id again in the next turn. */
 function askKey(worker: string, turnId: unknown, requestId: unknown): string {
   return JSON.stringify([worker, turnId, requestId]);
-}
-
-/** What tells a tool call apart: its seq, or, where it is not loaded, its turn and its id. */
-function callKey(seq: number | null, turnId: string | null, id: string): number | string {
-  return seq ?? JSON.stringify([turnId, id]);
 }
 
 /** What the feed knows to be missing around the loaded events. */
@@ -857,8 +985,10 @@ class Folding {
   #requests = new Map<number, PermissionRequest>();
   /** The seq of each request, by {@link askKey}. */
   #asked = new Map<string, number>();
-  /** The request each unfinished tool call is held up by, by {@link callKey}. */
-  #heldUp = new Map<number | string, number>();
+  /** The request each unfinished tool call is held up by, by the call's seq. */
+  #heldUp = new Map<number, number>();
+  /** The call that a request says it is about, by the request's seq. */
+  #about = new Map<number, string>();
   #prompts = new Map<number, Prompt>();
   /** The seq of each message, by its id. */
   #sent = new Map<string, number>();
@@ -1158,12 +1288,16 @@ class Folding {
         return mark({ kind: "spawned" });
       case "worktree_created":
         lane.root = text(p.worktreePath);
+        lane.branch = text(p.branch);
+        lane.repoRoot = text(p.repoRoot);
+        lane.baseCommit = text(p.baseCommit);
         return true;
       case "worktree_removed":
         lane.kept = p.disposition === "preserved_dirty";
         return true;
       case "worker_killed": {
-        const last = lane.turns.at(-1)?.data;
+        // A kill also settles what waited behind the turn that it cut.
+        const last = lane.turns.findLast(({ data }) => !onlyReceipt(data))?.data;
         const cut = last?.outcome === "cut" && at - (last.end ?? 0) <= KILL_TEARDOWN_MS;
         const running = last !== undefined && last.outcome === "open";
         lane.ends.push({ how: "killed", seq, at, by: event.originWorker ?? null });
@@ -1203,6 +1337,7 @@ class Folding {
       case "agent_session_started": {
         lane.runs();
         lane.provider = text(p.provider);
+        lane.tier = text(p.trustTier);
         const model = text(p.model);
         if (model !== null) lane.models.push({ seq, model, turn: null });
         lane.root ??= text(p.cwd);
@@ -1333,12 +1468,9 @@ class Folding {
     const id = text(p.toolUseId);
     if (id === null) return false;
     const failed = p.isError === true;
-    const turnId = text(p.turnId);
-    const calls = this.#turns.get(turnId ?? "")?.calls ?? [];
-    // Several calls of a turn can share an id: it is the newest one's that has no result yet and names no other command.
-    const index = calls.findLastIndex(
-      (call) => call.id === id && call.end === null && mayBeResultOf(call.input, p.content),
-    );
+    const turn = this.#turns.get(text(p.turnId) ?? "");
+    const calls = turn?.calls ?? [];
+    const index = openCall(calls, id, p.content);
     const call = calls[index];
     if (call !== undefined) {
       calls[index] = { ...call, end: at, endSeq: seq, failed };
@@ -1348,13 +1480,26 @@ class Folding {
         }
       }
     }
-    const key = callKey(call?.seq ?? null, turnId, id);
-    const request = this.#heldUp.get(key);
+    const request =
+      call === undefined ? this.#askedUnloaded(turn, id, p.content) : this.#heldUp.get(call.seq);
+    if (call !== undefined) this.#heldUp.delete(call.seq);
     if (request !== undefined) {
-      this.#heldUp.delete(key);
       this.#answer(request, requestOutcome(failed, p.content), seq, at);
     }
     return true;
+  }
+
+  /** The oldest open request of `turn` that names the call `id`, which is not loaded, and that the result `content` can answer. */
+  #askedUnloaded(turn: TurnDraft | undefined, id: string, content: unknown): number | undefined {
+    return turn?.requests.find((seq) => {
+      const request = this.#requests.get(seq);
+      return (
+        request?.outcome === "waiting" &&
+        request.call === id &&
+        request.callSeq === null &&
+        mayBeResultOf(request.input, content)
+      );
+    });
   }
 
   /** Subagents started while an earlier one of the same turn still runs are one fan-out. */
@@ -1422,7 +1567,7 @@ class Folding {
     const tool = text(p.tool);
     if (tool === null) return false;
     const input = fields(p.input);
-    const reason = text(input.reason) ?? text(p.message) ?? text(input.description);
+    const reason = reasonOf(p.input, text(p.message));
     const running = lane.turns.at(-1);
     const during = turn ?? (running?.data.outcome === "open" ? running : null);
     const turnId = during?.data.id ?? null;
@@ -1431,24 +1576,31 @@ class Folding {
       this.#mark(event, at, detail, lane.id);
       return true;
     }
-    // Codex names the tool call; a Claude Code request is tied to its call only
-    // by asking for the same tool with the same input.
-    const itemId = turn === null ? null : text(input.itemId);
+    const named = askedCall(p);
+    if (named !== null) this.#about.set(seq, named);
+    // Codex records each call that it asks about. Claude Code does not record a sub-agent's, and a row
+    // that names none is tied only by asking for the same tool with the same input (`sameInput`).
+    // Claude Code can ask before it lists a call, so one that is over is not it (`#adopt`).
+    const calls = turn?.calls.filter(({ end }) => end === null || CODEX_ASKS.has(tool)) ?? [];
+    const earlier = turn?.requests.flatMap((one) => this.#requests.get(one) ?? []) ?? [];
+    const taken = new Set(earlier.map((one) => one.callSeq ?? -1));
+    const denied = new Set(earlier.filter(isDenied).map((one) => one.callSeq ?? -1));
     const held =
-      itemId === null
-        ? turn?.calls.find(
+      named !== null
+        ? namedCall(calls, named, { seq, tool, input: p.input }, taken, denied)
+        : turn?.calls.find(
             (called) =>
               called.end === null &&
               called.name === tool &&
               !this.#heldUp.has(called.seq) &&
-              sameValue(called.input, p.input),
-          )
-        : turn?.calls.findLast(({ id }) => id === itemId);
-    const call = itemId ?? held?.id ?? null;
+              sameInput(called.input, p.input, lane.root),
+          );
+    const call = held?.id ?? (turn === null ? null : text(input.itemId));
     const callSeq = held?.seq ?? null;
     const known = lane.thread !== null || during !== null;
     this.#requests.set(seq, {
       seq,
+      requestId: text(p.requestId),
       at,
       worker: lane.id,
       turn: turnId,
@@ -1472,7 +1624,7 @@ class Folding {
       note: null,
     });
     this.#asked.set(askKey(lane.id, p.turnId, p.requestId), seq);
-    if (call !== null) this.#heldUp.set(callKey(callSeq, turnId, call), seq);
+    if (callSeq !== null) this.#heldUp.set(callSeq, seq);
     if (turn === null) lane.loose.add(seq);
     lane.requests.push(seq);
     during?.requests.push(seq);
@@ -1508,13 +1660,18 @@ class Folding {
     return true;
   }
 
-  /** Ties a tool call to the request that was recorded before it. One that names a call asks about an earlier one. */
+  /** Ties a tool call to the request that was recorded before it. One of Codex's asks about an earlier one. */
   #adopt(turn: TurnDraft, call: string, callSeq: number, name: string, input: unknown): void {
     for (const seq of turn.requests) {
       const request = this.#requests.get(seq);
       if (request?.outcome !== "waiting" || request.call !== null) continue;
       if (request.subagent !== null) continue;
-      if (request.tool !== name || !sameValue(request.input, input)) continue;
+      const named = this.#about.get(seq);
+      const same =
+        named === undefined
+          ? request.tool === name && sameInput(request.input, input, turn.lane.root)
+          : named === call;
+      if (!same) continue;
       this.#requests.set(seq, { ...request, call, callSeq });
       this.#heldUp.set(callSeq, seq);
       return;
@@ -1786,9 +1943,4 @@ export function foldLog(events: Iterable<DomainEvent>, clock?: number): Recordin
 /** The id a chat turn is folded under: the log gives it none, only its start's seq. */
 function chatTurnId(seq: number): string {
   return `chat:${seq}`;
-}
-
-/** Deep equality of two JSON values. The log writes object keys sorted, so equal values print the same. */
-function sameValue(a: unknown, b: unknown): boolean {
-  return a === b || JSON.stringify(a) === JSON.stringify(b);
 }

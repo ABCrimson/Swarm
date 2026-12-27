@@ -1,6 +1,7 @@
 //! The reader task: drains the child's framed stdout and maps every line to
 //! events, request answers or approval prompts.
 
+use std::collections::hash_map::Entry;
 use std::mem::DropGuard;
 use std::sync::Arc;
 
@@ -18,11 +19,11 @@ use super::protocol::{
     TurnStartResponse, TurnStatus, encode_line, method,
 };
 use super::state::{
-    ApprovalKind, BlockStream, Inner, PendingApproval, Rejection, Shared, TurnSlot,
-    completion_digest,
+    AnswerSlot, ApprovalKind, BlockStream, Deed, Inner, PendingApproval, Rejection, RunningCall,
+    Shared, TurnSlot, completion_digest,
 };
 use super::teardown::{teardown, teardown_on_drop};
-use super::{TURN_FAILED, TURN_INTERRUPTED};
+use super::{ONE_ID_FOR_TWO, TURN_FAILED, TURN_INTERRUPTED};
 
 use crate::agent::adapter::{
     AgentTurnStatus, OpenPermission, PermissionDecision, PermissionId, TurnId,
@@ -399,10 +400,39 @@ fn on_item_started(shared: &Shared, notification: ItemNotification) {
     if let Some(id) = notification.item.get("id").and_then(Value::as_str) {
         inner.start_item(&turn_id, id);
     }
-    let Some((tool_use_id, name, input)) = call else {
-        return;
-    };
-    let call_id = tool_use_id.clone();
+    if let Some(call) = call {
+        begin_call(shared, &mut inner, turn_id, call, deed_of(&item));
+    }
+}
+
+/// Writes the row of `call` of `turn_id`, which does `deed`, and keeps it as one
+/// that runs.
+fn begin_call(
+    shared: &Shared,
+    inner: &mut Inner,
+    turn_id: TurnId,
+    call: (String, String, Value),
+    deed: Deed,
+) {
+    let item_id = call.0.clone();
+    write_call(shared, inner, &turn_id, call);
+    let from = inner.origin_of(&turn_id).provenance();
+    inner.running_calls.push(RunningCall {
+        turn_id,
+        item_id,
+        deed,
+        from,
+    });
+}
+
+/// Writes the `agent_tool_call` of a call, which [`tool_call`] made of an item or
+/// of a question of `turn_id`.
+fn write_call(
+    shared: &Shared,
+    inner: &Inner,
+    turn_id: &TurnId,
+    (tool_use_id, name, input): (String, String, Value),
+) {
     let event = SwarmEvent::AgentToolCall(AgentToolCallPayload {
         worker_id: shared.worker_id,
         turn_id: turn_id.clone(),
@@ -410,20 +440,22 @@ fn on_item_started(shared: &Shared, notification: ItemNotification) {
         name,
         input,
     });
-    shared.emit_of(&inner, &turn_id, event);
-    let from = inner.origin_of(&turn_id).provenance();
-    inner.running_calls.insert((turn_id, call_id), from);
+    shared.emit_of(inner, turn_id, event);
 }
 
 /// `item/completed`: text items become `agent_block` (closing their delta
 /// stream), tool-like items `agent_tool_result`, other kinds a verbatim
 /// `agent_block` named after the item type. The user's own message echo
-/// is dropped, and so is a completion that comes again without a new start
+/// is dropped, and so is a completion that comes again without a new start and
+/// without a like call that still runs
 /// ([`BlockIndex::completed`](super::state::BlockIndex::completed)), which is in
 /// the log once, and one of a turn that is over ([`is_over`]): what it had
 /// streamed by then is in the log. The end of a call that is in the log is
 /// written all the same: a turn can leave a command running, and what became of
-/// it is told nowhere else.
+/// it is told nowhere else. A call that Codex did not start is written before its
+/// end: of two commands that a response gives one id it starts one and completes
+/// both. A patch that ends is the one with the same changes, and never another; if
+/// the same completion has ended one before, it may run on ([`Inner::lingering`]).
 fn on_item_completed(shared: &Shared, notification: ItemNotification) {
     if !shared.is_own_thread(&notification.thread_id) {
         return;
@@ -434,15 +466,14 @@ fn on_item_completed(shared: &Shared, notification: ItemNotification) {
     let item = typed_item(&raw);
     // Before the lock: the output of a command can be large.
     let digest = completion_digest(&turn_id, &raw);
+    let deed = deed_of(&item);
     let mut inner = shared.state.lock();
-    let call = tool_id(&item).and_then(|id| {
-        inner
-            .running_calls
-            .remove(&(turn_id.clone(), id.to_owned()))
-    });
+    let end_call = |inner: &mut Inner, again| {
+        tool_id(&item).and_then(|id| inner.end_call(&turn_id, id, &deed, again))
+    };
     if is_over(shared, &inner, &turn_id) {
         if !inner.over
-            && let Some(from) = call
+            && let Some(from) = end_call(&mut inner, false)
             && let Some(result) = tool_result(shared, &turn_id, &item, raw)
         {
             shared.sink.emit_with(result, from);
@@ -453,7 +484,8 @@ fn on_item_completed(shared: &Shared, notification: ItemNotification) {
     }
     let id = raw.get("id").and_then(Value::as_str);
     let completed = id.and_then(|id| inner.blocks.completed.get(id));
-    if completed.is_some_and(|digests| digests.contains(&digest)) {
+    let again = completed.is_some_and(|digests| digests.contains(&digest));
+    if again && !tool_id(&item).is_some_and(|id| inner.runs_call(&turn_id, id, &deed)) {
         tracing::warn!(worker_id = %shared.worker_id, %turn_id, "codex adapter: an item completed again, dropped");
         return;
     }
@@ -514,6 +546,14 @@ fn on_item_completed(shared: &Shared, notification: ItemNotification) {
         | Item::FileChange { .. }
         | Item::McpToolCall { .. }
         | Item::DynamicToolCall { .. } => {
+            if end_call(&mut inner, again).is_none()
+                && let Some(call) = tool_call(&item)
+            {
+                write_call(shared, &inner, &turn_id, call);
+            }
+            if let Some(id) = tool_id(&item) {
+                release_slot(&mut inner, &turn_id, id);
+            }
             if let Some(result) = tool_result(shared, &turn_id, &item, raw) {
                 shared.emit_of(&inner, &turn_id, result);
             }
@@ -614,6 +654,7 @@ fn on_turn_completed(shared: &Shared, own_thread: bool, turn: Turn) {
         inner.turn = TurnSlot::Idle;
     }
     inner.write_unfinished(shared, Some(&turn.id));
+    inner.release_turn(&turn.id);
 
     let cancelling = inner.stopped
         || unasked
@@ -751,6 +792,15 @@ fn tool_id(item: &Item) -> Option<&str> {
     }
 }
 
+/// What tells a tool-like item from another one under its id.
+fn deed_of(item: &Item) -> Deed {
+    match item {
+        Item::CommandExecution { command, .. } => Deed::Command(command.clone()),
+        Item::FileChange { changes, .. } => Deed::Patch(Some(changes.clone())),
+        _ => Deed::Other,
+    }
+}
+
 /// The result of a tool-like `item`, which arrived as `raw`.
 fn tool_result(shared: &Shared, turn_id: &TurnId, item: &Item, raw: Value) -> Option<SwarmEvent> {
     Some(SwarmEvent::AgentToolResult(AgentToolResultPayload {
@@ -791,11 +841,129 @@ pub(super) fn permission_id(id: &RequestId) -> PermissionId {
     }
 }
 
+/// The place Codex keeps the answer to `request` in; `None` for one that has a
+/// place of its own.
+fn slot_of(request: &ApprovalRequest, kind: &ApprovalKind) -> Option<AnswerSlot> {
+    if request.approval_id.is_some() {
+        return None;
+    }
+    Some(AnswerSlot {
+        turn_id: request.turn_id.clone(),
+        item_id: request.item_id.clone()?,
+        permissions: matches!(kind, ApprovalKind::Permissions { .. }),
+    })
+}
+
+/// Writes the call that `request`, a question of this thread about a command,
+/// names and that no `item/started` told of: of two commands that a response
+/// gives one id Codex starts one and asks about both.
+fn write_asked_call(
+    shared: &Shared,
+    inner: &mut Inner,
+    request: &ApprovalRequest,
+    slot: &AnswerSlot,
+) {
+    let Some(command) = request.command.as_deref() else {
+        return;
+    };
+    let deed = Deed::Command(command.to_owned());
+    if request.network_approval_context.is_some()
+        || inner.runs_call(&slot.turn_id, &slot.item_id, &deed)
+    {
+        return;
+    }
+    let call = (
+        slot.item_id.clone(),
+        "commandExecution".to_string(),
+        json!({ "command": command, "cwd": request.cwd }),
+    );
+    begin_call(shared, inner, slot.turn_id.clone(), call, deed);
+}
+
+/// The patch that `request`, a question of this thread about one, means: the
+/// changes of the patch that runs under its item id, or `None` when none does.
+/// Several that would all do the same are as one, and one that only may run counts.
+/// An error when they would not: nothing in the question tells which of them it is
+/// about.
+fn asked_patch<'a>(
+    inner: &'a Inner,
+    request: &ApprovalRequest,
+) -> Result<Option<&'a Value>, SeveralPatches> {
+    let Some(item_id) = &request.item_id else {
+        return Ok(None);
+    };
+    let mut running = inner.running_patches(&request.turn_id, item_id);
+    let one = running.next();
+    if running.all(|other| Some(other) == one) {
+        Ok(one)
+    } else {
+        Err(SeveralPatches)
+    }
+}
+
+/// Patches that differ run under one item id.
+struct SeveralPatches;
+
+/// Whether the question that now takes `slot` has to be declined: it is
+/// `in_doubt`, or another one is open there, or was a moment ago, and an answer to
+/// either could count for the other. Declines that other one. An answer that is
+/// being written to it stands: Codex may ask again because of that answer, and
+/// nothing takes it back.
+fn is_contested(shared: &Shared, inner: &mut Inner, slot: &AnswerSlot, in_doubt: bool) -> bool {
+    let mut declined = Vec::new();
+    inner.approvals.retain(|_, approval| {
+        if approval.slot.as_ref() != Some(slot) {
+            return true;
+        }
+        let Some((event, from)) = approval.open.end(End::Refused(ONE_ID_FOR_TWO)) else {
+            return true;
+        };
+        shared.sink.emit_with(event, from);
+        declined.push(decline(&approval.id, &approval.kind));
+        false
+    });
+    if !in_doubt && declined.is_empty() && !inner.contested.contains_key(slot) {
+        return false;
+    }
+    *inner.contested.entry(slot.clone()).or_default() += declined.len() + 1;
+    for line in declined.into_iter().flatten() {
+        inner.enqueue(line, None);
+    }
+    true
+}
+
+/// An item of `turn_id` completed under `item_id`: one call less can take an
+/// answer that was meant for another.
+fn release_slot(inner: &mut Inner, turn_id: &TurnId, item_id: &str) {
+    let slot = AnswerSlot {
+        turn_id: turn_id.clone(),
+        item_id: item_id.to_owned(),
+        permissions: false,
+    };
+    if let Entry::Occupied(mut calls) = inner.contested.entry(slot) {
+        *calls.get_mut() -= 1;
+        if *calls.get() == 0 {
+            calls.remove();
+        }
+    }
+}
+
+/// The line that declines an approval, unless it cannot be encoded.
+fn decline(id: &RequestId, kind: &ApprovalKind) -> Option<String> {
+    approval_answer(id.clone(), kind, PermissionDecision::Deny)
+        .inspect_err(|error| tracing::error!(%error, "codex adapter: encoding a denial failed"))
+        .ok()
+}
+
 /// Server requests: the three approval kinds are registered and surfaced
 /// as `agent_permission_request` (their `params` forwarded whole as its
 /// `input`), but for one that names a turn of this thread that has ended,
-/// which is answered `-32602` and leaves no row; every other method is
-/// answered with JSON-RPC `-32601` so the server never blocks on it.
+/// which is answered `-32602` and leaves no row, and for one whose answer Codex
+/// could mix up with another's ([`is_contested`]) or that could be about either of
+/// two patches ([`asked_patch`]), which is declined, with a row that says why;
+/// every other method is answered with JSON-RPC `-32601` so the server never
+/// blocks on it. A question about a patch names only an item id, so the `input`
+/// gets the changes of that patch, unless the `params` hold `changes` already.
 fn handle_server_request(shared: &Shared, method: &str, id: RequestId, params: &RawValue) {
     let asked_at_ms = clock::unix_millis();
     let tool = match method {
@@ -818,7 +986,7 @@ fn handle_server_request(shared: &Shared, method: &str, id: RequestId, params: &
         tracing::info!(worker_id = %shared.worker_id, method, "codex adapter: a request of a session that closes, dropped");
         return;
     }
-    let (tool, params, (listed_input, input_truncated), request) = match parsed {
+    let (tool, mut params, mut listed_input, request) = match parsed {
         Some(Ok(parsed)) => parsed,
         None => {
             tracing::warn!(
@@ -839,7 +1007,7 @@ fn handle_server_request(shared: &Shared, method: &str, id: RequestId, params: &
     let kind = match method {
         method::FILE_CHANGE_REQUEST_APPROVAL => ApprovalKind::FileChange,
         method::PERMISSIONS_REQUEST_APPROVAL => ApprovalKind::Permissions {
-            requested: request.permissions.unwrap_or(Value::Null),
+            requested: request.permissions.clone().unwrap_or(Value::Null),
         },
         _ => ApprovalKind::Command,
     };
@@ -861,12 +1029,41 @@ fn handle_server_request(shared: &Shared, method: &str, id: RequestId, params: &
     if on_own_thread {
         heard_of(shared, &mut inner, &request.turn_id, false);
     }
+    let slot = slot_of(&request, &kind);
+    if on_own_thread
+        && let Some(slot) = &slot
+        && matches!(kind, ApprovalKind::Command)
+    {
+        write_asked_call(shared, &mut inner, &request, slot);
+    }
+    let mut in_doubt = false;
+    if on_own_thread
+        && matches!(kind, ApprovalKind::FileChange)
+        && let Value::Object(input) = &mut params
+        && input.get("changes").is_none_or(Value::is_null)
+    {
+        match asked_patch(&inner, &request) {
+            Ok(Some(changes)) => {
+                input.insert("changes".to_owned(), changes.clone());
+                listed_input = bounded_input(&params);
+            }
+            Ok(None) => {}
+            Err(SeveralPatches) => in_doubt = true,
+        }
+    }
+    let (listed_input, input_truncated) = listed_input;
+    let contested = match &slot {
+        Some(slot) => is_contested(shared, &mut inner, slot, in_doubt),
+        None => in_doubt,
+    };
     let origin = inner.origin_of(&request.turn_id);
     let request_id = permission_id(&id);
     let listed = OpenPermission {
         request_id: request_id.clone(),
         seq: None,
         turn_id: request.turn_id.clone(),
+        // The input names it, as `itemId`.
+        tool_use_id: None,
         tool: tool.to_string(),
         input: listed_input,
         input_truncated,
@@ -883,6 +1080,7 @@ fn handle_server_request(shared: &Shared, method: &str, id: RequestId, params: &
             worker_id: shared.worker_id,
             turn_id: request.turn_id,
             request_id: request_id.clone(),
+            tool_use_id: None,
             tool: tool.to_string(),
             input: params,
             suggested_decision: None,
@@ -892,10 +1090,24 @@ fn handle_server_request(shared: &Shared, method: &str, id: RequestId, params: &
         }),
         origin.provenance(),
     );
+    if contested {
+        tracing::warn!(method, %request_id, "codex adapter: an answer could reach the wrong one of two calls under one item id, declined");
+        if let Some((event, from)) = open.end(End::Refused(ONE_ID_FOR_TWO)) {
+            shared.sink.emit_with(event, from);
+        }
+        if let Some(line) = decline(&id, &kind) {
+            inner.enqueue(line, None);
+        }
+        return;
+    }
     open.written_as(written);
-    inner
-        .approvals
-        .insert(request_id, PendingApproval { id, kind, open });
+    let approval = PendingApproval {
+        id,
+        kind,
+        slot,
+        open,
+    };
+    inner.approvals.insert(request_id, approval);
 }
 
 /// Answers a server request with a JSON-RPC error (fire-and-forget: the

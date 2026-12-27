@@ -49,6 +49,18 @@ const settled = (more: object = {}): Row => [
   "agent_turn_settled",
   { turnId: "a", status: "ok", costUsd: 2, durationMs: 900, ...more },
 ];
+/** A message that Codex was given and never acknowledged. */
+const unknown = (id: string): readonly Row[] => [
+  ["a", "agent_turn_requested", { requestId: id }],
+  settled({
+    requestId: id,
+    turnId: id,
+    status: "error",
+    error: "Turn Rejected: AI Error: codex did not acknowledge turn/start within 30s",
+    costUsd: null,
+    durationMs: 0,
+  }),
+];
 /** A message that was taken back before its turn. */
 const unsent = (id: string): readonly Row[] => [
   ["a", "agent_turn_requested", { requestId: id }],
@@ -303,6 +315,13 @@ describe("the digest", () => {
       {},
       null,
       `Since ${FROM}. No Turn Ended. 1 Message Was Not Sent. `,
+    ],
+    [
+      "a message that an agent may have had, which nobody can call unsent",
+      [...both, session("codex"), ...unknown("m")],
+      {},
+      null,
+      `Since ${FROM}. No Turn Ended. What Became Of 1 Message Is Not Known. `,
     ],
     [
       "messages that were not sent beside turns that ended",

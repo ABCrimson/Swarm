@@ -82,6 +82,11 @@ jobs:
         env:
           NAPI_RS_FORCE_WASI: "true"
 
+      # What must arrive before the first paint stays under its ceiling, and no
+      # page's own chunk joins it. The script builds both modes in memory.
+      - name: First screen weight
+        run: pnpm check:first-screen
+
       # The raw-OKLCH Biome plugins still flag their fixtures, and every
       # known exception still names a literal in its file.
       - name: Raw-OKLCH gate proof

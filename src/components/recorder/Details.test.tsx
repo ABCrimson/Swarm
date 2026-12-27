@@ -4,13 +4,17 @@
 
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { Details } from "#components/recorder/Details";
+import { Details, InsideTurn } from "#components/recorder/Details";
+import { StepRow } from "#components/thread/StepRow";
 import type { DomainEvent } from "#lib/event-bus";
 import { turnStart } from "#lib/recorder/as-of";
 import { Deck } from "#lib/recorder/deck";
 import type { LogSource } from "#lib/recorder/feed";
 import { foldLog, LogFold, type Moment, type Recording } from "#lib/recorder/recording";
 import { momentAt } from "#lib/recorder/thread";
+import { spoken, tell } from "#lib/recorder/words";
+import { turnsOf } from "#lib/thread/turns";
+import { DENIED_EDIT, DENIED_PATH, MOVED_AWAY, SHELL_LOST } from "#test/claude-refusals";
 import { type NightMoment, nightTime, recordedNight } from "#test/recorded-night";
 
 const DESK = "00000000-0000-4000-8000-00000000000a";
@@ -56,6 +60,184 @@ const readFrom =
     through: null,
   });
 const chain = () => screen.getAllByRole("listitem").map((item) => item.textContent);
+
+describe("inside a turn", () => {
+  const REJECTED =
+    "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file).";
+  const of = (seq: number, type: string, payload: object): DomainEvent => ({
+    seq,
+    ts: START + seq * 1000,
+    type,
+    payload: { workerId: DESK, turnId: "t", ...payload },
+  });
+  const call = (seq: number, name: string, input: object) =>
+    of(seq, "agent_tool_call", { toolUseId: `c${seq}`, name, input });
+  const back = (seq: number, id: number, content: string, isError = true) =>
+    of(seq, "agent_tool_result", { toolUseId: `c${id}`, isError, content });
+  const RM = { command: "rm -rf old" };
+  const recorded = foldLog([
+    of(1, "worker_spawned", { name: "Tides" }),
+    of(2, "agent_turn_dispatched", {}),
+    call(3, "Bash", { command: "ls" }),
+    back(4, 3, "a.txt", false),
+    call(5, "Bash", RM),
+    of(6, "agent_permission_request", { requestId: "q", toolUseId: "c5", tool: "Bash", input: RM }),
+    of(7, "agent_permission_resolved", { requestId: "q", by: "user", decision: "deny" }),
+    back(8, 5, "Denied By The User"),
+    call(9, "Write", { file_path: "/w/n.txt", content: "x" }),
+    back(10, 9, REJECTED),
+    of(11, "agent_permission_request", {
+      requestId: "c12",
+      tool: "WebFetch",
+      input: {},
+      suggestedDecision: "deny",
+    }),
+    call(12, "WebFetch", { url: "https://example.com" }),
+    back(13, 12, "Not Allowed In This Mode"),
+    call(14, "Bash", { command: "sleep 8" }),
+    call(15, "Read", { file_path: "/w/a.txt" }),
+  ]);
+  const deck = new Deck(
+    { recording: recorded, now: recorded.to, live: new Set([DESK]), left: null },
+    { from: null },
+  );
+
+  it("says of each call only what the log says became of it", () => {
+    const turn = recorded.turns.get("t");
+    if (turn === undefined) throw new Error("no turn");
+    render(<InsideTurn deck={deck} turn={turn} />);
+    const said = [...document.querySelectorAll(".rec-inside li span")].map((one) =>
+      one.textContent.trim(),
+    );
+    expect(said).toEqual([
+      "Ran ls",
+      "Not Run rm -rf old",
+      "Not Run, To Edit /w/n.txt",
+      "Not Run, To Fetch https://example.com",
+      "Began sleep 8",
+      "Requested, To Read /w/a.txt",
+    ]);
+  });
+
+  it("says the same of a call and of its result where they stand alone", () => {
+    const told = (seq: number) => {
+      const moment = momentAt(recorded, seq);
+      return moment && spoken(tell(recorded, moment));
+    };
+    expect([3, 4, 5, 8, 15].map(told)).toEqual([
+      "Requested ls",
+      "Ran ls",
+      "Requested rm -rf old",
+      "Not Run rm -rf old",
+      "Requested, To Read /w/a.txt",
+    ]);
+  });
+});
+
+describe("a call that was stopped while it ran", () => {
+  const STOPPED =
+    "The user doesn't want to proceed with this tool use. The tool use was rejected.\n\nCorrection to the text above: this call was stopped while running, not refused before it ran. It may have run in part or in full, and its changes may have been written.";
+  const events = [
+    ["worker_spawned", { name: "Tides" }],
+    ["agent_tool_call", { toolUseId: "a", name: "Bash", input: { command: "sleep 8" } }],
+    ["agent_tool_result", { toolUseId: "a", isError: true, content: STOPPED }],
+    ["agent_tool_call", { toolUseId: "b", name: "Edit", input: { file_path: "/w/n.txt" } }],
+    ["agent_tool_result", { toolUseId: "b", isError: true, content: STOPPED }],
+    ["agent_tool_call", { toolUseId: "c", name: "Task", input: { description: "Look" } }],
+    ["agent_tool_result", { toolUseId: "c", isError: true, content: STOPPED }],
+    ["agent_tool_call", { toolUseId: "d", name: "Bash", input: { command: "false" } }],
+    ["agent_tool_result", { toolUseId: "d", isError: true, content: "Exit code 1" }],
+    ["agent_turn_settled", { status: "error", error: "Turn Cancelled", cancelled: true }],
+  ] as const;
+  const recorded = foldLog(
+    events.map(([type, payload], index) => ({
+      seq: index + 1,
+      ts: START + index * 1000,
+      type,
+      payload: { workerId: DESK, turnId: "t", ...payload },
+    })),
+  );
+
+  it("is said to have been by the Recorder and by the thread, of one log", () => {
+    const deck = new Deck(
+      { recording: recorded, now: recorded.to, live: new Set([DESK]), left: null },
+      { from: null },
+    );
+    const [turn] = turnsOf(recorded, DESK, null);
+    if (turn === undefined) throw new Error("no turn");
+    render(<InsideTurn deck={deck} turn={turn.turn} />);
+    const rows = [...document.querySelectorAll(".rec-inside li")];
+    expect(rows.map((row) => row.querySelector("span")?.textContent.trim())).toEqual([
+      "Stopped While Running sleep 8",
+      "Stopped While Editing /w/n.txt",
+      "Stopped While Asking A Subagent: Look",
+      "Ran false",
+    ]);
+    // What was stopped is no failure.
+    expect(rows.map((row) => row.hasAttribute("data-failed"))).toEqual([false, false, false, true]);
+    const { container } = render(
+      turn.items.map((item) => <StepRow key={item.seq} item={item} root={null} />),
+    );
+    expect([...container.querySelectorAll(".failed")].map((one) => one.textContent)).toEqual([
+      "Stopped",
+      "Stopped",
+      "Stopped",
+      "Failed",
+    ]);
+  });
+});
+
+describe("a call that Claude Code refused by itself", () => {
+  const calls = [
+    ["Read", { file_path: "/w/.env" }, DENIED_PATH],
+    ["Write", { file_path: "/w/n.txt", content: "x" }, DENIED_PATH],
+    ["Edit", { file_path: "/w/.env" }, DENIED_EDIT],
+    ["Bash", { command: "rm -rf old" }, MOVED_AWAY],
+    ["Bash", { command: "rm -rf old" }, SHELL_LOST],
+  ] as const;
+  const rows = calls.flatMap(([name, input, content], index) => [
+    ["agent_tool_call", { toolUseId: `${index}`, name, input }] as const,
+    ["agent_tool_result", { toolUseId: `${index}`, isError: true, content }] as const,
+  ]);
+  const denied = {
+    requestId: "0",
+    tool: "Read",
+    input: { file_path: "/w/.env" },
+    suggestedDecision: "deny",
+  };
+  it.each([
+    ["while its turn runs", []],
+    ["after a kill", [["worker_killed", {}]]],
+    ["once the end of the turn names it", [["agent_permission_request", denied]]],
+  ] as const)("is not said to have run: %s", (_, more) => {
+    const recorded = foldLog(
+      [["worker_spawned", { name: "Tides" }] as const, ...rows, ...more].map(
+        ([type, payload], index) => ({
+          seq: index + 1,
+          ts: START + index * 1000,
+          type,
+          payload: { workerId: DESK, turnId: "t", ...payload },
+        }),
+      ),
+    );
+    const turn = recorded.turns.get("t");
+    if (turn === undefined) throw new Error("no turn");
+    const deck = new Deck(
+      { recording: recorded, now: recorded.to, live: new Set([DESK]), left: null },
+      { from: null },
+    );
+    render(<InsideTurn deck={deck} turn={turn} />);
+    const said = [...document.querySelectorAll(".rec-inside li")];
+    expect(said.map((one) => one.querySelector("span")?.textContent.trim())).toEqual([
+      "Not Run, To Read /w/.env",
+      "Not Run, To Edit /w/n.txt",
+      "Not Run, To Edit /w/.env",
+      "Not Run rm -rf old",
+      "Not Run rm -rf old",
+    ]);
+    expect(said.filter((one) => one.hasAttribute("data-failed"))).toEqual([]);
+  });
+});
 
 describe("a cause that is not loaded", () => {
   it("is read from the log, back to its root", async () => {

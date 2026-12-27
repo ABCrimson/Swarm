@@ -271,6 +271,12 @@ function Digest({
           {sum.unsent.length === 1 ? "Was" : "Were"} Not Sent.{" "}
         </>
       )}
+      {sum.unknown.length > 0 && (
+        <>
+          What Became Of {count("unknown", sum.unknown, pluralize("Message", sum.unknown.length))}{" "}
+          Is Not Known.{" "}
+        </>
+      )}
       {shipped && (
         <>{count("shipped", sum.shipped, pluralize("Ship", sum.shipped.length))} Went Out</>
       )}

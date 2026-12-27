@@ -172,7 +172,7 @@ The plan starts from 0.14.1, released 2026-12-01. 1.0.0 is a compatibility and t
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/roadmap-dark.svg" />
-    <img src=".github/readme/roadmap-light.svg" alt="Roadmap: from 0.14.1, released 2026-12-01, the ten majors are 0.15.0 Durable Spine, 0.16.0 Recoverable Jobs, 0.17.0 Governed Organization, 0.18.0 Review And Ship, 0.19.0 Accountable Operations, 1.0.0 Release Evidence (the compatibility and trust promise), 1.1.0 Measured Value, 1.2.0 The Agent Surface, 1.3.0 Causal Record and 1.4.0 Scale What Wins." width="640" />
+    <img src=".github/readme/roadmap-light.svg" alt="Roadmap: from 0.14.1, released 2026-12-01, the ten majors are 0.15.0 Thread Shell And Durable Spine, 0.16.0 Recoverable Jobs, 0.17.0 Governed Organization, 0.18.0 Review And Ship, 0.19.0 Accountable Operations, 1.0.0 Release Evidence (the compatibility and trust promise), 1.1.0 Measured Value, 1.2.0 The Agent Surface, 1.3.0 Causal Record and 1.4.0 Scale What Wins." width="640" />
   </picture>
 </p>
 
@@ -189,7 +189,8 @@ Also published at <https://abcrimson.github.io/Swarm/>.
 | [End-to-End Testing](docs/e2e.md) | Playwright coverage for the frontend shell, its hard boundary, and the documented (not yet built) path past it. |
 | [The Flight Recorder](docs/recorder.md) | What the Recorder page can and cannot know from the event log, and the traps in drawing and measuring it. |
 | [Performance Architecture](docs/performance.md) | Performance targets, budgets, and implementation details. |
-| [Roadmap](docs/roadmap.md) | The next ten major releases and the minor releases between them, as planned on 2026-10-13 and amended by the owner's decisions of 2026-12-01. |
+| [Roadmap](docs/roadmap.md) | The next ten major releases and the minor releases between them, as planned on 2026-10-13 and amended by the owner's decisions since. |
+| [Threads](docs/threads.md) | How the thread view decides what each agent is doing, when a question may be answered, and what a turn's receipt counts. |
 | [Updater Keys](docs/updater-keys.md) | How the in-app updater is signed: the Ed25519 keypair, the CI signing flow, signed-version enforcement, and how each Linux bundle would update. |
 
 Decision records are indexed in [docs/adr/README.md](docs/adr/README.md).
@@ -206,7 +207,7 @@ The commands a change must pass are listed in [AGENTS.md](AGENTS.md#gates), the 
 | App | 0.14.1 | `package.json` |
 | pnpm | 13.0.0-alpha.0 | `package.json` `packageManager` |
 | Node.js | 28.0.0-nightly20261226f73c63ed5d | `package.json` `devEngines.runtime` |
-| Rust toolchain | nightly-2026-12-26 (rustc 1.103.0-nightly; `rust-version` 1.101, edition 2024) | `rust-toolchain.toml`, `Cargo.toml` |
+| Rust toolchain | nightly-2026-12-27 (rustc 1.103.0-nightly; `rust-version` 1.101, edition 2024) | `rust-toolchain.toml`, `Cargo.toml` |
 | Tauri | 3.0.0-alpha.7 (`tauri`, `tauri-runtime-wry`) | `Cargo.toml` |
 | React | 19.3.0-canary-0572957b-20261221 | `package.json` |
 | TypeScript | 7.2.0-dev.20261217.1 | `package.json` |

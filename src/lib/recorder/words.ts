@@ -8,16 +8,19 @@ import { pluralize } from "#lib/format";
 import type { LaneAt } from "#lib/recorder/as-of";
 import { clock, clockSeconds, DAY_MS, day, elapsed } from "#lib/recorder/clock";
 import type { Need, Needs } from "#lib/recorder/digest";
+import { type CallState, recordedStates } from "#lib/recorder/evidence";
 import { titled } from "#lib/recorder/marks";
 import { type Action, describeCall } from "#lib/recorder/payload";
 import {
   callAt,
   type EndedBy,
+  isUnacknowledged,
   type Lane,
   type Moment,
   type PermissionRequest,
   type Prompt,
   type Recording,
+  type ToolCall,
   tornAfter,
   tornIn,
   wasStopped,
@@ -62,7 +65,11 @@ function sizeOf(bytes: number): string {
 }
 
 /** How much of a message the log holds, "The First 256 KiB Of 1.2 MiB"; null when that is all of it, or nothing. */
-export function cutWords({ text, truncated, bytes }: Prompt): string | null {
+export function cutWords({
+  text,
+  truncated,
+  bytes,
+}: Pick<Prompt, "text" | "truncated" | "bytes">): string | null {
   if (text === null || !truncated) return null;
   const kept = `The First ${sizeOf(new TextEncoder().encode(text).length)}`;
   return bytes === null ? `${kept} Only` : `${kept} Of ${sizeOf(bytes)}`;
@@ -131,6 +138,52 @@ const TO_DO: Readonly<Record<string, string>> = {
   Using: "To Use",
 };
 
+const DONE: Readonly<Record<string, string>> = {
+  Editing: "Edited",
+  Reading: "Read",
+  Running: "Ran",
+  Fetching: "Fetched",
+  "Searching For": "Searched For",
+  Subagent: "Asked A Subagent:",
+  Using: "Used",
+};
+
+const STATES: Readonly<Record<Exclude<CallState, "ran" | "stopped">, string>> = {
+  notRun: "Not Run",
+  began: "Began",
+  requested: "Requested",
+  held: "Requested",
+};
+
+/** A call and what became of it: "Ran", "Stopped While Running", "Not Run", "Began" or "Requested", and the command. */
+export function callTold(
+  { name, input, failed }: Pick<ToolCall, "name" | "input" | "failed">,
+  state: CallState,
+  root: string | null,
+): Line {
+  const call = callLine(name, input, root);
+  const what = TO_DO[call.words] ?? "To Use";
+  if (state === "ran") {
+    // A command that failed ran all the same. A file that could not be read was not read.
+    const done = failed && call.words !== "Running" ? `Failed ${what}` : DONE[call.words];
+    return { ...call, words: done ?? "Used" };
+  }
+  if (state === "stopped") {
+    const doing = call.words === "Subagent" ? "Asking A Subagent:" : call.words;
+    return { ...call, words: `Stopped While ${doing}` };
+  }
+  // A command says by itself what was to be done.
+  const words = STATES[state];
+  return { ...call, words: call.words === "Running" ? words : `${words}, ${what}` };
+}
+
+/** A call by itself, with no claim of what became of it: the command, or "Edit" and the path. */
+export function callName({ name, input }: ToolCall, root: string | null): string {
+  const call = callLine(name, input, root);
+  if (call.words === "Running" && call.quote !== null) return call.quote;
+  return spoken({ ...call, words: (TO_DO[call.words] ?? "To Use").replace(/^To /, "") });
+}
+
 /** What a request asks for: "To Run" and the command. */
 export function askLine(recording: Recording, request: PermissionRequest): Line {
   const root = recording.lanes.get(request.worker)?.root ?? null;
@@ -177,6 +230,9 @@ export function tell(recording: Recording, moment: Moment): Line {
     }
     case "unsent": {
       const { error = null, cancelled = false } = recording.prompts.get(moment.prompt) ?? {};
+      if (isUnacknowledged(error)) {
+        return line("What Became Of A Message Is Not Known", error && escapeForDisplay(error));
+      }
       if (cancelled) return line("Was Stopped Before It Got A Message");
       return line("Did Not Get A Message", error && escapeForDisplay(error));
     }
@@ -228,10 +284,17 @@ export function tell(recording: Recording, moment: Moment): Line {
       return line("Wrote", escapePathForDisplay(moment.path), true);
     case "called":
     case "result": {
+      const turn = recording.turns.get(moment.turn);
       const call = callAt(recording, moment);
-      if (call === undefined) return line("Used A Tool");
-      const said = callLine(call.name, call.input, lane?.root ?? null);
-      return moment.kind === "called" ? said : { ...said, words: `Done ${said.words}` };
+      if (turn === undefined || call === undefined) {
+        return line(moment.kind === "called" ? "Requested A Tool" : "Got A Tool's Result");
+      }
+      // The event of a call says that it was asked for, and no more.
+      const state =
+        moment.kind === "called"
+          ? undefined
+          : recordedStates(recording, turn)[turn.calls.indexOf(call)];
+      return callTold(call, state ?? "requested", lane?.root ?? null);
     }
     case "other":
       return line("Recorded", escapeForDisplay(moment.type), true);
@@ -378,7 +441,7 @@ const REMEDIES: Readonly<Record<string, string>> = {
 
 /** What the ship error's `remedy` id (`ShipRemedy`, `git/ship/error.rs`) asks for; an id this build does not know is shown as it is. */
 export function remedyWords(remedy: string): string {
-  return REMEDIES[remedy] ?? titled(remedy.replaceAll(/([a-z])([A-Z])/g, "$1 $2"));
+  return REMEDIES[remedy] ?? titled(remedy);
 }
 
 /** How a request ended, by its own row; `took` is how long it waited. */
@@ -387,7 +450,8 @@ const ENDED: Readonly<Record<EndedBy, (request: PermissionRequest, took: string)
     `You ${outcome === "denied" ? "Denied" : "Allowed"} It After ${took}`,
   timeout: (_, took) => `Nobody Answered, So It Was Denied After ${took}`,
   turn_cancelled: () => "The Turn Was Stopped Before Anybody Answered",
-  provider: (_, took) => `The Agent Withdrew It After ${took}`,
+  provider: ({ note }, took) =>
+    note === null ? `The Agent Withdrew It After ${took}` : "Swarm Declined It",
   turn_ended: () => "The Turn Ended Before Anybody Answered",
   session_closed: () => "The Agent's Process Ended Before Anybody Answered",
 };

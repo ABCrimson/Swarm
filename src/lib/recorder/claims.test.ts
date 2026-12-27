@@ -344,7 +344,8 @@ describe("how a worker stands", () => {
       `Not Loaded Since ${time(2)}`,
     ],
     ["mid-turn before a gap", [spawned, call], { after: true }, `Not Loaded Since ${time(1)}`],
-    ["mid-turn on both sides of one", [spawned, call, call], { within: 2 }, "Using Bash"],
+    // A call that began before the gap may be over, and one behind it may wait for one that is not loaded.
+    ["mid-turn on both sides of one", [spawned, call, call], { within: 2 }, "Working 4 min"],
     [
       "nothing but its start before a gap",
       [spawned],

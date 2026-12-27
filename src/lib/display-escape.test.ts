@@ -557,6 +557,64 @@ describe("spellInvisibleInCode", () => {
   });
 });
 
+describe("marks on one letter", () => {
+  const PILE = [0x0310, 0x0351, 0x0344, 0x0316, 0x0329, 0x0345];
+
+  it("are spelled from the fourth on, which would stand over another line", () => {
+    const pile = `${char(0x61, ...PILE)}b`;
+    const text = `${char(0x61, ...PILE.slice(0, 3))}\\u0316\\u0329\\u0345b`;
+    for (const escaper of [escapeForDisplay, escapePathForDisplay, escapeInvisibleInCode]) {
+      expect(escaper(pile)).toBe(text);
+    }
+    for (const spell of [spellInvisibleInCode, spellInvisibleInRow]) {
+      expect(spell(pile)).toStrictEqual({
+        text,
+        runs: [
+          { start: 4, end: 10, codePoint: 0x0316 },
+          { start: 10, end: 16, codePoint: 0x0329 },
+          { start: 16, end: 22, codePoint: 0x0345 },
+        ],
+      });
+      expect(unspell(spell(pile))).toBe(pile);
+    }
+  });
+
+  it("of a script that has its own are spelled from the fifth on", () => {
+    const pile = char(0x05e9, 0x05c1, 0x05b8, 0x05bc, 0x0591, 0x05bd);
+    expect(escapeForDisplay(pile)).toBe(`${pile.slice(0, 5)}\\u05BD`);
+  });
+
+  it("are counted over an invisible character that is one of them", () => {
+    const pile = char(0x61, 0x0310, 0x034f, 0x0351, 0x0344, 0x0316);
+    expect(escapeForDisplay(pile)).toBe(
+      `${char(0x61, 0x0310)}\\u034F${char(0x0351)}\\u0344\\u0316`,
+    );
+  });
+
+  it("hold no joiner raw that nothing would show behind their spelling", () => {
+    const word = char(0x0628, 0x0651, 0x064e, 0x0670, 0x0653, 0x0655, 0x200d, 0x0628);
+    expect(escapeForDisplay(word)).toContain("\\u0655\\u200D");
+  });
+
+  it("stay as they are in words that people write", () => {
+    const words = [
+      // Vietnamese, taken apart; Greek; Hebrew with its points; Thai; Burmese; Tibetan; Hindi; Arabic.
+      "Vi\u00EA\u0323t".normalize("NFD"),
+      "\u1F82".normalize("NFD"),
+      char(0x05e9, 0x05c1, 0x05b8, 0x0591),
+      char(0x0e17, 0x0e35, 0x0e48),
+      char(0x101c, 0x103b, 0x103e, 0x102d, 0x102f, 0x1037),
+      char(0x0f56, 0x0f62, 0x0f92, 0x0fb1, 0x0f74, 0x0f51),
+      char(0x0915, 0x094d, 0x0937, 0x094d, 0x092e, 0x0940, 0x0902),
+      char(0x0644, 0x0651, 0x064e, 0x0670),
+    ];
+    for (const word of words) {
+      expect(escapeForDisplay(word)).toBe(word);
+      expect(spellInvisibleInCode(word).runs).toEqual([]);
+    }
+  });
+});
+
 describe("spellInvisibleInRow", () => {
   it("spells and marks newline, carriage return and tab", () => {
     expect(spellInvisibleInRow("a\nb\rc\td")).toStrictEqual({

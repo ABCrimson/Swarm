@@ -36,6 +36,8 @@ function toError(thrown: unknown): Error {
 
 interface ErrorBoundaryProps {
   readonly children: ReactNode;
+  /** A way out that the fallback offers under its own button. */
+  readonly wayOut?: ReactNode;
 }
 
 interface ErrorBoundaryState {
@@ -102,7 +104,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   override render(): ReactNode {
     const { error, retryCount, retrying } = this.state;
-    const { children } = this.props;
+    const { children, wayOut } = this.props;
 
     if (!error) return children;
 
@@ -125,6 +127,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             Reload Application
           </Button>
         )}
+        {wayOut}
       </div>
     );
   }

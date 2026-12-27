@@ -54,7 +54,7 @@ import type {
   TrustTier,
   TurnSlots,
 } from "#lib/agent-events";
-import { mayBeResultOf, mayBeUnsent } from "#lib/agent-events";
+import { mayBeUnsent, newestOf } from "#lib/agent-events";
 
 // Required for immer producers that mutate native Map instances (below).
 enableMapSet();
@@ -114,6 +114,8 @@ export type AgentTranscriptItem =
       readonly payload: AgentToolCallPayload;
       /** `null` until the matching `agent_tool_result` arrives (`callOfResult`). */
       readonly result: AgentToolResultPayload | null;
+      /** The seq of that result, where its event was heard. */
+      readonly resultSeq?: number;
       /** The row was made from `result`: its call is not here, and `id` is the result's seq. */
       readonly isResultOnly?: true;
     }
@@ -131,6 +133,14 @@ export type AgentTranscriptItem =
       readonly expiresAtMs?: number | null;
       /** What ended it, as the log says; absent while it is open, and where no event said. */
       readonly by?: ResolvedBy;
+      /** Why Swarm declined it by itself; absent where it did not. */
+      readonly why?: string;
+    }
+  | {
+      readonly id: string;
+      /** The provider moved to another model in the middle of a turn. */
+      readonly kind: "model";
+      readonly payload: AgentModelChangedPayload & { readonly turnId: string };
     }
   | {
       readonly id: string;
@@ -368,15 +378,13 @@ interface AgentSessionStoreActions {
   readonly endSession: (workerId: string, seq: number) => void;
   /** Puts the event of a listed question, read back from the log, into its row. */
   readonly completeRequest: (seq: number, payload: AgentPermissionRequestPayload) => void;
-  /** Adds the tool call that holds a file change's patch, read back from the log. */
-  readonly addPatchCall: (seq: number, payload: AgentToolCallPayload) => void;
   /**
    * Drops all that is kept of a worker: its session, its transcript and its
    * end. With the `seq` of its kill, no list read before that restores them.
    */
   readonly removeSession: (workerId: string, seq?: number) => void;
   /**
-   * Shows the model that really answers: for the rest of the session (scope
+   * Puts a change within a turn into the transcript, and shows the model that really answers: for the rest of the session (scope
    * `session`) or until the named turn settles (scope `turn`).
    */
   readonly changeModel: (change: AgentModelChangedPayload, seq?: number) => void;
@@ -441,6 +449,15 @@ const NO_BUBBLE = "";
 
 /** In `turnBubbles`, `NO_BUBBLE` for the running turn as a list named it, until its first event comes. */
 const LISTED_TURN = "listed";
+
+/** The bubble of the message that `turnId` answers; null where it is known to be none of this window's, undefined where nothing is known. */
+export function bubbleOfTurn(
+  bubbles: AgentTranscript["turnBubbles"] | undefined,
+  turnId: string,
+): string | null | undefined {
+  const bubble = bubbles?.get(turnId);
+  return bubble === NO_BUBBLE || bubble === LISTED_TURN ? null : bubble;
+}
 
 function streamKey(turnId: string, blockIndex: number): string {
   return `${turnId}:${blockIndex}`;
@@ -695,24 +712,24 @@ function endWaiting(
 
 /**
  * The call that a result read at `seq` belongs to. A model service can give one
- * id to several calls, also in one turn: it is the newest of the result's own
- * turn that has none yet and names no other command.
+ * id to several calls, also in one turn: it is one of the result's own turn that
+ * came before it and has none yet, and of those {@link newestOf} them.
  */
 function callOfResult(
   t: TranscriptDraft,
   { toolUseId, turnId, content }: AgentToolResultPayload,
   seq: number,
 ) {
-  const fits = (item: Draft<AgentTranscriptItem>) =>
-    item.kind === "tool_call" &&
-    item.payload.toolUseId === toolUseId &&
-    item.payload.turnId === turnId &&
-    item.result === null &&
-    mayBeResultOf(item.payload.input, content) &&
-    // A call read back for its patch (`addPatchCall`) can be here before older rows are.
-    Number(item.id) < seq;
-  const call = t.items.findLast(fits);
-  return call?.kind === "tool_call" ? call : undefined;
+  const open = t.items
+    .filter((item) => item.kind === "tool_call")
+    .filter(
+      ({ id, payload, result }) =>
+        payload.toolUseId === toolUseId &&
+        payload.turnId === turnId &&
+        result === null &&
+        Number(id) < seq,
+    );
+  return newestOf(open, ({ payload }) => payload.input, content);
 }
 
 /** Adds a row. One that came late takes its place by seq, among the rows a seq orders. */
@@ -864,8 +881,6 @@ function reduce(
     }
     case "agent_tool_call":
       runs(event.payload.turnId);
-      // The call of a listed file change may have been read back already (`addPatchCall`).
-      if (t.items.some((item) => item.id === id)) return;
       place(t, { id, kind: "tool_call", payload: event.payload, result: null }, late);
       return;
     case "agent_tool_result": {
@@ -873,6 +888,7 @@ function reduce(
       const target = callOfResult(t, result, event.seq);
       if (target) {
         target.result = result;
+        target.resultSeq = event.seq;
       } else {
         // No such call of its turn in this transcript (e.g. it predates
         // the backfill window): show the result honestly under an unknown
@@ -925,7 +941,7 @@ function reduce(
       return;
     }
     case "agent_permission_resolved": {
-      const { requestId, turnId, by } = event.payload;
+      const { requestId, turnId, by, note } = event.payload;
       // The log can lack every other row that joins its turn to the message.
       if (event.causeSeq !== undefined) runs(turnId);
       // One with a `by` has its ending. One the list opened without a seq is
@@ -939,6 +955,7 @@ function reduce(
       if (!row) return;
       row.state = endedState(event.payload);
       row.by = by;
+      if (by === "provider" && note != null) row.why = note;
       recordAsk(t, row, event.ts);
       recountWaiting(t);
       return;
@@ -997,13 +1014,14 @@ function follow(session: SessionDraft | undefined, t: TranscriptDraft, at: numbe
     .filter((item) => item.kind === "permission" && isWaiting(item))
     .flatMap((item) => {
       if (item.kind !== "permission") return [];
-      const { requestId, turnId, tool, input, message } = item.payload;
+      const { requestId, turnId, toolUseId, tool, input, message } = item.payload;
       const before = known.find((ask) => ask.requestId === requestId && ask.turnId === turnId);
       return [
         {
           requestId,
           seq: askSeq(item),
           turnId,
+          toolUseId,
           tool,
           input,
           inputTruncated: item.inputTruncated ?? false,
@@ -1050,11 +1068,12 @@ function hydrateTranscript(
   }
   const named = new Set<Draft<PermissionItem>>();
   for (const ask of listed.openPermissions) {
-    const { requestId, seq, turnId, tool, input, inputTruncated, message } = ask;
+    const { requestId, seq, turnId, toolUseId, tool, input, inputTruncated, message } = ask;
     const asked = seq ?? asOfSeq;
     if (isOver(t, turnId) || (t.endedAsks.get(turnId)?.get(requestId) ?? -1) > asked) continue;
     if (!questionRow(t, ask, seq, asked)) {
-      const payload = { workerId: listed.workerId, turnId, requestId, tool, input, message };
+      const { workerId } = listed;
+      const payload = { workerId, turnId, requestId, toolUseId, tool, input, message };
       const id = seq === null ? `listed:${turnId}:${requestId}` : `${seq}`;
       place(
         t,
@@ -1187,14 +1206,6 @@ export const useAgentSessionStore = create<AgentSessionStoreState & AgentSession
       });
     },
 
-    addPatchCall(seq, payload) {
-      set((s) => {
-        const t = s.transcripts.get(payload.workerId);
-        if (!t || t.items.some((item) => item.id === `${seq}`)) return;
-        place(t, { id: `${seq}`, kind: "tool_call", payload, result: null }, true);
-      });
-    },
-
     removeSession(workerId, seq) {
       set((s) => {
         if (seq !== undefined) s.killed.set(workerId, seq);
@@ -1206,8 +1217,14 @@ export const useAgentSessionStore = create<AgentSessionStoreState & AgentSession
       });
     },
 
-    changeModel({ workerId, turnId, to, scope }, seq = Number.POSITIVE_INFINITY) {
+    changeModel(change, seq = Number.POSITIVE_INFINITY) {
+      const { workerId, turnId, to, scope } = change;
       set((s) => {
+        if (turnId != null && Number.isFinite(seq) && !s.killed.has(workerId)) {
+          const t = transcriptOf(s.transcripts, workerId);
+          const row = { id: `${seq}`, kind: "model" as const, payload: { ...change, turnId } };
+          if (t.items.every(({ id }) => id !== row.id)) place(t, row, true);
+        }
         const session = s.sessions.get(workerId);
         if (!session || isLate(s.sessions, workerId, seq)) return;
         if (scope === "session") session.model = to;

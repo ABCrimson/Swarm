@@ -1,0 +1,341 @@
+// What a fold does to the lines around it, in Chromium and WebKit: the
+// transcript is `column-reverse`, so without help a fold grows upward and
+// takes its own line away from under the pointer. And what stands beside a
+// turn, which must move none of its lines.
+
+import "#test/browser-styles";
+import "#styles/shell.css";
+import { flushSync } from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { page } from "vitest/browser";
+import { Markdown } from "#components/thread/Markdown";
+import { StepRow } from "#components/thread/StepRow";
+import { ThreadHeader } from "#components/thread/ThreadHeader";
+import { Turn } from "#components/thread/Turn";
+import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
+import { turnsOf } from "#lib/thread/turns";
+import { THREADS, threadRecording } from "#test/threads-fixture";
+
+const turns = turnsOf(threadRecording(), THREADS.harmonics.id, null);
+const row: ThreadRow = {
+  id: THREADS.harmonics.id,
+  title: "Harmonics",
+  titleFrom: "worker",
+  kind: "agent",
+  status: { kind: "idle", since: 0 },
+  unheard: false,
+  family: "idle",
+  parent: null,
+  children: [],
+  repoRoot: null,
+  worktreePath: null,
+  branch: null,
+  baseCommit: null,
+  provider: "claude_code",
+  model: "claude-opus-5-6",
+  tier: null,
+  open: true,
+  lastSeq: 0,
+  lastAt: 0,
+  facts: NO_FACTS,
+};
+let host: HTMLElement;
+let root: Root;
+
+beforeEach(async () => {
+  document.documentElement.setAttribute("data-shell", "");
+  host = document.createElement("div");
+  host.className = "tile";
+  host.style.cssText = "position: fixed; inset: 0; inline-size: 900px; block-size: 420px";
+  document.body.append(host);
+  root = createRoot(host);
+  flushSync(() =>
+    root.render(
+      <div className="scroller" role="log" aria-label="Transcript">
+        <div className="sheet">
+          {turns.map((turn) => (
+            <Turn
+              key={turn.id}
+              turn={turn}
+              status={null}
+              root={null}
+              day={null}
+              beside={false}
+              partial={false}
+            />
+          ))}
+        </div>
+      </div>,
+    ),
+  );
+  await document.fonts.ready;
+});
+afterEach(() => {
+  root.unmount();
+  host.remove();
+  document.documentElement.removeAttribute("data-shell");
+});
+
+it("holds the fold's own line within 1.5 px while it opens and while it closes", async () => {
+  const log = page.getByRole("log").element();
+  expect(log.scrollHeight).toBeGreaterThan(log.clientHeight + 200);
+  const fold = [...log.querySelectorAll<HTMLElement>(".fold[aria-expanded]")].at(-1);
+  if (fold === undefined) throw new Error("No fold");
+  for (const open of ["true", "false"]) {
+    const { top } = fold.getBoundingClientRect();
+    fold.click();
+    await expect.poll(() => fold.getAttribute("aria-expanded")).toBe(open);
+    // Every frame of the 160 ms, and a few after it.
+    for (let frame = 0; frame < 20; frame++) {
+      await new Promise(requestAnimationFrame);
+      expect(Math.abs(fold.getBoundingClientRect().top - top)).toBeLessThanOrEqual(1.5);
+    }
+  }
+});
+
+it("keeps every line of text on a whole pixel", () => {
+  const log = page.getByRole("log").element();
+  for (const element of log.querySelectorAll(".prompt, .fold, .md p, .at")) {
+    const { lineHeight } = getComputedStyle(element);
+    expect(Number.parseFloat(lineHeight) % 1).toBe(0);
+  }
+});
+
+it("says the day beside the column from 1,120 px on, under the request before, and never cuts it", () => {
+  const [turn] = turns;
+  if (turn === undefined) throw new Error("No turn");
+  const at = (width: number, day: string | null, beside = true) => {
+    host.style.inlineSize = `${width}px`;
+    flushSync(() =>
+      root.render(
+        <>
+          <ThreadHeader thread={row} onBack={() => {}} />
+          <div className="scroller">
+            <div className="turn-row">
+              <Turn {...{ turn, day, beside }} status={null} root={null} partial={false} />
+            </div>
+          </div>
+        </>,
+      ),
+    );
+    const box = (selector: string) => {
+      const found = host.querySelector(selector);
+      if (found === null) throw new Error(`No ${selector}`);
+      return found.getBoundingClientRect();
+    };
+    const words = day === null ? null : box(".turn-margin p");
+    return { words, turn: box(".turn"), prompt: box(".prompt"), below: box(".fold").top, box };
+  };
+
+  for (const [width, end] of [
+    [1120, 1096],
+    [1176, 1152],
+    [1656, 1372],
+  ] as const) {
+    const { words, turn: column, prompt, below, box } = at(width, "Dec 23");
+    expect(words?.left).toBe(column.right + 56);
+    expect(words?.right).toBe(end);
+    // On the first line of the request, and in the row, which cuts what leaves it.
+    expect(Math.abs((words?.top ?? 0) - prompt.top)).toBeLessThanOrEqual(4);
+    expect(box(".turn-row").right).toBeGreaterThanOrEqual(end);
+    expect(box(".tile-runs").left).toBe(words?.left);
+    expect(box(".tile-line").right).toBe(end);
+    expect(at(width, null).below).toBe(below);
+  }
+  for (const [width, beside] of [
+    [1119, true],
+    [600, true],
+    [1656, false],
+  ] as const) {
+    const { words, prompt, below } = at(width, "Dec 23", beside);
+    expect(words?.left).toBe(prompt.left);
+    expect(words?.top).toBeGreaterThanOrEqual(prompt.bottom);
+    expect(words?.bottom).toBeLessThanOrEqual(below);
+  }
+  // On a phone the day stands before the time, over the request.
+  for (const width of [390, 599]) {
+    const { prompt, words, box } = at(width, "Dec 23");
+    const time = host.querySelector(".at");
+    expect(time?.textContent).toMatch(/^Dec 23, \d\d:\d\d$/);
+    expect(box(".at-day").width).toBeGreaterThan(20);
+    expect(time?.getBoundingClientRect().height).toBe(20);
+    expect(time?.getBoundingClientRect().bottom).toBeLessThanOrEqual(prompt.top);
+    expect(words?.height).toBe(0);
+  }
+  expect(at(1440, "Dec 23").box(".at-day").width).toBe(0);
+});
+
+it("shows the whole command of a call that has no result, with what is not known of it underneath", () => {
+  const [turn] = turns;
+  const step = turn?.items.find((item) => item.kind === "step");
+  if (turn === undefined || step?.kind !== "step") throw new Error("No step");
+  const command = "python3 tools/tables/build.py --station gull-point --all";
+  const call = { ...step.call, name: "Bash", input: { command }, end: null };
+  const item = { ...step, call, step: "command" as const, ran: null, result: () => null };
+  flushSync(() =>
+    root.render(
+      <div className="scroller">
+        <div style={{ inlineSize: 600 }}>
+          <StepRow item={item} root={null} />
+        </div>
+      </div>,
+    ),
+  );
+  const target = host.querySelector(".target");
+  const lost = host.querySelector(".lost");
+  if (target === null || lost === null) throw new Error("No line");
+  expect(target.textContent).toContain(command);
+  expect(target.scrollWidth).toBeLessThanOrEqual(target.clientWidth);
+  expect(lost.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    target.getBoundingClientRect().bottom - 1,
+  );
+  expect(lost.getBoundingClientRect().left).toBe(target.getBoundingClientRect().left);
+});
+
+it("begins every title on one axis, and the facts beside it on another, whoever runs the thread", () => {
+  const facts = (width: number, more: Partial<ThreadRow>) => {
+    host.style.inlineSize = `${width}px`;
+    flushSync(() => root.render(<ThreadHeader thread={{ ...row, ...more }} onBack={() => {}} />));
+    const title = host.querySelector("h1");
+    const [first] = host.querySelectorAll(".tile-line > span");
+    if (!title || !first) throw new Error("No header");
+    const words = document.createRange();
+    words.selectNodeContents(title);
+    const line = host.querySelector(".tile-line")?.getBoundingClientRect();
+    return {
+      title: words.getBoundingClientRect().left,
+      first: first.getBoundingClientRect(),
+      line,
+    };
+  };
+  const bare = { provider: null, model: null, branch: "swarm/tides" };
+  for (const width of [900, 1120, 1440]) {
+    const ours = facts(width, { branch: "swarm/tides" });
+    const terminal = facts(width, bare);
+    if (width < 1120) expect(terminal.first.right).toBe(terminal.line?.right);
+    else expect(terminal.first.left).toBe(ours.first.left);
+    expect(
+      facts(width, { title: "\u05DE\u05E4\u05EA \u05D2\u05D0\u05D5\u05EA" }).title,
+    ).toBeCloseTo(ours.title, 0);
+  }
+});
+
+it.each([390, 1440])(
+  "paints the ground of a word of code that is longer than its line on every line, at %s",
+  async (width) => {
+    await page.viewport(width, 800);
+    for (const word of [
+      "apps/web/src/features/tide-tables/__fixtures__/gull-point-high-water-2026-11-04T06-12.snapshot.json-x",
+      "a".repeat(100),
+    ]) {
+      // Beside text and in a narrow place, where no window has the room for it.
+      for (const inline of [width - 32, 300]) {
+        flushSync(() =>
+          root.render(
+            <div className="answer" style={{ inlineSize: Math.min(inline, 680) }}>
+              <Markdown text={`The fixture is \`${word}\` and it is new.`} />
+            </div>,
+          ),
+        );
+        const code = host.querySelector("code");
+        if (code === null) throw new Error("No code");
+        const range = document.createRange();
+        range.selectNodeContents(code);
+        const ground = [...code.getClientRects()];
+        const lines = Map.groupBy(range.getClientRects(), ({ top }) => Math.round(top));
+        expect(lines.size).toBe(ground.length);
+        for (const boxes of lines.values()) {
+          const [first] = boxes;
+          if (first === undefined) throw new Error("No line");
+          const left = Math.min(...boxes.map((box) => box.left));
+          const right = Math.max(...boxes.map((box) => box.right));
+          const under = ground.find(
+            ({ top, bottom }) => top <= first.top + 1 && bottom >= first.bottom - 1,
+          );
+          // Padded by 4 px at the two ends of the word, and no wider than that anywhere.
+          for (const pad of [left - (under?.left ?? -99), (under?.right ?? 9999) - right]) {
+            expect(pad).toBeGreaterThanOrEqual(-0.5);
+            expect(pad).toBeLessThanOrEqual(4.5);
+          }
+        }
+      }
+    }
+  },
+);
+
+it("keeps the spaces of inline code, and breaks it at spaces only", () => {
+  const command = "python tools/build.py  --station gull-point --out=dist/tides.json ?a|b";
+  const long = "x-".repeat(120);
+  const at = (width: number) => {
+    flushSync(() =>
+      root.render(
+        <div className="answer" style={{ inlineSize: width }}>
+          <Markdown text={`Run \`${command}\` and \`${long}\`.\n\n    a   b`} />
+        </div>,
+      ),
+    );
+    return [...host.querySelectorAll<HTMLElement>("code")];
+  };
+  for (let width = 200; width <= 640; width += 20) {
+    const [code, chain] = at(width);
+    if (!code || !chain) throw new Error("No code");
+    expect(code.textContent).toBe(command);
+    // What a copy of it holds.
+    getSelection()?.selectAllChildren(code);
+    expect(getSelection()?.toString()).toBe(command);
+    // Every word that is no longer than the line stands on one line.
+    const letters = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    const tops = new Map<number, Set<number>>();
+    let word = 0;
+    while (letters.nextNode()) {
+      const { currentNode: node } = letters;
+      const text = node.textContent ?? "";
+      for (let index = 0; index < text.length; index += 1) {
+        if (text[index] === " ") {
+          word += 1;
+          continue;
+        }
+        const letter = document.createRange();
+        letter.setStart(node, index);
+        letter.setEnd(node, index + 1);
+        const { top } = letter.getBoundingClientRect();
+        tops.set(word, (tops.get(word) ?? new Set()).add(Math.round(top)));
+      }
+    }
+    if (width >= 300) for (const lines of tops.values()) expect(lines.size).toBe(1);
+    expect(chain.getBoundingClientRect().right).toBeLessThanOrEqual(
+      (host.querySelector(".answer")?.getBoundingClientRect().right ?? 0) + 1,
+    );
+  }
+  expect(getComputedStyle(at(600)[2] ?? host).whiteSpaceCollapse).toBe("preserve");
+});
+
+it("does not hold the page for inline code of thousands of words", () => {
+  const code = "a-b ".repeat(20_000);
+  const began = performance.now();
+  flushSync(() => root.render(<Markdown text={`\`${code}\``} />));
+  expect(host.getBoundingClientRect().height).toBeGreaterThan(0);
+  expect(host.querySelector("code")?.textContent?.trim()).toBe(code.trim());
+  expect(performance.now() - began).toBeLessThan(1500);
+});
+
+it("scrolls a wide block of code and a wide table inside themselves", () => {
+  const wide = "wide_".repeat(80);
+  flushSync(() =>
+    root.render(
+      <div className="answer" style={{ inlineSize: 600 }}>
+        <Markdown text={`\`\`\`ts\n${wide}\n\`\`\`\n\n| a |\n| - |\n| ${wide} |\n\n${wide}`} />
+      </div>,
+    ),
+  );
+  expect(host.scrollWidth).toBe(host.clientWidth);
+  const scrollers = host.querySelectorAll<HTMLElement>("[role='group']");
+  expect(scrollers).toHaveLength(2);
+  for (const scroller of scrollers) {
+    expect(scroller.clientWidth).toBe(600);
+    expect(scroller.scrollWidth).toBeGreaterThan(1000);
+    scroller.focus();
+    expect(document.activeElement).toBe(scroller);
+  }
+});

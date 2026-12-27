@@ -129,14 +129,70 @@ pub(super) enum ApprovalKind {
     Permissions { requested: Value },
 }
 
+/// The place in which Codex keeps the one answer that an approval waits for
+/// (measured, 0.181.0-alpha.18, 2026-12-26). The item's id is the model
+/// service's, which can give one to two calls of a response: the second question
+/// takes the place of the first, so an answer to the first reaches the second.
+/// One with an `approvalId` has a place of its own.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) struct AnswerSlot {
+    pub(super) turn_id: TurnId,
+    pub(super) item_id: String,
+    /// A question for permissions waits in a place of another sort.
+    pub(super) permissions: bool,
+}
+
 /// A server approval request awaiting `respond_permission` on a
 /// [`super::CodexSession`].
 #[derive(Debug)]
 pub(super) struct PendingApproval {
     pub(super) id: RequestId,
     pub(super) kind: ApprovalKind,
+    /// `None` when nothing else can take its place.
+    pub(super) slot: Option<AnswerSlot>,
     /// The question, its answer on the way, and how it ends.
     pub(super) open: OpenAsk,
+}
+
+/// A tool call in the log that has no result there.
+#[derive(Debug)]
+pub(super) struct RunningCall {
+    pub(super) turn_id: TurnId,
+    pub(super) item_id: String,
+    pub(super) deed: Deed,
+    /// The cause its row names.
+    pub(super) from: Provenance,
+}
+
+/// What a call does: what tells it from another one under its id.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Deed {
+    /// The line of a command.
+    Command(String),
+    /// The whole changes of a patch, as Codex listed them when it began. `None`
+    /// once its turn is over ([`Inner::release_turn`]).
+    Patch(Option<Value>),
+    /// The call of another tool.
+    Other,
+}
+
+impl Deed {
+    /// Whether a call that did `self` is one that began as `begun`. The changes of
+    /// a patch are the same when the path, the kind and the diff of each are.
+    fn is(&self, begun: &Self) -> bool {
+        match (self, begun) {
+            (Self::Patch(_), Self::Patch(None)) => true,
+            (Self::Patch(Some(Value::Array(done))), Self::Patch(Some(Value::Array(begun)))) => {
+                let same = |(done, begun): (&Value, &Value)| {
+                    ["path", "kind", "diff"]
+                        .iter()
+                        .all(|part| done.get(part) == begun.get(part))
+                };
+                done.len() == begun.len() && done.iter().zip(begun).all(same)
+            }
+            _ => self == begun,
+        }
+    }
 }
 
 /// One of this session's requests awaiting its response.
@@ -224,9 +280,17 @@ pub(super) struct Inner {
     /// The items that stream, in the order they began. An item leaves when it
     /// completes, or when its turn ends first ([`Self::write_unfinished`]).
     streaming: Vec<StreamingItem>,
-    /// The tool calls in the log that have no result there, by turn and item,
-    /// each with the cause its row names. Codex can end one long after its turn.
-    pub(super) running_calls: HashMap<(TurnId, String), Provenance>,
+    /// The tool calls in the log that have no result there, in its order. Codex
+    /// can end one long after its turn.
+    pub(super) running_calls: Vec<RunningCall>,
+    /// The patches whose result is in the log and that may run all the same: the
+    /// completion that ended each had ended an equal one before it. Either both
+    /// ended in the same millisecond, or the line came twice.
+    pub(super) lingering: Vec<RunningCall>,
+    /// The places where an answer could reach the wrong call, each with how many
+    /// questions were declined there whose calls have not completed. Until all
+    /// have, another question there may still get an answer to one of those.
+    pub(super) contested: HashMap<AnswerSlot, usize>,
     /// Latest `thread/tokenUsage/updated` payload and its turn.
     pub(super) usage: Option<(TurnId, Value)>,
     /// A non-retrying `error` notification's message and its turn.
@@ -277,7 +341,9 @@ impl Inner {
             cancelling: false,
             blocks: BlockIndex::default(),
             streaming: Vec::new(),
-            running_calls: HashMap::new(),
+            running_calls: Vec::new(),
+            lingering: Vec::new(),
+            contested: HashMap::new(),
             usage: None,
             turn_error: None,
             approvals: HashMap::new(),
@@ -342,6 +408,7 @@ impl Inner {
     /// began another: writes its words, ends its questions and settles it.
     fn end_replaced(&mut self, shared: &Shared, before: Unasked) {
         self.write_unfinished(shared, Some(&before.id));
+        self.release_turn(&before.id);
         let cancelled = before.cancelling || self.stopped;
         let by = if cancelled {
             ResolvedBy::TurnCancelled
@@ -367,6 +434,72 @@ impl Inner {
                 request_id: None,
             }));
         shared.mark_settled(before.id);
+    }
+
+    /// Where the newest call of `turn_id` that the log holds without a result and
+    /// that did `deed` stands in [`Self::running_calls`]: one that is the same to
+    /// the letter, if there is one.
+    fn running(&self, turn_id: &str, item_id: &str, deed: &Deed) -> Option<usize> {
+        let newest = |is: &dyn Fn(&Deed) -> bool| {
+            self.running_calls.iter().rposition(|call| {
+                call.turn_id == turn_id && call.item_id == item_id && is(&call.deed)
+            })
+        };
+        newest(&|begun| begun == deed).or_else(|| newest(&|begun| deed.is(begun)))
+    }
+
+    /// Whether the log holds this call of `turn_id` without a result.
+    pub(super) fn runs_call(&self, turn_id: &str, item_id: &str, deed: &Deed) -> bool {
+        self.running(turn_id, item_id, deed).is_some()
+    }
+
+    /// Takes the newest such call out, because its result is here, and returns
+    /// the cause its row names. A result that is of none of them ends none. One that
+    /// comes `again` leaves a patch among those that may run ([`Self::lingering`]).
+    pub(super) fn end_call(
+        &mut self,
+        turn_id: &str,
+        item_id: &str,
+        deed: &Deed,
+        again: bool,
+    ) -> Option<Provenance> {
+        let at = self.running(turn_id, item_id, deed)?;
+        let call = self.running_calls.remove(at);
+        let from = call.from.clone();
+        if again && matches!(call.deed, Deed::Patch(_)) {
+            self.lingering.push(call);
+        }
+        Some(from)
+    }
+
+    /// The changes of each patch that runs, or may run, under `item_id` in `turn_id`.
+    pub(super) fn running_patches(
+        &self,
+        turn_id: &str,
+        item_id: &str,
+    ) -> impl Iterator<Item = &Value> {
+        self.running_calls
+            .iter()
+            .chain(&self.lingering)
+            .filter(move |call| call.turn_id == turn_id && call.item_id == item_id)
+            .filter_map(|call| match &call.deed {
+                Deed::Patch(changes) => changes.as_ref(),
+                Deed::Command(_) | Deed::Other => None,
+            })
+    }
+
+    /// `turn_id` is over, so nothing asks about its calls any more: lets go of what
+    /// only a question needs. The calls themselves can still end.
+    pub(super) fn release_turn(&mut self, turn_id: &str) {
+        self.contested.retain(|slot, _| slot.turn_id != turn_id);
+        self.lingering.retain(|call| call.turn_id != turn_id);
+        for call in &mut self.running_calls {
+            if let Deed::Patch(changes) = &mut call.deed
+                && call.turn_id == turn_id
+            {
+                *changes = None;
+            }
+        }
     }
 
     /// Marks the session closing because a person said so, unless it closes

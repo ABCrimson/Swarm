@@ -12,7 +12,16 @@ import { commandPaletteOpenAtom } from "#store/ui";
  * Browser permission prompts arm their buttons after a delay for the same
  * reason.
  */
-const ARMING_DELAY_MS = 500;
+export const ARMING_DELAY_MS = 500;
+
+/** How far the block may slide before it has to be found, and read, again. */
+const MOVED_PX = 2;
+
+/** A block's edges. One that grows with its corner in place still moves the buttons in it. */
+const EDGES = ["top", "right", "bottom", "left"] as const;
+
+/** What a press is made of. */
+const PRESSES = ["pointerdown", "keydown", "click"] as const;
 
 /**
  * Whether the shown call has been on screen for `ARMING_DELAY_MS`. False at
@@ -49,25 +58,43 @@ const ARMING_DELAY_MS = 500;
  * in its own animation-frame batch, and in WebKit the buttons stayed drawn
  * enabled for tens of milliseconds after it, long enough for a second click
  * to answer.
+ *
+ * `round` counts the restarts. A press lasts: the buttons can restart and arm
+ * again between its beginning and its end, and what armed them the second time
+ * is not what it was aimed at. Whoever answers at the end of a press compares
+ * the round with the one it began in.
+ *
+ * With `moving`, the block that holds the buttons, the same restart runs when
+ * an edge of the block is more than `MOVED_PX` from where the last restart
+ * found it: text that grows above it or in it, a fold or a page that scrolls
+ * puts other words, or another button, under the pointer. Its place is read in every frame, and
+ * once more before a press or a key reaches anything, because a block moved
+ * since the last frame has not been seen where it is.
  */
-export function useArmed(): {
+export function useArmed(moving?: React.RefObject<Element | null>): {
   readonly armed: boolean;
   readonly armedNow: React.RefObject<boolean>;
+  readonly round: React.RefObject<number>;
 } {
   const store = useStore();
   const [armed, setArmed] = useState(false);
   const armedNow = useRef(false);
+  const round = useRef(0);
   useEffect(() => {
     let frame: number | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let watch: number | undefined;
+    let found: DOMRect | undefined;
     const disarm = (): void => {
       if (frame !== undefined) cancelAnimationFrame(frame);
       clearTimeout(timer);
       armedNow.current = false;
+      round.current += 1;
       setArmed(false);
     };
     const restart = (): void => {
       disarm();
+      found = moving?.current?.getBoundingClientRect();
       frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(() => {
           timer = setTimeout(() => {
@@ -77,10 +104,27 @@ export function useArmed(): {
         });
       });
     };
+    const look = (): void => {
+      const box = moving?.current?.getBoundingClientRect();
+      if (box === undefined) return;
+      const last = found;
+      if (last === undefined || EDGES.some((edge) => Math.abs(box[edge] - last[edge]) > MOVED_PX)) {
+        restart();
+      }
+    };
+    const everyFrame = (): void => {
+      look();
+      watch = requestAnimationFrame(everyFrame);
+    };
     const onVisibility = (): void => {
       if (document.visibilityState === "visible") restart();
     };
     restart();
+    if (moving !== undefined) {
+      watch = requestAnimationFrame(everyFrame);
+      // First on the way down, before any handler of the block's own.
+      for (const type of PRESSES) window.addEventListener(type, look, true);
+    }
     window.addEventListener("focus", restart);
     document.addEventListener("visibilitychange", onVisibility);
     // A dialog's cancel and close do not bubble, so they are captured.
@@ -90,6 +134,8 @@ export function useArmed(): {
       if (!store.get(commandPaletteOpenAtom)) restart();
     });
     return () => {
+      if (watch !== undefined) cancelAnimationFrame(watch);
+      for (const type of PRESSES) window.removeEventListener(type, look, true);
       window.removeEventListener("focus", restart);
       document.removeEventListener("visibilitychange", onVisibility);
       document.removeEventListener("cancel", restart, true);
@@ -97,6 +143,6 @@ export function useArmed(): {
       unsubscribePalette();
       disarm();
     };
-  }, [store]);
-  return { armed, armedNow };
+  }, [store, moving]);
+  return { armed, armedNow, round };
 }
