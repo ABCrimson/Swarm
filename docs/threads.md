@@ -284,7 +284,8 @@ A press counts only when all that applies to it holds. The cases named here are 
   "Answer The Question Below First". It does not fold away while it waits.
 - **What a provider did itself has a row, "Recorded",** with its kind and what it was about: a search of the web, a
   picture, a message to a sub-agent. It is any `agent_block` that is no text, no thought and no call (`blockItem` in
-  `turns.ts`), so "No Step Recorded" is said only where nothing was recorded.
+  `turns.ts`), so "No Step Recorded" is said only where nothing was recorded. A turn that is loaded in part says nothing
+  of steps that are not here.
 - **What ended a question is read from its own row and never guessed** (`by` of `agent_permission_resolved`), and it
   says who answered. "You" is whoever uses this Swarm, in any window. Only of a question that the provider withdrew
   does the row not tell what came of its call: there the call's result does, or nothing.

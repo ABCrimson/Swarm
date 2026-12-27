@@ -584,7 +584,9 @@ export function Turn({
   const never = neverRan(turn.turn);
   const did = live ? receiptLine(receiptOf(turn.turn, itemsOf(folded))) : (didLine(turn) ?? "");
   const facts = live ? (did === "" ? [] : [early]) : never || !isTurn ? [] : costOf(turn.receipt);
-  const words = did === "" ? (live ? early : "No Step Recorded") : did;
+  // Of a turn that is not all here nobody can say that it had no step.
+  const none = partial ? (folded.length > 0 ? "What Is Loaded" : "") : "No Step Recorded";
+  const words = did === "" ? (live ? early : none) : did;
   // A person ends a turn by a cancel or by a kill, and neither is a fault.
   const limited = isLimit(error);
   const cut = outcome === "cut" && (killed || cancelled);
