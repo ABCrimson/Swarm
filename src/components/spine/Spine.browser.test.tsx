@@ -328,15 +328,24 @@ describe("the record as a slider", () => {
       for (const fold of packed) {
         const heights = places.filter(({ row }) => row === fold).map(({ y }) => y);
         const lines = [...new Set(heights)].sort((a, b) => a - b);
-        const drawn = [...fold.querySelectorAll(".packed > i")].map((line) => {
+        const drawn = [...fold.querySelectorAll<HTMLElement>(".packed > i")].map((line) => {
           const { marginBlockStart, height: thick } = getComputedStyle(line, "::before");
           const from = line.parentElement?.getBoundingClientRect().top ?? 0;
-          return from + Number.parseFloat(marginBlockStart) + Number.parseFloat(thick) / 2 - top;
+          const y = from + Number.parseFloat(marginBlockStart) + Number.parseFloat(thick) / 2 - top;
+          const { mark: kind = "" } = line.dataset;
+          return { kind, y };
         });
-        drawn.sort((a, b) => a - b);
+        drawn.sort((a, b) => a.y - b.y);
         expect(drawn).toHaveLength(lines.length);
         for (const [index, y] of lines.entries()) {
-          expect(Math.abs((drawn[index] ?? 0) - y)).toBeLessThanOrEqual(1.5);
+          expect(Math.abs((drawn[index]?.y ?? 0) - y)).toBeLessThanOrEqual(1.5);
+        }
+        // The pointer on a line means the event that gave the line its look.
+        for (const { kind, y } of drawn) {
+          await hover(y);
+          await expect
+            .poll(() => marks[Number(slider().getAttribute("aria-valuenow")) - 1]?.kind)
+            .toBe(kind);
         }
       }
     },

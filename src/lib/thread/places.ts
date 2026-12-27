@@ -4,7 +4,7 @@
 // their order, one after another from the window's edge, and only that edge is
 // measured.
 
-import { foldLine, pressed, type SpineMark } from "#lib/thread/spine";
+import { foldLine, onLines, pressed, type SpineMark } from "#lib/thread/spine";
 
 export interface Place {
   readonly mark: SpineMark;
@@ -32,8 +32,8 @@ const HEAD = 32;
 const FOOT = 10;
 /** Between two marks that are out of sight, before they are pressed. */
 const APART = 8;
-/** Between two lines of a closed fold. */
-export const LINE = 4;
+/** Between two lines of a closed fold, or of what is out of sight. */
+const LINE = 4;
 
 /** The first of `rows`, which stand one under the other, for which `is` holds; all after it do too. */
 function firstOf(rows: readonly HTMLElement[], is: (row: HTMLElement) => boolean): number {
@@ -130,10 +130,21 @@ export function placesIn(tile: HTMLElement, marks: readonly SpineMark[]): Spread
   return { places: [...over, ...here, ...under], top, bottom, height, floor };
 }
 
-/** The place nearest to `y`; null in a thread without a mark. */
+/**
+ * Those of `places` that are drawn, at the height of their lines: where a closed
+ * fold or an edge has several on one line, the one that matters most.
+ */
+export function drawnOf(places: readonly Place[]): readonly Place[] {
+  return [...Map.groupBy(places, ({ row }) => row)].flatMap(([row, own]) => {
+    const lines = onLines(own, ({ y }) => (row === null ? Math.round(y / LINE) * LINE : y));
+    return [...lines].map(([y, place]) => ({ ...place, y }));
+  });
+}
+
+/** The place whose mark is drawn nearest to `y`; null in a thread without a mark. */
 export function nearest(places: readonly Place[], y: number): Place | null {
   let best: Place | null = null;
-  for (const place of places) {
+  for (const place of drawnOf(places)) {
     if (best === null || Math.abs(place.y - y) < Math.abs(best.y - y)) best = place;
   }
   return best;

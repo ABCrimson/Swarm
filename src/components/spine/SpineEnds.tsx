@@ -1,7 +1,7 @@
 import { type RefObject, useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
 import { onReach } from "#hooks/useBeyond";
-import { LINE, placesIn, type Spread } from "#lib/thread/places";
-import { onLines, type SpineMark } from "#lib/thread/spine";
+import { drawnOf, placesIn, type Spread } from "#lib/thread/places";
+import type { SpineMark } from "#lib/thread/spine";
 
 /** Where the line of the record stands, and every mark begins (spine.css). */
 const EDGE = 4;
@@ -44,9 +44,9 @@ function paint(
   const last = out.findLast(({ y }) => y > bottom);
   if (first !== undefined) bar("--color-spine-faint", EDGE, first.y, 1, top - first.y);
   if (last !== undefined) bar("--color-spine-faint", EDGE, bottom, 1, last.y - bottom);
-  for (const [line, { mark }] of onLines(out, ({ y }) => Math.round(y / LINE))) {
+  for (const { mark, y } of drawnOf(out)) {
     if (mark.kind === "answer") continue;
-    bar(toneOf(mark, seen), EDGE, line * LINE, (mark.length * width) / WIDTH, 1);
+    bar(toneOf(mark, seen), EDGE, y, (mark.length * width) / WIDTH, 1);
   }
   if (way === null) return;
   const [from, to] = [way.from, way.to].map(

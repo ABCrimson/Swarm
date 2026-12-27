@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { nearest, placesIn } from "#lib/thread/places";
-import type { SpineMark } from "#lib/thread/spine";
+import { drawnOf, nearest, placesIn } from "#lib/thread/places";
+import type { MarkKind, SpineMark } from "#lib/thread/spine";
 
 /** A tile of 900 px: a header of 48, a transcript to 700, and the message box under it. */
 const boxes = new WeakMap<Element, { readonly top: number; readonly height: number }>();
@@ -19,11 +19,11 @@ const child = (parent: Element, name: string, data: Readonly<Record<string, stri
   parent.append(element);
   return element;
 };
-const mark = (seq: number, turn: string): SpineMark => ({
+const mark = (seq: number, turn: string, kind: MarkKind = "call"): SpineMark => ({
   seq,
   turn,
   at: seq,
-  kind: "call",
+  kind,
   length: 6,
   end: null,
   open: false,
@@ -129,5 +129,34 @@ describe("nearest", () => {
     expect(nearest(places, 120)?.mark.seq).toBe(0);
     expect(nearest(places, 5000)?.mark.seq).toBe(21);
     expect(nearest([], 10)).toBeNull();
+  });
+
+  it("is the mark that is drawn, where a closed fold has several on one line", () => {
+    const turn = put(child(log, "turn", { turn: "t" }), 200, 300);
+    put(child(turn, "fold"), 240, 28);
+    // Six lines of four: a failure stands last on the first, an edit second on the third.
+    const kinds = new Map<number, MarkKind>([
+      [2, "wait"],
+      [3, "failure"],
+      [9, "edit"],
+    ]);
+    const marks = Array.from({ length: 24 }, (_, seq) => mark(seq, "t", kinds.get(seq) ?? "read"));
+    const { places } = placesIn(tile, marks);
+    expect([144, 148, 152].map((y) => nearest(places, y)?.mark.seq)).toEqual([3, 4, 9]);
+  });
+
+  it("is the mark that is drawn, where what is out of sight is pressed onto one line", () => {
+    const marks = turns(300, -30_000).map((one) =>
+      one.seq % 70 === 1 ? { ...one, kind: "failure" as const } : one,
+    );
+    const { places, top } = placesIn(tile, marks);
+    const drawn = drawnOf(places.filter(({ y }) => y < top));
+    const failures = drawn.filter((place) => place.mark.kind === "failure");
+    expect(failures.length).toBeGreaterThan(1);
+    for (const { y, mark: one } of drawn) {
+      // Its bar is 1 px high, from there on.
+      expect(nearest(places, y)?.mark).toBe(one);
+      expect(nearest(places, y + 1)?.mark).toBe(one);
+    }
   });
 });
