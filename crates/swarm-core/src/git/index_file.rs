@@ -1,4 +1,6 @@
-//! Which other file a worktree's index is a part of, read from the index file.
+//! What must be known of a worktree's index before git loads it, read from the
+//! index file: which other file it is a part of, and that it names no file
+//! outside the worktree.
 //!
 //! Git can be asked (`git rev-parse --shared-index-path`), but it loads the
 //! index to answer, and loading one can start a program that the repository
@@ -7,12 +9,17 @@
 //! gitformat-index` describes it: past the entries to the extensions, one of
 //! which (`link`) names the shared part of a split index.
 //!
+//! Git refuses to add a name such as `../a` to an index, but takes it from an
+//! index that it loads, and then reads that file. A name such as `//host/a`
+//! makes it contact another machine on Windows. So one such name is an error.
+//!
 //! The file may be an agent's work. Every length is checked against what is
-//! left of the file, nothing of the file is kept in memory, and whatever does
-//! not parse is an error. The checksum at the end is not: git loads an index
-//! without looking at it, too.
+//! left of the file, no more of it than one path is kept in memory, and
+//! whatever does not parse is an error. The checksum at the end is not looked
+//! at, as git does not look at it when it loads an index.
 
 use std::io::{self, BufRead, Read, Take};
+use std::path::is_separator;
 
 /// The part of an entry before the object id: ten numbers of 32 bits.
 const STAT: usize = 40;
@@ -27,9 +34,13 @@ const EXTENDED: u16 = 0x4000;
 /// value that they hold when it is that long or longer.
 const PATH_LEN: u16 = 0x0FFF;
 
+/// The longest path that is taken. No system opens a longer one: the most is
+/// Windows' 32,767 UTF-16 units, each of up to three bytes here.
+const MAX_PATH: usize = 3 * 32_767;
+
 /// The name, in hexadecimal digits, of the shared part of the index `file`,
-/// which is `bytes` long; `None` when it is whole. Of a file that is no index
-/// it is an error.
+/// which is `bytes` long; `None` when it is whole. It is an error when the file
+/// is no index, or when an entry's name leads out of the worktree.
 ///
 /// `oid_len` is the length of an object id in the repository: 20 bytes, or 32
 /// with SHA-256.
@@ -50,9 +61,9 @@ pub(super) fn shared_part(
     if !matches!(version, 2..=4) {
         return Err(malformed("its version is not known"));
     }
-    let mut path_len = 0;
+    let mut path = Vec::new();
     for _ in 0..number(index)? {
-        path_len = skip_entry(index, version, oid_len, path_len)?;
+        pass_entry(index, version, oid_len, &mut path)?;
     }
 
     let mut shared = None;
@@ -80,17 +91,17 @@ pub(super) fn shared_part(
     Ok(shared.filter(|name| name.bytes().any(|digit| digit != b'0')))
 }
 
-/// Passes over one entry and gives the length of its path. In version 4 the
-/// path starts with a part of the one before, which was `previous` long.
-fn skip_entry(
+/// Passes over one entry. `path` is that of the entry before it, with a part of
+/// which the path starts in version 4, and becomes that of this one.
+fn pass_entry(
     index: &mut Take<impl BufRead>,
     version: u32,
     oid_len: usize,
-    previous: u64,
-) -> io::Result<u64> {
+    path: &mut Vec<u8>,
+) -> io::Result<()> {
     index.read_exact(&mut [0; STAT + MAX_OID][..STAT + oid_len])?;
     let flags = u16::from_be_bytes(array(index)?);
-    let mut size = (STAT + oid_len + 2) as u64;
+    let mut size = STAT + oid_len + 2;
     if flags & EXTENDED != 0 {
         if version == 2 {
             return Err(malformed("an entry has flags of a later version"));
@@ -99,41 +110,62 @@ fn skip_entry(
         size += 2;
     }
     let kept = if version == 4 {
-        previous
-            .checked_sub(offset(index)?)
+        usize::try_from(offset(index)?)
+            .ok()
+            .and_then(|taken| path.len().checked_sub(taken))
             .ok_or_else(|| malformed("a path takes more from the one before than that has"))?
     } else {
         0
     };
-    let path_len = kept + skip_text(index)?;
-    if path_len.min(PATH_LEN.into()) != u64::from(flags & PATH_LEN) {
+    path.truncate(kept);
+    // One more for the NUL that ends it.
+    let most = (MAX_PATH + 1 - kept) as u64;
+    index.take(most).read_until(0, path)?;
+    if path.pop_if(|last| *last == 0).is_none() {
+        return Err(malformed("a path does not end, or is too long"));
+    }
+    if path.len().min(PATH_LEN.into()) != usize::from(flags & PATH_LEN) {
         return Err(malformed("a path is not as long as its entry says"));
+    }
+    if leads_out(path, kept) {
+        return Err(malformed("an entry's name leads out of the worktree"));
     }
     if version < 4 {
         // One to eight NULs make the size a multiple of eight; the first one
         // ended the path.
-        size += path_len + 1;
-        skip(index, size.next_multiple_of(8) - size)?;
+        size += path.len() + 1;
+        skip(index, (size.next_multiple_of(8) - size) as u64)?;
     }
-    Ok(path_len)
+    Ok(())
 }
 
-/// Passes over a text and the NUL that ends it, and gives the text's length.
-fn skip_text(index: &mut Take<impl BufRead>) -> io::Result<u64> {
-    let mut len = 0;
-    loop {
-        let piece = index.fill_buf()?;
-        if piece.is_empty() {
-            return Err(malformed("a path does not end"));
-        }
-        let end = piece.iter().position(|&byte| byte == 0);
-        let text = end.unwrap_or(piece.len());
-        index.consume(text + usize::from(end.is_some()));
-        len += text as u64;
-        if end.is_some() {
-            return Ok(len);
-        }
-    }
+/// Whether `path` can be a file outside the worktree: it has a part `..`, or it
+/// is absolute, or on Windows starts with a drive.
+///
+/// Its first `kept` bytes are from a path that does not lead out. Only the part
+/// that they end in is looked at again, and of that no more than three bytes,
+/// which are enough to say that it is not `..`. So a long path that many
+/// entries share is not read once for each of them.
+fn leads_out(path: &[u8], kept: usize) -> bool {
+    let separates = |byte: &u8| is_separator(char::from(*byte));
+    let started = path[..kept]
+        .iter()
+        .rev()
+        .take(3)
+        .take_while(|byte| !separates(byte))
+        .count();
+    path.first().is_some_and(separates)
+        || (cfg!(windows) && starts_with_drive(path))
+        || path[kept - started..]
+            .split(separates)
+            .any(|part| part == b"..")
+}
+
+/// Whether a colon follows the first character, which need not be a letter:
+/// `subst` takes others too.
+fn starts_with_drive(path: &[u8]) -> bool {
+    let is_first_of_a_character = |byte: &&u8| **byte & 0xC0 != 0x80;
+    path.iter().skip(1).take(4).find(is_first_of_a_character) == Some(&b':')
 }
 
 /// Passes over `bytes` bytes.
@@ -355,6 +387,15 @@ mod tests {
             refuses(&bad, SHA1, what);
         }
 
+        // All lengths of these are right, so that only the version is wrong.
+        let more = entry(SHA1, "a.txt", Some(1), None);
+        assert!(read(&index(3, 1, SHA1, std::slice::from_ref(&more)), SHA1).is_ok());
+        refuses(&index(2, 1, SHA1, &[more]), SHA1, "two more bytes of flags");
+
+        let long = |len| index(2, 1, SHA1, &[entry(SHA1, &"x".repeat(len), None, None)]);
+        assert_eq!(read(&long(MAX_PATH), SHA1).unwrap(), None);
+        refuses(&long(MAX_PATH + 1), SHA1, "a path that no system opens");
+
         // Version 4: the first path has nothing before it to take.
         for (what, takes) in [
             ("one byte", &[1][..]),
@@ -373,8 +414,11 @@ mod tests {
         assert_eq!(read(&none, SHA1).unwrap(), None);
         let mut too_long = link.clone();
         too_long[4..8].fill(0xFF);
+        // As long as a name with the extension that follows, which has no data.
+        let short = [extension(b"link", &name[8..]), extension(b"TREE", b"")].concat();
         for (what, extensions) in [
             ("a link that is too short", extension(b"link", &name[1..])),
+            ("a short link before another extension", short),
             ("a link without a name", extension(b"link", b"")),
             ("a link that goes past the end", too_long),
             ("two links", [&link[..], &link].concat()),
@@ -382,6 +426,64 @@ mod tests {
             ("half an extension", b"TREE\0\0".to_vec()),
         ] {
             refuses(&with(&extensions), SHA1, what);
+        }
+    }
+
+    /// Git refuses to add such a name, and does not look for one in an index
+    /// that it loads.
+    #[test]
+    fn test_a_name_that_leads_out_of_the_worktree_is_refused() {
+        let whole = |name: &str| read(&index(2, 1, SHA1, &[entry(SHA1, name, None, None)]), SHA1);
+        // In version 4, with the first `kept` bytes from the entry before.
+        let packed = |name: &str, kept: usize| {
+            let before = format!("{}zz", &name[..kept]);
+            let mut second = entry(SHA1, &name[kept..], None, Some(&[2]));
+            second[STAT + SHA1 + 1] = name.len() as u8;
+            let parts = [entry(SHA1, &before, None, Some(&[0])), second];
+            read(&index(4, 2, SHA1, &parts), SHA1)
+        };
+        let everywhere = [
+            "../a",
+            "..",
+            "d/../a",
+            "d/..",
+            "./../a",
+            "/a",
+            "//host/share/a",
+        ];
+        let on_windows = [
+            r"..\a",
+            r"d\..\a",
+            r"d/..\a",
+            r"\a",
+            r"\\host\share\a",
+            r"\\?\C:\a",
+            "C:/a",
+            "C:a",
+            "\u{e4}:/a",
+        ];
+        let inside = [
+            "...", "..a", "a..", "d/a../b", "d/.../b", "d/..a", "d./.a", "d/a:b", "ab:c", "d/a",
+        ];
+        for name in everywhere {
+            assert!(whole(name).is_err(), "{name}");
+        }
+        for name in on_windows {
+            assert_eq!(whole(name).is_err(), cfg!(windows), "{name}");
+        }
+        for name in inside {
+            assert_eq!(whole(name).unwrap(), None, "{name}");
+        }
+        // Wherever the part that is taken from the path before ends, unless
+        // that path is refused for itself.
+        for name in [&everywhere[..], &on_windows, &inside].concat() {
+            for kept in (0..=name.len()).filter(|&at| name.is_char_boundary(at)) {
+                assert_eq!(
+                    packed(name, kept).is_err(),
+                    whole(name).is_err(),
+                    "{name} after {kept} bytes"
+                );
+            }
         }
     }
 

@@ -1215,6 +1215,34 @@ mod tests {
         assert_eq!(set("PATH"), None, "left as it is");
     }
 
+    /// The environment of the process that `execute` runs in is what counts, so
+    /// this test starts itself once more with a variable that git answers with.
+    #[test]
+    fn test_no_inherited_git_variable_is_in_an_environment_of_its_own() {
+        const INHERITED: &str = "swarm-test-inherited";
+        if std::env::var_os("GIT_EDITOR").is_none_or(|editor| editor != INHERITED) {
+            let name =
+                "git::cli::tests::test_no_inherited_git_variable_is_in_an_environment_of_its_own";
+            let again = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", name])
+                .env("GIT_EDITOR", INHERITED)
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&again.stdout);
+            assert!(again.status.success(), "{said}");
+            assert!(said.contains("1 passed"), "it ran: {said}");
+            return;
+        }
+        let editor = |env| {
+            let args = args_in(&std::env::temp_dir(), &["var", "GIT_EDITOR"]);
+            let ran = execute(&args, None, READ_TIMEOUT, env, Collected::default());
+            ran.unwrap().output.stdout_trimmed()
+        };
+        let own = ("GIT_CONFIG_NOSYSTEM", "1".into());
+        assert_eq!(editor(Env::Also(std::slice::from_ref(&own))), INHERITED);
+        assert_ne!(editor(Env::Own(std::slice::from_ref(&own))), INHERITED);
+    }
+
     /// A timeout signals the group with `SIGTERM` first, so git's own
     /// handler deletes the locks it holds instead of leaving `index.lock`
     /// behind to wedge the checkout. `commit -a` holds `index.lock` for as
