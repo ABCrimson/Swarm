@@ -178,6 +178,8 @@ it.each([320, 390, 760, 1440])(
     ] as const) {
       store.set(tilesAtom, { open: [place], focus: 0, sizes: [1] });
       await show(width, null);
+      // New Thread says a moment later what became of the agent's program and of the folder.
+      await expect.element(page.getByText(/^Looking For|^Reading$/)).not.toBeInTheDocument();
       const drawn = [...host.querySelectorAll(".shell :is(button, a, input, h1, h2, textarea)")];
       const places = () => drawn.map((part) => JSON.stringify(part.getBoundingClientRect()));
       const before = places();
