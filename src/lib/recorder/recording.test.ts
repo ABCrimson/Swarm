@@ -963,3 +963,50 @@ describe("folding in pieces", () => {
     }
   });
 });
+
+describe("a ship", () => {
+  const SHIP = "5a1b0000-0000-4000-8000-000000000001";
+  const step = (name: string, status: string, detail: string | null = null) => ({
+    type: "ship_progress",
+    payload: { shipId: SHIP, workerId: A, step: name, status, detail },
+  });
+  const receipt = (status: string, more: object = {}) => ({
+    type: "ship_settled",
+    payload: { shipId: SHIP, workerId: A, status, ...more },
+  });
+  const committed = {
+    type: "commit_created",
+    payload: { workerId: A, sha: "c0ffee", branch: "swarm/a", seqFrom: 1, seqTo: 2 },
+  };
+
+  it("keeps the last step of a ship, its commit and what git said", () => {
+    const { ships } = foldLog(
+      log(step("staging", "running"), step("staging", "ok"), committed, step("push", "running")),
+    );
+    expect(ships.get(SHIP)).toMatchObject({
+      end: null,
+      sha: "c0ffee",
+      step: { name: "push", status: "running" },
+    });
+
+    const error = { kind: "pushRejected", message: "No.", output: "! [rejected]" };
+    const ended = foldLog(log(step("push", "running"), receipt("error", { error }))).ships.get(
+      SHIP,
+    );
+    expect(ended?.error).toMatchObject({ kind: "pushRejected", output: "! [rejected]" });
+  });
+
+  it("keeps where a push went, without a receipt and with one that does not know it", () => {
+    const pushed = [step("push", "ok", "origin/swarm/a"), step("compare", "running")];
+    const open = foldLog(log(...pushed)).ships.get(SHIP);
+    expect(open).toMatchObject({ end: null, pushedRef: "origin/swarm/a" });
+    const error = { kind: "nonGitHubHost", message: "No." };
+    const ended = foldLog(log(...pushed, receipt("error", { error }))).ships.get(SHIP);
+    expect(ended).toMatchObject({ ok: false, pushedRef: "origin/swarm/a" });
+  });
+
+  it("a row that comes after the receipt does not open a ship again", () => {
+    const { ships } = foldLog(log(receipt("ok", { commitSha: "c0ffee" }), step("push", "running")));
+    expect(ships.get(SHIP)).toMatchObject({ ok: true, sha: "c0ffee", endSeq: 1 });
+  });
+});
