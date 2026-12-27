@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Rail } from "#components/shell/Rail";
 import type { Threads } from "#hooks/useThreads";
 import { DEFAULT_KEYBINDINGS } from "#lib/keybindings";
+import { fields } from "#lib/recorder/payload";
 import { agentPermissionRespond } from "#lib/tauri";
 import { NO_FACTS, railOrder, type ThreadRow, threadsOf } from "#lib/thread/threads";
 import { useNotices } from "#store/notices";
@@ -14,12 +15,12 @@ import type { Worker } from "#store/types";
 import { commandPaletteOpenAtom, keybindingsAtom } from "#store/ui";
 import { installIntersectionObserver } from "#test/intersection-observer";
 import "#test/top-layer-shim";
-import { NOW, THREADS, threadRecording } from "#test/threads-fixture";
+import { NOW, THREADS, threadEvents, threadRecording } from "#test/threads-fixture";
 
 const recording = threadRecording();
-vi.mock("#hooks/useRecorderFeed", () => ({
-  useRecorderFeed: () => ({ state: { recording } }),
-}));
+/** What the rows read of the log. */
+const feed = { recording };
+vi.mock("#hooks/useRecorderFeed", () => ({ useRecorderFeed: () => ({ state: feed }) }));
 vi.mock("#lib/tauri", async (original) => ({
   ...(await original<typeof import("#lib/tauri")>()),
   agentPermissionRespond: vi.fn(async () => ({ applied: true })),
@@ -93,6 +94,7 @@ let store: ReturnType<typeof createStore>;
 beforeEach(() => {
   vi.useRealTimers();
   localStorage.clear();
+  feed.recording = recording;
   heldRef.current = false;
   store = createStore();
   installIntersectionObserver({ intersecting: false });
@@ -457,6 +459,25 @@ describe("Rail", () => {
     expect(rail()).not.toHaveTextContent("$0.00");
     // What it did last is what it asks for, and that stands under the row.
     expect(note(THREADS.backfill.id)[0]).toHaveTextContent(/^backfill-/);
+  });
+
+  it("says in the second line which line of a script runs something, and how many others there are", () => {
+    store.set(frameAtom, { dense: true, byProject: false });
+    const { id } = THREADS.tides;
+    const last = threadEvents.findLast(
+      ({ type, payload }) => type === "agent_tool_call" && fields(payload).workerId === id,
+    );
+    if (last === undefined) throw new Error("No call");
+    const script = { command: "set -euo pipefail\n\ncargo run\nrm -rf old" };
+    const seq = (threadEvents.at(-1)?.seq ?? 0) + 1;
+    const payload = { ...fields(last.payload), toolUseId: "script", name: "Bash", input: script };
+    feed.recording = threadRecording([{ ...last, seq, payload }]);
+    show();
+    const did = rowOf(id).querySelector(".row-note")?.firstElementChild;
+    const [command, drawn, heard] = [...(did?.children ?? [])];
+    expect(command).toHaveTextContent(/^cargo run$/);
+    expect(drawn).toHaveTextContent(/^\+3$/);
+    expect(heard).toHaveTextContent(/^3 More Lines$/);
   });
 
   it("marks a thread that a person pinned, and no other", () => {

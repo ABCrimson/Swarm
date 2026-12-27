@@ -108,6 +108,17 @@
       text-overflow: ellipsis;
     }
 
+    /* The number of a script's other lines keeps its room: the line that is shown stands for none of them. */
+    > .row-did {
+      display: flex;
+      gap: 6px;
+
+      > :first-child {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+    }
+
     /* A price that is cut is another price. */
     > .row-cost {
       flex: none;

@@ -2,9 +2,11 @@ import { useRef } from "react";
 import { StatusMark } from "#components/thread/StatusMark";
 import { useRecorderFeed } from "#hooks/useRecorderFeed";
 import { escapeForDisplay } from "#lib/display-escape";
+import { pluralize } from "#lib/format";
 import { clock, elapsed } from "#lib/recorder/clock";
 import { appLog } from "#lib/recorder/feed";
-import { callName, dollars } from "#lib/recorder/words";
+import type { ToolCall } from "#lib/recorder/recording";
+import { callName, callRow, dollars } from "#lib/recorder/words";
 import type { StatusKind } from "#lib/thread/status";
 import type { ThreadRow } from "#lib/thread/threads";
 
@@ -79,6 +81,23 @@ export function TitleField({
 /** What the server's own names for a branch begin with. */
 const OWN_BRANCH = /^swarm\//;
 
+/** What a call did, by itself: of a script the line that a step's row shows (`callRow`), and how many others there are. */
+function Did({ call, root }: { readonly call: ToolCall; readonly root: string | null }) {
+  const { words, quote, more } = callRow(call.name, call.input, root);
+  const rest = pluralize("More Line", more);
+  return (
+    <span className="row-did">
+      <span dir="auto">{words === "Running" && quote !== null ? quote : callName(call, root)}</span>
+      {more > 0 && (
+        <>
+          <span aria-hidden="true" title={rest}>{`+${more}`}</span>
+          <span className="sr-only">{rest}</span>
+        </>
+      )}
+    </span>
+  );
+}
+
 /**
  * What a thread did last, its branch and its cost: each only where the log says it. `asked`: its question
  * stands under the row, which is what it did last.
@@ -100,7 +119,7 @@ function RowNote({
   if (call === undefined && row.branch === null && spent === 0) return null;
   return (
     <span className="row-note">
-      {call !== undefined && <span dir="auto">{callName(call, lane?.root ?? null)}</span>}
+      {call !== undefined && <Did call={call} root={lane?.root ?? null} />}
       {row.branch !== null && (
         <span dir="auto">{escapeForDisplay(row.branch.replace(OWN_BRANCH, ""))}</span>
       )}

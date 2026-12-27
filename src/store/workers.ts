@@ -64,7 +64,7 @@ interface WorkerStoreActions {
   /**
    * Adds each worker the store does not hold yet and leaves the others
    * untouched. For records older than the live events: the
-   * `list_workers` snapshot taken at startup, and the placeholder
+   * `list_workers` snapshot (`#hooks/useWorkerEvents`), and the placeholder
    * `spawnWorkerFromSpec` adds once `spawn_worker` returns (by then
    * `worker_spawned`/`worktree_created` may already have stored the
    * real record).

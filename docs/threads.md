@@ -26,7 +26,8 @@ stopped, new, idle, ended. A new state needs a place in both.
 
 - **`Worker.state` is never asked.** It is the state of the worker's shell. A shell can exit while its agent
   works on, and an agent can wait for an answer in a shell that calls itself running.
-- **Nothing is called ended before `list_workers` has answered.** `alive` is `null` until then.
+- **Nothing is called ended before `list_workers` has answered.** `alive` is `null` until then. It answers
+  again after every daemon replay, and a worker it no longer names has ended.
 - **Only the provider's words say that a limit was reached.** No event does, so `LIMIT_WORDS` reads the error
   text. A full context, a full disk and a busy server are other failures and must not match.
 - **The live session is ahead of the log.** The recording lags behind it, and the log of an older build holds nothing of
@@ -314,6 +315,10 @@ A press counts only when all that applies to it holds. The cases named here are 
   (`payload.ts`) knows a POSIX login shell, and on Windows `pwsh.exe`, `powershell.exe` and `cmd.exe`, by the bare name
   or where an installer puts them: a program of that name in any other place is shown with its path. What stands in a
   shell of Windows is no POSIX line, so none of these forms can read it: it is always a command.
+- **A row never lets one line stand for a whole script.** It shows the first line that runs something and says how many
+  others there are (`callRow` in `words.ts`), and that number keeps its room where the command is cut. A line is passed
+  over only when nothing in it can run (`RUNS_NOTHING`): blank, a remark, shell options, a variable's plain value. They
+  are counted with the others. All lines are in what the row opens to.
 - **A call counts as tests only when a shell would run a test runner there.** `spokenLine` leaves out what stands in
   quotes, comments and here-documents, and stops where it cannot be sure: tests that ran and are called a command are
   a loss, and a search for the word "vitest" that is called tests is a lie.

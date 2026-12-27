@@ -224,6 +224,21 @@ describe("spawnWorkerFromSpec", () => {
     const [payload] = spawnWorkerMock.mock.calls[0] as [Record<string, unknown>];
     expect(payload).not.toHaveProperty("repoRoot");
   });
+
+  it("refuses while the persisted default cannot be read, and spawns with a repoRoot of its own", async () => {
+    const error = "Config Error: Failed To Read /data/swarm-config.json: It Is Not A JSON Object";
+    readConfigMock.mockRejectedValue(error);
+    spawnWorkerMock.mockResolvedValue("worker-1");
+
+    // Without the root it would work in no worktree, and nobody would know.
+    await expect(spawnWorkerFromSpec({ name: "Agent" })).rejects.toBe(error);
+    expect(spawnWorkerMock).not.toHaveBeenCalled();
+    expect(useWorkerStore.getState().workers.size).toBe(0);
+
+    await expect(spawnWorkerFromSpec({ name: "Agent", repoRoot: "/repo" })).resolves.toBe(
+      "worker-1",
+    );
+  });
 });
 
 describe("spawnWorkerFromSpec — browser build", () => {

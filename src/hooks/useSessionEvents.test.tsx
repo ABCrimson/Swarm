@@ -7,8 +7,19 @@ import type { Session } from "#store/types";
 
 type Handler = (e: DomainEvent) => void;
 const registered = new Map<string, Handler>();
+const bus = { attached: true };
+const attachHandlers = new Set<() => void>();
+function attach(): void {
+  bus.attached = true;
+  for (const handler of attachHandlers) handler();
+}
 
 vi.mock(import("#lib/event-bus"), () => ({
+  onAttached: (handler: () => void) => {
+    attachHandlers.add(handler);
+    if (bus.attached) handler();
+    return () => attachHandlers.delete(handler);
+  },
   onEvent: (type: string, handler: Handler) => {
     registered.set(type, handler);
     return () => {
@@ -53,7 +64,9 @@ describe("useSessionEvents", () => {
   beforeEach(() => {
     resetStore();
     registered.clear();
-    mockListSessions.mockResolvedValue([]);
+    attachHandlers.clear();
+    bus.attached = true;
+    mockListSessions.mockReset().mockResolvedValue([]);
   });
   afterEach(() => {
     cleanup();
@@ -87,6 +100,40 @@ describe("useSessionEvents", () => {
 
     deliver("session_created", { sessionId: SESSION_ID, name: "Still Live" });
     expect(useSessionStore.getState().sessions.get(SESSION_ID)?.name).toBe("Still Live");
+  });
+
+  it("restores a session that was created before the stream stood", async () => {
+    bus.attached = false;
+    renderHook(() => useSessionEvents());
+    // The backend has it, and its `session_created` went to nobody.
+    const created = makeSession({ id: SESSION_ID });
+    mockListSessions.mockResolvedValue([created]);
+
+    attach();
+
+    await waitFor(() => {
+      expect(useSessionStore.getState().sessions.get(SESSION_ID)).toEqual(created);
+    });
+  });
+
+  it("asks again when the stream comes back only while nothing was restored", async () => {
+    using consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockListSessions.mockRejectedValue(new Error("connection lost"));
+    renderHook(() => useSessionEvents());
+    await waitFor(() => expect(consoleError).toHaveBeenCalled());
+    deliver("session_deleted", { sessionId: OTHER_SESSION_ID });
+
+    mockListSessions.mockResolvedValue([
+      makeSession({ id: SESSION_ID }),
+      makeSession({ id: OTHER_SESSION_ID }),
+    ]);
+    attach();
+    await waitFor(() => {
+      expect([...useSessionStore.getState().sessions.keys()]).toEqual([SESSION_ID]);
+    });
+
+    attach();
+    expect(mockListSessions).toHaveBeenCalledTimes(2);
   });
 
   // ── session_created merge semantics ──
@@ -323,5 +370,6 @@ describe("useSessionEvents", () => {
     unmount();
 
     expect(registered.size).toBe(0);
+    expect(attachHandlers.size).toBe(0);
   });
 });

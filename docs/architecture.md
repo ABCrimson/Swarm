@@ -747,12 +747,20 @@ first render already shows persisted settings, then renders `App`. `App` connect
 the app-wide subscriptions once (`useWorkerEvents`, `useAgentSessionEvents`,
 `useProvenanceEvents`, `useSystemLogEvents`, `useSessionEvents`, `useMetrics`, `useAlerts`,
 `useSettingsBridge`); the auto-snapshot loop and the store integrity check wait for the first idle period.
-`useSessionEvents` restores sessions from a `listSessions` snapshot at startup, recording `session_deleted` and
-worker-membership events that arrive while it is in flight and replaying them over the snapshot before
-`hydrateSessions`, so a late snapshot never undoes them; unmounting discards it.
 
-`useAgentSessionEvents` reads `list_agent_sessions` each time the live stream attaches (`onAttached` in
-`src/lib/event-bus.ts`: once connected, and after every daemon replay), with five more tries when that fails
+A list that is read before the event listener stands misses what is made between the two, so every snapshot waits
+for `onAttached` in `src/lib/event-bus.ts`: once connected, and after every daemon replay. `useSessionEvents`
+restores sessions from `list_sessions` once, recording `session_deleted` and worker-membership events that arrive
+before the answer and replaying them over it before `hydrateSessions`, so a late snapshot never undoes them;
+unmounting discards it, and a restore that failed is tried again at the next attach. One that worked is not, so a
+page whose `lastSeq` is still 0 when its socket drops (before the first replay ended, or while the log is empty)
+misses what happens to the sessions until it is back. `useWorkerEvents` reads
+`list_workers` at every attach. The list adds the workers the store lacks, but none whose `worker_killed` was heard,
+and takes away each one that the store held when the list was asked for and the list lacks: a daemon that was killed
+took its workers with it and logged no `worker_killed`. Worktrees have no list of their own (a worker's row names its
+worktree), and agent metadata exists only in the page that spawned the worker.
+
+`useAgentSessionEvents` reads `list_agent_sessions` at every attach too, with five more tries when that fails
 and then a toast with a Retry, and `hydrate` in `src/store/agent-sessions.ts` merges it: the list is newer
 than every event at or below its `asOfSeq`, and older than every event above it. swarmd sends an `rpcResult`
 ahead of queued events, so an event the list already covers can still arrive after it; such an event adds its
@@ -955,7 +963,9 @@ whose endpoint is gone without deleting them.
 
 `ParticleBackground` (via `useWebGPU`) renders only when WebGPU exists, `particlesEnabled` is on and
 reduced motion is off; otherwise it draws the plain background colour. `lib/webgpu.ts` initialises the
-device with reason-specific failures and recovers a lost device. `lib/particles.ts` is a WGSL compute
+device with reason-specific failures and recovers a lost device. Why it cannot start is one line on the
+Logs page and one toast in the classic view, which leaves with the canvas: the threads have no such
+background, so opening them takes the toast away. `lib/particles.ts` is a WGSL compute
 shader (workgroup size 64; PCG respawn, damping, one gravity well per running worker, parameters from
 live metrics) feeding an instanced additive billboard render; `lib/postprocess.ts` runs bloom
 (threshold, dual Kawase blur) and then one final pass onto the canvas that adds the bloom and applies

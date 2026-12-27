@@ -198,6 +198,13 @@ impl Runtime {
         }
         // Kept only, never emitted: no client is listening yet.
         startup_notices.lock().extend(sessions_notice(&sessions));
+        if let Err(e) = crate::config::check(&paths) {
+            // The refusal is the page's: `spawnWorkerFromSpec` in src/lib/worker-spawn.ts.
+            let instead = "The Defaults Are In Use And A Spawn That Needs The Saved Project Root \
+                           Is Refused";
+            let notice = crate::config::unread_notice(&e, instead);
+            startup_notices.lock().push(notice);
+        }
         if let Some(max) = read_u64(&paths, "max_workers")
             && let Err(e) = registry.set_max_workers(usize::try_from(max).unwrap_or(usize::MAX))
         {
@@ -796,6 +803,46 @@ mod tests {
             notice.message,
             format!("Saved Sessions Could Not Be Read — The Old File Was Kept As {kept}")
         );
+    }
+
+    /// A `swarm-config.json` that cannot be parsed, or is empty, leaves an
+    /// error-level startup notice, starts with the defaults and is not touched.
+    #[tokio::test]
+    async fn test_a_damaged_config_file_is_told_as_a_startup_notice() {
+        let (dir, _cleanup) = temp_dir("runtime-config-notice");
+        let file = dir.join(crate::config::CONFIG_FILE);
+        let notices = |runtime: &Runtime| {
+            let notices = runtime.startup_notices.lock();
+            notices
+                .iter()
+                .filter(|notice| notice.target == "swarm_core::config")
+                .map(|notice| (notice.level.clone(), notice.message.clone()))
+                .collect::<Vec<_>>()
+        };
+        for (damaged, why) in [
+            (r#"{"max_workers": 3,}"#, "It Is Not A JSON Object"),
+            ("", "It Is Empty"),
+        ] {
+            std::fs::write(&file, damaged).unwrap();
+            let runtime = Runtime::start(config(&dir, "swarmd"), |_| {}).unwrap();
+            assert_eq!(
+                notices(&runtime),
+                [(
+                    "error".to_owned(),
+                    format!(
+                        "Saved Settings Could Not Be Read, So The Defaults Are In Use And A Spawn \
+                         That Needs The Saved Project Root Is Refused: Config Error: Failed To \
+                         Read {}: {why}",
+                        file.display()
+                    )
+                )]
+            );
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), damaged);
+        }
+
+        std::fs::write(&file, r#"{"max_workers": 3}"#).unwrap();
+        let runtime = Runtime::start(config(&dir, "swarmd"), |_| {}).unwrap();
+        assert_eq!(notices(&runtime), []);
     }
 
     /// Each way a load falls short has its own message; a clean one has none.

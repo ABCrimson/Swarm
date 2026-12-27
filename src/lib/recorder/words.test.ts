@@ -9,6 +9,7 @@ import { foldLog } from "#lib/recorder/recording";
 import { momentAt } from "#lib/recorder/thread";
 import {
   answerWords,
+  callRow,
   callTold,
   costOf,
   cutWords,
@@ -32,6 +33,71 @@ const at = (name: NightMoment) => {
   if (moment === undefined) throw new Error(`no moment ${name}`);
   return moment;
 };
+
+describe("a command on one line", () => {
+  const said = (command: string, name = "Bash") => {
+    const { quote, more } = callRow(name, { command }, null);
+    return [quote, more];
+  };
+
+  it.each([
+    ["git status", "git status", 0],
+    ["git status\n", "git status", 0],
+    ["\n  ls -la\n\nrm -rf old", "  ls -la", 3],
+    ["ls\r\nrm -rf old\r\n", "ls", 1],
+    // What only prepares the shell, and a remark, are not what is run.
+    [
+      "set -euo pipefail\nexport DB=staging\n\n# Oldest first\ncargo run -- \\\n  --apply",
+      "cargo run --",
+      5,
+    ],
+    ["#!/bin/sh\nset -o errexit\nmake", "make", 2],
+    // A backslash that goes on on no next line belongs to the command.
+    ["dir \\", "dir \\\\", 0],
+    ["cd C:\\\ndir", "cd C:\\\\", 1],
+    // A line that may run something is never passed over.
+    ["set -e; rm -rf old\nls", "set -e; rm -rf old", 1],
+    ["set $(rm -rf old)\nls", "set $(rm -rf old)", 1],
+    ["export A=$(rm -rf old)\nls", "export A=$(rm -rf old)", 1],
+    ["export A=1 && rm -rf old\nls", "export A=1 && rm -rf old", 1],
+    ["# Look\rrm -rf old\nls", "# Look\\rrm -rf old", 1],
+    ["set -e\u2028rm\nls", "set -e\\u2028rm", 1],
+    // Nothing else is there.
+    ["# Look\nset -e", "# Look", 1],
+  ])(
+    "says of %j the first line that runs something, and how many others there are",
+    (command, quote, more) => {
+      expect(said(command)).toEqual([quote, more]);
+    },
+  );
+
+  // An agent writes it, and its row is drawn again and again: no length of blanks may hold the page.
+  it.each([
+    ["before it", (blanks: string) => `${blanks}ls\nmake`],
+    ["in it", (blanks: string) => `ls${blanks}x \\\nmake`],
+    ["behind it", (blanks: string) => `ls${blanks};\nmake`],
+    ["in a remark with a break", (blanks: string) => `#${blanks}\rls\nmake`],
+    ["in an option", (blanks: string) => `set${blanks}-e${blanks};\nmake`],
+    ["in a value", (blanks: string) => `export${blanks}A=1${blanks};\nmake`],
+  ])("is quick with a hundred thousand blanks %s", (_, command) => {
+    const start = performance.now();
+    expect(said(command(" ".repeat(100_000)))[1]).toBe(1);
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
+  it("finds it inside the shell that Codex names", () => {
+    expect(said("/bin/bash -lc 'set -e\nmake all'", "commandExecution")).toEqual(["make all", 1]);
+  });
+
+  it("leaves what is no command as it is", () => {
+    expect(callRow("Grep", { pattern: "a\nb" }, null)).toEqual({
+      words: "Searching For",
+      quote: "a\\nb",
+      code: true,
+      more: 0,
+    });
+  });
+});
 
 describe("elapsed", () => {
   it.each([

@@ -19,10 +19,10 @@ import { gzipSync } from "node:zlib";
 import type { Rolldown } from "vite";
 import { build } from "vite";
 
-/** The first screen without the thread shell: bytes of gzipped JavaScript and CSS, by Vite mode. */
-const BASE = { production: 217_043, web: 219_132 } as const;
+/** The first screen of main 6ffb35f9, by its own build: bytes of gzipped JavaScript and CSS, by Vite mode. */
+const BASE = { production: 218_889, web: 221_005 } as const;
 
-/** What the way into the shell may add. */
+/** What may be added to it before it is weighed anew. */
 const GROWTH = 2048;
 
 /** Chunks that only a page, a panel or the way into the threads may load, each named after its module or its group in vite.config.ts. */
