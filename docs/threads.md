@@ -379,9 +379,9 @@ that was done twice cannot.
 ## The List
 
 - **What a person did to a thread is the server's.** Titles, pins, and what is settled, snoozed or seen rest under
-  `thread_facts` in `swarm-config.json`, and not in a browser. A window reads them when it starts and each time it is
-  shown again, so another one that stays in view does not follow at once. It writes only the fields that it changed,
-  over what the server holds then.
+  `thread_facts` in `swarm-config.json`, and not in a browser. A window reads them when Threads first opens in it and
+  each time it is shown again, so another one that stays in view does not follow at once. It writes only the fields
+  that it changed, over what the server holds then.
 - **Settling ends no process.** It changes where a row stands. A thread that works, asks or has a message in its queue
   cannot be settled, and the notice says why. A turn that begins or ends later in it, or in one that it started, brings
   it back. A snoozed thread wakes for less: a question, or a turn that failed since, and else when its time comes.
