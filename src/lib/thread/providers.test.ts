@@ -55,10 +55,13 @@ describe("TRUST_TIERS", () => {
     ]);
     expect(said(TRUST_TIERS.codex)).toEqual([
       ["restricted", "Every Gated Action Asks You First, And The Sandbox Is Read-Only."],
-      ["standard", "Every Gated Action Asks You First; File Writes Are Sandboxed To The Worktree."],
+      [
+        "standard",
+        "Every Gated Action Asks You First; File Writes Are Sandboxed To The Folder It Works In.",
+      ],
       [
         "write_enabled",
-        "The Model Asks Only When It Decides To; File Writes Are Sandboxed To The Worktree.",
+        "The Model Asks Only When It Decides To; File Writes Are Sandboxed To The Folder It Works In.",
       ],
     ]);
   });

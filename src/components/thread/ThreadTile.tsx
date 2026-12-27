@@ -456,8 +456,9 @@ export function ThreadTile({
             cost={cost}
             standing={standing}
             onGoOn={(unsent) => {
+              // One whose words are missing is the last message all the same.
               const { text = null, cutFrom = null } =
-                log.turns.findLast(({ prompt }) => prompt !== null)?.prompt ?? {};
+                log.turns.findLast(({ wordless }) => wordless !== "nobody")?.prompt ?? {};
               onGoOn({ request: text, isCut: cutFrom !== null, unsent });
             }}
           />

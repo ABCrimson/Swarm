@@ -398,7 +398,8 @@ digit types a character, so in a text field Alt+N and the digits are the text's.
   elsewhere, until somebody goes anywhere (`begins` in `ThreadShell.tsx`).
 - **The start outlives the page** (`starts.ts`). Whoever leaves meanwhile is told by a notice and stays where they are, and
   whoever comes back finds it starting and cannot start it twice. When no answer comes, the page says that the thread
-  may still start, and nothing starts it again by itself.
+  may still start, and nothing starts it again by itself. So it does after a reload in the middle of a start: a note
+  beside the draft (`swarm.start.<box>`) outlives the window that asked, for as long as that text stands in the box.
 - **"No Repository Was Found There" is said only where git said so** (`hasNone`). After any other failure the page says
   that it could not be read, and offers to read it again. Without a repository there is no worktree, and the page says
   that the agent works in the folder itself.

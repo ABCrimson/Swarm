@@ -2,6 +2,7 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThreadTile } from "#components/thread/ThreadTile";
+import { AgentTurnRequestedPayloadSchema } from "#lib/agent-events";
 import type { FeedState } from "#lib/recorder/feed";
 import { foldLog } from "#lib/recorder/recording";
 import { type ThreadRow, threadsOf } from "#lib/thread/threads";
@@ -51,12 +52,9 @@ function rowOf(name: keyof typeof THREADS): ThreadRow {
 
 const onBack = vi.fn();
 const onWorkers = vi.fn();
+const onGoOn = vi.fn();
 const view = (thread: ThreadRow) => (
-  <ThreadTile
-    {...{ thread, onBack, onGoOn: vi.fn(), onWorkers }}
-    rows={new Map()}
-    onAct={vi.fn()}
-  />
+  <ThreadTile {...{ thread, onBack, onGoOn, onWorkers }} rows={new Map()} onAct={vi.fn()} />
 );
 const command = () => screen.getByRole("region", { name: /^The Exact Command/ });
 
@@ -206,6 +204,23 @@ describe("ThreadTile", () => {
     if (step) await user.click(step);
     expect(screen.queryByText("No Output Recorded Yet")).toBeNull();
     expect(screen.getByText("No Price Reported")).toBeVisible();
+  });
+
+  it("goes on without an older message where the last one was not saved", async () => {
+    const { id } = THREADS["invoice-pdf"];
+    const asked = (event: (typeof threadEvents)[number]) =>
+      event.type === "agent_turn_requested"
+        ? AgentTurnRequestedPayloadSchema.parse(event.payload)
+        : null;
+    const last = threadEvents.findLast((event) => asked(event)?.workerId === id);
+    const events = threadEvents.map((event) =>
+      event === last ? { ...event, payload: { ...asked(event), prompt: undefined } } : event,
+    );
+    feed.state = { ...ready, recording: foldLog(events, NOW) };
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(view({ ...rowOf("invoice-pdf"), open: false }));
+    await user.click(screen.getByRole("button", { name: "New Thread With This Context" }));
+    expect(onGoOn.mock.calls).toEqual([[expect.objectContaining({ request: null })]]);
   });
 
   it("has no message box for a thread that has ended, and one while nobody has said so", () => {

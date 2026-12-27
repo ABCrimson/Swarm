@@ -561,6 +561,12 @@
     line-height: 20px;
   }
 
+  /* A title reads like the sentence around it, and must be told from it. */
+  .new-from > bdi {
+    color: var(--color-fg-bright);
+    font-weight: 500;
+  }
+
   /* Why it is held, and beside it what lets it go. */
   .queue-note:has(+ .button) {
     display: inline-block;

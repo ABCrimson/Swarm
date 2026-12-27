@@ -2,11 +2,14 @@
 // outlives the page that starts them, so leaving it and coming back starts
 // nothing twice.
 
+import * as z from "zod";
 import { create } from "zustand";
 import { errorMessage } from "#lib/is-error";
+import { PAGE_ID, pageLives } from "#lib/page-lock";
+import { pageKeys, pageRead, pageWrite } from "#lib/page-store";
 import { AgentSpawnCommandError } from "#lib/tauri";
 import { type NewThread, StartUnknownError, startThread } from "#lib/thread/actions";
-import { type DraftKey, holds, useCompose } from "#store/compose";
+import { type DraftKey, holds, isDraftKey, useCompose } from "#store/compose";
 
 export interface Start {
   /** `unknown`: no answer came, and the thread may run or not. */
@@ -28,6 +31,33 @@ function put(key: DraftKey, start: Start | null): void {
     else next.set(key, start);
     return { starts: next };
   });
+}
+
+/** What a page starts from the box `<draft>`, until it knows how that ended: a page that is reloaded meanwhile never hears it. */
+const START = "swarm.start.";
+const NoteSchema = z.object({ owner: z.string(), prompt: z.string() });
+
+function noteOf(key: DraftKey): z.output<typeof NoteSchema> | null {
+  try {
+    return NoteSchema.parse(JSON.parse(pageRead(START + key) ?? "null"));
+  } catch {
+    return null;
+  }
+}
+
+/** Says of each start whose page is gone that nobody knows how it ended, for as long as its text stands in the box. */
+export async function recallStarts(): Promise<void> {
+  for (const name of pageKeys(START)) {
+    const key = name.slice(START.length);
+    if (!isDraftKey(key)) continue;
+    const note = noteOf(key);
+    if (note !== null && (await pageLives(note.owner))) continue;
+    // It may have been started anew while the windows were asked.
+    if (useStarts.getState().starts.has(key)) continue;
+    const stands = useCompose.getState().drafts.get(key)?.trim() === note?.prompt;
+    if (note !== null && stands) put(key, { state: "unknown", why: "", left: false });
+    else pageWrite(START + key, null);
+  }
 }
 
 /**
@@ -52,6 +82,7 @@ function isSentNow(key: DraftKey, prompt: string): void {
 export async function beginThread(key: DraftKey, request: NewThread): Promise<string | null> {
   if (useStarts.getState().starts.get(key)?.state === "starting") return null;
   put(key, { state: "starting", why: "", left: false });
+  pageWrite(START + key, JSON.stringify({ owner: PAGE_ID, prompt: request.prompt }));
   try {
     const id = await startThread(request);
     const { drafts, setDraft } = useCompose.getState();
@@ -59,10 +90,13 @@ export async function beginThread(key: DraftKey, request: NewThread): Promise<st
     if (drafts.get(key)?.trim() === request.prompt) setDraft(key, "");
     isSentNow(key, request.prompt);
     put(key, null);
+    pageWrite(START + key, null);
     return id;
   } catch (error) {
+    const unknown = error instanceof StartUnknownError;
+    if (!unknown) pageWrite(START + key, null);
     put(key, {
-      state: error instanceof StartUnknownError ? "unknown" : "failed",
+      state: unknown ? "unknown" : "failed",
       why: errorMessage(error),
       left: error instanceof AgentSpawnCommandError && error.workerId !== null,
     });

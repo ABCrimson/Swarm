@@ -357,11 +357,13 @@ export function isIdle(thread: string): boolean {
 }
 
 /**
- * Whether a send that failed with `error` may have arrived all the same: its
- * reply was lost, or is one that nobody here can read.
+ * Whether a command that failed with `error` may have arrived all the same: its
+ * reply was lost, or is one that nobody here can read. A wrapper of `#lib/tauri`
+ * keeps what the transport rejected with as the cause.
  */
 export const mayHaveArrived = (error: unknown): boolean =>
-  isOutcomeUnknown(error) || (isError(error) && error.cause instanceof z.ZodError);
+  isOutcomeUnknown(error) ||
+  (isError(error) && (isOutcomeUnknown(error.cause) || error.cause instanceof z.ZodError));
 
 /**
  * Sends one message, the one way there is. `id` names its bubble in the chat, and
@@ -644,7 +646,7 @@ function flush(): void {
   unwritten.clear();
 }
 
-function isDraftKey(key: string): key is DraftKey {
+export function isDraftKey(key: string): key is DraftKey {
   return key.startsWith("thread:") || key.startsWith("new:") || key.startsWith("ship:");
 }
 

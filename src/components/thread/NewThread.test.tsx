@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NewThread } from "#components/thread/NewThread";
 import type { Threads } from "#hooks/useThreads";
+import { PAGE_ID } from "#lib/page-lock";
 import {
   AgentSpawnCommandError,
   agentProbe,
@@ -17,7 +18,7 @@ import { RpcTimeoutError } from "#lib/transport";
 import { useCompose } from "#store/compose";
 import { useNotices } from "#store/notices";
 import type { Place } from "#store/places";
-import { useStarts } from "#store/starts";
+import { recallStarts, useStarts } from "#store/starts";
 import { NOW, THREADS, threadRecording } from "#test/threads-fixture";
 
 vi.mock("#lib/tauri", async (original) => ({
@@ -261,6 +262,30 @@ describe("NewThread", () => {
     expect(box()).toHaveValue("");
     expect(onStarted).not.toHaveBeenCalled();
     expect(useNotices.getState().notice?.text).toBe("Started: Go");
+  });
+
+  it("says after a reload that a start was under way, until its text is sent or gone", async () => {
+    vi.mocked(agentSpawn).mockReturnValue(new Promise(() => {}));
+    const user = userEvent.setup();
+    const { unmount } = await show();
+    await user.type(box(), "Go{Enter}");
+    // The page that asked is gone, and with it all that it knew.
+    const note = localStorage.getItem("swarm.start.new:");
+    localStorage.setItem("swarm.start.new:", (note ?? "").replace(PAGE_ID, "gone"));
+    unmount();
+    useStarts.setState({ starts: new Map() });
+    await recallStarts();
+    await show();
+    expect(screen.getByRole("alert")).toHaveTextContent(/^No Answer Came/);
+    expect(box()).toHaveValue("Go");
+    vi.mocked(agentSpawn).mockResolvedValue("new-id");
+    await user.click(startButton());
+    await waitFor(() => expect(onStarted).toHaveBeenCalled());
+    expect(localStorage.getItem("swarm.start.new:")).toBeNull();
+    localStorage.setItem("swarm.start.new:", (note ?? "").replace(PAGE_ID, "gone"));
+    await recallStarts();
+    expect(useStarts.getState().starts.size).toBe(0);
+    expect(localStorage.getItem("swarm.start.new:")).toBeNull();
   });
 
   it("goes on from an ended thread with its agent, and says what was not recorded", async () => {

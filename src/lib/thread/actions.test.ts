@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import * as z from "zod";
 import { AgentSpawnCommandError, agentSendTurn, agentSpawn } from "#lib/tauri";
 import {
@@ -16,7 +16,7 @@ import {
 import { isAsleep, isPutAway } from "#lib/thread/rail";
 import type { StatusKind } from "#lib/thread/status";
 import { NO_FACTS, sectionOf, type ThreadRow } from "#lib/thread/threads";
-import { RpcTimeoutError } from "#lib/transport";
+import { RpcConnectionLostError, RpcTimeoutError, transport } from "#lib/transport";
 import { useAgentSessionStore } from "#store/agent-sessions";
 import { useCompose } from "#store/compose";
 import { undoLast, useNotices } from "#store/notices";
@@ -281,6 +281,22 @@ describe("startThread", () => {
     await expect(startThread(request)).rejects.toThrow("No Backend Transport Available");
     expect(agentSendTurn).not.toHaveBeenCalled();
   });
+
+  it.each([new RpcConnectionLostError("agent_spawn"), new RpcTimeoutError("agent_spawn", 30_000)])(
+    "does not call a thread failed whose answer was lost on the way: $name",
+    async (error) => {
+      // The command itself, which wraps whatever the transport rejects with.
+      const { agentSpawn: real } = await vi.importActual<typeof import("#lib/tauri")>("#lib/tauri");
+      vi.mocked(agentSpawn).mockImplementationOnce(real);
+      vi.stubGlobal("isTauri", true);
+      const invoke = vi.spyOn(transport, "invoke").mockRejectedValue(error);
+      onTestFinished(() => {
+        invoke.mockRestore();
+        vi.unstubAllGlobals();
+      });
+      await expect(startThread(request)).rejects.toThrow(StartUnknownError);
+    },
+  );
 
   it("puts a first message that was refused into the thread's box", async () => {
     vi.mocked(agentSendTurn).mockRejectedValueOnce(new Error("The Queue Is Full"));

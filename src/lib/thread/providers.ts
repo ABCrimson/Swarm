@@ -56,12 +56,13 @@ export const TRUST_TIERS = {
     },
     standard: {
       label: "Standard",
-      explanation: "Every Gated Action Asks You First; File Writes Are Sandboxed To The Worktree.",
+      explanation:
+        "Every Gated Action Asks You First; File Writes Are Sandboxed To The Folder It Works In.",
     },
     write_enabled: {
       label: "Write-Enabled",
       explanation:
-        "The Model Asks Only When It Decides To; File Writes Are Sandboxed To The Worktree.",
+        "The Model Asks Only When It Decides To; File Writes Are Sandboxed To The Folder It Works In.",
     },
   },
 } as const satisfies Record<
