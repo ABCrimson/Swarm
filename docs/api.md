@@ -151,7 +151,7 @@ Application code never calls `invoke` or `listen` from `@tauri-apps/api` directl
 | [`write_file`](#write_file) | `path`, `content`, provenance | `void` | **Denied** |
 | [`get_metrics`](#get_metrics) | none | `MetricsSnapshot` | Allowed |
 | [`events_since`](#events_since) | `afterSeq`, `limit?` | `StoredEvent[]` | Allowed |
-| [`worker_events`](#worker_events) | `workerId`, `beforeSeq?`, `types?`, `limit?`, `maxBytes?` | `WorkerEventsPage` | Allowed |
+| [`worker_events`](#worker_events) | `workerId`, `beforeSeq?`, `afterSeq?`, `types?`, `limit?`, `maxBytes?` | `WorkerEventsPage` | Allowed |
 | [`startup_notices`](#startup_notices) | none | `SystemLogPayload[]` | Allowed |
 | [`bus_send`](#bus_send) | `fromWorkerId`, `toWorkerId?`, `topic`, `payload`, `causeSeq?` | `0` | Allowed |
 | [`bus_list_channels`](#bus_list_channels) | none | `string[]` | Allowed |
@@ -1936,7 +1936,7 @@ Returns one worker's **persisted** envelopes, the newest page first, in the shap
 
 **An empty page is not the end.** A page also ends when it has looked for 1 s, and may have found nothing by then. Only `nextBefore: null` is the end: `afterSeq` was reached, or the worker's `worker_spawned`, or, for a worker whose `worker_spawned` the log does not hold, the log's first row. So when all pages are read without `types` and `afterSeq` and the oldest event is not a `worker_spawned`, the beginning is not in this log. An id that the log does not know has only empty pages.
 
-**A long tool result comes cut.** An `agent_tool_result` whose `content` holds more than 32 KiB of text keeps the first 32 KiB (`TOOL_RESULT_CAP`), and its payload then says `truncated: true`. A Codex item keeps its `command` and `changes` whole, because they name the call that the result belongs to. `events_since({ afterSeq: seq - 1, limit: 1 })` brings the same row whole.
+**A long tool result comes cut.** An `agent_tool_result` whose `content` holds more than 32 KiB of text keeps the first 32 KiB (`TOOL_RESULT_CAP`), and its payload then says `truncated: true`. A Codex item keeps its `command` and `changes` whole, because they name the call that the result belongs to. `events_since({ afterSeq: seq - 1, limit: 1 })` brings the same row whole. The thread view says "Only The First 32 KB Are Here" under a cut one.
 
 ```typescript
 // One thread, read back to its first event

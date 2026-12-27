@@ -224,7 +224,8 @@ any thread/task ──EventSink::emit / emit_with / emit_awaiting_seq──▶ o
   (and defaulting to) 5000 per call. Clients use it for gap backfill; `swarmd` for connection replay.
 - **One thread:** `worker_events(workerId, beforeSeq?, afterSeq?, ...)` returns one worker's persisted rows, newest page
   first, bounded in rows, bytes and time, with a tool result over 32 KiB cut and marked. The thread view uses it
-  for a thread that began before the loaded log. No index names the worker, so it reads through the log and is
+  for a thread that began before the loaded log, and shows it joined with what that log has
+  ([A Thread That Began Before The Loaded Log](threads.md#a-thread-that-began-before-the-loaded-log)). No index names the worker, so it reads through the log and is
   never a read for each row of a list ([Reading One Thread](performance.md#reading-one-thread)).
 - **Receipts:** a terminal outcome is its own event (`ship_settled`, `agent_turn_settled`,
   `agent_permission_resolved`), never a flag on a stream event; the frontend awaits it with `waitFor`.

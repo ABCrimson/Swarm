@@ -1,6 +1,6 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { StepRow } from "#components/thread/StepRow";
 import type { PermissionRequest, ToolCall } from "#lib/recorder/recording";
 import { type StepKind, type TurnItem, turnsOf } from "#lib/thread/turns";
@@ -22,12 +22,14 @@ function step(
   {
     ran = true,
     result = null as unknown,
+    cut = false,
     ...more
-  }: Partial<ToolCall> & { ran?: boolean | null; result?: unknown } = {},
+  }: Partial<ToolCall> & { ran?: boolean | null; result?: unknown; cut?: boolean } = {},
 ): Step {
   if (someStep === undefined) throw new Error("No step");
   const call = { ...someStep.call, name, input, at: NOW, end: NOW + 4200, failed: false, ...more };
-  return { ...someStep, seq: 7, at: NOW, step: kind, ran, call, result: () => result };
+  const back = { result: () => result, cut: () => cut };
+  return { ...someStep, seq: 7, at: NOW, step: kind, ran, call, ...back };
 }
 function ask(outcome: PermissionRequest["outcome"], answer: Ask["answer"] = null): Ask {
   if (someAsk === undefined) throw new Error("No request");
@@ -211,6 +213,78 @@ describe("StepRow", () => {
     if (item.call.failed) {
       expect(screen.getByText("Exit Code 2")).toBeVisible();
     }
+  });
+
+  describe("a result of which only the beginning is here", () => {
+    const SENTENCE = "Only The First 32 KB Are Here";
+    const claude = { name: "Bash", result: "first\nlast\n" };
+    const codex = {
+      name: "commandExecution",
+      result: { aggregatedOutput: "first\nlast\n", exitCode: 1 },
+    };
+    const open = async ({ name, result }: typeof claude | typeof codex, cut = true) => {
+      const item = step(name, { command: "ls" }, "command", { result, cut });
+      await userEvent.setup().click(row(item));
+      const [run, back] = document.querySelectorAll("pre");
+      if (run === undefined || back === undefined) throw new Error("No output");
+      return { run, back };
+    };
+    /** What lands on the clipboard; null where the browser copies the selection as it is. */
+    const copied = (from: Node, to: Node, end = to.childNodes.length): string | null => {
+      getSelection()?.setBaseAndExtent(from, 0, to, end);
+      const setData = vi.fn();
+      const isLeft = fireEvent.copy(from, { clipboardData: { setData } });
+      expect(isLeft).toBe(setData.mock.calls.length === 0);
+      return setData.mock.calls[0]?.[1] ?? null;
+    };
+
+    it.each([
+      ["Claude Code", claude],
+      ["Codex", codex],
+    ])("says so under it: %s", async (_, given) => {
+      const { back } = await open(given);
+      const said = screen.getByText(SENTENCE);
+      expect(said).toBeVisible();
+      expect(back.closest("section")?.nextElementSibling).toBe(said);
+    });
+
+    it("says nothing under a whole one", async () => {
+      const { run, back } = await open(claude, false);
+      expect(screen.queryByText(SENTENCE)).toBeNull();
+      expect(copied(run, back)).toBeNull();
+    });
+
+    it("says so in a copy that ends where it does", async () => {
+      const { run, back } = await open(codex);
+      const said = screen.getByText(SENTENCE);
+      expect(copied(back, back)).toBe(`first\nlast\n\n${SENTENCE}`);
+      // From above it, and with the end where a third click puts it.
+      expect(copied(run, back)).toMatch(new RegExp(`^ls\\s*first\nlast\n\n${SENTENCE}$`));
+      expect(copied(back, said, 0)).toBe(`first\nlast\n\n${SENTENCE}`);
+    });
+
+    it("takes an end before blank lines for the end", async () => {
+      const { back } = await open({ name: "Bash", result: "last\n\n\n" });
+      const text = document.createTreeWalker(back, NodeFilter.SHOW_TEXT).nextNode();
+      if (text === null) throw new Error("No text");
+      expect(copied(text, text, "last".length)).toBe(`last\n\n${SENTENCE}`);
+    });
+
+    it("leaves any other copy as it is", async () => {
+      const { run, back } = await open(claude);
+      const said = screen.getByText(SENTENCE);
+      const text = document.createTreeWalker(back, NodeFilter.SHOW_TEXT).nextNode();
+      if (text === null) throw new Error("No text");
+      expect(copied(text, text, 3)).toBeNull();
+      expect(copied(run, run)).toBeNull();
+      expect(copied(back, said)).toBeNull();
+      // A field has a selection of its own.
+      const field = document.body.appendChild(document.createElement("textarea"));
+      getSelection()?.setBaseAndExtent(back, 0, back, back.childNodes.length);
+      const setData = vi.fn();
+      expect(fireEvent.copy(field, { clipboardData: { setData } })).toBe(true);
+      field.remove();
+    });
   });
 
   it("says that nothing came back, and that nothing came back yet", async () => {

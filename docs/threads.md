@@ -309,6 +309,10 @@ own (`ThreadHistory` in `history.ts`), which pages back through `worker_events` 
 - **What the page says of completeness is judged by the recording that it shows** (`recording` of `useThreadTurns`):
   "At Least", the context and the cost, the turn that a kill ended, and what is missing. The shared log would call a
   turn partial that is whole here, and knows nothing of a place that this reader could not read.
+- **A result that came cut says "Only The First 32 KB Are Here" under it** (`cut` of a step). `worker_events` cuts a
+  long one and marks its payload, for both providers alike. A copy that ends where the result ends has the sentence at
+  its end (`sayInCopies` in `StepRow.tsx`), because what is pasted would pass for the whole. Where the shared log or a
+  live event has the same row whole, that one takes the place of the cut one.
 - **`useThreadTurns.generated.test.tsx` holds all of this against a plain model,** over generated logs, dropped events,
   visits, failures and page borders. A failure names its case, and the same number makes the same case again.
 
