@@ -2535,7 +2535,13 @@ mod tests {
         write_file(repo.base(), "secret.txt", "SECRET\n");
         let blob = repo.git(&["rev-parse", "HEAD:README.md"]).stdout_trimmed();
         let index = repo.root().join(".git/index");
-        let absolute = repo.base().join("secret.txt").display().to_string();
+        let mut secret = repo.base().join("secret.txt");
+        if cfg!(unix) {
+            // Git does not follow a link on the way to a file, and the temp directory
+            // of macOS is behind one.
+            secret = secret.canonicalize().unwrap();
+        }
+        let absolute = secret.display().to_string();
         for name in ["../secret.txt", &absolute] {
             fs::write(&index, index_of(name, &blob)).unwrap();
             let plain = String::from_utf8(repo.git(&["diff"]).stdout).unwrap();

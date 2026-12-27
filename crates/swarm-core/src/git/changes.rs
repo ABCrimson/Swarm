@@ -2543,8 +2543,10 @@ mod tests {
     /// top for each of them in such a way that a small index holds it for hours.
     #[test]
     fn test_a_submodule_in_a_deep_folder_does_not_hold_the_read() {
+        // macOS has no path of more than 1,024 bytes.
+        let depth = if cfg!(target_os = "macos") { 400 } else { 900 };
         let mut t = thread("deep-module", &[("a.txt", "one\n")]);
-        let name = format!("{}sub", "a/".repeat(900));
+        let name = format!("{}sub", "a/".repeat(depth));
         let mut dir = t.wt.canonicalize().unwrap();
         for part in name.split('/') {
             dir.push(part);
