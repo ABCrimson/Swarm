@@ -47,9 +47,8 @@ interface Shown {
 /** A press that is not over. */
 interface Pull {
   readonly pointer: number;
-  /** Where it began, and where the transcript stood then. */
-  readonly y: number;
-  readonly top: number;
+  /** Where it began, and then where the thread was last pulled to. */
+  y: number;
   moves: boolean;
 }
 
@@ -222,12 +221,13 @@ export function Spine({
           } catch {
             // It has lifted already, or no hand made it.
           }
-          const top = transcriptOf(tileRef.current)?.scrollTop ?? 0;
-          pullRef.current = { pointer: pointerId, y, top, moves: false };
+          pullRef.current = { pointer: pointerId, y, moves: false };
           handRef.current = { x, y };
           clearTimeout(staysRef.current);
           if (pointerType !== "touch") show({ y: below(y) });
           else {
+            // What a key has shown is not what a tap means.
+            setShown(null);
             staysRef.current = setTimeout(
               () => show({ y: below(handRef.current?.y ?? y) }),
               STAYS_MS,
@@ -254,8 +254,10 @@ export function Spine({
             const scroller = transcriptOf(tileRef.current);
             if (scroller === null) return;
             letGo(scroller);
-            // 0 at the newest and negative above it: down is up to 0, as of a thumb.
-            scroller.scrollTop = pull.top + (by * scroller.scrollHeight) / scroller.clientHeight;
+            // 0 at the newest and negative above it: down is up to 0, as of a thumb. By the last move
+            // and from where it stands: that number is another one after whatever grew below.
+            scroller.scrollTop += (by * scroller.scrollHeight) / scroller.clientHeight;
+            pull.y = y;
           } else if (pointerType !== "touch" || shown !== null) show({ y: below(y) });
         }}
         onPointerUp={(event) => {

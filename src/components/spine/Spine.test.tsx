@@ -214,6 +214,74 @@ describe("Spine", () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 
+  it("pulls from where the thread stands by now, also when an answer came under the hand", () => {
+    render(<Tile />);
+    const log = screen.getByRole("log");
+    const size = { scrollHeight: 10_000, clientHeight: 500 };
+    Object.defineProperties(log, {
+      scrollHeight: { get: () => size.scrollHeight },
+      clientHeight: { get: () => size.clientHeight },
+    });
+    log.scrollTop = -4000;
+    const mouse = { pointerType: "mouse", pointerId: 1, isPrimary: true, button: 0 };
+    fireEvent.pointerDown(slider(), { ...mouse, clientY: 100 });
+    fireEvent.pointerMove(slider(), { ...mouse, clientY: 90 });
+    // The browser holds the words where they are while 1,000 px grow under them.
+    size.scrollHeight += 1000;
+    log.scrollTop -= 1000;
+    fireEvent.pointerMove(slider(), { ...mouse, clientY: 89 });
+    expect(log.scrollTop).toBe(-5222);
+  });
+
+  it("takes a press for a pull from 4 px on", () => {
+    render(<Tile />);
+    const log = screen.getByRole("log");
+    Object.defineProperties(log, { scrollHeight: { value: 1000 }, clientHeight: { value: 500 } });
+    log.scrollTop = -300;
+    const mouse = { pointerType: "mouse", pointerId: 1, isPrimary: true, button: 0 };
+    fireEvent.pointerDown(slider(), { ...mouse, clientY: 100 });
+    fireEvent.pointerMove(slider(), { ...mouse, clientY: 97 });
+    expect(log.scrollTop).toBe(-300);
+    fireEvent.pointerUp(slider(), { ...mouse, clientY: 97 });
+    expect(onSelect).toHaveBeenCalledOnce();
+    fireEvent.pointerDown(slider(), { ...mouse, clientY: 100 });
+    fireEvent.pointerMove(slider(), { ...mouse, clientY: 96 });
+    expect(log.scrollTop).toBe(-308);
+    fireEvent.pointerUp(slider(), { ...mouse, clientY: 96 });
+    expect(onSelect).toHaveBeenCalledOnce();
+  });
+
+  it("says nothing to a finger that pulls for long, or that has gone", () => {
+    vi.useFakeTimers();
+    render(<Tile />);
+    tall();
+    const finger = { pointerType: "touch", pointerId: 1, isPrimary: true, button: 0 };
+    fireEvent.pointerDown(slider(), { ...finger, clientY: 100 });
+    fireEvent.pointerMove(slider(), { ...finger, clientY: 80 });
+    act(() => vi.advanceTimersByTime(300));
+    expect(document.querySelector(".loupe")).toBeNull();
+    fireEvent.pointerUp(slider(), { ...finger, clientY: 80 });
+    fireEvent.pointerDown(slider(), { ...finger, clientY: 100 });
+    fireEvent.pointerUp(slider(), { ...finger, clientY: 100 });
+    act(() => vi.advanceTimersByTime(300));
+    expect(document.querySelector(".loupe")).toBeNull();
+  });
+
+  it("selects what a finger tapped, and not what a key has shown before", () => {
+    render(<Tile />);
+    tall();
+    const finger = { pointerType: "touch", pointerId: 1, isPrimary: true, button: 0, clientY: 890 };
+    fireEvent.pointerDown(slider(), finger);
+    fireEvent.pointerUp(slider(), finger);
+    const tapped = onSelect.mock.lastCall;
+    act(() => slider().focus());
+    fireEvent.keyDown(slider(), { key: "Home" });
+    fireEvent.pointerDown(slider(), finger);
+    fireEvent.pointerUp(slider(), finger);
+    expect(tapped).not.toEqual([seqAt(0)]);
+    expect(onSelect).toHaveBeenLastCalledWith(...(tapped ?? []));
+  });
+
   it("lets go of the thread when the system takes the finger, and selects nothing", () => {
     render(<Tile />);
     const log = screen.getByRole("log");

@@ -22,7 +22,7 @@ import { readingPlacesAtom } from "#store/places";
 import { type Selected, selectedEventAtom } from "#store/selection";
 import { useThreadFacts } from "#store/thread-facts";
 import { withFingers } from "#test/finger.browser";
-import { NOW, THREADS, threadRecording } from "#test/threads-fixture";
+import { NOW, THREADS, threadEvents, threadRecording } from "#test/threads-fixture";
 
 const recording = threadRecording();
 const feed = vi.hoisted(() => ({
@@ -480,6 +480,62 @@ describe("the record as a slider", () => {
     expect(Math.abs(scroller.scrollTop - scrollTop - 60)).toBeLessThan(1);
     await frames(8);
     expect(Math.abs(scroller.scrollTop - scrollTop - 60)).toBeLessThan(1);
+  });
+
+  it("goes on with the hand past an answer that comes in the middle of a pull", async () => {
+    await page.viewport(1440, 480);
+    const thread = rowOf("tides");
+    await open(thread);
+    point("pointerdown", 300);
+    point("pointermove", 280);
+    await frames(4);
+    // A message that waits stands after the turn that works.
+    const own = turnsOf(recording, thread.id, null);
+    const turn = own.findLast(({ unstarted }) => unstarted === null)?.turn;
+    const newest = threadEvents.at(-1);
+    if (turn === undefined || newest === undefined || feed.state === null)
+      throw new Error("No turn");
+    const text = "The table is read from the cache.\n\n".repeat(20);
+    const answer = {
+      ...newest,
+      seq: newest.seq + 1,
+      type: "agent_block",
+      payload: {
+        workerId: thread.id,
+        turnId: turn.id,
+        blockIndex: 90,
+        kind: "text",
+        content: { type: "text", text },
+      },
+    };
+    const { scrollHeight } = log();
+    feed.state = { ...feed.state, recording: threadRecording([answer]) };
+    await open({ ...thread });
+    expect(log().scrollHeight).toBeGreaterThan(scrollHeight + 400);
+    const prompts = [...tile().querySelectorAll(".prompt")];
+    const read = prompts.find((row) => isInSight(row)) ?? find(".late .step");
+    const was = below(read);
+    point("pointermove", 279);
+    const by = log().scrollHeight / log().clientHeight;
+    expect(Math.abs(below(read) - was - by)).toBeLessThan(2);
+    point("pointerup", 279);
+  });
+
+  it("leaves what it brought into view to a hand that pulls", async () => {
+    await page.viewport(1440, 480);
+    await open(rowOf("invoice-pdf"));
+    // Every turn is drawn once, so that none gets another height under the hand.
+    log().scrollTop = -10_000;
+    await frames(12);
+    log().scrollTop = 0;
+    await frames(12);
+    bringTo(() => find(`[data-turn="${first.id}"] > .prompt`));
+    point("pointerdown", 300);
+    point("pointermove", 310);
+    const at = log().scrollTop;
+    await frames(8);
+    expect(Math.abs(log().scrollTop - at)).toBeLessThan(1);
+    point("pointerup", 310);
   });
 
   it("selects no words when a hand pulls across them", async () => {
