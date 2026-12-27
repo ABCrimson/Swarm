@@ -17,6 +17,7 @@ import type {
 import { agentPermissionRespond, agentSendTurn, invoke, listAgentSessions } from "#lib/tauri";
 import { useAgentSessionStore } from "#store/agent-sessions";
 import { installIntersectionObserver } from "#test/intersection-observer";
+import { isLive } from "#test/is-live";
 
 vi.mock(import("#lib/tauri"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -153,7 +154,7 @@ describe("Allow beside a listed question", () => {
     expect(invoke).toHaveBeenCalledExactlyOnceWith("events_since", { afterSeq: SEQ - 1, limit: 1 });
     expect(allow()).toBeDisabled();
     expect(allow()).toHaveAccessibleDescription(/Reading The Whole Request…/);
-    expect(deny()).toBeEnabled();
+    expect(isLive(deny())).toBe(true);
     // Seeing all of the part frees nothing, now or later.
     fireEvent.click(screen.getByRole("button", { name: "Show All" }));
     expect(allow()).toBeDisabled();
@@ -172,7 +173,7 @@ describe("Allow beside a listed question", () => {
     expect(row).toHaveTextContent("rm -rf /");
     expect(allow()).toBeDisabled();
     await arm();
-    expect(allow()).toBeEnabled();
+    expect(isLive(allow())).toBe(true);
   });
 
   it("arms again from the moment the rest of the request is on screen, while Deny stays live", async () => {
@@ -196,10 +197,10 @@ describe("Allow beside a listed question", () => {
     );
 
     expect(allow()).toBeDisabled();
-    expect(deny()).toBeEnabled();
+    expect(isLive(deny())).toBe(true);
     expect(deny()).toHaveFocus();
     await arm();
-    expect(allow()).toBeEnabled();
+    expect(isLive(allow())).toBe(true);
   });
 
   it.each([
@@ -242,7 +243,7 @@ describe("Allow beside a listed question", () => {
     // Retry left with the read that succeeded; the keyboard did not fall to <body>.
     expect(screen.getByRole("textbox", { name: "Message Codex" })).toHaveFocus();
     await arm();
-    expect(allow()).toBeEnabled();
+    expect(isLive(allow())).toBe(true);
     fireEvent.click(deny());
     expect(agentPermissionRespond).toHaveBeenCalledExactlyOnceWith(W, "r1", "deny");
   });
@@ -266,7 +267,7 @@ describe("Allow beside a listed question", () => {
     expect(row).toHaveTextContent("/repo/a.ts");
     expect(allow()).toBeDisabled();
     await arm();
-    expect(allow()).toBeEnabled();
+    expect(isLive(allow())).toBe(true);
   });
 
   it("does not take a result without its call for the patch", async () => {
@@ -297,7 +298,7 @@ describe("Allow beside a listed question", () => {
     await settle();
     expect(allow()).toBeDisabled();
     await arm();
-    expect(allow()).toBeEnabled();
+    expect(isLive(allow())).toBe(true);
   });
 
   it("stays off, and says so, when the log has no such patch", async () => {
@@ -310,7 +311,7 @@ describe("Allow beside a listed question", () => {
     expect(allow()).toHaveAccessibleDescription(
       "The File Changes Could Not Be Found In The Log. Deny Still Works.",
     );
-    expect(deny()).toBeEnabled();
+    expect(isLive(deny())).toBe(true);
   });
 
   it.each([
@@ -330,14 +331,14 @@ describe("Allow beside a listed question", () => {
     expect(allow()).toHaveAccessibleDescription(
       "The File Changes Could Not Be Found In The Log. Deny Still Works.",
     );
-    expect(deny()).toBeEnabled();
+    expect(isLive(deny())).toBe(true);
 
     vi.mocked(invoke).mockResolvedValue([patchEvent(100, W, "/repo/a.ts")]);
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await settle();
     await arm();
     expect(screen.getByRole("group", { name: /fileChange/ })).toHaveTextContent("/repo/a.ts");
-    expect(allow()).toBeEnabled();
+    expect(isLive(allow())).toBe(true);
   });
 
   it("shows the file change that waits, read back or heard", async () => {
@@ -376,7 +377,7 @@ describe("Allow beside a listed question", () => {
       );
       const row = screen.getByRole("group", { name: /fileChange/ });
       expect(row).not.toHaveTextContent("/repo/");
-      expect(deny()).toBeEnabled();
+      expect(isLive(deny())).toBe(true);
       unmount();
     }
   });
@@ -425,7 +426,7 @@ describe("Allow beside a listed question", () => {
       expect(row).toHaveTextContent("(Not Received Yet)");
       expect(row).not.toHaveTextContent("/repo/later.ts");
       expect(allow()).toBeDisabled();
-      expect(deny()).toBeEnabled();
+      expect(isLive(deny())).toBe(true);
     },
   );
 
@@ -440,7 +441,7 @@ describe("Allow beside a listed question", () => {
     expect(allow()).toHaveAccessibleDescription(
       "The File Changes Could Not Be Read. Deny Still Works.",
     );
-    expect(deny()).toBeEnabled();
+    expect(isLive(deny())).toBe(true);
     expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
   });
 });
@@ -454,13 +455,13 @@ describe("an answer to a listed question", () => {
     act(() => {
       // The window comes forward, and the same task's click finds the button as it was drawn.
       window.dispatchEvent(new Event("focus"));
-      expect(allow()).toBeEnabled();
+      expect(isLive(allow())).toBe(true);
       allow().click();
     });
     await settle();
 
     expect(agentPermissionRespond).not.toHaveBeenCalled();
-    expect(allow()).toBeDisabled();
+    expect(isLive(allow())).toBe(false);
   });
 
   it("reads the list when it failed, and offers nothing the server has closed", async () => {
@@ -543,7 +544,7 @@ describe("a listed question with a deadline", () => {
     hydrate(due());
     render(<AgentChat workerId={W} />);
     await arm();
-    expect(allow()).toBeEnabled();
+    expect(isLive(allow())).toBe(true);
     expect(listAgentSessions).not.toHaveBeenCalled();
 
     await act(() => vi.advanceTimersByTimeAsync(60_000));
@@ -563,7 +564,7 @@ describe("a listed question with a deadline", () => {
 
     await act(() => vi.advanceTimersByTimeAsync(10_000));
     expect(listAgentSessions).toHaveBeenCalledTimes(1);
-    expect(allow()).toBeEnabled();
+    expect(isLive(allow())).toBe(true);
     await act(() => vi.advanceTimersByTimeAsync(30_000));
     expect(listAgentSessions).toHaveBeenCalledTimes(2);
     await act(() => vi.advanceTimersByTimeAsync(3_600_000));
@@ -584,7 +585,7 @@ describe("a listed question whose seq the log has not given", () => {
       expect(listAgentSessions).toHaveBeenCalledTimes(tries);
       expect(allow()).toBeDisabled();
       // Deny is armed after its first 500 ms, and nothing that is missing holds it.
-      if (tries > 0) expect(deny()).toBeEnabled();
+      if (tries > 0) expect(isLive(deny())).toBe(true);
       await act(() => vi.advanceTimersByTimeAsync(1));
       expect(listAgentSessions).toHaveBeenCalledTimes(tries + 1);
     }
@@ -602,7 +603,7 @@ describe("a listed question whose seq the log has not given", () => {
     await act(() => vi.advanceTimersByTimeAsync(250));
     expect(listAgentSessions).toHaveBeenCalledTimes(WAITS.length + 1);
     await arm();
-    expect(allow()).toBeEnabled();
+    expect(isLive(allow())).toBe(true);
   });
 
   it.each([
@@ -620,7 +621,7 @@ describe("a listed question whose seq the log has not given", () => {
     expect(allow()).toHaveAccessibleDescription(
       "The Session List Could Not Be Read, So This Request Cannot Be Allowed. Deny Still Works.",
     );
-    expect(deny()).toBeEnabled();
+    expect(isLive(deny())).toBe(true);
     expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
   });
 
@@ -647,7 +648,7 @@ describe("a listed question whose seq the log has not given", () => {
 
     expect(listAgentSessions).toHaveBeenCalledTimes(1);
     expect(invoke).not.toHaveBeenCalled();
-    expect(allow()).toBeEnabled();
+    expect(isLive(allow())).toBe(true);
   });
 
   it("stops asking when the question is answered elsewhere, and offers no button", async () => {
@@ -724,7 +725,7 @@ describe("a request whose content changes under an armed Allow", () => {
     );
     render(<AgentChat workerId={W} />);
     await arm();
-    expect(allow()).toBeEnabled();
+    expect(isLive(allow())).toBe(true);
 
     // That one was over by then, and another one waited.
     act(() => {
@@ -732,7 +733,7 @@ describe("a request whose content changes under an armed Allow", () => {
       S.applyEvent(call(6003, "/etc/passwd"));
     });
     expect(screen.getByRole("group", { name: /fileChange/ })).toHaveTextContent("/etc/passwd");
-    expect(deny()).toBeEnabled();
+    expect(isLive(deny())).toBe(true);
     fireEvent.click(allow());
     await settle();
     expect(agentPermissionRespond).not.toHaveBeenCalled();
@@ -747,7 +748,7 @@ describe("a request whose content changes under an armed Allow", () => {
     hydrate(list(question()));
     render(<AgentChat workerId={W} />);
     await arm();
-    expect(allow()).toBeEnabled();
+    expect(isLive(allow())).toBe(true);
 
     act(() =>
       useAgentSessionStore.getState().applyEvent({
@@ -789,7 +790,7 @@ describe("a Codex command request", () => {
     render(<AgentChat workerId={W} />);
     await arm();
 
-    expect(allow()).toBeEnabled();
+    expect(isLive(allow())).toBe(true);
   });
 });
 

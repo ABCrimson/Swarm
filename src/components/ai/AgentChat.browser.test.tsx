@@ -15,6 +15,7 @@ import { page, userEvent } from "vitest/browser";
 import { AgentChat } from "#components/ai/AgentChat";
 import { agentPermissionRespond, listAgentSessions } from "#lib/tauri";
 import { useAgentSessionStore } from "#store/agent-sessions";
+import { isLive } from "#test/is-live";
 
 vi.mock(import("#lib/tauri"), { spy: true });
 // One try at once, where the page waits 7.75 s over five.
@@ -169,8 +170,8 @@ describe("an answer", () => {
 
   it("goes to the question that the press was aimed at, or to none", async () => {
     draw(700, 600, "make one", "make two");
-    await expect.poll(() => allowOf(0).disabled).toBe(false);
-    await expect.poll(() => allowOf(1).disabled).toBe(false);
+    await expect.poll(() => isLive(allowOf(0))).toBe(true);
+    await expect.poll(() => isLive(allowOf(1))).toBe(true);
     const place = middleOf(allowOf(0));
     // A third question pushes the others up: another Allow stands under the pointer.
     ask("q3", "make three");
@@ -180,7 +181,7 @@ describe("an answer", () => {
     await pressAt(place);
     expect(answers()).toEqual([]);
     // Where it stands now it can be allowed again.
-    await expect.poll(() => allowOf(1).disabled).toBe(false);
+    await expect.poll(() => isLive(allowOf(1))).toBe(true);
     await pressAt(middleOf(allowOf(1)));
     expect(answers()).toEqual([["q2", "allow"]]);
   });
@@ -192,7 +193,7 @@ describe("an answer", () => {
     const lines = Array.from({ length: 40 }, (_, line) => `echo step ${line}`);
     draw(width, height, ["sudo rm -rf /srv/production", ...lines].join("\n"));
     const deny = page.getByRole("button", { name: "Deny" });
-    await expect.element(deny).toBeEnabled();
+    await expect.poll(() => isLive(deny.element())).toBe(true);
     const reason = page.getByText(
       "Allow Is Off Until You Have Scrolled To The Start Of This Request.",
     );
@@ -205,8 +206,8 @@ describe("an answer", () => {
     await read();
     log().scrollTop = 0;
     // The row moved, so its buttons begin their half second again.
-    await expect.poll(() => allowOf(0).disabled).toBe(true);
-    await expect.poll(() => allowOf(0).disabled).toBe(false);
+    await expect.poll(() => isLive(allowOf(0))).toBe(false);
+    await expect.poll(() => isLive(allowOf(0))).toBe(true);
     await pressAt(middleOf(allowOf(0)));
     expect(answers()).toEqual([["q1", "allow"]]);
   });
@@ -225,7 +226,7 @@ describe("an answer", () => {
     await read();
     log().scrollTop = 0;
     expect(allowOf(0)).toBeDisabled();
-    await expect.poll(() => allowOf(0).disabled).toBe(false);
+    await expect.poll(() => isLive(allowOf(0))).toBe(true);
   });
 
   it("keeps the focus of a button that came into view with it, and answers its key half a second later", async () => {
@@ -305,6 +306,22 @@ describe("an answer", () => {
         return before - log().scrollTop;
       })
       .toBe(0);
+  /** Makes the transcript `px` high, whatever stands under it. */
+  const heighten = (px: number): void => {
+    const pane = host;
+    if (pane === undefined) throw new Error("No pane");
+    pane.style.blockSize = `${Math.round(boxOf(pane).height - boxOf(log()).height + px)}px`;
+    expect(boxOf(log()).height).toBe(px);
+  };
+  /** From the first line of the request to its last, each on screen for long enough, and back to the end of the chat. */
+  const readThrough = async (): Promise<void> => {
+    // A row has its height once it was drawn.
+    await read();
+    await toItsStart();
+    await read();
+    log().scrollTop = 0;
+    await read();
+  };
   /** 160 commands, the last of which nobody may miss. */
   const LONG = [
     ...Array.from({ length: 160 }, (_, line) => `echo step ${line}`),
@@ -333,7 +350,7 @@ describe("an answer", () => {
   it("answers nothing while the last line lies under the fade at the upper edge", async () => {
     draw(700, 700, "make one", "make two", "make three", "make four");
     await expect.poll(() => page.getByRole("button", { name: "Allow" }).elements().length).toBe(4);
-    await expect.poll(() => allowOf(0).disabled).toBe(false);
+    await expect.poll(() => isLive(allowOf(0))).toBe(true);
     await cutAt(() => (rowsOf(lastValue()).at(-1)?.top ?? 0) - 4);
     expect(getComputedStyle(log()).scrollPaddingTop).toBe("12px");
     await read();
@@ -343,7 +360,7 @@ describe("an answer", () => {
     );
     await pressAt(middleOf(allowOf(0)));
     expect(answers()).toEqual([]);
-    expect(allowOf(3)).toBeEnabled();
+    expect(isLive(allowOf(3))).toBe(true);
   });
 
   it("says how many lines were scrolled past, and leaves Allow free", async () => {
@@ -358,7 +375,7 @@ describe("an answer", () => {
     expect(passed).toBeGreaterThan(1);
     const says = page.getByText(`You Scrolled Past ${passed} Lines`, { exact: true });
     await expect.element(says).toBeVisible();
-    await expect.poll(() => allowOf(0).disabled).toBe(false);
+    await expect.poll(() => isLive(allowOf(0))).toBe(true);
     expect(allowOf(0)).toHaveAccessibleDescription(`You Scrolled Past ${passed} Lines`);
     await pressAt(middleOf(allowOf(0)));
     expect(answers()).toEqual([["q1", "allow"]]);
@@ -373,7 +390,7 @@ describe("an answer", () => {
       log().scrollTop += 200;
       await read();
     }
-    await expect.poll(() => allowOf(0).disabled).toBe(false);
+    await expect.poll(() => isLive(allowOf(0))).toBe(true);
     expect(page.getByText(/You Scrolled Past/).elements()).toHaveLength(0);
     expect(allowOf(0)).not.toHaveAccessibleDescription();
   });
@@ -393,7 +410,7 @@ describe("an answer", () => {
     // It stands above the text, so whoever presses it goes there.
     await userEvent.click(page.getByRole("button", { name: "Show Less" }));
     log().scrollTop = 0;
-    await expect.poll(() => allowOf(0).disabled).toBe(false);
+    await expect.poll(() => isLive(allowOf(0))).toBe(true);
     expect(says.element().textContent).toBe(said);
   });
 
@@ -407,20 +424,63 @@ describe("an answer", () => {
     const showLess = page.getByRole("button", { name: "Show Less" });
     await expect.element(showLess).toBeInTheDocument();
     // As high as the transcript is in a window of 1440 by 900, while a turn runs.
-    const pane = host;
-    if (pane === undefined) throw new Error("No pane");
-    pane.style.blockSize = `${Math.round(boxOf(pane).height - boxOf(log()).height + 146)}px`;
-    await toItsStart();
-    await read();
-    log().scrollTop = 0;
-    await read();
-    await expect.poll(() => allowOf(0).disabled).toBe(false);
+    heighten(146);
+    await readThrough();
+    await expect.poll(() => isLive(allowOf(0))).toBe(true);
     expect(allowOf(0)).not.toHaveAttribute("aria-disabled", "true");
     // The button moved above the text and is the same one, so it keeps the focus.
     expect(showLess.element()).toBe(toggle);
     const text = lastValue().querySelector(".exact-block") ?? log();
     expect(boxOf(showLess.element()).bottom).toBeLessThanOrEqual(boxOf(text).top);
+    // Cut again, the text ends beside Allow as well: its Show All stays above it.
+    await userEvent.click(showLess);
+    expect(toggle).toHaveTextContent("Show All");
+    expect(boxOf(toggle).bottom).toBeLessThanOrEqual(boxOf(text).top);
+    log().scrollTop = 0;
+    await expect.poll(() => isLive(allowOf(0))).toBe(true);
     await pressAt(middleOf(allowOf(0)));
+    expect(answers()).toEqual([["q1", "allow"]]);
+  });
+
+  // The transcript in a window of 1366 by 768 and in one of 1280 by 800, while a turn runs.
+  it.each([
+    [93, "Bash", { command: "make all", description: "Builds every target" }],
+    [93, "Write", { file_path: "/srv/a.txt", content: "one\ntwo\nthree" }],
+    [106, "Bash", { command: "make all", description: "Builds every target" }],
+  ])("offers Allow at the end of a transcript %i px high, for %s", async (px, tool, input) => {
+    draw(480, 420);
+    askFor("q1", tool, input);
+    await expect.element(page.getByRole("button", { name: "Deny" })).toBeInTheDocument();
+    heighten(px);
+    await readThrough();
+    expect(log().scrollTop).toBe(0);
+    await expect.poll(() => isLive(allowOf(0))).toBe(true);
+    await pressAt(middleOf(allowOf(0)));
+    expect(answers()).toEqual([["q1", "allow"]]);
+  });
+
+  it("is reached with Tab after Show Less, whose focus scrolls the row", async () => {
+    draw(700, 420);
+    askFor("q1", "Write", { file_path: "/srv/a.txt", content: "word ".repeat(700) });
+    const showAll = page.getByRole("button", { name: "Show All" });
+    await expect.element(showAll).toBeInTheDocument();
+    // With the keys: WebKit goes on with Tab from what was clicked last, wherever the focus is.
+    const toggle = showAll.element();
+    if (toggle instanceof HTMLElement) toggle.focus();
+    await userEvent.keyboard("{Enter}");
+    heighten(146);
+    await readThrough();
+    log().focus();
+    await userEvent.keyboard("{Tab}");
+    expect(document.activeElement).toHaveTextContent("Show Less");
+    // The row has moved, and its half second runs.
+    await expect.poll(() => isLive(allowOf(0))).toBe(false);
+    await userEvent.keyboard("{Tab}");
+    expect(document.activeElement).toBe(allowOf(0));
+    await userEvent.keyboard("{Enter}");
+    expect(answers()).toEqual([]);
+    await expect.poll(() => isLive(allowOf(0))).toBe(true);
+    await userEvent.keyboard("{Enter}");
     expect(answers()).toEqual([["q1", "allow"]]);
   });
 
@@ -428,7 +488,7 @@ describe("an answer", () => {
     "answers nothing to a held Space that went down before %s had the focus",
     async (name) => {
       draw(700, 600, "make one");
-      await expect.poll(() => allowOf(0).disabled).toBe(false);
+      await expect.poll(() => isLive(allowOf(0))).toBe(true);
       const button = page.getByRole("button", { name }).element();
       if (!(button instanceof HTMLElement)) throw new Error("No button");
       log().focus();
@@ -445,7 +505,7 @@ describe("an answer", () => {
 
   it("answers nothing while the end of what it allows is off the glass, though it was seen", async () => {
     draw(700, 600, "sudo rm -rf /srv/production");
-    await expect.poll(() => allowOf(0).disabled).toBe(false);
+    await expect.poll(() => isLive(allowOf(0))).toBe(true);
     // Another question comes, and in a lower pane the first one's Allow stands at the upper edge.
     ask("q2", "ls");
     await expect.poll(() => page.getByRole("button", { name: "Allow" }).elements().length).toBe(2);
@@ -476,7 +536,7 @@ describe("an answer", () => {
       text.selectNodeContents(row.getByText(tool, { exact: true }).element());
       expect(boxOf(row.element()).right - text.getBoundingClientRect().right).toBeGreaterThan(0);
       expect(row.element().scrollWidth).toBe(row.element().clientWidth);
-      await expect.poll(() => allowOf(0).disabled).toBe(false);
+      await expect.poll(() => isLive(allowOf(0))).toBe(true);
     },
   );
 
@@ -504,7 +564,7 @@ describe("an answer", () => {
 
   it("is free after half a second for a command that is all on screen", async () => {
     draw(390, 420, "make one");
-    await expect.poll(() => allowOf(0).disabled).toBe(false);
+    await expect.poll(() => isLive(allowOf(0))).toBe(true);
     expect(page.getByText(/Allow Is Off/).elements()).toHaveLength(0);
   });
 });

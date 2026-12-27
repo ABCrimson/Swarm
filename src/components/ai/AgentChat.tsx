@@ -293,8 +293,6 @@ function AnswerButton({
 }): React.ReactElement {
   const button = useFocusHandoff(inputRef);
   const { armed, armedNow, round } = useArmed(rowRef);
-  // Reached with Tab it scrolls into view, so its row moves: `disabled` would drop the focus that brought it there.
-  const [focused, setFocused] = useState(false);
   // How the button was armed when the press under way began. The click goes to
   // the button as it is when the press ends, so a slow press aimed at what was
   // there before the button was armed, or before it was armed again, would
@@ -321,17 +319,16 @@ function AnswerButton({
         size="sm"
         variant={variant}
         loading={answering}
-        disabled={held || (!armed && !focused)}
+        disabled={held}
+        // Never `disabled` for the half second: what Tab scrolls to moves the row, and the next Tab would pass the button by.
         aria-disabled={answering || !armed || waits || undefined}
         className="scroll-mt-7"
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
         aria-describedby={describedBy}
         onClick={() => {
           const press = began.current;
           // Each press is asked once.
           began.current = null;
-          // Nothing answers while unarmed, even before the render that disables the button.
+          // Nothing answers while unarmed, even before the render that says so.
           if (!armedNow.current || held || ready?.() === false) return;
           if (press !== null && (!press.armed || press.round !== round.current)) return;
           onPress();
@@ -773,6 +770,12 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
   // A turn this window did not send (it was reloaded mid-turn, or another client sent it) has no pending count, only an id.
   const busy = transcript.pendingTurns > 0 || transcript.currentTurnId !== null;
   const streaming = [...transcript.streaming].filter(([, block]) => block.text.trim());
+  // The turn waits for a person then, and a line under the question would take the room that the last line of its
+  // arguments needs beside Allow. The note over the message box and Cancel go on saying that the turn is not over.
+  const asking = items.some(
+    (item) =>
+      item.kind === "permission" && (item.state === "pending" || item.state === "answering"),
+  );
 
   const send = (formData: FormData) => {
     if (ended) return;
@@ -849,7 +852,7 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
               </div>
             ),
           )}
-          {busy && streaming.length === 0 && <div className={SETTLED}>Working…</div>}
+          {busy && !asking && streaming.length === 0 && <div className={SETTLED}>Working…</div>}
         </div>
       </div>
 

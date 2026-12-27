@@ -72,9 +72,12 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
   number speaks of the arguments alone, not of the provider's own message above them.
 - **Nothing in the classic chat may stand between the last line and Allow.** The transcript is 58 px high while a turn
   runs in a window of 1280 by 720, and both have to be on the glass at once: it has no fade when it is that low, the
-  provider's own words stand above the arguments, Show Less above the text that it folds, and the sentence beside the
-  buttons. Allow keeps its place in the Tab order while its last line is away or its half second runs again: Tab scrolls
-  it into view, that line with it (`scroll-mt-7`), and that moves its row.
+  provider's own words stand above the arguments, the sentence beside the buttons, and "Working…" is not said under a
+  question that waits: the note over the message box and Cancel say that the turn is not over. Show All stands under
+  a value that was never expanded, because Allow waits for it. From then on it stands above the text, as Show Less does.
+  While the half second runs, Allow and Deny are `aria-disabled`, and so is Allow while its last line is away: they keep
+  their place in the Tab order. Tab scrolls Allow into view, that line with it (`scroll-mt-7`), and that moves its row.
+  Allow is `disabled` only until what it would run has been read.
 - **A held button of the card is `aria-disabled`, never `disabled`.** A disabled button loses the focus and hears no press, and
   a press on a held Allow has work to do.
 - **An answer belongs to the `seq` of the question's event.** The provider's request id does not name a question:

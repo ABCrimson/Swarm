@@ -171,8 +171,8 @@ test.describe("Long transcripts", () => {
     await expect.poll(() => isRendered(allow)).toBe(false);
     // Tab from the transcript reaches the oldest row's first control, and
     // focusing it renders the skipped row and scrolls it into view. Allow is
-    // off until the request was on screen, Deny for 500 ms after the rows moved
-    // it, and Tab skips a disabled button.
+    // disabled until the request was on screen, and Tab skips a disabled
+    // button. Deny is only `aria-disabled` for 500 ms after the rows moved it.
     const deny = approval.getByRole("button", { name: "Deny" });
     await expect(deny).toBeEnabled();
     await log.focus();
