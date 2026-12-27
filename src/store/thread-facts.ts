@@ -56,15 +56,19 @@ const isRow = (row: unknown): row is Fields =>
 let rows: ReadonlyMap<string, unknown> = new Map();
 /** What the server has not taken yet, by thread. A field that is undefined leaves the row: JSON has none. */
 const unsaved = new Map<string, Fields>();
-/** The threads whose `seenSeq` an undo set back, which nothing else may do. */
-const setBack = new Set<string>();
+/**
+ * The fields of those that an undo gives back, each with the value that it takes
+ * back. It gives nothing back over another one: that came from somebody since.
+ */
+const takesBack = new Map<string, Fields>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 /** A change that can be undone, until it is saved. */
 interface Step {
   readonly id: string;
-  /** What it was laid over here: earlier changes that were not saved either. */
+  /** What it was laid over here: earlier changes that were not saved either, and what those take back. */
   readonly before: Fields;
+  readonly beforeTook: Fields;
   /** The server's row that it was laid over; null while it was not sent. */
   over: Fields | null;
 }
@@ -79,12 +83,18 @@ function factsOf(row: unknown): ThreadFacts {
   return parsed.success ? parsed.data : NO_FACTS;
 }
 
-/** `row` with what this window changed and has not saved. */
-function laidOver(id: string, row: Fields, at: number): Fields {
-  const change = unsaved.get(id) ?? {};
+/** Whether `row` still holds the value that the undo of its field `name` takes back; undefined when none does. */
+function stands(id: string, row: Fields, name: string): boolean | undefined {
+  const took = takesBack.get(id) ?? {};
+  return Object.hasOwn(took, name) ? Object.is(row[name], took[name]) : undefined;
+}
+
+/** `row` with `change` over it. How far a thread was read goes back only by an undo of just that. */
+function laidOver(id: string, row: Fields, at: number, change: Fields): Fields {
   const known = factsOf(row);
   const { seenSeq, seenAt: _, ...others } = change;
-  const behind = typeof seenSeq === "number" && !setBack.has(id) && known.seenSeq >= seenSeq;
+  const back = stands(id, row, "seenSeq") === true;
+  const behind = typeof seenSeq === "number" && !back && known.seenSeq >= seenSeq;
   return {
     ...row,
     ...(behind ? others : change),
@@ -120,19 +130,44 @@ function kept(all: ReadonlyMap<string, unknown>): ReadonlyMap<string, unknown> {
 const ready = (all: ReadonlyMap<string, unknown>): [string, Fields][] =>
   [...unsaved].filter(([id]) => !all.has(id) || isRow(all.get(id)));
 
-/** What is still to be saved of the thread `id`: `left`, and nothing else. */
-function keepUnsaved(id: string, left: readonly (readonly [string, unknown])[]): void {
+/** What is still to be saved of the thread `id`: `left`, and nothing else. `took` is what its undos take back. */
+function keepUnsaved(
+  id: string,
+  left: readonly (readonly [string, unknown])[],
+  took: Fields = takesBack.get(id) ?? {},
+): void {
   if (left.length === 0) unsaved.delete(id);
   else unsaved.set(id, Object.fromEntries(left));
-  if (left.every(([name]) => name !== "seenSeq")) setBack.delete(id);
+  const names = new Set(left.map(([name]) => name));
+  const still = Object.entries(took).filter(([name]) => names.has(name));
+  if (still.length === 0) takesBack.delete(id);
+  else takesBack.set(id, Object.fromEntries(still));
 }
 
-/** The server has taken `sent` of the thread `id`; what was changed or undone here since has still to go. */
-function taken(id: string, sent: Fields): void {
-  const left = Object.entries(unsaved.get(id) ?? {}).filter(
-    ([name, value]) => !(Object.hasOwn(sent, name) && Object.is(sent[name], value)),
+/** `change` without what an undo would give back over a newer value of `row`. */
+function fitting(id: string, row: Fields, change: Fields): Fields {
+  return Object.fromEntries(
+    Object.entries(change).filter(
+      // One that was read further since keeps that (`laidOver`).
+      ([name]) => name === "seenSeq" || stands(id, row, name) !== false,
+    ),
   );
-  keepUnsaved(id, left);
+}
+
+/**
+ * The server has answered for `asked` of the thread `id`, and has taken `sent` of
+ * it. What was changed or undone here since has still to go, and an undo takes
+ * back what the server holds now.
+ */
+function taken(id: string, asked: Fields, sent: Fields): void {
+  const left = Object.entries(unsaved.get(id) ?? {}).filter(
+    ([name, value]) => !(Object.hasOwn(asked, name) && Object.is(asked[name], value)),
+  );
+  const took = Object.entries(takesBack.get(id) ?? {}).map(([name, value]) => [
+    name,
+    Object.hasOwn(sent, name) ? sent[name] : value,
+  ]);
+  keepUnsaved(id, left, Object.fromEntries(took));
 }
 
 async function save(): Promise<void> {
@@ -141,24 +176,25 @@ async function save(): Promise<void> {
     await withPageLock("swarm-thread-facts", async () => {
       const began = ++asked;
       const all = await stored();
-      const sent = ready(all);
-      if (sent.length === 0) {
-        show(all, began);
-        return;
-      }
-      const at = Date.now();
-      const ids = new Set(sent.map(([id]) => id));
-      laid = [...steps].filter(({ id, over }) => over === null && ids.has(id));
       const rowOf = (id: string): Fields => {
         const row = all.get(id);
         return isRow(row) ? row : { ...NO_FACTS };
       };
+      const asks = ready(all).map(([id, change]) => ({
+        id,
+        change,
+        sent: fitting(id, rowOf(id), change),
+      }));
+      const writes = asks.filter(({ sent }) => Object.keys(sent).length > 0);
+      const at = Date.now();
+      const ids = new Set(writes.map(({ id }) => id));
+      laid = [...steps].filter(({ id, over }) => over === null && ids.has(id));
       for (const step of laid) step.over = rowOf(step.id);
-      for (const id of ids) all.set(id, laidOver(id, rowOf(id), at));
-      const next = kept(all);
-      await writeConfig(KEY, Object.fromEntries(next));
+      for (const { id, sent } of writes) all.set(id, laidOver(id, rowOf(id), at, sent));
+      const next = writes.length === 0 ? all : kept(all);
+      if (writes.length > 0) await writeConfig(KEY, Object.fromEntries(next));
       for (const step of laid) steps.delete(step);
-      for (const [id, change] of sent) taken(id, change);
+      for (const { id, change, sent } of asks) taken(id, change, sent);
       // A read that began meanwhile waits for this lock: `loadThreadFacts` saves while anything is unsaved.
       show(next, began);
     });
@@ -176,8 +212,9 @@ function later(): void {
 /** A thread as it is shown: what the server holds of it, with what changed here since on top. */
 function factsHere(id: string): ThreadFacts {
   const row = rows.get(id);
-  if (!unsaved.has(id)) return factsOf(row);
-  return factsOf(laidOver(id, isRow(row) ? row : { ...NO_FACTS }, Date.now()));
+  const change = unsaved.get(id);
+  if (change === undefined) return factsOf(row);
+  return factsOf(laidOver(id, isRow(row) ? row : { ...NO_FACTS }, Date.now(), change));
 }
 
 /** Shows what the server held at `when`, unless something newer is shown already. */
@@ -191,12 +228,24 @@ function show(all: ReadonlyMap<string, unknown>, when: number): void {
 }
 
 export const useThreadFacts = create<FactsStore>()((set, get) => {
-  /** Lays `part` over what waits to be saved of a thread, without the fields in `gone`. */
-  const change = (id: string, part: Fields, gone: readonly string[] = []): void => {
+  /**
+   * Lays `part` over what waits to be saved of a thread, without the fields in
+   * `gone`. `took` is what an undo takes back with it; what a person changes anew
+   * takes nothing back, but to read on does not make the undo of `seenSeq` another one.
+   */
+  const change = (
+    id: string,
+    part: Fields,
+    gone: readonly string[] = [],
+    took: Fields = {},
+  ): void => {
     const left = Object.entries({ ...unsaved.get(id), ...part }).filter(
       ([name]) => !gone.includes(name),
     );
-    keepUnsaved(id, left);
+    const still = Object.entries(takesBack.get(id) ?? {}).filter(
+      ([name]) => name === "seenSeq" || !Object.hasOwn(part, name),
+    );
+    keepUnsaved(id, left, { ...Object.fromEntries(still), ...took });
     set(({ facts }) => ({ facts: new Map(facts).set(id, factsHere(id)) }));
     later();
   };
@@ -205,7 +254,8 @@ export const useThreadFacts = create<FactsStore>()((set, get) => {
     error: null,
     facts: new Map(),
     update(id, part) {
-      const step: Step = { id, before: unsaved.get(id) ?? {}, over: null };
+      const before = unsaved.get(id) ?? {};
+      const step: Step = { id, before, beforeTook: takesBack.get(id) ?? {}, over: null };
       steps.add(step);
       change(id, { ...part });
       return () => {
@@ -214,18 +264,23 @@ export const useThreadFacts = create<FactsStore>()((set, get) => {
           Object.is(Reflect.get(now, name), value) ? [name] : [],
         );
         if (names.length === 0) return;
-        const { before, over } = step;
+        const { before, beforeTook, over } = step;
         const from = (name: string): Fields | null => (Object.hasOwn(before, name) ? before : over);
         const back = names.flatMap((name) => {
           const row = from(name);
           return row === null ? [] : [[name, row[name]] as const];
         });
-        if (over !== null && names.includes("seenSeq")) setBack.add(id);
+        // Where an earlier undo waits here, the server holds what that one takes back.
+        const waits: Fields = over === null ? beforeTook : { ...part, ...takesBack.get(id) };
+        const took = back.flatMap(([name]) =>
+          Object.hasOwn(waits, name) ? [[name, waits[name]] as const] : [],
+        );
         // What was never sent only leaves what is to be sent.
         change(
           id,
           Object.fromEntries(back),
           names.filter((name) => from(name) === null),
+          Object.fromEntries(took),
         );
       };
     },

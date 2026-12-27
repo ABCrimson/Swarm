@@ -368,6 +368,103 @@ describe("an undo", () => {
     expect(rowOf(A)).toMatchObject({ title: "Named", seenSeq: 3 });
   });
 
+  it("leaves a name that another window gave since, and gives back the rest", async () => {
+    server = { [A]: { title: "First", pinned: true } };
+    const { now, update } = await openWindow();
+    const undo = update(A, { title: "Mine", pinned: false });
+    await written();
+    server = { [A]: { ...Object(rowOf(A)), title: "Theirs" } };
+    undo();
+    await written();
+    expect(rowOf(A)).toMatchObject({ title: "Theirs", pinned: true });
+    expect(now().facts.get(A)).toMatchObject({ title: "Theirs", pinned: true });
+    // Nothing of it waits to be written over a later name.
+    server = { [A]: { ...Object(rowOf(A)), title: "Theirs Again" } };
+    update(A, { settledAt: NOW });
+    await written();
+    expect(rowOf(A)).toMatchObject({ title: "Theirs Again", settledAt: NOW });
+  });
+
+  it("writes nothing when nothing of what it takes back is there any more", async () => {
+    server = { [A]: { title: "First" } };
+    const { now, update } = await openWindow();
+    const undo = update(A, { title: "Mine" });
+    await written();
+    server = { [A]: { title: "Theirs", colour: "blue" } };
+    vi.mocked(writeConfig).mockClear();
+    undo();
+    await written();
+    expect(writeConfig).not.toHaveBeenCalled();
+    expect(server).toEqual({ [A]: { title: "Theirs", colour: "blue" } });
+    expect(now().facts.get(A)?.title).toBe("Theirs");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not stand in the way of a name that is given after it", async () => {
+    server = { [A]: { title: "First" } };
+    const { update } = await openWindow();
+    const undo = update(A, { title: "Mine" });
+    await written();
+    server = { [A]: { title: "Theirs" } };
+    undo();
+    const again = update(A, { title: "Mine After All" });
+    await written();
+    expect(rowOf(A)).toMatchObject({ title: "Mine After All" });
+    again();
+    await written();
+    // It gives back what the server held when its own change was saved.
+    expect(rowOf(A)).toMatchObject({ title: "First" });
+  });
+
+  it("leaves a newer name also when a change laid over it is undone first", async () => {
+    server = { [A]: { title: "First" } };
+    const { now, update } = await openWindow();
+    const undo = update(A, { title: "Mine" });
+    await written();
+    undo();
+    update(A, { title: "Never Sent" })();
+    expect(now().facts.get(A)?.title).toBe("First");
+    server = { [A]: { title: "Theirs" } };
+    await written();
+    expect(rowOf(A)).toMatchObject({ title: "Theirs" });
+  });
+
+  it("gives back one change after the other while the first of the two is on its way", async () => {
+    server = { [A]: { title: "Theirs" } };
+    const { now, update } = await openWindow();
+    const first = update(A, { title: "One" });
+    const second = update(A, { title: "Two" });
+    await written();
+    second();
+    const taken = Promise.withResolvers<void>();
+    vi.mocked(writeConfig).mockImplementationOnce(async (_, value) => {
+      await taken.promise;
+      server = structuredClone(value);
+    });
+    await written();
+    first();
+    taken.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(rowOf(A)).toMatchObject({ title: "One" });
+    expect(now().facts.get(A)?.title).toBe("Theirs");
+    await written();
+    expect(rowOf(A)).toMatchObject({ title: "Theirs" });
+  });
+
+  it("sets what was seen back only where nobody has read further since", async () => {
+    const { markSeen, now, update } = await openWindow();
+    markSeen(A, 10, NOW);
+    await written();
+    const undo = update(A, { snoozedUntil: NOW + 9, seenSeq: 20 });
+    await written();
+    server = { [A]: { ...Object(rowOf(A)), seenSeq: 30 } };
+    undo();
+    markSeen(A, 15, NOW);
+    await written();
+    expect(rowOf(A)).toMatchObject({ snoozedUntil: null, seenSeq: 30 });
+    expect(now().facts.get(A)?.seenSeq).toBe(30);
+  });
+
   it("sends nothing when the save of its change failed", async () => {
     server = { [A]: { title: "Named" } };
     const { now, update } = await openWindow();
