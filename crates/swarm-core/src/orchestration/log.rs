@@ -8,8 +8,9 @@
 //! connection; readers open their own through
 //! [`EventLog::open_readonly`].
 
+use std::ops::Range;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row};
 use serde::Serialize;
@@ -44,6 +45,128 @@ const SEQ_RESERVED_KEY: &str = "seq_reserved";
 /// The columns every range reader selects, in [`StoredEvent`]'s field
 /// order (which is also the live envelope's JSON key order).
 const EVENT_COLUMNS: &str = "seq, ts, origin_worker, cause_seq, type, payload";
+
+/// Whose event a row is: the worker its payload names. `agent_*` events carry
+/// no envelope origin, so the payload is the one place that says it.
+const SUBJECT: &str = "json_extract(payload, '$.workerId')";
+
+/// Payload bytes a page of one worker's events holds, unless a single event is
+/// larger. A client on a slow link has 40 s to take a frame
+/// (`crates/swarmd/src/ws.rs`), so a page stays small enough for one.
+pub const PAGE_BYTES: usize = 1024 * 1024;
+
+/// Seqs of a page's first step. A row can hold megabytes, and SQLite reads all
+/// of a payload to find its worker, so a page begins small; each later step is
+/// twice as long, and so takes about as long as all before it together.
+const FIRST_STEP: u64 = 500;
+
+/// The most seqs a page looks through between two looks at the clock.
+const SCAN_STEP: u64 = 20_000;
+
+/// Time after which a page ends with what it has. No index names the worker,
+/// so a thread that is far down a long log is reached in several pages.
+const PAGE_TIME: Duration = Duration::from_secs(1);
+
+/// Bytes of text one tool result keeps on its way to a client.
+pub const TOOL_RESULT_CAP: usize = 32 * 1024;
+
+/// The fields of a Codex item that name what was done. The page finds the call
+/// that a result is of by them (`mayBeResultOf` in `src/lib/agent-events.ts`),
+/// so they are never cut.
+const NAMES_ITS_CALL: [&str; 2] = ["command", "changes"];
+
+/// How far a page looks at first, and when it stops looking.
+#[derive(Clone, Copy)]
+struct Pace<'a> {
+    /// Seqs of the first step.
+    step: u64,
+    out_of_time: &'a dyn Fn() -> bool,
+}
+
+/// A page while it fills, newest event first.
+struct Filling {
+    events: Vec<StoredEvent>,
+    bytes: usize,
+    limit: usize,
+    max_bytes: usize,
+}
+
+/// One page of one worker's events: `worker_events`' result.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerEventsPage {
+    /// Oldest first inside the page; pages run newest first. Empty when the
+    /// time was up before one was found.
+    pub events: Vec<StoredEvent>,
+    /// `before` of the next page down; `None` once the worker's first event,
+    /// or the log's first row, was read.
+    pub next_before: Option<u64>,
+    /// The newest seq in the log when the page was read.
+    pub as_of_seq: u64,
+}
+
+/// Cuts an `agent_tool_result`'s `content` to [`TOOL_RESULT_CAP`] bytes of text
+/// at a character boundary and marks the payload `"truncated": true`. Returns
+/// whether it did. Text over several blocks shares one budget, and a list ends
+/// where it is spent; keys and short values stay, so what is left keeps its
+/// shape. What names the call that it is of stays whole. The whole result is
+/// the row itself: `events_since{afterSeq: seq - 1, limit: 1}`.
+pub fn cap_tool_result(event_type: &str, payload: &mut serde_json::Value) -> bool {
+    if event_type != "agent_tool_result" {
+        return false;
+    }
+    let Some(content) = payload.get_mut("content") else {
+        return false;
+    };
+    let mut left = TOOL_RESULT_CAP;
+    let cut = match content {
+        serde_json::Value::Object(item) => item
+            .iter_mut()
+            .filter(|(name, _)| !NAMES_ITS_CALL.contains(&name.as_str()))
+            .fold(false, |cut, (_, part)| cut_text(part, &mut left) | cut),
+        text => cut_text(text, &mut left),
+    };
+    if !cut {
+        return false;
+    }
+    payload["truncated"] = serde_json::Value::Bool(true);
+    true
+}
+
+/// Spends `left` on the text in `value`; whether anything was cut.
+fn cut_text(value: &mut serde_json::Value, left: &mut usize) -> bool {
+    /// A string this short is a tag or a name (`"type": "text"`), not text.
+    const SHORT: usize = 64;
+    match value {
+        serde_json::Value::String(text) if text.len() > SHORT => {
+            let cut = text.len() > *left;
+            text.truncate(text.floor_char_boundary(*left));
+            *left -= text.len();
+            cut
+        }
+        serde_json::Value::Array(items) => {
+            let (mut cut, mut kept) = (false, 0);
+            for item in items.iter_mut() {
+                if *left == 0 {
+                    break;
+                }
+                cut |= cut_text(item, left);
+                kept += 1;
+            }
+            cut |= kept < items.len();
+            items.truncate(kept);
+            cut
+        }
+        serde_json::Value::Object(fields) => {
+            let mut cut = false;
+            for field in fields.values_mut() {
+                cut |= cut_text(field, left);
+            }
+            cut
+        }
+        _ => false,
+    }
+}
 
 /// One persisted event row.
 ///
@@ -541,7 +664,7 @@ impl EventLog {
             .prepare_cached(&format!(
                 "SELECT {EVENT_COLUMNS} FROM events \
                  WHERE seq > ? AND seq <= ? AND type IN ({placeholders}) \
-                 AND json_extract(payload, '$.workerId') = ? \
+                 AND {SUBJECT} = ? \
                  ORDER BY seq DESC LIMIT ?"
             ))?
             .query_map(params.as_slice(), StoredEvent::from_row)?
@@ -569,19 +692,141 @@ impl EventLog {
     ) -> Result<Option<u64>, AppError> {
         let seq: Option<i64> = self
             .conn
-            .prepare_cached(
+            .prepare_cached(&format!(
                 "SELECT seq FROM events WHERE type = ?1 \
-                 AND json_extract(payload, '$.workerId') = ?2 ORDER BY seq ASC LIMIT 1",
-            )?
+                 AND {SUBJECT} = ?2 ORDER BY seq ASC LIMIT 1"
+            ))?
             .query_row((event_type, worker_id), |row| row.get(0))
             .optional()?;
         Ok(seq.map(i64::cast_unsigned))
+    }
+
+    /// The newest page of `worker`'s events before the seq `before`, bounded in
+    /// rows, payload bytes and time; `types` narrows it to those event types.
+    /// Events of a tool result that is over [`TOOL_RESULT_CAP`] come cut
+    /// ([`cap_tool_result`]).
+    ///
+    /// Without an index on the worker this looks at every row of the stretch it
+    /// reads, so it is a read for one opened thread, never for a list of them.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::EventLog`] on a SQLite failure.
+    pub fn worker_events_page(
+        &self,
+        worker: Uuid,
+        before: Option<u64>,
+        types: Option<&[String]>,
+        limit: u32,
+        max_bytes: usize,
+    ) -> Result<WorkerEventsPage, AppError> {
+        let started = Instant::now();
+        let out_of_time = || started.elapsed() >= PAGE_TIME;
+        let pace = Pace {
+            step: FIRST_STEP,
+            out_of_time: &out_of_time,
+        };
+        self.page_until(worker, before, types, limit, max_bytes, pace)
+    }
+
+    fn page_until(
+        &self,
+        worker: Uuid,
+        before: Option<u64>,
+        types: Option<&[String]>,
+        limit: u32,
+        max_bytes: usize,
+        pace: Pace<'_>,
+    ) -> Result<WorkerEventsPage, AppError> {
+        // One snapshot for the head, the first event and every step.
+        let snapshot = self.conn.unchecked_transaction()?;
+        let as_of_seq = self.max_seq()?;
+        let worker = worker.to_string();
+        let first = self
+            .find_first_for_worker("worker_spawned", &worker)?
+            .unwrap_or(0);
+        let limit = usize::try_from(limit.max(1)).unwrap_or(usize::MAX);
+        let mut page = Filling {
+            events: Vec::new(),
+            bytes: 0,
+            limit,
+            max_bytes,
+        };
+        // Everything from here up is read; the seq itself is not.
+        let mut above = before.unwrap_or(u64::MAX).min(as_of_seq.saturating_add(1));
+        if types.is_some_and(<[String]>::is_empty) {
+            above = first;
+        }
+        let mut step = pace.step;
+        while above > first {
+            let from = above.saturating_sub(step).max(first);
+            if let Some(stopped) = self.take_step(&worker, from..above, types, &mut page)? {
+                above = stopped;
+                break;
+            }
+            above = from;
+            if (pace.out_of_time)() {
+                break;
+            }
+            step = step.saturating_mul(2).min(SCAN_STEP);
+        }
+        snapshot.finish()?;
+        page.events.reverse();
+        Ok(WorkerEventsPage {
+            events: page.events,
+            next_before: (above > first).then_some(above),
+            as_of_seq,
+        })
+    }
+
+    /// Puts `worker`'s events of `seqs` on `page`, newest first. Returns the
+    /// seq of the last one taken when the next one found no room, and `None`
+    /// when all of `seqs` was read.
+    fn take_step(
+        &self,
+        worker: &str,
+        seqs: Range<u64>,
+        types: Option<&[String]>,
+        page: &mut Filling,
+    ) -> Result<Option<u64>, AppError> {
+        let from = i64::try_from(seqs.start).unwrap_or(i64::MAX);
+        let above = i64::try_from(seqs.end).unwrap_or(i64::MAX);
+        let mut params: Vec<&dyn rusqlite::ToSql> = vec![&from, &above, &worker];
+        let of_types = types.map_or_else(String::new, |types| {
+            params.extend(types.iter().map(|t| t as &dyn rusqlite::ToSql));
+            format!("AND type IN ({})", vec!["?"; types.len()].join(", "))
+        });
+        let mut statement = self.conn.prepare_cached(&format!(
+            "SELECT {EVENT_COLUMNS} FROM events \
+             WHERE seq >= ? AND seq < ? AND {SUBJECT} = ? {of_types} \
+             ORDER BY seq DESC"
+        ))?;
+        let mut rows = statement.query(params.as_slice())?;
+        while let Some(row) = rows.next()? {
+            let full = page.events.len() >= page.limit;
+            if let Some(last) = page.events.last().filter(|_| full) {
+                return Ok(Some(last.seq));
+            }
+            let mut size = row.get_ref(5)?.as_bytes().map_or(0, <[u8]>::len);
+            let mut event = StoredEvent::from_row(row)?;
+            if cap_tool_result(&event.event_type, &mut event.payload) {
+                size = event.payload.to_string().len();
+            }
+            let bytes = page.bytes.saturating_add(size);
+            if let Some(last) = page.events.last().filter(|_| bytes > page.max_bytes) {
+                return Ok(Some(last.seq));
+            }
+            page.bytes = bytes;
+            page.events.push(event);
+        }
+        Ok(None)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
+    use std::cell::Cell;
 
     use super::*;
     use crate::orchestration::engine::SEQ_RESERVATION_BLOCK;
@@ -618,6 +863,329 @@ mod tests {
         // Unattributed provenance round-trips as None, not an error.
         assert_eq!(events[0].origin_worker, None);
         assert_eq!(events[0].cause_seq, None);
+    }
+
+    const ME: Uuid = Uuid::from_u128(1);
+    const OTHER: Uuid = Uuid::from_u128(2);
+
+    /// `worker_spawned` of [`ME`] at seq 1, then `agent_block`s: every third is mine.
+    fn log_of_two(last: u64) -> (EventLog, Vec<u64>) {
+        let mut log = EventLog::open_in_memory().unwrap();
+        append(
+            &mut log,
+            1,
+            "worker_spawned",
+            &serde_json::json!({ "workerId": ME }).to_string(),
+        );
+        let mut mine = vec![1];
+        for seq in 2..=last {
+            let worker = if seq % 3 == 0 { ME } else { OTHER };
+            if worker == ME {
+                mine.push(seq);
+            }
+            append(
+                &mut log,
+                seq,
+                "agent_block",
+                &serde_json::json!({ "workerId": worker }).to_string(),
+            );
+        }
+        (log, mine)
+    }
+
+    /// Every page from the newest down, and the seqs of all of them in order.
+    fn read_down(
+        log: &EventLog,
+        limit: u32,
+        max_bytes: usize,
+    ) -> (Vec<WorkerEventsPage>, Vec<u64>) {
+        let (mut pages, mut before) = (Vec::new(), None);
+        loop {
+            let page = log
+                .worker_events_page(ME, before, None, limit, max_bytes)
+                .unwrap();
+            before = page.next_before;
+            pages.push(page);
+            if before.is_none() {
+                break;
+            }
+        }
+        let seqs = pages
+            .iter()
+            .rev()
+            .flat_map(|page| page.events.iter().map(|e| e.seq))
+            .collect();
+        (pages, seqs)
+    }
+
+    #[test]
+    fn test_worker_pages_run_newest_first_without_a_gap_or_a_repeat() {
+        let (log, mine) = log_of_two(31);
+        for limit in 1..=12 {
+            let (pages, seqs) = read_down(&log, limit, PAGE_BYTES);
+            assert_eq!(seqs, mine, "limit {limit}");
+            assert!(pages.iter().all(|page| page.as_of_seq == 31));
+            assert_eq!(
+                pages[0].events.last().map(|e| e.seq),
+                Some(30),
+                "the newest page is first"
+            );
+        }
+        let (pages, _) = read_down(&log, 11, PAGE_BYTES);
+        assert_eq!(
+            pages.len(),
+            1,
+            "a page that ends at the first event is the last one"
+        );
+    }
+
+    #[test]
+    fn test_a_worker_page_starts_below_before_and_takes_any_edge() {
+        let (log, _) = log_of_two(31);
+        let seqs = |before| {
+            let page = log
+                .worker_events_page(ME, before, None, 2, PAGE_BYTES)
+                .unwrap();
+            (
+                page.events.iter().map(|e| e.seq).collect::<Vec<_>>(),
+                page.next_before,
+            )
+        };
+        assert_eq!(
+            seqs(Some(27)),
+            (vec![21, 24], Some(21)),
+            "before is not in its own page"
+        );
+        assert_eq!(seqs(Some(u64::MAX)), (vec![27, 30], Some(27)));
+        assert_eq!(seqs(Some(1)), (vec![], None));
+        assert_eq!(seqs(Some(0)), (vec![], None));
+    }
+
+    #[test]
+    fn test_an_event_larger_than_the_budget_still_arrives_and_alone() {
+        let mut log = EventLog::open_in_memory().unwrap();
+        for (seq, letters) in [(1, 10), (2, 5000), (3, 10), (4, 10)] {
+            let payload = serde_json::json!({ "workerId": ME, "text": "x".repeat(letters) });
+            append(
+                &mut log,
+                seq,
+                if seq == 1 {
+                    "worker_spawned"
+                } else {
+                    "agent_block"
+                },
+                &payload.to_string(),
+            );
+        }
+        let (pages, seqs) = read_down(&log, 100, 1000);
+        assert_eq!(seqs, [1, 2, 3, 4]);
+        let sizes: Vec<usize> = pages.iter().map(|page| page.events.len()).collect();
+        assert_eq!(
+            sizes,
+            [2, 1, 1],
+            "3 and 4 fit; 2 does not and comes alone; then 1"
+        );
+    }
+
+    #[test]
+    fn test_an_unknown_worker_has_an_empty_last_page() {
+        let (log, _) = log_of_two(31);
+        let page = log
+            .worker_events_page(Uuid::from_u128(9), None, None, 10, PAGE_BYTES)
+            .unwrap();
+        assert!(page.events.is_empty());
+        assert_eq!((page.next_before, page.as_of_seq), (None, 31));
+    }
+
+    /// Its first event is gone (retention): what is left is read to the log's
+    /// first row, and no `worker_spawned` says that the beginning is missing.
+    #[test]
+    fn test_a_worker_whose_first_event_is_gone_is_read_to_the_first_row() {
+        let (log, mine) = log_of_two(31);
+        log.conn
+            .execute("DELETE FROM events WHERE seq < 10", [])
+            .unwrap();
+        let (pages, seqs) = read_down(&log, 3, PAGE_BYTES);
+        assert_eq!(
+            seqs,
+            mine.iter()
+                .copied()
+                .filter(|seq| *seq >= 10)
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            pages
+                .iter()
+                .flat_map(|page| &page.events)
+                .all(|e| e.event_type != "worker_spawned")
+        );
+    }
+
+    #[test]
+    fn test_a_page_that_runs_out_of_time_says_where_to_go_on() {
+        let (mut log, _) = log_of_two(2);
+        for seq in 3..=30 {
+            append(
+                &mut log,
+                seq,
+                "agent_block",
+                &serde_json::json!({ "workerId": OTHER }).to_string(),
+            );
+        }
+        let slow = Pace {
+            step: 8,
+            out_of_time: &|| true,
+        };
+        let page = log
+            .page_until(ME, None, None, 10, PAGE_BYTES, slow)
+            .unwrap();
+        assert!(page.events.is_empty());
+        assert_eq!(page.next_before, Some(23), "one step of 8 seqs below 31");
+        let (mut before, mut found) = (page.next_before, Vec::new());
+        while let Some(at) = before {
+            let page = log
+                .page_until(ME, Some(at), None, 10, PAGE_BYTES, slow)
+                .unwrap();
+            assert!(
+                page.next_before.is_none_or(|next| next < at),
+                "every call gets further"
+            );
+            found.extend(page.events.iter().map(|e| e.seq));
+            before = page.next_before;
+        }
+        assert_eq!(found, [1]);
+    }
+
+    #[test]
+    fn test_a_page_looks_at_twice_as_much_after_each_look_at_the_clock() {
+        let (log, _) = log_of_two(31);
+        let looks = Cell::new(0);
+        let count = || {
+            looks.set(looks.get() + 1);
+            false
+        };
+        let pace = Pace {
+            step: 1,
+            out_of_time: &count,
+        };
+        let page = log
+            .page_until(Uuid::from_u128(9), None, None, 10, PAGE_BYTES, pace)
+            .unwrap();
+        assert_eq!(page.next_before, None);
+        assert_eq!(looks.get(), 6, "1, 2, 4, 8 and 16 seqs, then what is left");
+    }
+
+    #[test]
+    fn test_a_worker_page_holds_only_the_types_asked_for() {
+        let (log, mine) = log_of_two(31);
+        let ask = |types: &[&str]| {
+            let types: Vec<String> = types.iter().map(|&t| t.to_owned()).collect();
+            let page = log
+                .worker_events_page(ME, None, Some(&types), 100, PAGE_BYTES)
+                .unwrap();
+            page.events.iter().map(|e| e.seq).collect::<Vec<_>>()
+        };
+        assert_eq!(ask(&["agent_block"]), mine[1..]);
+        assert_eq!(ask(&["worker_spawned", "agent_block"]), mine);
+        assert_eq!(
+            ask(&["x' OR '1'='1"]),
+            Vec::<u64>::new(),
+            "a type is bound, never spelled into SQL"
+        );
+        assert_eq!(ask(&[]), Vec::<u64>::new(), "no type is no event");
+    }
+
+    #[test]
+    fn test_a_long_tool_result_is_cut_and_marked_and_the_whole_one_is_a_read_away() {
+        let mut log = EventLog::open_in_memory().unwrap();
+        // One byte, then three-byte letters: the cap falls inside a letter.
+        let long = format!("x{}", "€".repeat(TOOL_RESULT_CAP));
+        let payload = serde_json::json!({ "workerId": ME, "toolUseId": "u", "isError": false, "content": long });
+        append(
+            &mut log,
+            1,
+            "worker_spawned",
+            &serde_json::json!({ "workerId": ME }).to_string(),
+        );
+        append(&mut log, 2, "agent_tool_result", &payload.to_string());
+        let page = log
+            .worker_events_page(ME, None, None, 10, PAGE_BYTES)
+            .unwrap();
+        let cut = &page.events[1].payload;
+        let text = cut["content"].as_str().unwrap();
+        assert_eq!(
+            text.len(),
+            TOOL_RESULT_CAP - 1,
+            "cut before the letter it falls in"
+        );
+        assert!(long.starts_with(text));
+        assert_eq!(cut["truncated"], true);
+        assert_eq!(
+            (&cut["toolUseId"], &cut["isError"]),
+            (&payload["toolUseId"], &payload["isError"])
+        );
+        assert_eq!(log.events_since(1, 1).unwrap()[0].payload["content"], long);
+    }
+
+    #[test]
+    fn test_only_a_tool_result_over_the_cap_is_cut() {
+        let at_cap = serde_json::json!({ "content": "x".repeat(TOOL_RESULT_CAP) });
+        let mut same = at_cap.clone();
+        assert!(!cap_tool_result("agent_tool_result", &mut same));
+        assert_eq!(same, at_cap, "not marked either");
+        let long = serde_json::json!({ "content": "x".repeat(TOOL_RESULT_CAP + 1) });
+        let mut call = long.clone();
+        assert!(!cap_tool_result("agent_tool_call", &mut call));
+        assert_eq!(call, long);
+
+        let mut blocks = serde_json::json!({ "content": [
+            { "type": "text", "text": "a".repeat(TOOL_RESULT_CAP - 10) },
+            { "type": "text", "text": "b".repeat(100) },
+            { "type": "text", "text": "c".repeat(100) },
+        ] });
+        assert!(cap_tool_result("agent_tool_result", &mut blocks));
+        assert_eq!(
+            blocks["content"][1],
+            serde_json::json!({ "type": "text", "text": "b".repeat(10) })
+        );
+        assert_eq!(
+            blocks["content"].as_array().unwrap().len(),
+            2,
+            "nothing is left for the third"
+        );
+        assert_eq!(blocks["truncated"], true);
+        let mut nothing = serde_json::json!({});
+        assert!(!cap_tool_result("agent_tool_result", &mut nothing));
+    }
+
+    /// The page ties a result to its call by the command or the files that it names.
+    #[test]
+    fn test_a_cut_result_still_names_the_call_it_is_of() {
+        let command = format!("pwsh.exe -Command '{}'", "echo a; ".repeat(20));
+        let mut ran = serde_json::json!({ "content": {
+            "type": "commandExecution", "id": "c", "status": "failed", "command": command,
+            "aggregatedOutput": "x".repeat(TOOL_RESULT_CAP + 1), "exitCode": 1,
+        } });
+        assert!(cap_tool_result("agent_tool_result", &mut ran));
+        let item = &ran["content"];
+        assert_eq!(
+            item["aggregatedOutput"].as_str().unwrap().len(),
+            TOOL_RESULT_CAP
+        );
+        assert_eq!(item["command"], command);
+        assert_eq!(
+            (&item["status"], &item["exitCode"]),
+            (&"failed".into(), &1.into())
+        );
+
+        let path = format!("/work/{}a.ts", "deep/".repeat(20));
+        let whole = serde_json::json!({ "content": {
+            "type": "fileChange", "id": "p", "status": "completed",
+            "changes": [{ "path": path, "kind": { "type": "update" }, "diff": "+x ".repeat(20_000) }],
+        } });
+        let mut patch = whole.clone();
+        assert!(!cap_tool_result("agent_tool_result", &mut patch));
+        assert_eq!(patch, whole);
     }
 
     #[test]
@@ -1290,5 +1858,97 @@ mod tests {
                 latencies[latencies.len() - 1],
             );
         }
+    }
+
+    /// What one page of a thread costs on a long log: the newest page of a
+    /// thread that speaks all the time, the way down to one that ended long
+    /// ago, and an id that the log does not know. Prints, never asserts.
+    #[test]
+    #[ignore = "latency measurement; run explicitly"]
+    fn measure_worker_events_page_on_a_long_log() {
+        const ROWS: u64 = 300_000;
+        const OLD: Uuid = Uuid::from_u128(100);
+        const BUSY: Uuid = Uuid::from_u128(101);
+        const RUNS: usize = 5;
+
+        let (path, _cleanup) = temp_db();
+        let log = EventLog::open(&path).unwrap();
+        log.conn.execute_batch("BEGIN").unwrap();
+        {
+            let mut insert = log
+                .conn
+                .prepare("INSERT INTO events (seq, ts, type, payload) VALUES (?1, ?1, ?2, ?3)")
+                .unwrap();
+            let (text, output) = ("x".repeat(640), "x".repeat(100 * 1024));
+            for seq in 1..=ROWS {
+                let worker = match seq {
+                    1..=201 => OLD,
+                    _ if seq % 3 == 0 => BUSY,
+                    // 28 others, so that the log holds 30 workers.
+                    _ => Uuid::from_u128(u128::from(seq % 28)),
+                };
+                let (event_type, payload) = if seq == 1 || seq == 204 {
+                    ("worker_spawned", serde_json::json!({ "workerId": worker }))
+                } else if seq % 500 == 0 {
+                    (
+                        "agent_tool_result",
+                        serde_json::json!({ "workerId": worker, "content": output }),
+                    )
+                } else {
+                    (
+                        "agent_block",
+                        serde_json::json!({ "workerId": worker, "text": text }),
+                    )
+                };
+                insert
+                    .execute((seq.cast_signed(), event_type, payload.to_string()))
+                    .unwrap();
+            }
+        }
+        log.conn.execute_batch("COMMIT").unwrap();
+        drop(log);
+
+        let log = EventLog::open_readonly(&path).unwrap();
+        let page = |worker, before| {
+            log.worker_events_page(worker, before, None, 5000, PAGE_BYTES)
+                .unwrap()
+        };
+        let print = |name: &str, run: &dyn Fn() -> String| {
+            let mut said = String::new();
+            let mut times: Vec<Duration> = (0..RUNS)
+                .map(|_| {
+                    let started = Instant::now();
+                    said = run();
+                    started.elapsed()
+                })
+                .collect();
+            times.sort_unstable();
+            println!(
+                "{name}: {said}, min={:?} max={:?}",
+                times[0],
+                times[RUNS - 1]
+            );
+        };
+        print("newest page of a busy thread", &|| {
+            format!("events={}", page(BUSY, None).events.len())
+        });
+        print("down to an old thread's first event", &|| {
+            let (mut calls, mut before) = (0, None);
+            loop {
+                calls += 1;
+                let page = page(OLD, before);
+                before = page.next_before;
+                if before.is_none() {
+                    let first = page.events.first().map(|e| e.seq);
+                    return format!("calls={calls} first={first:?}");
+                }
+            }
+        });
+        print("one call for an unknown id", &|| {
+            format!(
+                "next_before={:?}",
+                page(Uuid::from_u128(9999), None).next_before
+            )
+        });
     }
 }
