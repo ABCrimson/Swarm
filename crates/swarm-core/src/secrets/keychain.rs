@@ -16,7 +16,7 @@ const KEYCHAIN_SERVICE: &str = "swarm";
 /// one; `Entry::new` files every entry in it. A failure is kept for the
 /// life of the process, so a host without a keychain is asked once.
 static NATIVE_STORE: LazyLock<Result<(), Error>> =
-    LazyLock::new(keyring::use_platform_native_store_as_default);
+    LazyLock::new(keyring::use_preferred_store_as_default);
 
 /// Secrets in the OS keychain: Windows Credential Manager, macOS
 /// Keychain, or the Secret Service over D-Bus on Linux.
