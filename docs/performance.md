@@ -41,6 +41,12 @@
 
 The drag of the Recorder's playhead over a 50,000-event log, by engine, and what its long frames in WebKit are: [Measuring It](recorder.md#measuring-it).
 
+### The Record Of A Thread
+
+The slider beside a thread, pulled from its foot to its head over 100 turns with 4,201 events, in the built desktop bundle: a median of 16.7 ms and a p99 of 16.8 ms a frame in Chromium, the same in three runs (2026-12-27, Intel Core Ultra 9 290HX Plus, 1280 x 720). WebKit was not measured. `SWARM_MEASURE=1 pnpm test:e2e --project=chromium e2e/panel.spec.ts -g "Two thousand events"` measures it again, on the dev server; with `CI=1` on the built bundle.
+
+The panel beside a thread is a chunk of its own. `ThreadShell` reads it with `onIdle`, after its first paint, so that neither the first screen nor a press waits for it. What the first screen may weigh is a gate, `pnpm check:first-screen`.
+
 ### Boot
 
 `index.html` loads `src/boot.ts`, which awaits `ensureTemporal()` and only then imports `main.tsx`. WebView2 144, WKWebView with Safari 27.3 and WebKitGTK 2.54, or newer, have `Temporal` and never fetch the polyfill chunk; older ones (the floors are Chromium 136 and WebKit 18.4) load `temporal-polyfill` before the first app module evaluates.

@@ -95,8 +95,8 @@ inferred one.
   (`LaneDraft.runs`), and the worker has ended with the second of the two exits, whichever that is.
 - **The adapters record one cause: the message.** Every event of a CLI turn names its `agent_turn_requested`
   in `causeSeq` (rows of 0.14.1 and older name none), which does not say what led to what inside the turn. So
-  a link in the details is either the log's own `causeSeq` or a join on an id both events carry (tool call,
-  turn, ship), and it always says which. An inferred link must never be drawn like a recorded one. Several
+  a link in the details, or in Why beside a [thread](threads.md#the-panel), is either the log's own `causeSeq` or a
+  join on an id both events carry (tool call, turn, ship), and it always says which. An inferred link must never be drawn like a recorded one. Several
   calls of a turn can share an id, so the rules for joining by one stand in two functions of `payload.ts`: `openCall` for
   a result, and `namedCall` for a question or a refusal. Where a call comes after its question or is not loaded, `#adopt`
   and `#askedUnloaded` in the fold, `calledSo` in `evidence.ts` and `callOfResult` in the store apply them. Where the
