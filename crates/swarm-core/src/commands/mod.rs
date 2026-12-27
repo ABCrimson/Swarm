@@ -36,9 +36,11 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use tokio::sync::{Semaphore, SemaphorePermit};
 use uuid::Uuid;
 
 use crate::Paths;
@@ -308,6 +310,7 @@ impl Registry {
             // Metrics, event log, bus
             entry("get_metrics", metrics::get_metrics, Allowed),
             entry("events_since", orchestration::events_since, Allowed),
+            entry("worker_events", orchestration::worker_events, Allowed),
             entry("startup_notices", orchestration::startup_notices, Allowed),
             entry("bus_send", bus::bus_send, Allowed),
             entry("bus_list_channels", bus::bus_list_channels, Allowed),
@@ -425,6 +428,29 @@ pub(crate) fn parse_uuid(raw: &str) -> Result<Uuid, String> {
     Uuid::parse_str(raw).map_err(|e| format!("Invalid UUID \"{raw}\": {e}"))
 }
 
+/// Pages of one worker's events read at the same time. Each holds a thread of
+/// the blocking pool and a connection to the log for a second or two at most.
+pub(crate) static LOG_READS: Semaphore = Semaphore::const_new(4);
+
+/// How long a log read waits for its place: with the read itself, less than
+/// the 30 s after which a browser gives up (`DEFAULT_RPC_DEADLINE_MS`).
+pub(crate) const LOG_PATIENCE: Duration = Duration::from_secs(10);
+
+/// What a read that found no place answers.
+pub(crate) const TOO_MANY_READS: &str = "Too Many Reads Are Running. Try Again.";
+
+/// A place among `reads`. The permit goes into the blocking closure: a caller
+/// who left does not free a place whose thread still works.
+pub(crate) async fn read_place(
+    reads: &'static Semaphore,
+    patience: Duration,
+) -> Result<SemaphorePermit<'static>, Value> {
+    match tokio::time::timeout(patience, reads.acquire()).await {
+        Ok(Ok(place)) => Ok(place),
+        Ok(Err(_)) | Err(_) => Err(Value::String(TOO_MANY_READS.to_owned())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -448,10 +474,28 @@ mod tests {
         assert!(keys.is_sorted());
     }
 
-    /// 46 desktop commands minus the 8 [`NATIVE_ONLY`] ones.
+    /// 47 desktop commands minus the 8 [`NATIVE_ONLY`] ones.
     #[test]
-    fn test_registry_has_38_entries() {
-        assert_eq!(Registry::new().keys().len(), 38);
+    fn test_registry_has_39_entries() {
+        assert_eq!(Registry::new().keys().len(), 39);
+    }
+
+    /// The reads that found no place say so instead of waiting for ever, and a
+    /// place comes back when its holder is done.
+    #[tokio::test(start_paused = true)]
+    async fn test_a_read_waits_for_a_place_and_then_says_there_is_none() {
+        static ONE: Semaphore = Semaphore::const_new(1);
+        let patience = Duration::from_secs(10);
+        let held = read_place(&ONE, patience).await.unwrap();
+        assert_eq!(
+            read_place(&ONE, patience).await.unwrap_err(),
+            json!(TOO_MANY_READS)
+        );
+        let (next, ()) = tokio::join!(read_place(&ONE, patience), async {
+            tokio::time::sleep(Duration::from_secs(9)).await;
+            drop(held);
+        });
+        assert!(next.is_ok());
     }
 
     #[tokio::test]
