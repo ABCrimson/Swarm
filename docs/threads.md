@@ -10,7 +10,7 @@ Recorder](recorder.md), whose list of what the log does not say holds here too.
 
 | Where | What it owns |
 | --- | --- |
-| `src/lib/thread/` | Everything that decides: a thread's state, its turns, its receipts, what a question asks for, the words for money. No React, and only `hold.ts`, `read-on.ts` and `start.ts` touch the browser. |
+| `src/lib/thread/` | Everything that decides: a thread's state, its turns, its receipts, what a question asks for, the words for money. No React, and only `hold.ts`, `places.ts`, `read-on.ts` and `start.ts` touch the browser. |
 | `src/components/thread/`, `shell/`, `home/` | What is on screen: the open thread, the frame with its rail, what stands there while nothing is open, and the page that starts a thread. `shell.css` and `rail.css` style all three. |
 | `src/store/answers.ts` | The one place of this view that sends an answer to a provider. |
 | `src/store/compose.ts` | Drafts, the queue of each thread, and the one way a message goes out (`sendNow`). |
