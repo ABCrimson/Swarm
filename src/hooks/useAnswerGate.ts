@@ -69,6 +69,48 @@ function usePause(): {
   };
 }
 
+/** `unasked`: no frame has looked yet. `there`: on the glass, for less than `ARMING_DELAY_MS`. */
+type Beside = "unasked" | "hidden" | "there" | "read";
+
+/**
+ * How it stands with what is read beside the well, by `isClear`, which is asked in every frame: `read` once it
+ * has said yes for `ARMING_DELAY_MS` without a break, and for as long as it does. Without it nothing stands there.
+ */
+function useBeside(isClear: (() => boolean) | undefined): Beside {
+  const [beside, setBeside] = useState<Beside>("unasked");
+  const askRef = useRef(isClear);
+  useEffect(() => {
+    askRef.current = isClear;
+  });
+  const isAsked = isClear !== undefined;
+  useEffect(() => {
+    if (!isAsked) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let seen: boolean | null = null;
+    const show = (): void => {
+      // What came over it since the last frame: the next one begins again.
+      if (askRef.current?.() === false) seen = null;
+      else setBeside("read");
+    };
+    let frame = requestAnimationFrame(function look() {
+      const now = askRef.current?.() !== false;
+      if (now !== seen) {
+        seen = now;
+        clearTimeout(timer);
+        setBeside(now ? "there" : "hidden");
+        if (now) timer = setTimeout(show, ARMING_DELAY_MS);
+      }
+      frame = requestAnimationFrame(look);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+      setBeside("unasked");
+    };
+  }, [isAsked]);
+  return isAsked ? beside : "read";
+}
+
 /**
  * All that `request` asks for, from the loaded recording or else read from the
  * log; null until all of it is there. It is taken once: what a person reads
@@ -127,6 +169,8 @@ export interface AnswerGate {
   readonly allows: boolean;
   /** Whether what is left before Allow is to read: the text is here, and its first or its last line is not on the glass. */
   readonly toRead: boolean;
+  /** Whether Allow is held because what is read beside the text is not all on the glass (`isClear`). */
+  readonly isPartHidden: boolean;
   /** Why Allow is held, or what was scrolled past; empty while nothing is to be said. */
   readonly hold: string;
   /** Why it is denied, as far as it is written; null while nobody asked to say so. It goes out with a denial from any block. */
@@ -193,7 +237,8 @@ export function useAnswerGate(
     readonly wellRef: RefObject<HTMLElement | null>;
     /**
      * Whether what stands beside the well and is allowed with it can be read at this moment. A block whose words
-     * may be scrolled away while its text stands on the glass gives it, and is asked when a press begins and ends.
+     * may be scrolled away while its text stands on the glass gives it. They need their half second as the text
+     * does: it is asked in every frame, and when a press begins and ends.
      */
     readonly isClear?: () => boolean;
     /** The thread does not ask it any more: neither button answers. */
@@ -249,11 +294,14 @@ export function useAnswerGate(
     endRef: end,
   });
 
+  const beside = useBeside(isClear);
+
   const seen = evidence !== null && begun && shown;
   const unsaid = evidence === null ? null : unsaidOf(request.tool, evidence);
   const denies = open && armed && !rest.paused;
-  /** Whether all of it that a press allows by is there at this moment. */
-  const isRead = (): boolean => seen && readable() && isClear?.() !== false;
+  /** Whether all of it that a press allows by is there at this moment, and whether it was there for long enough. */
+  const isThere = (): boolean => seen && readable() && isClear?.() !== false;
+  const isRead = (): boolean => beside === "read" && isThere();
   const note = (): void => {
     const deny = armedNow.current && !rest.pausedNow.current;
     const allow = deny && !held.pausedNow.current && !isWritten && isRead();
@@ -321,9 +369,10 @@ export function useAnswerGate(
   };
   const onAllow = (click: React.MouseEvent): void => {
     const { deny: fair, allow } = press(click);
-    // Every press that comes too early begins the pause again, so no run of quick presses gets through.
-    const early = !fair || held.pausedNow.current;
     const read = isRead();
+    // Every press that comes too early begins the pause again, so no run of quick presses gets through. One in
+    // the half second of what stands beside the text is early too: there is nothing to read on to.
+    const early = !fair || held.pausedNow.current || (!read && isThere());
     if (unsaid !== null || isWritten) return;
     if (!early && read && allow) {
       send("allow");
@@ -339,6 +388,7 @@ export function useAnswerGate(
     held.pause();
   };
 
+  const isPartHidden = seen && beside === "hidden";
   const holds = (): string => {
     if (unsaid !== null) return `It Does Not Say What It Would ${unsaid}`;
     if (evidence === null && failure !== null) return "";
@@ -349,17 +399,18 @@ export function useAnswerGate(
         : "Allow Waits Until The Log Holds This Request";
     }
     if (!known) return "";
-    if (seen) return pastOf(rows.passed);
+    if (seen) return isPartHidden ? "Part Of The Request Is Hidden" : pastOf(rows.passed);
     if (stuck !== null) return holdOf(what, stuck, "End");
     return shown ? holdOf(what, start.at, "Start") : holdOf(what, at, "End");
   };
   return {
     answered,
     denies,
-    allows: denies && !held.paused && seen && unsaid === null && !isWritten,
+    allows: denies && !held.paused && seen && beside === "read" && unsaid === null && !isWritten,
     // One that is there waits for its half second, and nobody has anything to do.
     toRead:
       evidence !== null && unsaid === null && known && !seen && (shown ? start.at : at) !== "glass",
+    isPartHidden,
     hold: holds(),
     whyNot,
     isWritten,

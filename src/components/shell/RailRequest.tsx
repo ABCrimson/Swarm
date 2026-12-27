@@ -39,8 +39,8 @@ function isInSight(foot: Element, list: Element | null): boolean {
   const isAtEnd = list.scrollHeight - list.clientHeight - list.scrollTop < 1;
   const fade = isAtEnd ? 0 : Number.parseFloat(getComputedStyle(list).scrollPaddingBottom) || 0;
   return [...foot.children].every((line) => {
-    // What is only heard has no place.
-    if (line.classList.contains("sr-only")) return true;
+    // What is only heard has no place, and the line that says that a part is hidden is no part of it.
+    if (line.matches(".sr-only, [data-part-hidden]")) return true;
     const box = line.getBoundingClientRect();
     return isWhole(box, { top, bottom: bottom - fade }) && isClearAt(line, box, box);
   });
@@ -51,9 +51,9 @@ function isInSight(foot: Element, list: Element | null): boolean {
  * of what is asked stands there; when that is all of it, and all of it is on
  * screen, it can be allowed at once. A text of more lines is never allowed before
  * it is opened: a press on Allow opens it in place. The words between the text
- * and the buttons hold nothing, and say what the text cannot. So Allow answers
- * only while they and the buttons are on the glass too, also for a key that
- * presses it out of sight: that brings them back. Key it by the request's `seq`.
+ * and the buttons say what the text cannot. So Allow lives only once they and
+ * the buttons were on the glass for half a second too, and while they are: a key
+ * that presses it out of sight brings them back. Key it by the request's `seq`.
  */
 export function RailRequest({
   thread,
@@ -97,6 +97,7 @@ export function RailRequest({
     denies,
     allows,
     toRead,
+    isPartHidden,
     hold,
     isWritten,
     told,
@@ -260,6 +261,7 @@ export function RailRequest({
         </div>
         <p
           id={holdId}
+          data-part-hidden={isPartHidden ? "" : undefined}
           className={!isPlain ? "sr-only" : unread !== null ? "rail-ask-failed" : "rail-ask-why"}
         >
           {why}

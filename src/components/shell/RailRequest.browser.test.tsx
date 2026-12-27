@@ -230,6 +230,7 @@ it.for([
     list.insertAdjacentHTML("beforeend", '<div style="block-size: 900px"></div>');
     await pause(1300);
     expect(list.scrollTop).toBe(0);
+    await expect.element(allow).toHaveAttribute("aria-disabled", "true");
     const button = allow.element();
     if (button instanceof HTMLElement) button.click();
     expect(answers()).toEqual([]);
@@ -240,6 +241,37 @@ it.for([
     expect(answers()).toEqual(["allow"]);
   },
 );
+
+it("waits half a second for what is said of a command too, and holds Allow until then", async () => {
+  mount("pnpm test", "");
+  const { left, top, width } = page
+    .getByText("Folder Not Stated")
+    .element()
+    .getBoundingClientRect();
+  const over = document.createElement("div");
+  over.style.cssText = `position: fixed; left: ${left}px; top: ${top}px; width: ${width}px; height: 20px`;
+  host.append(over);
+  await expect.element(deny).toHaveAttribute("aria-disabled", live);
+  await pause(700);
+  await expect.element(allow).toHaveAttribute("aria-disabled", "true");
+  await expect.element(page.getByText("Part Of The Request Is Hidden")).toBeVisible();
+  const button = allow.element();
+  const pressNow = (): void => {
+    if (button instanceof HTMLElement) button.click();
+  };
+  pressNow();
+  expect(answers()).toEqual([]);
+  await pause(700);
+  over.remove();
+  // Pressed in the same task: nobody has read the words.
+  pressNow();
+  expect(answers()).toEqual([]);
+  await expect.element(allow).toHaveAttribute("aria-disabled", live);
+  // It waited, and did not open a text that stands there whole.
+  await expect.element(page.getByRole("button", { name: "Close" })).not.toBeInTheDocument();
+  pressNow();
+  expect(answers()).toEqual(["allow"]);
+});
 
 it("allows nothing while something lies over what is said of it", async () => {
   mount("pnpm test", "");
