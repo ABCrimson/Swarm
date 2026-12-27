@@ -240,7 +240,8 @@ fn changes_within(worktree: &Path, base: &str, caps: Caps) -> Result<WorkerChang
 
 /// What a thread that began at `base` changed in `path`, a path that
 /// [`changes`] lists, or would list if its list had no end. Nothing else is
-/// opened, and no other spelling of the path finds it.
+/// opened, and no other spelling of the path finds it. A path in a folder that
+/// the list names as a whole gets the reason that the list gives.
 ///
 /// Blocks for up to a minute, like [`changes`].
 ///
@@ -955,9 +956,10 @@ impl ThreadRead {
                 .is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_STAGED_FILE_BYTES)
     }
 
-    /// The entry that the list has, or would have, for `path`, and why an added
-    /// file could be a renamed credential, if it could. `path` is a client's: it
-    /// is compared with what git found, and git is never asked for it.
+    /// The entry that the list has, or would have, for `path` or for the other
+    /// repository that `path` is in, and why an added file could be a renamed
+    /// credential, if it could. `path` is a client's: it is compared with what git
+    /// found, and git is never asked for it.
     fn entry(&mut self, path: &str) -> Result<(Entry, Option<&'static str>), AppError> {
         let mut comparison = self.compare(false)?;
         let lacks_credential = comparison
@@ -979,25 +981,33 @@ impl ThreadRead {
         }
         let untracked = self.untracked(&comparison)?;
         let moved = self.moved(&comparison, &untracked.paths)?;
-        self.told(comparison.entries, untracked.paths, &moved)
-            .into_iter()
-            .find(|entry| entry.path == path)
-            .map(|entry| (entry, moved.unsure))
-            .ok_or_else(|| {
-                let not_compared = self.not_compared();
-                let is_in = |it: &&NotCompared| {
-                    let rest = path.strip_prefix(&it.path);
-                    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-                };
-                if let Some(it) = not_compared.iter().find(is_in) {
-                    return not_shown(&it.why);
-                }
-                said(if comparison.cut || untracked.cut {
-                    NOT_FOUND
-                } else {
-                    UNCHANGED
+        let mut entries = self.told(comparison.entries, untracked.paths, &moved);
+        let is_at_or_in = |folder: &str| {
+            let rest = path.strip_prefix(folder);
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        let found = entries
+            .iter()
+            .position(|entry| entry.path == path)
+            .or_else(|| {
+                // Git names another repository by its folder, and says nothing of what is in it.
+                entries.iter().position(|entry| {
+                    let folder = entry.path.strip_suffix('/');
+                    entry.untracked && folder.is_some_and(is_at_or_in)
                 })
-            })
+            });
+        if let Some(index) = found {
+            return Ok((entries.swap_remove(index), moved.unsure));
+        }
+        let not_compared = self.not_compared();
+        if let Some(it) = not_compared.iter().find(|it| is_at_or_in(&it.path)) {
+            return Err(not_shown(&it.why));
+        }
+        Err(said(if comparison.cut || untracked.cut {
+            NOT_FOUND
+        } else {
+            UNCHANGED
+        }))
     }
 
     /// [`joined`], without the files of the base that git says are deleted because
@@ -4127,9 +4137,40 @@ mod tests {
             t.refusal("b.lfs"),
             "Not Shown: Kept By A Git Filter, Which Is Not Run Here."
         );
-        std::fs::create_dir(t.wt.join("nested")).unwrap();
+    }
+
+    #[test]
+    fn test_what_is_in_another_repository_is_refused_for_the_reason_of_the_list() {
+        let t = thread("patch-nested", &[("a.txt", "one\n")]);
+        std::fs::create_dir_all(t.wt.join("nested/deep")).unwrap();
         git_in(&t.wt.join("nested"), &["init"]);
-        assert_eq!(t.refusal("nested/"), "Not Shown: Nested Git Repository.");
-        assert_eq!(t.refusal("nested"), UNCHANGED);
+        t.write("nested/in.txt", "x\n");
+        t.write("nested/deep/in.txt", "x\n");
+        t.write("nested.txt", "x\n");
+        assert_eq!(
+            t.lines(),
+            [
+                "Added nested.txt +1 -0",
+                "Added nested/ +? -? (Nested Git Repository)",
+            ]
+        );
+        for path in [
+            "nested/",
+            "nested",
+            "nested/in.txt",
+            "nested/deep/in.txt",
+            "nested/deep",
+            "nested/none.txt",
+        ] {
+            assert_eq!(
+                t.refusal(path),
+                "Not Shown: Nested Git Repository.",
+                "{path}"
+            );
+        }
+        assert_eq!(body(&t.patch("nested.txt")), ["+x"]);
+        for path in ["nested-not", "nested-not/in.txt", "deep/in.txt"] {
+            assert_eq!(t.refusal(path), UNCHANGED, "{path}");
+        }
     }
 }

@@ -938,8 +938,8 @@ Read-only: the patch of one file that [`worker_changes`](#worker_changes) lists,
 
 | Error | When |
 |-------|------|
-| `This File Does Not Differ From Where The Thread Began.` | The list has no such path |
-| `Not Shown: <reason>.` | The file is withheld, with a reason of the table above, or `notCompared` names the path or a folder above it |
+| `This File Does Not Differ From Where The Thread Began.` | The list has no such path, and names no folder above it |
+| `Not Shown: <reason>.` | The file is withheld, with a reason of the table above, or it is in a folder that is, as everything in a `Nested Git Repository` is, or `notCompared` names the path or a folder above it |
 | `Not Shown: Not Every File Could Be Listed, And This One Was Not Found.` | The path was not found, and the listing is `truncated` |
 | `Not Shown: It Is No Longer A File Of This Worktree.` | What stands at the path now is no file that can be opened |
 
