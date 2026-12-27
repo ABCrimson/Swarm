@@ -848,10 +848,13 @@ function tokensOf(usage: unknown): { total: number; running: boolean } | null {
     : null;
 }
 
-/** Why a request is made: Codex says it in the input, and Claude Code beside it or as a description. */
+/**
+ * Why a request is made. Claude Code says it beside the input, and only that is its own word: a field of a
+ * tool's input is the agent's. Codex says nothing there, and has a reason in the input.
+ */
 export function reasonOf(input: unknown, message: string | null): string | null {
   const { reason, description } = fields(input);
-  return text(reason) ?? message ?? text(description);
+  return message ?? text(reason) ?? text(description);
 }
 
 /** What the result of a call says of the question that held it up, or would have. */
