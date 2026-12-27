@@ -470,11 +470,25 @@ export function Rail({
           onClick={onHome}
         >
           <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
-            {/* The mark: `pnpm mark` writes its path from src/assets/mark.svg. */}
+            {/* The mark, drawn for 100, 125, 150 and 175% (shell.css shows one): `pnpm mark` writes the paths from src/assets/mark.svg. */}
             <path
-              fill="currentColor"
-              stroke="none"
-              d="M5 1h9v2h-9zM2 4h5v2h-5zM4 7h8v2h-8zM9 10h5v2h-5zM2 13h9v2h-9z"
+              className="cut-16"
+              d="M2 1h9v2h-9zM5 4h9v2h-9zM2 7h5v2h-5zM4 10h8v2h-8zM9 13h5v2h-5z"
+            />
+            <path
+              className="cut-20"
+              transform="scale(0.8)"
+              d="M2 1h12v2h-12zM6 5h12v2h-12zM2 9h7v2h-7zM4 13h12v2h-12zM11 17h7v2h-7z"
+            />
+            <path
+              className="cut-24"
+              transform="scale(0.666667)"
+              d="M3 3h14v2h-14zM7 7h14v2h-14zM3 11h8v2h-8zM5 15h14v2h-14zM13 19h8v2h-8z"
+            />
+            <path
+              className="cut-28"
+              transform="scale(0.571429)"
+              d="M3 2h17v3h-17zM8 7h17v3h-17zM3 12h10v3h-10zM6 17h16v3h-16zM15 22h10v3h-10z"
             />
           </svg>
           Swarm

@@ -231,6 +231,43 @@
   /* The mark's lines begin 2 px inside its box, on the axis of the text below. */
   .brand .icon {
     margin-inline-start: -2px;
+    fill: currentColor;
+    stroke: none;
+  }
+
+  /* The cut whose lines are whole pixels at the display's scale; 200 and 300% double and treble the first. */
+  .brand :is(.cut-20, .cut-24, .cut-28) {
+    display: none;
+  }
+
+  @media (1.2dppx <= resolution <= 1.3dppx) {
+    .brand .cut-16 {
+      display: none;
+    }
+
+    .brand .cut-20 {
+      display: inline;
+    }
+  }
+
+  @media (1.45dppx <= resolution <= 1.55dppx) {
+    .brand .cut-16 {
+      display: none;
+    }
+
+    .brand .cut-24 {
+      display: inline;
+    }
+  }
+
+  @media (1.7dppx <= resolution <= 1.8dppx) {
+    .brand .cut-16 {
+      display: none;
+    }
+
+    .brand .cut-28 {
+      display: inline;
+    }
   }
 
   .rail-list {

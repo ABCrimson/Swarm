@@ -3,7 +3,7 @@
  * they are current.
  *
  * `src/assets/mark.svg` is the one source: the five strokes, drawn again on
- * whole pixels for 16, 20, 24 and 32, and the outlines of the word and of the
+ * whole pixels for each small size, and the outlines of the word and of the
  * card's lines. Everything else comes from it: the app icons
  * (`src-tauri/icons`), the favicons, touch icons and card of the app and the
  * docs site, the README's banner, and the sign at the top of the thread list
@@ -90,14 +90,12 @@ function place(strokes: readonly Stroke[], scale: number, dx: number, dy = dx): 
   }));
 }
 
-/** The strokes that reach a side of the mark run on to `left` and `right`. */
-function runOn(strokes: readonly Stroke[], left: number, right: number): readonly Stroke[] {
-  const first = Math.min(...strokes.map(({ x }) => x));
+/** The strokes that reach the right side of the mark run on to `right`. */
+function runOn(strokes: readonly Stroke[], right: number): readonly Stroke[] {
   const last = Math.max(...strokes.map(({ x, w }) => x + w));
-  return strokes.map(({ x, y, w, h }) => {
-    const from = x === first ? left : x;
-    return { x: from, y, w: (x + w === last ? right : x + w) - from, h };
-  });
+  return strokes.map((stroke) =>
+    stroke.x + stroke.w === last ? { ...stroke, w: right - stroke.x } : stroke,
+  );
 }
 
 // ── The drawings ──────────────────────────────────────
@@ -106,16 +104,26 @@ function svg(width: number, height: number, inner: string): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}">${inner}</svg>\n`;
 }
 
-/** Paper, its rim and the strokes on it, all cut to `shape`. The rim is twice as wide as it shows: `shape` cuts off its outer half. */
-function plate(size: number, shape: string, strokes: readonly Stroke[], shadow = ""): string {
-  const rim = Math.max(1, Math.round(size / 128));
+/**
+ * Paper, its rim and the strokes inside it. No stroke meets the edge: on a dark
+ * ground the paper between strokes that did would be a figure of its own.
+ */
+function plate(
+  size: number,
+  shape: string,
+  strokes: readonly Stroke[],
+  rim: number,
+  shadow = "",
+): string {
+  // Twice as wide as it shows: `shape` cuts off the outer half.
+  const edge = rim === 0 ? "" : ` stroke="${DAY.rim}" stroke-width="${rim * 2}"`;
   return svg(
     size,
     size,
     `<defs><clipPath id="plate"><path d="${shape}"/></clipPath>${shadow}</defs>` +
       `<g${shadow && ' filter="url(#shadow)"'}><g clip-path="url(#plate)">` +
-      `<path d="${shape}" fill="${DAY.paper}" stroke="${DAY.rim}" stroke-width="${rim * 2}"/>` +
-      `<path d="${path(strokes)}" fill="${DAY.ink}"/></g></g>`,
+      `<path d="${shape}" fill="${DAY.paper}"${edge}/></g>` +
+      `<path d="${path(strokes)}" fill="${DAY.ink}"/></g>`,
   );
 }
 
@@ -125,21 +133,35 @@ function roundedSquare(at: number, side: number, r: number): string {
   return `M${at + r} ${at}h${flat}${arc(r, r)}v${flat}${arc(-r, r)}h${-flat}${arc(-r, -r)}v${-flat}${arc(r, -r)}z`;
 }
 
-/**
- * The Windows and Linux icon. Up to 48 px the plate is the whole canvas and
- * the strokes are the cut for that size (40 and 48 double 20 and 24); from 64
- * the plate leaves 1/32 clear on each side, so every edge stays on a whole
- * pixel. `corner` is a share of the plate.
- */
-function squareIcon(size: number, corner: number): string {
-  const clear = size < 64 ? 0 : size / 32;
-  const grid = size < 40 ? size : size < 64 ? size / 2 : 32;
-  const side = size - 2 * clear;
-  const strokes = runOn(place(cut(`cut-${grid}`), size / grid, 0), clear, size - clear);
-  return plate(size, roundedSquare(clear, side, side * corner), strokes);
+/** 1/128 of the icon, and at least a pixel. */
+function rim(size: number): number {
+  return Math.max(1, Math.round(size / 128));
 }
 
-/** macOS's body by canvas: its clear edge, as Apple's app icon template has it (macOS 11 to 15; from macOS 26 the system rounds a full square itself, macos-layer.png). */
+/**
+ * The strokes of a square icon. 48 is the 24 doubled, because Tauri gives a
+ * window the 48 at 150% and Windows halves it for the title bar.
+ */
+function squareStrokes(size: number): readonly Stroke[] {
+  if (size === 48) return place(cut("cut-24"), 2, 0);
+  if (size === 64 || size >= 128) return place(cut("master"), size / 32, 0);
+  return cut(`cut-${size}`);
+}
+
+/**
+ * The Windows and Linux icon. The plate is the whole canvas up to 60 px and
+ * leaves 1/32 clear on each side at 64 and from 128, 2 px at 72, so every edge
+ * is on a whole pixel. At 16 and 20 px a rim would touch the first and the last
+ * stroke, so there is none. `corner` is a share of the plate.
+ */
+function squareIcon(size: number, corner: number): string {
+  const clear = size < 64 ? 0 : Math.floor(size / 32);
+  const side = size - 2 * clear;
+  const shape = roundedSquare(clear, side, side * corner);
+  return plate(size, shape, squareStrokes(size), size < 24 ? 0 : rim(size));
+}
+
+/** macOS's body by canvas: its clear edge, as Apple's app icon template has it (macOS 11 to 15). */
 const MAC_CLEAR = { 16: 1, 32: 2, 64: 6, 128: 12, 256: 25, 512: 50, 1024: 100 } as const;
 type MacSize = keyof typeof MAC_CLEAR;
 
@@ -177,11 +199,11 @@ function macBody(at: number, side: number): string {
   return `M${corners.join("L")}z`;
 }
 
-/** The macOS icon: the 32 and 64 take the cut for 24, which fills their body, and from 128 the strokes keep the shape of the master. */
+/** The macOS icon: the 32 and 64 take the cut for 24, which fills their body, and from 128 the strokes are the master's. */
 function macIcon(size: MacSize): string {
   const clear = MAC_CLEAR[size];
   const side = size - 2 * clear;
-  let strokes = place(cut("cut-32"), (size * 3) / 128, size / 8);
+  let strokes = place(cut("master"), (size * 3) / 128, size / 8);
   if (size === 16) strokes = cut("cut-16-macos");
   else if (size < 128) strokes = place(cut("cut-24"), size / 32, size / 8);
   const k = size / 1024;
@@ -189,34 +211,61 @@ function macIcon(size: MacSize): string {
     size < 128
       ? ""
       : `<filter id="shadow" x="-10%" y="-10%" width="120%" height="120%"><feDropShadow dx="0" dy="${10 * k}" stdDeviation="${5 * k}" flood-color="oklch(0 0 0)" flood-opacity="0.3"/></filter>`;
-  return plate(size, macBody(clear, side), runOn(strokes, clear, size - clear), shadow);
+  return plate(size, macBody(clear, side), strokes, rim(size), shadow);
 }
 
-/** Paper from edge to edge, for a system that rounds the icon itself. */
+/** The touch icon: paper from edge to edge, because the system rounds it itself. */
 function fullBleed(size: number, scale: number): string {
-  const strokes = place(cut("cut-32"), scale, size / 2 - 16 * scale);
+  const strokes = place(cut("master"), scale, size / 2 - 16 * scale);
   return svg(
     size,
     size,
     `<path d="M0 0h${size}v${size}h-${size}z" fill="${DAY.paper}"/>` +
-      `<path d="${path(runOn(strokes, 0, size))}" fill="${DAY.ink}"/>`,
+      `<path d="${path(strokes)}" fill="${DAY.ink}"/>`,
   );
 }
 
-/** The bare mark in the ink of the page it stands on. An image takes no colour from its page, so it asks for the scheme itself. */
-function bare(size: 16 | 24): string {
-  const style = `<style>path{fill:${DAY.ink}}@media (prefers-color-scheme:dark){path{fill:${NIGHT.ink}}}</style>`;
-  return svg(size, size, `<title>Swarm</title>${style}<path d="${path(cut(`cut-${size}`))}"/>`);
+/** An image takes no colour from its page, so it asks for the scheme itself. */
+const BOTH_INKS = `path{fill:${DAY.ink}}@media (prefers-color-scheme:dark){path{fill:${NIGHT.ink}}}`;
+
+/** The cut for `grid` in a box of `box`. */
+function fitted(box: number, grid: number, id: string): string {
+  const scale = box === grid ? "" : ` transform="scale(${+(box / grid).toFixed(6)})"`;
+  return `<path id="${id}"${scale} d="${path(cut(`cut-${grid}`))}"/>`;
+}
+
+/**
+ * The browser tab: the bare mark in the cut for the pixels it gets, 16 at 100%,
+ * 20 at 125%, 24 at 150% and 28 at 175%. Chromium tells an image nothing of the
+ * display and draws a tab's icon at its size in pixels, so the width decides;
+ * WebKit draws it at 16 and tells the resolution.
+ */
+function favicon(): string {
+  const at = (grid: number, from: number, to: number) =>
+    `@media (width:${grid}px),(min-resolution:${from}dppx) and (max-resolution:${to}dppx){#c16{display:none}#c${grid}{display:inline}}`;
+  return svg(
+    16,
+    16,
+    `<title>Swarm</title><style>${BOTH_INKS}#c20,#c24,#c28{display:none}` +
+      `${at(20, 1.2, 1.3)}${at(24, 1.45, 1.55)}${at(28, 1.7, 1.8)}</style>` +
+      [16, 20, 24, 28].map((grid) => fitted(16, grid, `c${grid}`)).join(""),
+  );
+}
+
+/** The site header's mark, 24 px: its page asks for a cut by name (`srcset` in site/_template.html) and gets the one for 100% without. */
+function header(): string {
+  return svg(
+    24,
+    24,
+    `<title>Swarm</title><style>${BOTH_INKS}path:not(#x1,:target),svg:has(:target) #x1:not(:target){display:none}</style>` +
+      [24, 30, 36, 42].map((grid) => fitted(24, grid, `x${grid / 24}`)).join(""),
+  );
 }
 
 /** The mark at the right of a sheet, its two right-hand strokes running out through the edge. */
 function sheetMark(width: number, scale: number, top: number, clear: number): string {
   return path(
-    runOn(
-      place(cut("cut-32"), scale, width - clear - 27 * scale, top - 5 * scale),
-      width - clear - 22 * scale,
-      width,
-    ),
+    runOn(place(cut("master"), scale, width - clear - 27 * scale, top - 5 * scale), width),
   );
 }
 
@@ -495,7 +544,8 @@ const WINDOWS_CORNER = 2 / 48;
 const LINUX_CORNER = 8 / 128;
 
 const windows = new Map<number, Picture>();
-for (const size of [16, 20, 24, 32, 40, 48, 64, 128, 256]) {
+// 24, 30, 36, 42 and 48 are the taskbar's sizes at 100 to 200%; 16, 20, 24, 28 and 32 the title bar's.
+for (const size of [16, 20, 24, 28, 30, 32, 36, 40, 42, 48, 60, 64, 72, 128, 256]) {
   windows.set(size, await draw(squareIcon(size, WINDOWS_CORNER), size));
 }
 const mac = new Map<number, Picture>();
@@ -506,29 +556,32 @@ const linux = async (size: number) => writePng(await draw(squareIcon(size, LINUX
 const touch = writePng(await draw(fullBleed(180, 5), 180));
 const small = [16, 32, 48].flatMap((size) => windows.get(size) ?? []);
 
-const rail = readFileSync(resolve(root, RAIL), "utf8");
-const sign = /(<path\s+fill="currentColor"\s+stroke="none"\s+d=")[^"]+/;
-if (!sign.test(rail)) throw new Error(`${RAIL} has no filled path without a stroke.`);
+/** The sign's paths, one for each cut that src/styles/shell.css can choose. */
+let rail = readFileSync(resolve(root, RAIL), "utf8");
+for (const grid of [16, 20, 24, 28]) {
+  const sign = new RegExp(`(<path[^>]*className="cut-${grid}"[^>]*\\sd=")[^"]+`);
+  if (!sign.test(rail)) throw new Error(`${RAIL} has no path of the class "cut-${grid}".`);
+  rail = rail.replace(sign, `$1${path(cut(`cut-${grid}`))}`);
+}
 
 const files: Readonly<Record<string, string | Buffer>> = {
   "src-tauri/icons/icon.ico": writeIco([...windows.values()]),
   "src-tauri/icons/icon.icns": writeIcns(mac),
-  "src-tauri/icons/macos-layer.png": writePng(await draw(fullBleed(1024, 30), 1024)),
   "src-tauri/icons/icon.png": await linux(1024),
   "src-tauri/icons/128x128@2x.png": await linux(256),
   "src-tauri/icons/128x128.png": await linux(128),
   "src-tauri/icons/32x32.png": await linux(32),
-  "src/assets/favicon.svg": bare(16),
+  "src/assets/favicon.svg": favicon(),
   "src/assets/icon-32.png": await linux(32),
   "src/assets/apple-touch-icon.png": touch,
-  "site/favicon.svg": bare(16),
+  "site/favicon.svg": favicon(),
   "site/favicon.ico": writeIco(small),
-  "site/mark-24.svg": bare(24),
+  "site/mark.svg": header(),
   "site/apple-touch-icon.png": touch,
   "site/og.png": writePng(await draw(card(), 1200, 630)),
   ".github/readme/hero-light.svg": banner(DAY),
   ".github/readme/hero-dark.svg": banner(NIGHT),
-  [RAIL]: rail.replace(sign, `$1${path(cut("cut-16"))}`),
+  [RAIL]: rail,
 };
 await browser.close();
 

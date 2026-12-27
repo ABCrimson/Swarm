@@ -4,16 +4,28 @@
     The one source of the mark. scripts/make-mark.ts draws every icon, favicon and card from it:
     run `pnpm mark` after a change here (docs/contributing.md, "The Mark").
 
-    Five things that happened, one line each, in the order they came. Each cut is drawn on whole
-    pixels for the size it is named after, one "M x y h width v height h -width z" for each stroke.
+    Five things that happened, one line each, in the order they came. Their order
+    is what keeps them from being a letter (docs/contributing.md).
+
+    The master, for 64 px and from 128 px on, then a cut for each smaller size on that size's
+    whole pixels: one "M x y h width v height h -width z" for each stroke, 2 px thick up to 24,
+    3 px up to 42 and 4 px to 72 (at 48 the 24 doubled).
   -->
-  <path id="cut-32" d="M10 5h17v2h-17zM5 10h10v2h-10zM8 15h16v2h-16zM17 20h10v2h-10zM5 25h17v2h-17z"/>
+  <path id="master" d="M5 5h17v2h-17zM10 10h17v2h-17zM5 15h10v2h-10zM8 20h16v2h-16zM17 25h10v2h-10z"/>
   <defs>
-    <path id="cut-24" d="M7 3h14v2h-14zM3 7h8v2h-8zM5 11h14v2h-14zM13 15h8v2h-8zM3 19h14v2h-14z"/>
-    <path id="cut-20" d="M6 1h12v2h-12zM2 5h7v2h-7zM4 9h12v2h-12zM11 13h7v2h-7zM2 17h12v2h-12z"/>
-    <path id="cut-16" d="M5 1h9v2h-9zM2 4h5v2h-5zM4 7h8v2h-8zM9 10h5v2h-5zM2 13h9v2h-9z"/>
+    <path id="cut-16" d="M2 1h9v2h-9zM5 4h9v2h-9zM2 7h5v2h-5zM4 10h8v2h-8zM9 13h5v2h-5z"/>
+    <path id="cut-20" d="M2 1h12v2h-12zM6 5h12v2h-12zM2 9h7v2h-7zM4 13h12v2h-12zM11 17h7v2h-7z"/>
+    <path id="cut-24" d="M3 3h14v2h-14zM7 7h14v2h-14zM3 11h8v2h-8zM5 15h14v2h-14zM13 19h8v2h-8z"/>
+    <path id="cut-28" d="M3 2h17v3h-17zM8 7h17v3h-17zM3 12h10v3h-10zM6 17h16v3h-16zM15 22h10v3h-10z"/>
+    <path id="cut-30" d="M4 3h17v3h-17zM9 8h17v3h-17zM4 13h10v3h-10zM7 18h16v3h-16zM16 23h10v3h-10z"/>
+    <path id="cut-32" d="M4 4h19v3h-19zM9 9h19v3h-19zM4 14h11v3h-11zM7 19h18v3h-18zM17 24h11v3h-11z"/>
+    <path id="cut-36" d="M4 4h22v3h-22zM10 10h22v3h-22zM4 16h13v3h-13zM8 22h20v3h-20zM19 28h13v3h-13z"/>
+    <path id="cut-40" d="M5 4h23v3h-23zM12 11h23v3h-23zM5 18h14v3h-14zM9 25h22v3h-22zM21 32h14v3h-14z"/>
+    <path id="cut-42" d="M5 5h25v3h-25zM12 12h25v3h-25zM5 19h15v3h-15zM9 26h24v3h-24zM22 33h15v3h-15z"/>
+    <path id="cut-60" d="M8 8h34v4h-34zM18 18h34v4h-34zM8 28h20v4h-20zM14 38h32v4h-32zM32 48h20v4h-20z"/>
+    <path id="cut-72" d="M10 10h40v4h-40zM22 22h40v4h-40zM10 34h24v4h-24zM17 46h38v4h-38zM38 58h24v4h-24z"/>
     <!-- At 16 px the macOS body is 14 px high: half the weight. -->
-    <path id="cut-16-macos" d="M5 4h9v1h-9zM2 6h5v1h-5zM4 8h8v1h-8zM9 10h5v1h-5zM2 12h9v1h-9z"/>
+    <path id="cut-16-macos" d="M3 4h8v1h-8zM5 6h8v1h-8zM3 8h5v1h-5zM4 10h8v1h-8zM8 12h5v1h-5z"/>
     <!-- "Swarm", outlined from Hanken Grotesk 500: 1000 units to the em, the top of the capital at 0, the baseline at 697. -->
     <path id="word" d="M259 709q-107 0-175.5-56q-68.5-56-83.5-149l99-24q11 68 55 103q44 35 108 35q37 0 65.5-13.5q28.5-13.5 45.5-39q17-25.5 17-57.5q0-34-18.5-56q-18.5-22-52-39.5q-33.5-17.5-80.5-35.5q-61-23-104.5-50q-43.5-27-67-64.5q-23.5-37.5-23.5-90.5q0-54 26.5-95.5q26.5-41.5 74.5-65.5q48-24 111-24q67 0 119.5 30.5q52.5 30.5 83.5 91.5l-81 50q-22-40-53.5-61q-31.5-21-71.5-21q-31 0-55.5 12q-24.5 12-38 32.5q-13.5 20.5-13.5 48.5q0 29 16.5 50q16.5 21 49 37.5q32.5 16.5 81.5 34.5q62 24 106 51.5q44 27.5 68 65.5q24 38 24 93q0 60-29.5 106.5q-29.5 46.5-81.5 73.5q-52 27-121 27zM688 697l-148-493h104l94 344l109-344h85l109 342l95-342h104l-149 493h-89l-112-356l-112 356zM1655 697l-8-91v-219q0-52-30-80q-30-28-87-28q-40 0-76.5 16q-36.5 16-69.5 52l-61-63q44-46 97.5-67.5q53.5-21.5 116.5-21.5q99 0 153.5 50.5q54.5 50.5 54.5 141.5v310zM1496 706q-55 0-97-20q-42-20-65-55.5q-23-35.5-23-82.5q0-41 17-70.5q17-29.5 44-45.5q25-16 57.5-22.5q32.5-6.5 69.5-6.5h157v74h-143q-20 0-41.5 3.5q-21.5 3.5-36.5 14.5q-12 9-19 22.5q-7 13.5-7 31.5q0 35 27 56q27 21 72 21q38 0 69.5-17.5q31.5-17.5 50.5-48q19-30.5 19-69.5l35 46q-9 52-35 90.5q-26 38.5-64.5 58.5q-38.5 20-86.5 20zM1875 697v-493h99v133l-21 4q5-44 30.5-76.5q25.5-32.5 60.5-51q35-18.5 69-18.5q24 0 45.5 5.5q21.5 5.5 43.5 18.5l-48 88q-11-6-28-10q-17-4-32-4q-23 0-45 8q-22 8-39.5 26q-17.5 18-26.5 47q-4 14-6.5 36.5q-2.5 22.5-2.5 61.5v225zM2288 697v-493h99v127l-21 7q9-39 25-66q16-27 37.5-44q21.5-17 46.5-25q25-8 51-8q43 0 77.5 16.5q34.5 16.5 58 51q23.5 34.5 31.5 90.5l-56 11q15-58 39.5-95q24.5-37 60-55.5q35.5-18.5 81.5-18.5q62 0 99.5 28q37.5 28 55 72.5q17.5 44.5 17.5 97.5v304h-97v-280q0-43-10-73.5q-10-30.5-31-47q-21-16.5-56-16.5q-34 0-58 17.5q-24 17.5-36.5 52.5q-12.5 35-12.5 87v260h-98v-286q0-66-24.5-98.5q-24.5-32.5-70.5-32.5q-34 0-58.5 17.5q-24.5 17.5-37.5 52.5q-13 35-13 87v260z"/>
     <!-- The card's two lines, "Claude Code and Codex, / side by side, on one record.": the same face, the first baseline at 0, the second at 1471. -->

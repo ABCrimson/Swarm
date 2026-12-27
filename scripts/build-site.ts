@@ -73,7 +73,7 @@ const LATEST_RELEASE = "<!-- LATEST_RELEASE -->";
 const ASSETS = [
   "favicon.ico",
   "favicon.svg",
-  "mark-24.svg",
+  "mark.svg",
   "apple-touch-icon.png",
   "og.png",
   ".nojekyll",
@@ -870,7 +870,7 @@ if (pages.length === 0) throw new Error("docs/: no pages found");
 
 const missingAssets = ASSETS.filter((asset) => !existsSync(join(siteDir, asset)));
 if (missingAssets.length > 0) throw new Error(`site/: missing ${missingAssets.join(", ")}`);
-for (const asset of ["site.css", "site.js", "favicon.svg", "mark-24.svg"]) {
+for (const asset of ["site.css", "site.js", "favicon.svg", "mark.svg"]) {
   checkNoExternalResources(read(join(siteDir, asset)), `site/${asset}`);
 }
 checkNoExternalScript(read(join(siteDir, "site.js")), "site/site.js");
@@ -1002,6 +1002,7 @@ const notFound = ((): string => {
     file,
   );
   html = html.replace(/\b(href|src)="\.\//g, `$1="/Swarm/`);
+  html = html.replace(/\bsrcset="[^"]+"/g, (set) => set.replaceAll("./", "/Swarm/"));
   checkCsp(html, "dist-site/404.html");
   checkNoExternalResources(html, "dist-site/404.html");
   return html;
