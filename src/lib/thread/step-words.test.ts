@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { endingOf, eventWords, NOT_OVER, overIn } from "#lib/thread/step-words";
-import { type ThreadTurn, turnsOf } from "#lib/thread/turns";
+import { briefWords, endingOf, eventWords, NOT_OVER, overIn } from "#lib/thread/step-words";
+import { type ThreadTurn, type TurnItem, turnsOf } from "#lib/thread/turns";
 import { THREADS, threadRecording } from "#test/threads-fixture";
 
 const recording = threadRecording();
@@ -122,9 +122,28 @@ describe("eventWords", () => {
     };
     expect(words({ end: 9, failed: false }, true)).toBe("Ran make, 1 More Line");
     expect(words({ end: 9, failed: true }, true)).toBe("Ran make, 1 More Line, Failed");
+    const stopped = "[Tool call stopped while running: by you]";
+    expect(words({ end: 9, failed: true }, true, stopped)).toBe("Ran make, 1 More Line, Stopped");
     // It may have been stopped before it began, and then nothing failed.
     expect(words({ end: 9, failed: true }, false)).toBe("Not Run make, 1 More Line");
     expect(words({ end: null, failed: false }, null)).toBe("Requested make, 1 More Line");
+  });
+
+  it("has a word or two for what waited or failed, and none for the rest", () => {
+    const brief = (item: TurnItem) => briefWords({ ...turn, items: [item] }, item.seq);
+    const items = all.flatMap((one) => one.items);
+    const ask = items.find((item) => item.kind === "ask");
+    const call = items.find((item) => item.kind === "step");
+    if (ask?.kind !== "ask" || call?.kind !== "step") throw new Error("Too few items");
+    expect(brief(ask)).toMatch(/^Ask(s|ed) You$/);
+    const request = { ...ask.request, by: "provider", note: "Another Question Waits" } as const;
+    expect(brief({ ...ask, request })).toBe("Declined");
+    const ended = (failed: boolean, result: unknown) =>
+      brief({ ...call, ran: true, result: () => result, call: { ...call.call, end: 9, failed } });
+    expect(ended(true, "Exit code 1")).toBe("Failed");
+    expect(ended(true, "[Tool call stopped while running: by you]")).toBe("Stopped");
+    expect(ended(false, "ok")).toBeNull();
+    expect(brief({ kind: "say", seq: 7, at: 7, text: "Done" })).toBeNull();
   });
 
   it("says of a call without a result that it began once its thread is over", () => {

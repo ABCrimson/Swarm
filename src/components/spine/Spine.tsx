@@ -15,7 +15,7 @@ import { providerName } from "#lib/recorder/words";
 import { bringTo, letGo } from "#lib/thread/hold";
 import { nearest, placesIn, rowIn, type Spread } from "#lib/thread/places";
 import { lastedOf, marksOf, type SpineMark } from "#lib/thread/spine";
-import { eventWords, type Over } from "#lib/thread/step-words";
+import { briefWords, eventWords, type Over } from "#lib/thread/step-words";
 import type { ThreadRow } from "#lib/thread/threads";
 import type { ThreadTurn } from "#lib/thread/turns";
 
@@ -142,9 +142,14 @@ export function Spine({
   const index = found < 0 ? marks.length - 1 : found;
   const here = marks[index] ?? newest;
 
-  const words = ({ turn: id, seq }: SpineMark): string => {
-    const turn = turns.find((one) => one.id === id);
-    return (turn && eventWords(turn, seq, root, overOf?.(turn))) ?? "";
+  const turnOf = ({ turn }: SpineMark) => turns.find(({ id }) => id === turn);
+  const words = (mark: SpineMark): string => {
+    const turn = turnOf(mark);
+    return (turn && eventWords(turn, mark.seq, root, overOf?.(turn))) ?? "";
+  };
+  const brief = (mark: SpineMark): string | null => {
+    const turn = turnOf(mark);
+    return turn === undefined ? null : briefWords(turn, mark.seq);
   };
   const said = [
     day(here.at) === day(newest.at) ? null : day(here.at),
@@ -284,6 +289,7 @@ export function Spine({
           tile={shown.tile}
           title={thread.title}
           words={words}
+          brief={brief}
         />
       )}
     </>

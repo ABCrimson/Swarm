@@ -361,6 +361,30 @@ function endLine(one: ThreadTurn, over: Over): string {
   return (endingOf(one, over)?.words ?? "The Turn Ended").replace(/\.$/, "");
 }
 
+type Ask = Extract<TurnItem, { kind: "ask" }>;
+
+/** Whether Swarm declined it by itself in the moment it came: then no person was asked. */
+const isDeclined = ({ request: { by, note } }: Ask): boolean => by === "provider" && note !== null;
+
+const askedWords = ({ request, answer }: Ask): string =>
+  askedOf(request, answer) === "open" ? "Asks You" : "Asked You";
+
+/** As its row says it: one that is not known to have run is not said to have failed. */
+function failedWords(item: TurnItem): string | null {
+  if (item.kind !== "step" || item.ran !== true || !item.call.failed) return null;
+  return isStoppedRunning(item.result()) ? "Stopped" : "Failed";
+}
+
+const itemAt = ({ items, later }: ThreadTurn, seq: number): TurnItem | undefined =>
+  items.find((it) => it.seq === seq) ?? later.find((it) => it.seq === seq);
+
+/** What a question or a failed call at `seq` was, where its line has no room; null for any other event. */
+export function briefWords(one: ThreadTurn, seq: number): string | null {
+  const item = itemAt(one, seq);
+  if (item?.kind === "ask") return isDeclined(item) ? "Declined" : askedWords(item);
+  return item === undefined ? null : failedWords(item);
+}
+
 /** The event at `seq` of `one` in one line; null when the turn holds no such event. */
 export function eventWords(
   one: ThreadTurn,
@@ -368,28 +392,19 @@ export function eventWords(
   root: string | null,
   over: Over = NOT_OVER,
 ): string | null {
-  const { prompt, items, later, turn } = one;
+  const { prompt, turn } = one;
   if (prompt?.seq === seq) return line(prompt.text);
   if (turn.endSeq === seq) return endLine(one, over);
-  const item = items.find((it) => it.seq === seq) ?? later.find((it) => it.seq === seq);
+  const item = itemAt(one, seq);
   if (item === undefined) return null;
   if (item.kind === "say" || item.kind === "think") return line(item.text);
   const live = turn.outcome === "open" && !over.ended;
   const { verb, target, more = 0 } = wordsOf(item, root, live);
   const rest = more > 0 ? `, ${pluralize("More Line", more)}` : "";
   if (item.kind === "ask") {
-    const { by, note } = item.request;
-    // Swarm can answer one by itself in the moment it comes, and then no person was asked.
-    const asks =
-      by === "provider" && note !== null
-        ? "Declined By Swarm"
-        : askedOf(item.request, item.answer) === "open"
-          ? "Asks You"
-          : "Asked You";
+    const asks = isDeclined(item) ? "Declined By Swarm" : askedWords(item);
     return `${begin(`${asks}: ${target}`)}${rest}`;
   }
-  // As its row says it: one that is not known to have run is not said to have failed.
-  const failed = item.kind === "step" && item.ran === true && item.call.failed;
-  const how = failed ? (isStoppedRunning(item.result()) ? ", Stopped" : ", Failed") : "";
-  return `${begin(`${verb} ${target}`)}${rest}${how}`;
+  const how = failedWords(item);
+  return `${begin(`${verb} ${target}`)}${rest}${how === null ? "" : `, ${how}`}`;
 }

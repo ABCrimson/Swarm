@@ -427,6 +427,33 @@ describe("the record as a slider", () => {
     },
   );
 
+  it("says of the red and the amber lines of a closed fold what they are, and leads there", async () => {
+    const asked = first.items.find(({ kind }) => kind === "ask")?.seq;
+    for (const [width, words] of [
+      [1920, /^\d\d:\d\d:\d\d Asked You: \S/],
+      // The free part of the line is under 264 px there.
+      [660, /^\d\d:\d\d:\d\d Asked You$/],
+    ] as const) {
+      await page.viewport(width, 900);
+      await open(rowOf("invoice-pdf"));
+      const amber = find('.packed > [data-mark="wait"]');
+      const { top } = tile().getBoundingClientRect();
+      const { y } = amber.getBoundingClientRect();
+      const level = Number.parseFloat(getComputedStyle(amber, "::before").marginBlockStart);
+      await hover(y - top + level + 1);
+      await expect.poll(() => tile().querySelector(".spine-tip")?.textContent).toMatch(words);
+      const { scrollWidth, clientWidth } = find(".spine-tip");
+      if (width === 660) expect(scrollWidth).toBe(clientWidth);
+      point("pointerdown", y - top + level + 1);
+      point("pointerup", y - top + level + 1);
+      expect(store.get(selectedEventAtom)?.seq).toBe(asked);
+      await frames(20);
+      // The next width finds the fold closed.
+      find(`[data-turn="${first.id}"] > button.fold`).click();
+      await frames(20);
+    }
+  });
+
   it("says it on the ring of the row where a thread has no gutter", async () => {
     await page.viewport(390, 844);
     await open(rowOf("invoice-pdf"));

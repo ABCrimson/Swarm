@@ -27,6 +27,7 @@ const show = (places: readonly Place[], index: number, floor = 900) => {
       {...{ near, spread, tile }}
       title={"Tides \u202E"}
       words={({ seq }) => `Event ${seq}`}
+      brief={() => null}
     />,
   ).container;
 };
@@ -71,9 +72,27 @@ describe("Loupe", () => {
         tile={tile}
         title="Tides"
         words={() => "Ran It"}
+        brief={() => "Failed"}
       />,
     );
     expect(container.querySelector(".spine-tip")).toHaveTextContent(/^\d\d:\d\d:05$/);
-    expect(screen.queryByText(/Ran It/)).toBeNull();
+    expect(screen.queryByText(/Ran It|Failed/)).toBeNull();
+  });
+
+  it("says it above an open question also where the row stands under its edge", () => {
+    const row = document.createElement("div");
+    row.className = "step";
+    const { container } = render(
+      <Loupe
+        near={{ mark: mark(5), y: 190, row }}
+        spread={{ places: [], top: 48, bottom: 700, height: 900, floor: 200 }}
+        tile={tile}
+        title="Tides"
+        words={() => "Ran It"}
+        brief={() => null}
+      />,
+    );
+    const tip = container.querySelector<HTMLElement>(".spine-tip");
+    expect(tip?.style.getPropertyValue("--y")).toBe("176px");
   });
 });

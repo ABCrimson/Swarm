@@ -12,6 +12,8 @@ const AROUND = 38;
 const CLEAR = 8;
 /** Fewer letters than this holds, and three dots, would say less than nothing. */
 const ROOM_FOR_WORDS = 264;
+/** Holds the time and the longest of the brief words. */
+const ROOM_FOR_BRIEF = 152;
 
 const seqs = new Intl.NumberFormat("en-US");
 
@@ -24,29 +26,36 @@ function Tip({
   floor,
   tile,
   words,
+  brief,
 }: {
   readonly near: Place & { readonly row: HTMLElement };
   readonly floor: number;
   readonly tile: HTMLElement;
   readonly words: string;
+  readonly brief: string | null;
 }): React.ReactElement {
   // A closed fold has its words at both ends of its line, and what it holds is in none of them.
   const free = row.matches(".fold") ? freeBeside(row, tile) : null;
-  const says = free !== null && free.width >= ROOM_FOR_WORDS;
+  const said =
+    free === null || free.width < ROOM_FOR_BRIEF
+      ? null
+      : free.width < ROOM_FOR_WORDS
+        ? brief
+        : words;
   const { top, right, height } = row.getBoundingClientRect();
   const frame = tile.getBoundingClientRect();
   const from = top - frame.top;
   // The marks of a fold stand over and under its line, and the words stand on it.
-  const level = Math.min(says ? from + height / 2 : y, floor - LINE_HEIGHT);
+  const level = Math.min(said !== null ? from + height / 2 : y, floor - LINE_HEIGHT);
   const at = clockSeconds(mark.at);
-  return says ? (
+  return free !== null && said !== null ? (
     <p
       className="spine-tip"
       aria-hidden="true"
       data-words=""
       style={{ "--y": `${level}px`, left: free.x + 12, maxWidth: free.width - 24 }}
     >
-      <time>{at}</time> <span dir="auto">{words}</span>
+      <time>{at}</time> <span dir="auto">{said}</span>
     </p>
   ) : (
     <p
@@ -76,6 +85,7 @@ export function Loupe({
   tile,
   title,
   words,
+  brief,
 }: {
   readonly near: Place;
   readonly spread: Spread;
@@ -83,10 +93,20 @@ export function Loupe({
   readonly title: string;
   /** What an event says in one line, safe to show. */
   readonly words: (mark: SpineMark) => string;
+  /** The same in a word or two for what waited or failed; null for the rest. */
+  readonly brief: (mark: SpineMark) => string | null;
 }): React.ReactElement | null {
   const { mark, row, y } = near;
   if (row !== null) {
-    return <Tip near={{ ...near, row }} floor={floor} tile={tile} words={words(mark)} />;
+    return (
+      <Tip
+        near={{ ...near, row }}
+        floor={floor}
+        tile={tile}
+        words={words(mark)}
+        brief={brief(mark)}
+      />
+    );
   }
   const room = Math.floor((floor - 2 * CLEAR - AROUND) / LINE_HEIGHT);
   const count = Math.min(LINES, places.length, room);
