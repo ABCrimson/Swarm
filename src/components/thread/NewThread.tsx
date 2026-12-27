@@ -27,7 +27,7 @@ import {
   sharedRead,
   TRUST_TIERS,
 } from "#lib/thread/providers";
-import { projectNames, projectOf } from "#lib/thread/rail";
+import { asProject, projectNames, projectOf } from "#lib/thread/rail";
 import type { ThreadRow } from "#lib/thread/threads";
 import { useCompose } from "#store/compose";
 import { useNotices } from "#store/notices";
@@ -80,12 +80,19 @@ const savedRoot = (): Promise<Saved> =>
     ),
   );
 
-/** The project of the thread that was heard last. */
-function lastFolder(rows: readonly ThreadRow[]): string | null {
-  const [first] = rows
-    .filter((row) => projectOf(row) !== null)
-    .toSorted((a, b) => b.lastSeq - a.lastSeq);
-  return first === undefined ? null : projectOf(first);
+/** The project of the thread that was heard last, and the threads heard since that have not said theirs. */
+function lastFolder(rows: readonly ThreadRow[]): {
+  readonly path: string | null;
+  readonly silent: readonly string[];
+} {
+  const newest = rows.toSorted((a, b) => b.lastSeq - a.lastSeq);
+  const at = newest.findIndex((row) => projectOf(row) !== null);
+  const first = newest[at];
+  const since = at === -1 ? newest : newest.slice(0, at);
+  return {
+    path: first === undefined ? null : projectOf(first),
+    silent: since.filter(({ inHome }) => !inHome).map(({ id }) => id),
+  };
 }
 
 const agentOf = (row: ThreadRow | undefined): AgentProvider | null =>
@@ -172,29 +179,38 @@ export function NewThread({
   /** Whether a person has done anything on the page: then the folder that stands there is theirs. */
   const [isTouched, setTouched] = useState(false);
   /**
-   * The threads that had not said where they work when the saved folder or the home folder was put in.
-   * A thread says it a moment after it began, and for that moment, and for these alone, the two stand in.
+   * The threads that had not said where they work when another folder was put in: that of a thread that was
+   * heard before them, the saved one or the home folder. A thread says it a moment after it began, and for
+   * that moment, and for these alone, the other one stands in.
    */
   const [nameless, setNameless] = useState<ReadonlySet<string>>();
   /** Why the folder that was used last is not known. The home folder is not taken for it: a person chooses. */
   let unread: string | null = null;
   // Settled once, as soon as it can be: a thread that begins later must not change the folder.
   if (!isSettled && !(isTouched && project !== undefined) && start?.state !== "starting") {
-    const known = place.project ?? (from === undefined ? null : projectOf(from));
+    const known = asProject(place.project) ?? (from === undefined ? null : projectOf(from));
     const heard = [...rows.values()].filter(({ id }) => nameless?.has(id) ?? true);
+    const last = lastFolder(heard);
+    /** Which of them this page waits for; it waits once. */
+    const awaited = known === null && nameless === undefined ? last.silent : [];
+    const wait = (): void => {
+      if (awaited.length > 0) setNameless(new Set(awaited));
+      else setSettled(true);
+    };
     // The home folder is no project, so no other place says that the thread before stood there.
     const goesHome = known === null && from?.inHome === true;
-    const first = known ?? (goesHome || status === "loading" ? null : lastFolder(heard));
-    if (goesHome || first !== null) {
-      setProject(first);
+    const first = known ?? (goesHome || status === "loading" ? null : last.path);
+    if (goesHome) {
+      setProject(null);
       setSettled(true);
+    } else if (first !== null) {
+      setProject(first);
+      wait();
     } else if (project === undefined && status !== "loading" && saved !== undefined) {
       unread = saved.why ?? (saved.root === null && status === "failed" ? (logWhy ?? "") : null);
       if (unread === null) {
         setProject(saved.root);
-        // None of them has a folder, or it would be the first.
-        if (rows.size > 0) setNameless(new Set(rows.keys()));
-        else setSettled(true);
+        wait();
       }
     }
   }

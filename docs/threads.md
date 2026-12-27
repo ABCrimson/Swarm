@@ -544,10 +544,13 @@ digit types a character, so in a text field Alt+N and the digits are the text's.
   anything is spawned, for the shell and the session alike, or refuses. The session says so (`inHome`), and the row with
   it, so the details, the card of a request and a thread that goes on from this one name that folder, while the folder
   menu and the list by project have no such project (`projectOf`): it stands there under "No Project".
-- **The saved root and the home folder give way only to a thread that was there before the page.** A thread says where it
-  works a moment after it began, so a page that was opened in that moment takes the folder once it is known, within 5 s
-  (`FOLDER_WAIT_MS`) and before anybody did anything on the page. Any other thread that is heard changes nothing: the
-  agent would run in a folder that nobody chose.
+- **A worktree that Swarm made is no project either** (`asProject`): an agent that was started in it would get a
+  worktree of a worktree. A row that names one and no repository has not said its folder yet.
+- **What the page begins with gives way only to a thread that was there before it.** A thread says where it works a
+  moment after it began. So a page that was opened in that moment shows the folder of the thread heard before that one,
+  the saved root or the home folder, and takes the right one once it is known, within 5 s (`FOLDER_WAIT_MS`) and before
+  anybody did anything on the page. Any other thread that is heard changes nothing: the agent would run in a folder
+  that nobody chose.
 - **A thread that goes on from an ended one has not read it.** The page says so. It puts the last message, what was
   never sent and the name of the branch into the box, where all of it can be read and changed first.
 

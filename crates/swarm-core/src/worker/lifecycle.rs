@@ -65,7 +65,8 @@ impl WorktreeIsolation {
     ///
     /// Resolves the repository's toplevel from `repo_root_input` and its
     /// `HEAD`, `git worktree add`s a new `swarm/<slug>-<id8>` branch at
-    /// `<worktrees_root>/<repo>-<hash8>/w-<id8>`, then `git worktree
+    /// `<worktrees_root>/<repo>-<hash8>/w-<id8>` (the page knows a
+    /// worktree of SWARM's by this form), then `git worktree
     /// lock`s it with the worker's id as the reason, so an orphan can be
     /// attributed. Every mutating git call is serialized per repository
     /// through `repo_locks`.

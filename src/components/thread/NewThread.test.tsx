@@ -276,6 +276,34 @@ describe("NewThread", () => {
     },
   );
 
+  const TREE = "/home/ada/.swarm/worktrees/other-0a1b2c3d/w-4e5f6071";
+  /** `threads`, of which the one `id` has a worktree and has not said yet of which repository. */
+  const inTree = (threads: Threads, id: string): Threads => {
+    const row = threads.rows.get(id);
+    if (row === undefined) throw new Error("There is no such thread");
+    return { ...threads, rows: new Map(threads.rows).set(id, { ...row, worktreePath: TREE }) };
+  };
+
+  it.each([
+    ["the home folder", [null], ["/dev/other"], "Home Folder"],
+    ["the project before it", ["/dev/atlas", null], ["/dev/atlas", "/dev/other"], "atlas"],
+  ])(
+    "never takes the worktree of a thread that had just begun: %s stands until it names its repository",
+    async (_, begun, told, before) => {
+      const id = begun.length === 1 ? "one" : "two";
+      const { rerender } = await show(inTree(working(...begun), id));
+      expect(folder()).toHaveDisplayValue(before);
+      rerender(page(inTree(working(...told), id)));
+      expect(folder()).toHaveDisplayValue("other");
+      expect(folder().querySelector(`[value="${TREE}"]`)).toBeNull();
+    },
+  );
+
+  it("does not open with a worktree that an earlier version took for a project", async () => {
+    await show(working("/dev/atlas"), { ...PLACE, project: TREE });
+    expect(folder()).toHaveDisplayValue("atlas");
+  });
+
   /** The thread that was heard last stands in the home folder, and the one before it in a project. */
   const withHome = (): Threads => {
     const threads = working("/dev/atlas", null);

@@ -227,6 +227,29 @@ describe("railGroups", () => {
     ]);
   });
 
+  it("counts a worktree that Swarm made as no project, whoever names it", () => {
+    const tree = "/home/ada/.swarm/worktrees/tide-tables-0a1b2c3d/w-4e5f6071";
+    const inTree = { repoRoot: null, worktreePath: tree };
+    const windows = "C:\\Users\\ada\\.swarm\\worktrees\\tide-0a1b2c3d\\w-4e5f6071\\docs";
+    expect(
+      drawn(
+        [
+          rowOf("alone", "idle", inTree),
+          rowOf("below", "idle", { ...inTree, worktreePath: windows }),
+          rowOf("of-a-worktree", "idle", { ...inTree, repoRoot: tree }),
+          rowOf("elsewhere", "idle", { ...inTree, worktreePath: "/trees/a", branch: "swarm/a" }),
+          rowOf("like-one", "idle", { ...inTree, worktreePath: "/dev/w-4e5f6071" }),
+          rowOf("repo", "idle", { ...inTree, repoRoot: "/dev/tide-tables" }),
+        ],
+        { byProject: true },
+      ),
+    ).toEqual([
+      ["tide-tables", "repo"],
+      ["w-4e5f6071", "like-one"],
+      ["No Project", "alone", "below", "of-a-worktree", "elsewhere"],
+    ]);
+  });
+
   it("puts the threads without a folder behind every project, whatever its name", () => {
     const all = [rowOf("none", "idle", { repoRoot: null }), rowOf("z", "idle", { repoRoot: "/z" })];
     expect(drawn(all, { byProject: true })).toEqual([
