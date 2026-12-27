@@ -212,6 +212,7 @@ function Thread({
     <RailRow
       {...view}
       row={row}
+      asked={ask !== undefined}
       age={age}
       onOpen={onOpen}
       onMenu={(source, held) => onMenu(row.id, source, held)}

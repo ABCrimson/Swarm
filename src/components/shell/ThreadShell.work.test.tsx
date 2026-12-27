@@ -494,6 +494,11 @@ describe("ThreadShell and what is put away", () => {
     const dialog = screen.getByRole("dialog");
     expect(dialog).toHaveTextContent(hebrew.id);
     expect(dialog).toHaveTextContent("ProcessNot Recorded");
+    expect(dialog).toHaveTextContent("Running For");
+    act(() => the.useWorkerStore.setState({ workers: new Map() }));
+    // Nothing runs, and one line says so.
+    expect(dialog).toHaveTextContent("ProcessIt Has Ended");
+    expect(dialog).not.toHaveTextContent("Running For");
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });

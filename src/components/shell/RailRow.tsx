@@ -76,11 +76,24 @@ export function TitleField({
   );
 }
 
-/** What a thread did last, its branch and its cost: each only where the log says it. */
-function RowNote({ row }: { readonly row: ThreadRow }): React.ReactElement | null {
+/** What the server's own names for a branch begin with. */
+const OWN_BRANCH = /^swarm\//;
+
+/**
+ * What a thread did last, its branch and its cost: each only where the log says it. `asked`: its question
+ * stands under the row, which is what it did last.
+ */
+function RowNote({
+  row,
+  asked,
+}: {
+  readonly row: ThreadRow;
+  readonly asked: boolean;
+}): React.ReactElement | null {
   const { recording } = useRecorderFeed(appLog).state;
   const lane = recording?.lanes.get(row.id);
-  const call = lane?.turns.findLast(({ calls }) => calls.length > 0)?.calls.at(-1);
+  const last = lane?.turns.findLast(({ calls }) => calls.length > 0)?.calls.at(-1);
+  const call = asked ? undefined : last;
   const spent = lane?.money.at(-1)?.dollars ?? 0;
   // What was spent before the part that is loaded is not in the sum.
   const more = lane?.spawn === null ? "+" : "";
@@ -88,7 +101,9 @@ function RowNote({ row }: { readonly row: ThreadRow }): React.ReactElement | nul
   return (
     <span className="row-note">
       {call !== undefined && <span dir="auto">{callName(call, lane?.root ?? null)}</span>}
-      {row.branch !== null && <span dir="auto">{escapeForDisplay(row.branch)}</span>}
+      {row.branch !== null && (
+        <span dir="auto">{escapeForDisplay(row.branch.replace(OWN_BRANCH, ""))}</span>
+      )}
       {spent > 0 && <span className="row-cost">{`${dollars(spent)}${more}`}</span>}
     </span>
   );
@@ -107,6 +122,7 @@ export function RailRow({
   asks,
   project = null,
   dense = false,
+  asked = false,
   digit = null,
   hasMenu = false,
   onOpen,
@@ -127,6 +143,8 @@ export function RailRow({
   readonly project?: string | null;
   /** A second line, with what it did last. */
   readonly dense?: boolean;
+  /** Its question stands under it. */
+  readonly asked?: boolean;
   /** The key that opens it, while the keys are shown. */
   readonly digit?: number | null;
   /** Whether its menu is open. */
@@ -168,6 +186,11 @@ export function RailRow({
             <span className="row-title" dir="auto" title={title}>
               {title}
             </span>
+            {row.facts.pinned && (
+              <svg className="row-pin icon" viewBox="0 0 16 16" role="img" aria-label="Pinned">
+                <path d="M6 2.5h4l-.5 4 2 2.5h-7l2-2.5zM8 9v4.5" />
+              </svg>
+            )}
             {project !== null && (
               <span className="row-project" dir="auto">
                 {project}
@@ -180,7 +203,7 @@ export function RailRow({
                 {digit}
               </span>
             )}
-            {dense && <RowNote row={row} />}
+            {dense && <RowNote row={row} asked={asked} />}
             {asks}
           </button>
           {onMenu !== undefined && (

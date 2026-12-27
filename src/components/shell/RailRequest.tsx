@@ -1,9 +1,9 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ExactText } from "#components/thread/ExactText";
 import { askTitle } from "#components/thread/RequestCard";
 import { useAnswerGate, useEvidence } from "#hooks/useAnswerGate";
 import { useNow } from "#hooks/useNow";
-import { isClearAt, isWhole } from "#hooks/useShownToEnd";
+import { fitsWell, isClearAt, isWhole } from "#hooks/useShownToEnd";
 import { escapeForDisplay } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
 import { fields } from "#lib/recorder/payload";
@@ -18,14 +18,28 @@ function Countdown({ at }: { readonly at: number }): React.ReactElement {
   const now = useNow(1000);
   // The clock runs on while the machine sleeps, and the provider's timer does not.
   const left = at - now;
+  const words = left > 0 ? `Auto-Denies In ${remaining(left)}` : "Auto-Denies Soon";
   return (
     <span className="rail-ask-expiry">
-      <span aria-hidden="true">{left > 0 ? countdown(left) : "Soon"}</span>
-      <span className="sr-only">
-        {left > 0 ? `Auto-Denies In ${remaining(left)}` : "Auto-Denies Soon"}
+      <span aria-hidden="true" title={words}>
+        {left > 0 ? countdown(left) : "Soon"}
       </span>
+      <span className="sr-only">{words}</span>
     </span>
   );
+}
+
+/** Whether the text is wider than the room of its one line. */
+function useIsCut(wellRef: RefObject<HTMLElement | null>): boolean {
+  const [isCut, setIsCut] = useState(false);
+  useEffect(() => {
+    const well = wellRef.current;
+    if (well === null || typeof ResizeObserver !== "function") return;
+    const observer = new ResizeObserver(() => setIsCut(!fitsWell(well)));
+    for (const box of [well, ...well.children]) observer.observe(box);
+    return () => observer.disconnect();
+  }, [wellRef]);
+  return isCut;
 }
 
 /**
@@ -78,6 +92,7 @@ export function RailRequest({
     aroundRef.current = blockRef.current?.closest<HTMLElement>(".rail-list") ?? null;
   }, []);
   const [opened, setOpened] = useState(false);
+  const isCut = useIsCut(wellRef);
   const titleId = useId();
   const holdId = useId();
   const folderId = useId();
@@ -195,6 +210,7 @@ export function RailRequest({
         tabIndex={0}
         aria-label={`The Exact ${what}, ${evidence === null ? "Not Read Yet" : count}`}
         className="rail-exact"
+        data-cut={isCut ? "" : undefined}
         // Closed, it does not scroll: nobody gets to the end of what they have not opened.
         onKeyDown={opened ? onExactKeyDown : undefined}
         style={{ "--digits": `${lines.length}`.length }}
@@ -257,7 +273,7 @@ export function RailRequest({
               Read It Again
             </button>
           ) : (
-            (opened || lines.length > 1 || toRead) && (
+            (opened || lines.length > 1 || (toRead && isCut)) && (
               <button
                 type="button"
                 className="button plain"

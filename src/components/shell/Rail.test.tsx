@@ -449,11 +449,20 @@ describe("Rail", () => {
     const note = (id: string) => [...(rowOf(id).querySelector(".row-note")?.children ?? [])];
     const [did, branch, cost] = note(THREADS.tides.id);
     expect(did).toHaveTextContent(/^Edit src\/tides/);
-    expect(branch).toHaveTextContent(/^swarm\/offline-ti/);
+    // What each of them begins with tells none from another.
+    expect(branch).toHaveTextContent(/^offline-ti/);
     expect(cost).toHaveTextContent(/^\$\d+\.\d\d$/);
     // Codex reports no price.
-    expect(note(THREADS["search-index"].id)).toHaveLength(2);
+    expect(note(THREADS["search-index"].id)).toHaveLength(1);
     expect(rail()).not.toHaveTextContent("$0.00");
+    // What it did last is what it asks for, and that stands under the row.
+    expect(note(THREADS.backfill.id)[0]).toHaveTextContent(/^backfill-/);
+  });
+
+  it("marks a thread that a person pinned, and no other", () => {
+    show(changed({ [THREADS.tabs.id]: { facts: { ...NO_FACTS, pinned: true } } }));
+    expect(within(rowOf(THREADS.tabs.id)).getByRole("img", { name: "Pinned" })).toBeVisible();
+    expect(screen.getAllByRole("img", { name: "Pinned" })).toHaveLength(1);
   });
 
   it("opens the other sub-agents in place, and folds them again", async () => {

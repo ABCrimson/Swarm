@@ -297,6 +297,6 @@ describe("RailRequest", () => {
       "Bash",
     );
     expect(screen.getByText("Auto-Denies In 4 min 09 s")).toBeInTheDocument();
-    expect(screen.getByText("4:09")).toBeVisible();
+    expect(screen.getByText("4:09")).toHaveAttribute("title", "Auto-Denies In 4 min 09 s");
   });
 });

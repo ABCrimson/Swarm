@@ -25,6 +25,12 @@
     max-width: 40%;
   }
 
+  .row-pin {
+    width: 12px;
+    height: 12px;
+    color: var(--color-fg);
+  }
+
   .row-digit,
   .menu-key {
     flex: none;
@@ -207,6 +213,11 @@
     pre {
       white-space: pre;
     }
+
+    /* A letter that is sliced reads as another one. The ring of a focused text is not faded. */
+    .rail-ask:not([data-open]) > &[data-cut]:not(:focus-visible) {
+      mask-image: linear-gradient(to left, transparent, black 24px);
+    }
   }
 
   /* Opened, each line has its number, as in the card: nothing else tells a new line from a row that is wrapped. */
@@ -315,9 +326,10 @@
   .notice {
     position: absolute;
     z-index: 20;
-    inset-inline-start: 8px;
+    /* As wide as a row: a ring that stands out on both sides of it would look like a part of it. */
+    inset-inline-start: 4px;
     bottom: 44px;
-    width: 248px;
+    width: 256px;
 
     > p {
       display: flex;
@@ -856,9 +868,20 @@
   /* ── One column ────────────────────────────────── */
   @media (width < 760px) {
     .notice {
+      inset-inline: 8px;
+      bottom: 52px;
+      width: auto;
+    }
+
+    /* The message box has the place at the foot of a thread. */
+    [data-depth="thread"] > .notice {
       top: 52px;
       bottom: auto;
-      width: calc(100% - 16px);
+    }
+
+    /* The window would cut a ring around them. */
+    .rail-foot > .rail-link:focus-visible {
+      outline-offset: -2px;
     }
 
     :is(.rail-ask-acts, .queue, .notice, .new-thread, .details, .over) .button,

@@ -133,7 +133,14 @@ it("allows a command that stands there whole, once", async () => {
 });
 
 it("holds one line whose end is cut off, opens it, and allows it at its end", async () => {
-  mount(LONG);
+  mount("pnpm test");
+  // It fades out only where it goes on.
+  const mask = () => getComputedStyle(well.element()).maskImage;
+  await expect.element(allow).toHaveAttribute("aria-disabled", live);
+  expect(mask()).toBe("none");
+  mount(LONG, "/w", 264, known.seq + 1);
+  await expect.element(page.getByRole("button", { name: "Read 1 Line" })).toBeVisible();
+  expect(mask()).toContain("linear-gradient");
   await expect.element(deny).toHaveAttribute("aria-disabled", live);
   await pause(700);
   await expect.element(allow).toHaveAttribute("aria-disabled", "true");
@@ -141,6 +148,7 @@ it("holds one line whose end is cut off, opens it, and allows it at its end", as
   expect(answers()).toEqual([]);
   await expect.element(page.getByRole("button", { name: "Close" })).toBeVisible();
   const box = well.element();
+  expect(mask()).toBe("none");
   expect(box.clientHeight).toBeLessThanOrEqual(124);
   // Whoever jumps to the end at once has not seen what it is the end of.
   await pause(700);
@@ -300,6 +308,8 @@ it("has one row for its answers, and moves nothing under it for a menu that lies
   await expect.element(allow).toHaveAttribute("aria-disabled", "true");
   await pause(100);
   expect(block?.offsetHeight).toBe(height);
+  // All of the line stands there: nothing of it is left to be opened.
+  expect(page.getByRole("button", { name: "Read 1 Line" }).elements()).toEqual([]);
 });
 
 it("allows nothing while something lies over what is said of it", async () => {

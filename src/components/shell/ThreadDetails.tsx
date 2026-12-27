@@ -67,7 +67,9 @@ export function ThreadDetails({
       <dl>
         <Fact name="Thread" value={id} />
         <Fact name="Process" value={worker?.pid === undefined ? ended : `${worker.pid}`} />
-        <Fact name="Running For" value={Number.isNaN(began) ? ended : elapsed(now - began)} />
+        {ended === null && (
+          <Fact name="Running For" value={Number.isNaN(began) ? null : elapsed(now - began)} />
+        )}
         <Fact
           name="Folder"
           value={worktreePath === null ? null : escapePathForDisplay(worktreePath)}

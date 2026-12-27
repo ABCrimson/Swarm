@@ -221,17 +221,20 @@
     }
   }
 
-  /* What goes on below its edge fades out there. Without anything to scroll
-     the timeline is inactive, and with it the mask. Never the `animation`
+  /* What goes on below its edge fades out there, and what went past the upper one leaves a line.
+     Without anything to scroll the timeline is inactive, and with it both. Never the `animation`
      shorthand: the minifier writes the timeline into it, where no engine takes
      one, and the whole rule is lost. */
   @supports (animation-timeline: scroll()) {
     .rail-list {
       mask-image: linear-gradient(to top, transparent, black var(--rail-more));
-      animation-name: rail-more;
+      animation-name: rail-more, rail-above;
       animation-timing-function: linear;
       animation-fill-mode: both;
       animation-timeline: scroll(self);
+      animation-range:
+        normal,
+        0 8px;
     }
   }
 
@@ -2458,6 +2461,17 @@
 
   to {
     --rail-more: 0;
+  }
+}
+
+/* A line, and no fade: a question can be allowed up to the upper edge, and must be read there. */
+@keyframes rail-above {
+  from {
+    box-shadow: inset 0 1px transparent;
+  }
+
+  to {
+    box-shadow: inset 0 1px var(--color-border);
   }
 }
 
