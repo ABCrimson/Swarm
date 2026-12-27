@@ -11,8 +11,12 @@ export type AgentProvider = Extract<ProviderId, "claude_code" | "codex">;
 
 export const AGENT_PROVIDERS: readonly AgentProvider[] = ["claude_code", "codex"];
 
+/** Codex where it asks about everything. What is typed into a command that runs would not ask. */
+const EACH_ASKS =
+  "Every Command And File Change Asks You First, And No Command Gets A Terminal To Type Into;";
 /** Swarm names no Windows sandbox in Codex's configuration, and without one Codex uses none. */
-const NO_SANDBOX = "On Windows There Is No Sandbox: What You Allow Can Write Anywhere.";
+const NO_SANDBOX = "On Windows There Is No Sandbox:";
+const CAN_WRITE = "What You Allow Can Write Anywhere";
 
 /**
  * Plain-language trust tiers, restating what each adapter configures
@@ -32,9 +36,11 @@ const NO_SANDBOX = "On Windows There Is No Sandbox: What You Allow Can Write Any
  *   matched).
  * - Codex: Restricted = `approvalPolicy: "untrusted"` + read-only
  *   sandbox; Standard = `untrusted` + workspace-write sandbox, read-only
- *   and without a terminal for a command in the home folder;
- *   Write-Enabled = `on-request` + workspace-write. Codex's approval
- *   requests are answered in the same two places.
+ *   in the home folder; neither gives a command a terminal.
+ *   Write-Enabled = `on-request` + workspace-write: Codex asks when a
+ *   command or a patch goes beyond the sandbox, and about every one on
+ *   Windows, where it has none. Codex's approval requests are answered in
+ *   the same two places.
  *
  * In the home folder, and in a folder that contains it, the server refuses
  * Write-Enabled for both (`agent/work_folder.rs`).
@@ -59,15 +65,15 @@ export const TRUST_TIERS = {
   codex: {
     restricted: {
       label: "Restricted",
-      explanation: `Every Gated Action Asks You First, And The Sandbox Is Read-Only. ${NO_SANDBOX}`,
+      explanation: `${EACH_ASKS} The Sandbox Is Read-Only. ${NO_SANDBOX} ${CAN_WRITE}.`,
     },
     standard: {
       label: "Standard",
-      explanation: `Every Gated Action Asks You First; File Writes Are Sandboxed To The Folder It Works In, And The Home Folder Is Read-Only. ${NO_SANDBOX}`,
+      explanation: `${EACH_ASKS} File Writes Are Sandboxed To The Folder It Works In, And The Home Folder Is Read-Only. ${NO_SANDBOX} ${CAN_WRITE}.`,
     },
     write_enabled: {
       label: "Write-Enabled",
-      explanation: `The Model Asks Only When It Decides To; File Writes Are Sandboxed To The Folder It Works In. ${NO_SANDBOX}`,
+      explanation: `Commands And File Changes Run Without Asking In A Sandbox That Can Write To The Folder It Works In; To Leave It, They Ask You First. ${NO_SANDBOX} Each One Asks You First, ${CAN_WRITE}, And What Is Typed Into It Later Does Not Ask.`,
     },
   },
 } as const satisfies Record<
