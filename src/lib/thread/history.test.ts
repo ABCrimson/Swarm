@@ -458,6 +458,25 @@ describe("ThreadHistory", () => {
     expect(place()).toBe("lost");
   });
 
+  it("calls a place lost once the shared log has given it up, though that recorded nothing since", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const log = [1, 2, 3].map((seq) => block(seq));
+    const { source, read, tell } = server(log, 9);
+    let reach = { to: 3, isBehind: true };
+    const history = new ThreadHistory(ME, { ...source, reachOf: () => reach });
+    const shared = sharedFrom(log, 2);
+    history.over(shared);
+    history.subscribe(() => {});
+    await settle();
+    read.mockRejectedValue("Event Log: disk I/O error");
+    tell(block(5));
+    await settle();
+    expect(history.over(shared)).toMatchObject({ closing: true });
+    // It reads no more, and its recording is the same one.
+    reach = { to: 3, isBehind: false };
+    expect(history.over(shared)).toMatchObject({ closing: false });
+  });
+
   it("knows from the shared log that a jump hid nothing, though that recorded nothing since", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const log = [1, 2, 3].map((seq) => block(seq));

@@ -169,6 +169,14 @@ describe("a thread whose beginning only its own read has", () => {
     });
   });
 
+  it("is called what the list calls its worker, whatever its beginning said", () => {
+    const list = { workers: new Map<string, Worker>([[ME, { ...workerOf(), name: "Now" }]]) };
+    expect(rowIn([killed], learned(OLD), list)).toMatchObject({
+      title: "Now",
+      titleFrom: "worker",
+    });
+  });
+
   it("gives way to a later model and a later start", () => {
     const begun = learned(OLD);
     expect(rowIn([moved(800, "claude-sonnet-5", "claude-opus-5-6")], begun).model).toBe(
