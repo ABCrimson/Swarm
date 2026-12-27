@@ -9,9 +9,10 @@ import "@fontsource/ibm-plex-sans-hebrew/hebrew-500.css";
 import "#styles/shell.css";
 import "#styles/rail.css";
 import { useAtom, useAtomValue } from "jotai";
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Home } from "#components/home/Home";
 import { focusRail, Rail } from "#components/shell/Rail";
+import { NewThread } from "#components/thread/NewThread";
 import { ThreadTile } from "#components/thread/ThreadTile";
 import { useColorTheme } from "#hooks/useColorTheme";
 import { useKeptFocus } from "#hooks/useKeptFocus";
@@ -21,6 +22,8 @@ import { needing } from "#lib/thread/threads";
 import { needYou } from "#lib/thread/words";
 import { type Place, reduceTiles, tilesAtom } from "#store/places";
 import { classicPageAtom } from "#store/ui";
+
+const NEW = { kind: "new", project: null, from: null } as const satisfies Place;
 
 /**
  * The threads' frame: the rail and one tile. It takes the place of the classic
@@ -33,13 +36,27 @@ export function ThreadShell(): React.ReactElement {
   const classicPage = useAtomValue(classicPageAtom);
   const navigate = useNavigate();
   const [tiles, setTiles] = useAtom(tilesAtom);
-  const place = tiles.open[tiles.focus];
+  const { status, rows, order } = threads;
+  const stood = tiles.open[tiles.focus];
+  // An app that holds no thread begins with the page that starts one. It stays when
+  // that thread comes into the list, and is gone for good once somebody goes anywhere.
+  const [begins, setBegins] = useState<"not yet" | "now" | "over">("not yet");
+  if (begins === "not yet" && status === "ready") {
+    setBegins(rows.size === 0 && stood?.kind === "home" ? "now" : "over");
+  }
+  const place = begins === "now" && stood?.kind === "home" ? NEW : stood;
   // A place whose thread is in no list any more has nothing to show.
-  const thread = place?.kind === "thread" ? threads.rows.get(place.id) : undefined;
+  const thread = place?.kind === "thread" ? rows.get(place.id) : undefined;
   const focused = thread?.id ?? null;
   // The open thread says by itself that it waits.
-  const waiting = needing(threads.rows, threads.order).filter(({ id }) => id !== focused).length;
-  const go = (to: Place): void => setTiles((was) => reduceTiles(was, { do: "open", place: to }));
+  const waiting = needing(rows, order).filter(({ id }) => id !== focused).length;
+  const isReading = place?.kind === "thread" && thread === undefined && status === "loading";
+  /** What stands beside the rail: what it takes the place of took the focus with it. */
+  const shown = place?.kind === "new" ? `new:${place.from ?? ""}` : focused;
+  const go = (to: Place): void => {
+    setBegins("over");
+    setTiles((was) => reduceTiles(was, { do: "open", place: to }));
+  };
   const open = (id: string): void => go({ kind: "thread", id });
   const goHome = (): void => go({ kind: "home" });
   const frameRef = useRef<HTMLDivElement>(null);
@@ -56,7 +73,7 @@ export function ThreadShell(): React.ReactElement {
     const at = document.activeElement;
     if (at && at !== document.body && !at.closest('[style*="display: none"]')) return;
     focusRail(frameRef.current?.querySelector(".rail"));
-  }, [focused]);
+  }, [shown, isReading]);
 
   // A thread whose state changes gets a new row in another section, or leaves
   // the list of who needs you: the focus that its old row had goes to the rail,
@@ -66,14 +83,14 @@ export function ThreadShell(): React.ReactElement {
     if (heldRef.current && document.activeElement === document.body) {
       focusRail(frameRef.current?.querySelector(".rail"), true);
     }
-  }, [threads.order]);
+  }, [order]);
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: it only hears where the focus is
     <div
       ref={frameRef}
       data-frame="threads"
-      data-depth={focused === null ? "rail" : "thread"}
+      data-depth={shown === null && !isReading ? "rail" : "thread"}
       className="shell"
       onFocus={() => {
         heldRef.current = true;
@@ -90,19 +107,33 @@ export function ThreadShell(): React.ReactElement {
       <Rail
         threads={threads}
         focused={focused}
+        isNew={place?.kind === "new"}
         onOpen={open}
+        onNew={() => go(NEW)}
         onHome={goHome}
         onClassic={() => navigate(classicPage)}
       />
-      {thread === undefined ? (
-        <Home threads={threads} onOpen={open} />
-      ) : (
+      {thread !== undefined ? (
         <ThreadTile
           thread={thread}
           waiting={waiting}
           onBack={goHome}
           onWorkers={() => navigate("workers")}
         />
+      ) : place?.kind === "new" ? (
+        <NewThread
+          key={place.from}
+          threads={threads}
+          place={place}
+          onStarted={open}
+          onBack={goHome}
+        />
+      ) : isReading ? (
+        <main className="tile" tabIndex={-1}>
+          <p className="hollow">Reading The Log</p>
+        </main>
+      ) : (
+        <Home threads={threads} onOpen={open} />
       )}
     </div>
   );

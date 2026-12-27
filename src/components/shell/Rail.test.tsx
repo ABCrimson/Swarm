@@ -39,10 +39,11 @@ const ready: Threads = {
 };
 
 const onOpen = vi.fn();
+const onNew = vi.fn();
 const onHome = vi.fn();
 const onClassic = vi.fn();
 const show = (threads = ready, focused: string | null = null) =>
-  render(<Rail {...{ threads, focused, onOpen, onHome, onClassic }} />);
+  render(<Rail {...{ threads, focused, onOpen, onNew, onHome, onClassic }} />);
 const rail = () => screen.getByRole("navigation", { name: "Threads" });
 const rowsShown = () =>
   within(rail())
@@ -84,7 +85,9 @@ describe("Rail", () => {
       THREADS["search-index"].id,
     ]);
     rerender(
-      <Rail {...{ threads: ready, focused: THREADS.backfill.id, onOpen, onHome, onClassic }} />,
+      <Rail
+        {...{ threads: ready, focused: THREADS.backfill.id, onOpen, onNew, onHome, onClassic }}
+      />,
     );
     expect(rowsShown()[0]).toHaveAttribute("aria-current", "page");
     expect(rowsShown()[1]).not.toHaveAttribute("aria-current");
@@ -119,11 +122,10 @@ describe("Rail", () => {
     const empty = { ...ready, rows: new Map(), order: railOrder(new Map(), []) };
     const { rerender } = show({ ...empty, status: "loading" });
     const say = (threads: Threads) =>
-      rerender(<Rail {...{ threads, focused: null, onOpen, onHome, onClassic }} />);
+      rerender(<Rail {...{ threads, focused: null, onOpen, onNew, onHome, onClassic }} />);
     expect(rail()).toHaveTextContent("Reading The Log");
     say(empty);
     expect(rail()).toHaveTextContent("No Threads Yet");
-    expect(rail()).toHaveTextContent("A Thread Started In The Classic View Appears Here");
     expect(screen.getAllByRole("button", { name: /Classic View/ })).toHaveLength(1);
     say({ ...empty, status: "failed", error: "disk" });
     expect(screen.getByRole("alert")).toHaveTextContent(
@@ -172,7 +174,14 @@ describe("Rail", () => {
     expect(rowsShown()[0]).toHaveFocus();
     rerender(
       <Rail
-        {...{ threads: { ...listed, status: "loading" }, focused: null, onOpen, onHome, onClassic }}
+        {...{
+          threads: { ...listed, status: "loading" },
+          focused: null,
+          onOpen,
+          onNew,
+          onHome,
+          onClassic,
+        }}
       />,
     );
     expect(rail()).toHaveTextContent("Reading The Log");

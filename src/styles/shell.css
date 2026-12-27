@@ -251,13 +251,6 @@
     }
   }
 
-  /* Home says it where it is on screen. */
-  @media (width >= 760px) {
-    .rail-way {
-      display: none;
-    }
-  }
-
   /* One thread on one line, in the rail and in the list of who needs you. */
   .row {
     display: flex;
@@ -369,6 +362,7 @@
   .latest-room,
   .dock,
   .tile-note,
+  .new-thread,
   .home {
     --axis: 76px;
     --col: min(100cqi - 96px, clamp(600px, 100cqi - 576px, 680px));
@@ -392,6 +386,7 @@
     .latest-room,
     .dock,
     .tile-note,
+    .new-thread,
     .home {
       --axis: 44px;
       --col: calc(100cqi - 80px);
@@ -2000,6 +1995,7 @@
     .latest-room,
     .dock,
     .tile-note,
+    .new-thread,
     .home {
       --col: calc(100cqi - 96px);
     }
@@ -2012,6 +2008,7 @@
       .latest-room,
       .dock,
       .tile-note,
+      .new-thread,
       .home {
         --axis: 28px;
         --col: calc(100cqi - 56px);

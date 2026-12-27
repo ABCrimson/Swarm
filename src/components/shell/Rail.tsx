@@ -12,9 +12,6 @@ const NAMES: Partial<Record<Section, string>> = {
   quiet: "Quiet",
 };
 
-/** Where a thread comes from, for whoever has none. */
-export const FIRST_THREAD = "A Thread Started In The Classic View Appears Here";
-
 /** An age under a minute is in seconds. */
 const TICK_MS = 1000;
 
@@ -70,14 +67,19 @@ function onRowsKeyDown(event: React.KeyboardEvent<HTMLElement>): void {
 export function Rail({
   threads,
   focused,
+  isNew = false,
   onOpen,
+  onNew,
   onHome,
   onClassic,
 }: {
   readonly threads: Threads;
   /** The open thread's id; null while none is open. */
   readonly focused: string | null;
+  /** Whether the page that starts a thread is open. */
+  readonly isNew?: boolean;
   readonly onOpen: (id: string) => void;
+  readonly onNew: () => void;
   readonly onHome: () => void;
   readonly onClassic: () => void;
 }): React.ReactElement {
@@ -104,13 +106,21 @@ export function Rail({
         <button
           type="button"
           className="brand"
-          aria-current={focused === null ? "page" : undefined}
+          aria-current={focused === null && !isNew ? "page" : undefined}
           onClick={onHome}
         >
           <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M5 2.5h8.5M2.5 5.25h5M4 8h8M8.5 10.75h5M2.5 13.5H11" />
           </svg>
           Swarm
+        </button>
+        <button
+          type="button"
+          className="rail-link"
+          aria-current={isNew ? "page" : undefined}
+          onClick={onNew}
+        >
+          New Thread
         </button>
       </div>
       {/* biome-ignore lint/a11y/noStaticElementInteractions: the keys and the focus are the rows' own, which bubble to here */}
@@ -123,12 +133,7 @@ export function Rail({
         }}
       >
         {status === "loading" && <p className="rail-note">Reading The Log</p>}
-        {status === "ready" && ids.length === 0 && (
-          <div className="rail-note">
-            <p>No Threads Yet</p>
-            <p className="rail-way">{FIRST_THREAD}</p>
-          </div>
-        )}
+        {status === "ready" && ids.length === 0 && <p className="rail-note">No Threads Yet</p>}
         {status === "failed" && (
           <div className="rail-note" role="alert">
             <p>The Log Could Not Be Read. Your Threads Are Not Affected.</p>

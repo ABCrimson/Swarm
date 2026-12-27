@@ -169,7 +169,8 @@ export async function openShell(
     lastSeq,
     enter,
     async open(name) {
-      await rail.getByRole("button", { name }).click();
+      // By its row: the rail has a button that is called "New Thread" too.
+      await rail.locator("[data-thread]").filter({ hasText: name }).click();
       await expect(tile.getByRole("heading", { level: 1, name })).toBeVisible();
     },
     async leave() {

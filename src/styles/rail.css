@@ -432,11 +432,14 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
-    width: calc(var(--axis) + var(--col));
-    max-width: 100%;
     min-height: 0;
-    padding: 18dvh 16px 40px var(--axis);
-    overflow: auto;
+    padding: 18dvh 0 40px var(--axis);
+    overflow: hidden auto;
+
+    > :not(button) {
+      flex: none;
+      width: var(--col);
+    }
 
     h1 {
       font-size: 20px;
@@ -445,7 +448,6 @@
     }
 
     > textarea {
-      flex: none;
       min-height: 96px;
       max-height: 40dvh;
       padding: 12px 16px;
@@ -462,7 +464,13 @@
       gap: 4px 16px;
     }
 
+    label:has([type="radio"]) {
+      gap: 8px;
+      min-height: 24px;
+    }
+
     :is(select, input:not([type="radio"])) {
+      max-width: 100%;
       height: 28px;
       padding: 0 8px;
       border: 1px solid var(--color-border-control);
@@ -521,7 +529,7 @@
     }
 
     .new-thread {
-      padding: 12px 16px 24px;
+      padding: 12px 0 24px var(--axis);
 
       :is(label, select, input:not([type="radio"])) {
         min-height: 44px;

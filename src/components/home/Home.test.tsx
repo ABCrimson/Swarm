@@ -69,18 +69,6 @@ describe("Home", () => {
     expect(screen.queryByText(/Classic View/)).toBeNull();
   });
 
-  it("says where a thread comes from while there is none, and leaves the way there to the rail", () => {
-    render(
-      <Home
-        threads={{ ...threads, rows: new Map(), order: railOrder(new Map(), []) }}
-        onOpen={vi.fn()}
-      />,
-    );
-    expect(screen.getByText("A Thread Started In The Classic View Appears Here")).toBeVisible();
-    // Its foot has "Classic View" at every width.
-    expect(screen.queryByRole("button")).toBeNull();
-  });
-
   it.each(["loading", "failed"] as const)(
     "does not pass for a log that asks nothing while it is %s",
     (status) => {

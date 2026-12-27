@@ -1,4 +1,3 @@
-import { FIRST_THREAD } from "#components/shell/Rail";
 import { RailRow } from "#components/shell/RailRow";
 import { askTitle } from "#components/thread/RequestCard";
 import { useNow } from "#hooks/useNow";
@@ -52,8 +51,6 @@ export function Home({
         <h1 id="home-title">{waiting.length > 0 ? needYou(waiting.length) : "Nothing Is Open"}</h1>
         {/* No list says that nobody waits, which only the log knows. The rail says why it is not read. */}
         {status !== "ready" && <p>Who Needs You Is Not Known Until The Log Is Read</p>}
-        {/* The way there is at the foot of the rail. */}
-        {status === "ready" && rows.size === 0 && <p>{FIRST_THREAD}</p>}
         {waiting.length > 0 && (
           <ul aria-labelledby="home-title">
             {waiting.map((row) => (

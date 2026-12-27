@@ -1,0 +1,312 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NewThread } from "#components/thread/NewThread";
+import type { Threads } from "#hooks/useThreads";
+import {
+  AgentSpawnCommandError,
+  agentProbe,
+  agentSendTurn,
+  agentSpawn,
+  hasCapability,
+  readConfig,
+  validateRepoRoot,
+} from "#lib/tauri";
+import { railOrder, threadsOf } from "#lib/thread/threads";
+import { RpcTimeoutError } from "#lib/transport";
+import { useCompose } from "#store/compose";
+import { useNotices } from "#store/notices";
+import type { Place } from "#store/places";
+import { useStarts } from "#store/starts";
+import { NOW, THREADS, threadRecording } from "#test/threads-fixture";
+
+vi.mock("#lib/tauri", async (original) => ({
+  ...(await original<typeof import("#lib/tauri")>()),
+  agentProbe: vi.fn(),
+  agentSpawn: vi.fn(),
+  agentSendTurn: vi.fn(),
+  hasCapability: vi.fn(),
+  readConfig: vi.fn(),
+  validateRepoRoot: vi.fn(),
+}));
+
+const rows = threadsOf({
+  recording: threadRecording(),
+  workers: new Map(),
+  listed: true,
+  sessions: new Map(),
+  sessionsListed: false,
+  facts: new Map(),
+  queued: new Map(),
+  running: new Map(),
+  streamedAt: new Map(),
+  answered: new Map(),
+  openInChats: new Set(),
+  now: NOW,
+});
+const none: Threads = {
+  status: "ready",
+  error: null,
+  retry: vi.fn(),
+  rows: new Map(),
+  order: railOrder(new Map(), []),
+  now: NOW,
+  slots: null,
+};
+const some: Threads = { ...none, rows, order: railOrder(rows, []) };
+const onStarted = vi.fn();
+const PLACE = { kind: "new", project: null, from: null } as const;
+const page = (threads = none, place: Extract<Place, { kind: "new" }> = PLACE) => (
+  <NewThread threads={threads} place={place} onStarted={onStarted} onBack={vi.fn()} />
+);
+/** The page once everything it asks for has come. */
+async function show(...props: Parameters<typeof page>) {
+  const shown = render(page(...props));
+  await act(async () => {});
+  await act(async () => {});
+  return shown;
+}
+const box = () => screen.getByRole("textbox", { name: "What Should Be Done?" });
+const startButton = () => screen.getByRole("button", { name: /^Start(ing)?$/ });
+const spawned = () => vi.mocked(agentSpawn).mock.calls;
+
+beforeEach(() => {
+  localStorage.clear();
+  useCompose.setState({ drafts: new Map(), refusals: new Map(), queues: new Map() });
+  useStarts.setState({ starts: new Map() });
+  useNotices.getState().dismiss();
+  vi.mocked(agentProbe).mockReset().mockResolvedValue({ available: true, version: "2.1.400" });
+  vi.mocked(agentSpawn).mockReset().mockResolvedValue("new-id");
+  vi.mocked(agentSendTurn).mockReset().mockResolvedValue(null);
+  vi.mocked(hasCapability).mockReset().mockReturnValue(false);
+  vi.mocked(readConfig).mockReset().mockResolvedValue(null);
+  vi.mocked(validateRepoRoot)
+    .mockReset()
+    .mockImplementation(async (path) => path);
+});
+
+describe("NewThread", () => {
+  it("is the first page: Claude Code first, its version, and the home folder with nothing to branch", async () => {
+    await show();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Start Your First Thread");
+    expect(
+      screen
+        .getAllByRole("radio")
+        .slice(0, 2)
+        .map((one) => one.parentElement?.textContent),
+    ).toEqual(["Claude Code", "Codex"]);
+    expect(screen.getByRole("radio", { name: "Claude Code" })).toBeChecked();
+    expect(screen.getByText("Claude Code 2.1.400")).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Folder" })).toHaveDisplayValue("Home Folder");
+    expect(screen.queryByRole("radio", { name: "New Worktree" })).toBeNull();
+    expect(box()).toHaveFocus();
+  });
+
+  it("starts one thread for a double Enter, empties the box and opens it", async () => {
+    const user = userEvent.setup();
+    await show(none, { ...PLACE, project: "/dev/tern" });
+    await user.type(box(), "Fix The Tides{Enter}{Enter}");
+    fireEvent.keyDown(box(), { key: "Enter", repeat: true });
+    await waitFor(() => expect(onStarted.mock.calls).toEqual([["new-id"]]));
+    expect(spawned()).toEqual([
+      [{ name: "Fix The Tides", repoRoot: "/dev/tern" }, "claude_code", "sonnet", "standard"],
+    ]);
+    expect(vi.mocked(agentSendTurn).mock.calls[0]?.slice(0, 2)).toEqual([
+      "new-id",
+      "Fix The Tides",
+    ]);
+    expect(box()).toHaveValue("");
+  });
+
+  it("starts one thread for two presses while the folder is still being looked at", async () => {
+    let found = (_: string): void => {};
+    vi.mocked(validateRepoRoot).mockReturnValue(new Promise((resolve) => (found = resolve)));
+    const user = userEvent.setup();
+    await show(none, { ...PLACE, project: "/dev/tern" });
+    await user.type(box(), "Go{Enter}{Enter}");
+    expect(spawned()).toEqual([]);
+    await act(async () => found("/dev/tern"));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledTimes(1));
+    expect(spawned()).toHaveLength(1);
+  });
+
+  it.each([
+    ["not a git repository", /^No Repository Was Found There, So The Agent Works In/],
+    // There may be one, and nobody may read that there is none.
+    [
+      "dubious ownership",
+      /^Whether A Repository Is There Could Not Be Read, So The Agent Works In/,
+    ],
+  ])("does not work in the folder itself before it has said why: %s", async (why, words) => {
+    let refuse = (_: Error): void => {};
+    vi.mocked(validateRepoRoot).mockReturnValue(new Promise((_, reject) => (refuse = reject)));
+    const user = userEvent.setup();
+    await show(none, { ...PLACE, project: "/tmp/notes" });
+    await user.type(box(), "Go{Enter}");
+    await act(async () => refuse(new Error(why)));
+    expect(screen.getByText(words)).toHaveTextContent(why);
+    expect(spawned()).toEqual([]);
+    await user.type(box(), "{Enter}");
+    await waitFor(() => expect(spawned()).toHaveLength(1));
+  });
+
+  it("reads a folder again that could not be read, and finds the repository", async () => {
+    vi.mocked(validateRepoRoot).mockRejectedValueOnce(new RpcTimeoutError("validate_repo_root", 1));
+    const user = userEvent.setup();
+    await show(none, { ...PLACE, project: "/dev/tern" });
+    expect(screen.queryByRole("radio", { name: "New Worktree" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Read It Again" }));
+    expect(await screen.findByRole("radio", { name: "New Worktree" })).toBeChecked();
+    expect(screen.getByRole("combobox", { name: "Folder" })).toHaveFocus();
+  });
+
+  it("knows the folder that is chosen, also when another one answers after it", async () => {
+    let late = (_: string): void => {};
+    vi.mocked(validateRepoRoot).mockImplementation((path) =>
+      path === "/dev/slow" ? new Promise((resolve) => (late = resolve)) : Promise.resolve(path),
+    );
+    const user = userEvent.setup();
+    await show(some, { ...PLACE, project: "/dev/slow" });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Folder" }), "Another Folder…");
+    const path = screen.getByRole("textbox", { name: "A Folder On The Machine That Runs Swarm" });
+    await user.type(path, "/dev/atlas{Enter}");
+    expect(await screen.findByRole("radio", { name: "New Worktree" })).toBeVisible();
+    await act(async () => late("/dev/slow"));
+    expect(screen.getByRole("radio", { name: "New Worktree" })).toBeVisible();
+  });
+
+  it("says nothing of a start that still runs, for the second press of a page that was left", async () => {
+    let found = (_: string): void => {};
+    vi.mocked(validateRepoRoot).mockReturnValue(new Promise((resolve) => (found = resolve)));
+    vi.mocked(agentSpawn).mockReturnValue(new Promise(() => {}));
+    const user = userEvent.setup();
+    const { unmount } = await show(none, { ...PLACE, project: "/dev/tern" });
+    await user.type(box(), "Go{Enter}{Enter}");
+    unmount();
+    await act(async () => found("/dev/tern"));
+    await waitFor(() => expect(spawned()).toHaveLength(1));
+    expect(useNotices.getState().notice).toBeNull();
+  });
+
+  it("works in the folder itself where that is chosen, and where there is no repository", async () => {
+    const user = userEvent.setup();
+    const { unmount } = await show(none, { ...PLACE, project: "/dev/tern" });
+    await user.click(screen.getByRole("radio", { name: "This Checkout" }));
+    await user.type(box(), "One{Enter}");
+    await waitFor(() => expect(spawned()).toHaveLength(1));
+    unmount();
+    vi.mocked(validateRepoRoot).mockRejectedValue(new Error("not a git repository"));
+    await show(none, { ...PLACE, project: "/tmp/notes" });
+    expect(screen.getByText(/^No Repository Was Found There/)).toHaveTextContent(
+      "not a git repository",
+    );
+    await user.type(box(), "Two{Enter}");
+    await waitFor(() => expect(spawned()).toHaveLength(2));
+    expect(spawned().map(([options]) => options)).toEqual([
+      { name: "One", cwd: "/dev/tern", isolation: "none" },
+      { name: "Two", cwd: "/tmp/notes", isolation: "none" },
+    ]);
+  });
+
+  it("holds Start while the agent's program is not there, says why, and looks again", async () => {
+    vi.mocked(agentProbe).mockResolvedValue({ available: false, detail: "Not Signed In" });
+    const user = userEvent.setup();
+    await show();
+    await user.type(box(), "Go{Enter}");
+    expect(screen.getByText("Not Signed In")).toBeVisible();
+    expect(startButton()).toHaveAttribute("aria-disabled", "true");
+    expect(spawned()).toEqual([]);
+    vi.mocked(agentProbe).mockResolvedValue({ available: true });
+    await user.click(screen.getByRole("button", { name: "Look Again" }));
+    await user.click(startButton());
+    await waitFor(() => expect(spawned()).toHaveLength(1));
+  });
+
+  it("keeps the text when the thread was not started, and says what was left behind", async () => {
+    vi.mocked(agentSpawn).mockRejectedValue(new AgentSpawnCommandError("w-1", "No Room."));
+    const user = userEvent.setup();
+    await show();
+    await user.type(box(), "Go{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The Thread Was Not Started. No Room. A Terminal Without An Agent Is Left In Workers",
+    );
+    expect(box()).toHaveValue("Go");
+    expect(onStarted).not.toHaveBeenCalled();
+  });
+
+  it("does not call a thread failed when no answer came", async () => {
+    vi.mocked(agentSpawn).mockRejectedValue(new RpcTimeoutError("agent_spawn", 1));
+    const user = userEvent.setup();
+    await show();
+    await user.type(box(), "Go{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /^No Answer Came\. The Thread May Still Start/,
+    );
+    expect(box()).toHaveValue("Go");
+  });
+
+  it("starts nothing twice when the page is left and opened again, and says how it ended", async () => {
+    let answer = (_: string): void => {};
+    vi.mocked(agentSpawn).mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const user = userEvent.setup();
+    const { unmount } = await show();
+    await user.type(box(), "Go{Enter}");
+    unmount();
+    await show();
+    expect(startButton()).toHaveTextContent("Starting");
+    expect(box()).toHaveAttribute("readonly");
+    await user.click(startButton());
+    expect(spawned()).toHaveLength(1);
+    await act(async () => answer("new-id"));
+    expect(box()).toHaveValue("");
+    expect(onStarted).not.toHaveBeenCalled();
+    expect(useNotices.getState().notice?.text).toBe("Started: Go");
+  });
+
+  it("goes on from an ended thread with its agent, and says what was not recorded", async () => {
+    const [, first] = [...rows].find(([id]) => id === THREADS.tides.id) ?? [];
+    if (first === undefined) throw new Error("The fixture has no such thread");
+    const ended = {
+      ...first,
+      provider: "codex" as const,
+      model: null,
+      tier: "restricted" as const,
+      branch: null,
+    };
+    await show({ ...some, rows: new Map([[ended.id, ended]]) }, { ...PLACE, from: ended.id });
+    expect(screen.getByRole("radio", { name: "Codex" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Restricted" })).toBeChecked();
+    expect(screen.getByText(/^Goes On From/)).toHaveTextContent(
+      "Branch: Not Recorded. Model: Not Recorded, The Default Is Used",
+    );
+  });
+
+  it("takes a typed path with Enter, and starts nothing by it", async () => {
+    const user = userEvent.setup();
+    await show(some);
+    await user.type(box(), "Go");
+    const folder = screen.getByRole("combobox", { name: "Folder" });
+    await user.selectOptions(folder, "Another Folder…");
+    const path = screen.getByRole("textbox", { name: "A Folder On The Machine That Runs Swarm" });
+    await user.type(path, "/dev/atlas{Enter}");
+    expect(folder).toHaveDisplayValue("atlas");
+    expect(folder).toHaveFocus();
+    expect(spawned()).toEqual([]);
+  });
+
+  it("asks a browser for a path, and takes no letter that is still being composed", async () => {
+    const user = userEvent.setup();
+    await show(some);
+    await user.selectOptions(screen.getByRole("combobox", { name: "Folder" }), "Another Folder…");
+    await user.type(
+      screen.getByRole("textbox", { name: "A Folder On The Machine That Runs Swarm" }),
+      "/dev/atlas",
+    );
+    await user.click(screen.getByRole("button", { name: "Use It" }));
+    expect(screen.getByRole("combobox", { name: "Folder" })).toHaveDisplayValue("atlas");
+    await user.type(box(), "Go");
+    fireEvent.keyDown(box(), { key: "Enter", isComposing: true });
+    fireEvent.keyDown(box(), { key: "Enter", keyCode: 229 });
+    expect(spawned()).toEqual([]);
+  });
+});
