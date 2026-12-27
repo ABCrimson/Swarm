@@ -29,11 +29,13 @@ const block = (seq: number, workerId = ME): DomainEvent => ({
 function server(log: DomainEvent[], size = 2) {
   const listeners = new Set<(event: DomainEvent) => void>();
   const read = vi.fn<HistorySource["read"]>(
-    async (thread, beforeSeq = Number.POSITIVE_INFINITY) => {
+    async (thread, beforeSeq = Number.POSITIVE_INFINITY, afterSeq = -1) => {
       const asOfSeq = log.at(-1)?.seq ?? 0;
       const mine = log.filter(
         (event) =>
-          event.seq < beforeSeq && Reflect.get(Object(event.payload), "workerId") === thread,
+          event.seq < beforeSeq &&
+          event.seq > afterSeq &&
+          Reflect.get(Object(event.payload), "workerId") === thread,
       );
       const events = mine.slice(-size);
       return { events, nextBefore: mine.length > size ? (events[0]?.seq ?? null) : null, asOfSeq };
@@ -66,7 +68,8 @@ describe("ThreadHistory", () => {
     history.subscribe(() => {});
     await settle();
     expect(said(history.getState())).toEqual([4, 5]);
-    expect(history.getState().earlier).toBe(true);
+    expect(history.getState()).toMatchObject({ earlier: true, from: 4 });
+    expect(history.getState().recording?.earlier).toBe(true);
 
     history.loadEarlier();
     expect(history.getState().loadingEarlier).toBe(true);
@@ -75,7 +78,50 @@ describe("ThreadHistory", () => {
     history.loadEarlier();
     await settle();
     expect(said(history.getState())).toEqual([1, 2, 3, 4, 5]);
-    expect(history.getState()).toMatchObject({ earlier: false, loadingEarlier: false });
+    expect(history.getState()).toMatchObject({ earlier: false, from: null, loadingEarlier: false });
+  });
+
+  it("reads down to a seq by itself and shows nothing of the way", async () => {
+    const { source, read } = server([1, 2, 3, 4, 5, 6, 7, 8].map((seq) => block(seq)));
+    const history = new ThreadHistory(ME, source);
+    const seen: number[][] = [];
+    history.subscribe(() => seen.push(said(history.getState())));
+    history.reach(4);
+    await settle();
+    expect(new Set(seen.map(String))).toEqual(new Set(["7,8", "3,4,5,6,7,8"]));
+    expect(history.getState()).toMatchObject({ from: 3, earlier: true });
+    history.reach(4);
+    await settle();
+    expect(read).toHaveBeenCalledTimes(3);
+    history.reach(1);
+    await settle();
+    expect(said(history.getState())).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  });
+
+  it("keeps what it read on the way down when a page fails, and goes on only when asked", async () => {
+    const { source, read, tell } = server([1, 2, 3, 4, 5, 6, 7, 8].map((seq) => block(seq)));
+    const answer = read.getMockImplementation();
+    read.mockImplementation(async (thread, before, after) => {
+      if (before === 5) throw "Event Log: disk I/O error";
+      return (await answer?.(thread, before, after)) ?? null;
+    });
+    const history = new ThreadHistory(ME, source);
+    history.subscribe(() => {});
+    history.reach(1);
+    await settle();
+    expect(history.getState()).toMatchObject({
+      from: 5,
+      earlierError: "Event Log: disk I/O error",
+    });
+    tell(block(9));
+    await settle();
+    expect(said(history.getState())).toEqual([5, 6, 7, 8, 9]);
+    expect(read).toHaveBeenCalledTimes(3);
+    read.mockImplementation(answer ?? (async () => null));
+    history.loadEarlier();
+    await settle();
+    expect(history.getState()).toMatchObject({ from: null, earlierError: null });
+    expect(said(history.getState())).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
   });
 
   it("folds an event that both the page and the wire bring once, and none of another thread", async () => {
@@ -109,6 +155,65 @@ describe("ThreadHistory", () => {
     tell(block(6));
     await settle();
     expect(said(history.getState())).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+
+  it("reads after a jump only what came since, however long the thread was quiet", async () => {
+    let head = 200_000;
+    const log = [block(100)];
+    const { source, tell } = server(log);
+    // A call looks through 60,000 seqs before its time is up.
+    const read = vi.fn<HistorySource["read"]>(async (_, before = head + 1, after = 0) => {
+      const from = Math.max(after + 1, before - 60_000);
+      const events = log.filter(({ seq }) => seq >= from && seq < before);
+      return { events, nextBefore: from > after + 1 ? from : null, asOfSeq: head };
+    });
+    const history = new ThreadHistory(ME, { ...source, read, head: () => head });
+    history.subscribe(() => {});
+    await settle();
+    expect(said(history.getState())).toEqual([100]);
+    read.mockClear();
+    log.push(block(200_003));
+    head = 200_005;
+    tell(block(head, OTHER));
+    await settle();
+    expect(read.mock.calls).toEqual([[ME, undefined, 200_000]]);
+    expect(said(history.getState())).toEqual([100, 200_003]);
+    log.push(block(200_008));
+    head = 200_010;
+    tell(block(head, OTHER));
+    await settle();
+    expect(read).toHaveBeenLastCalledWith(ME, undefined, 200_005);
+    expect(said(history.getState())).toEqual([100, 200_003, 200_008]);
+  });
+
+  it("does not fold what the log never holds", async () => {
+    const { source, tell } = server([block(1)]);
+    const history = new ThreadHistory(ME, source);
+    history.subscribe(() => {});
+    await settle();
+    tell({ ...block(2), type: "agent_turn_delta" });
+    tell(block(3));
+    await settle();
+    expect([...(history.getState().recording?.log ?? [])].map(({ seq }) => seq)).toEqual([1, 3]);
+  });
+
+  it("marks no place that a later read made whole", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const log = [block(1), block(2)];
+    const { source, read, tell } = server(log);
+    const history = new ThreadHistory(ME, source);
+    history.subscribe(() => {});
+    await settle();
+    log.push(block(3), block(4, OTHER));
+    read.mockRejectedValueOnce("Event Log: disk I/O error");
+    tell(block(4, OTHER));
+    await settle();
+    expect(history.getState().recording?.tears).toHaveLength(1);
+    log.push(block(5), block(6, OTHER));
+    tell(block(6, OTHER));
+    await settle();
+    expect(said(history.getState())).toEqual([1, 2, 3, 5]);
+    expect(history.getState().recording?.tears).toEqual([]);
   });
 
   it("marks the one place where a read failed, and no event that came in order after it", async () => {
@@ -163,6 +268,43 @@ describe("ThreadHistory", () => {
     expect(history.getState().earlierError).toBeNull();
   });
 
+  it.each(["retry", "loadEarlier"] as const)(
+    "says why the first page did not come, and %s reads it again",
+    async (again) => {
+      const { source, read, listeners } = server([block(1)]);
+      read.mockRejectedValueOnce("Too Many Reads Are Running. Try Again.");
+      const history = new ThreadHistory(ME, source);
+      const told = vi.fn(() => history.getState().status);
+      history.subscribe(told);
+      await settle();
+      expect(history.getState()).toMatchObject({
+        status: "failed",
+        error: "Too Many Reads Are Running. Try Again.",
+        recording: null,
+      });
+      expect(listeners.size).toBe(0);
+      history[again]();
+      expect(told).toHaveLastReturnedWith("loading");
+      await settle();
+      expect(history.getState()).toMatchObject({ status: "ready", error: null });
+      expect(said(history.getState())).toEqual([1]);
+    },
+  );
+
+  it("leaves the thread to the shared log when the server that comes back is an old one", async () => {
+    const log = [block(1)];
+    const { source, read, tell, listeners } = server(log);
+    const history = new ThreadHistory(ME, source);
+    history.subscribe(() => {});
+    await settle();
+    log.push(block(2), block(3));
+    read.mockResolvedValueOnce(null);
+    tell(block(3));
+    await settle();
+    expect(history.getState()).toMatchObject({ status: "unsupported", recording: null });
+    expect(listeners.size).toBe(0);
+  });
+
   it("says that an old server cannot tell, and listens to nothing more", async () => {
     const { source, read, listeners } = server([]);
     read.mockResolvedValueOnce(null);
@@ -191,6 +333,12 @@ describe("ThreadHistory", () => {
 });
 
 describe("workerEvents", () => {
+  it("asks for what came after a seq", async () => {
+    invoke.mockResolvedValueOnce({ events: [], nextBefore: null, asOfSeq: 9 });
+    await workerEvents(ME, undefined, 7);
+    expect(invoke).toHaveBeenCalledWith("worker_events", { workerId: ME, afterSeq: 7 });
+  });
+
   it("asks for the page before a seq and leaves out a row that is no event", async () => {
     const complain = vi.spyOn(console, "error").mockImplementation(() => {});
     invoke.mockResolvedValueOnce({ events: [{ seq: "1" }, block(2)], nextBefore: 2, asOfSeq: 9 });

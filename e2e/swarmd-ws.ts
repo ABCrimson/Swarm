@@ -311,10 +311,12 @@ export class FakeSwarmd {
       return this.log.filter((e) => e.seq > Number(afterSeq)).slice(0, pageSize);
     }
     if (cmd === "worker_events") {
-      const { workerId, beforeSeq, limit = CAPS.replayPageSize } = args;
+      const { workerId, beforeSeq, afterSeq, limit = CAPS.replayPageSize } = args;
       const before = typeof beforeSeq === "number" ? beforeSeq : Number.POSITIVE_INFINITY;
+      const after = typeof afterSeq === "number" ? afterSeq : 0;
       const mine = this.log.filter(
-        ({ seq, payload }) => seq < before && Reflect.get(Object(payload), "workerId") === workerId,
+        ({ seq, payload }) =>
+          seq < before && seq > after && Reflect.get(Object(payload), "workerId") === workerId,
       );
       const size = Math.min(Number(limit), this.script.threadPage ?? CAPS.replayPageSize);
       const events = mine.slice(-Math.max(1, size));

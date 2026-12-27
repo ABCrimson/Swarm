@@ -77,5 +77,12 @@ for (const { name, script, reads } of [
     await expect(words).toBeVisible();
     if (reads === "worker_events") expect(asked("events_since")).toBe(before);
     else expect(asked("events_since")).toBeGreaterThan(before);
+
+    // What was loaded is there when the thread is opened again.
+    await rail.getByRole("button", { name: "Busy Worker" }).click();
+    await expect(words).toHaveCount(0);
+    await thread.click();
+    await expect(words).toBeVisible();
+    await expect(more).toHaveCount(0);
   });
 }
