@@ -1,0 +1,543 @@
+/*
+ * Working from the rail: the question under a row, what is put away, the queue
+ * over the message box, the page that starts a thread, and the menus. It loads
+ * with the shell's chunk, after shell.css, whose measures and roles it uses.
+ */
+
+@layer components {
+  /* ── Rows ──────────────────────────────────────── */
+  .row-line {
+    position: relative;
+  }
+
+  .row-project,
+  .row-note {
+    overflow: hidden;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .row-project {
+    flex: 0 1 auto;
+    min-width: 0;
+    margin-inline-start: auto;
+
+    + .row-age {
+      margin-inline-start: 0;
+    }
+  }
+
+  .row-digit,
+  .menu-key {
+    flex: none;
+    color: var(--color-fg-muted);
+    font: 500 11px / 16px var(--font-sans);
+  }
+
+  .row-digit {
+    width: 16px;
+    color: var(--color-fg-bright);
+    text-align: center;
+  }
+
+  /* Over the age, where a pointer or the focus is on the row: nothing makes room for it. */
+  .row-menu {
+    position: absolute;
+    inset-block: 4px;
+    inset-inline-end: 4px;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    border-radius: 4px;
+    background-color: var(--color-surface-2);
+    color: var(--color-fg);
+    cursor: pointer;
+    opacity: 0;
+
+    :is(.row-line:hover, .row-line:focus-within) > &,
+    &[aria-expanded="true"] {
+      opacity: 1;
+    }
+  }
+
+  [data-dense] .row {
+    flex-wrap: wrap;
+    align-content: center;
+    row-gap: 0;
+    height: 48px;
+  }
+
+  .row-note {
+    display: flex;
+    flex: 0 0 100%;
+    gap: 12px;
+    padding-inline-start: 22px;
+    line-height: 16px;
+
+    > span {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+
+  .row-rename {
+    width: 100%;
+    height: 32px;
+    padding-inline: 30px 8px;
+    border-radius: 6px;
+    background: var(--color-surface-2);
+    color: var(--color-fg-bright);
+    font-size: 13px;
+  }
+
+  /* Sub-agents, on a line that leads down from their parent's mark. */
+  .rail-under {
+    margin-inline-start: 13px;
+    padding-inline-start: 9px;
+    border-inline-start: 1px solid var(--color-spine-faint);
+  }
+
+  .rail-more {
+    padding: 6px 8px;
+  }
+
+  .rail-more,
+  .rail-fold {
+    min-height: 24px;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    line-height: 20px;
+    cursor: pointer;
+
+    &:hover {
+      color: var(--color-fg-bright);
+    }
+  }
+
+  .rail-slots {
+    padding: 8px 12px 0;
+    color: var(--color-fg);
+    font-size: 12px;
+    line-height: 20px;
+  }
+
+  /* ── A question under its row ──────────────────── */
+  .rail-ask {
+    padding: 2px 8px 10px 30px;
+    font-size: 12px;
+    line-height: 20px;
+  }
+
+  /* One line. When the text is longer its end stands off the edge, and Allow is held (useShownToEnd).
+     Nothing scrolls it, neither a key nor a drag: its end is reached only once it is open. */
+  .rail-exact {
+    height: 20px;
+    margin-bottom: 6px;
+    overflow: clip;
+    color: var(--color-fg-bright);
+    font-size: 12px;
+    line-height: 20px;
+
+    pre {
+      white-space: pre;
+    }
+
+    .exact-line {
+      padding: 0;
+
+      &::before {
+        content: none;
+      }
+    }
+  }
+
+  .rail-exact-text {
+    position: relative;
+    width: max-content;
+    min-width: 100%;
+  }
+
+  [data-open] > .rail-exact {
+    height: auto;
+    max-height: 124px;
+    padding: 2px 0;
+    overflow: auto;
+    background: var(--color-surface-0);
+    border-radius: 4px;
+
+    .rail-exact-text {
+      width: auto;
+    }
+
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+  }
+
+  .rail-ask-acts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+
+    .button {
+      height: 24px;
+      padding: 0 8px;
+      font-size: 12px;
+      line-height: 24px;
+    }
+  }
+
+  .rail-ask-expiry {
+    margin-inline-start: auto;
+    color: var(--color-amber);
+  }
+
+  .rail-ask-failed {
+    color: var(--color-rose);
+    overflow-wrap: anywhere;
+  }
+
+  /* Whole at every width: they are never cut. What is said of the text stands between it and the buttons. */
+  .rail-ask-said,
+  .rail-ask-why {
+    color: var(--color-fg);
+    overflow-wrap: anywhere;
+  }
+
+  .rail-ask-said + .rail-ask-acts {
+    margin-block-start: 4px;
+  }
+
+  [data-open] .rail-ask-why {
+    min-height: 1lh;
+  }
+
+  /* ── What a press did ──────────────────────────── */
+  .notice {
+    position: absolute;
+    z-index: 20;
+    inset-inline-start: 8px;
+    bottom: 44px;
+    width: 248px;
+
+    > p {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 8px 8px 12px;
+      border-radius: 8px;
+      background: var(--color-surface-2);
+      box-shadow:
+        var(--shadow-lift),
+        0 0 0 1px var(--color-border);
+      font-size: 13px;
+      line-height: 20px;
+      overflow-wrap: anywhere;
+    }
+  }
+
+  .shell {
+    position: relative;
+  }
+
+  /* ── Menus ─────────────────────────────────────── */
+  .menu {
+    position: fixed;
+    inset: auto;
+    margin: 4px 0;
+    width: max-content;
+    min-width: 220px;
+    max-width: min(360px, calc(100vw - 16px));
+    max-height: calc(100dvh - 16px);
+    padding: 4px;
+    overflow: auto;
+    border-radius: 12px;
+    background: var(--color-surface-2);
+    box-shadow:
+      var(--shadow-lift),
+      0 0 0 1px var(--color-border);
+    color: var(--color-fg-bright);
+    font-size: 13px;
+    line-height: 20px;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks:
+      flip-block,
+      flip-inline,
+      flip-block flip-inline;
+
+    hr {
+      height: 8px;
+      border: 0;
+    }
+  }
+
+  .menu-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    width: 100%;
+    padding: 6px 12px;
+    border-radius: 8px;
+    text-align: start;
+    cursor: pointer;
+
+    &:is(:hover, :focus) {
+      background: color-mix(in oklab, var(--color-fg-bright) 8%, transparent);
+    }
+
+    &:focus-visible {
+      border-radius: 8px;
+      outline-offset: -2px;
+    }
+
+    &[aria-disabled="true"] {
+      color: var(--color-fg-muted);
+      cursor: default;
+    }
+
+    &[data-danger]:not([aria-disabled="true"]) {
+      color: var(--color-rose);
+    }
+
+    &[aria-checked="true"]::after {
+      content: "✓" / "";
+    }
+  }
+
+  .menu-why {
+    display: block;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+  }
+
+  .details {
+    max-width: min(560px, calc(100vw - 32px));
+    margin: auto;
+    padding: 20px;
+    border-radius: 12px;
+    background: var(--color-surface-2);
+    box-shadow:
+      var(--shadow-lift),
+      0 0 0 1px var(--color-border);
+    color: var(--color-fg-bright);
+    font-size: 13px;
+    line-height: 20px;
+
+    dl > div {
+      display: grid;
+      grid-template-columns: 96px minmax(0, 1fr);
+      padding: 4px 0;
+    }
+
+    dt {
+      color: var(--color-fg-muted);
+    }
+
+    dd {
+      overflow-wrap: anywhere;
+    }
+
+    form {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 16px;
+    }
+  }
+
+  /* ── The queue, over the message box ───────────── */
+  .queue {
+    padding: 0 8px 8px 16px;
+    font-size: 13px;
+    line-height: 20px;
+
+    &:focus {
+      outline: 0;
+    }
+
+    li {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0 4px;
+    }
+  }
+
+  .queued-when {
+    flex: none;
+    width: 44px;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+  }
+
+  .queued-text {
+    display: -webkit-box;
+    flex: 1 1 200px;
+    min-width: 0;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow-wrap: anywhere;
+  }
+
+  .queued-edit {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+
+    > textarea {
+      flex: 1 1 100%;
+      padding: 4px 8px;
+      border-radius: 6px;
+      background: var(--color-surface-0);
+      field-sizing: content;
+      resize: none;
+    }
+  }
+
+  .queue-note,
+  .hint,
+  .new-note,
+  .new-from {
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    line-height: 20px;
+  }
+
+  .hint {
+    padding: 4px 16px 0;
+  }
+
+  .quote {
+    position: absolute;
+    z-index: 10;
+    margin-top: 4px;
+    background: var(--color-surface-2);
+    box-shadow:
+      var(--shadow-lift),
+      0 0 0 1px var(--color-border);
+  }
+
+  /* ── New Thread ────────────────────────────────── */
+  .new-thread {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: calc(var(--axis) + var(--col));
+    max-width: 100%;
+    min-height: 0;
+    padding: 18dvh 16px 40px var(--axis);
+    overflow: auto;
+
+    h1 {
+      font-size: 20px;
+      line-height: 28px;
+      font-weight: 600;
+    }
+
+    > textarea {
+      flex: none;
+      min-height: 96px;
+      max-height: 40dvh;
+      padding: 12px 16px;
+      border-radius: 12px;
+      background: var(--color-surface-2);
+      field-sizing: content;
+      resize: none;
+    }
+
+    :is(fieldset, label) {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 16px;
+    }
+
+    :is(select, input:not([type="radio"])) {
+      height: 28px;
+      padding: 0 8px;
+      border: 1px solid var(--color-border-control);
+      border-radius: 6px;
+      background: var(--color-void);
+    }
+
+    [type="submit"] {
+      align-self: flex-start;
+    }
+  }
+
+  @media (width >= 760px) {
+    .new-thread > .back {
+      display: none;
+    }
+  }
+
+  /* ── One column ────────────────────────────────── */
+  @media (width < 760px) {
+    .notice {
+      top: 52px;
+      bottom: auto;
+      width: calc(100% - 16px);
+    }
+
+    .rail-ask {
+      padding-inline: 34px 8px;
+    }
+
+    :is(.rail-ask-acts, .queue, .notice, .new-thread, .details) .button {
+      min-width: 44px;
+      height: 44px;
+      line-height: 44px;
+    }
+
+    :is(.rail-more, .rail-fold, .menu-item) {
+      min-height: 44px;
+    }
+
+    .row-line {
+      display: flex;
+    }
+
+    .row-menu {
+      position: static;
+      flex: none;
+      width: 44px;
+      height: 44px;
+      background: none;
+      opacity: 1;
+    }
+
+    [data-dense] .row {
+      height: 56px;
+    }
+
+    .new-thread {
+      padding: 12px 16px 24px;
+
+      :is(label, select, input:not([type="radio"])) {
+        min-height: 44px;
+      }
+    }
+
+    :is(.queued-edit, .new-thread) :is(textarea, input),
+    .row-rename {
+      font-size: 16px;
+    }
+  }
+
+  @media (forced-colors: active) {
+    /* Not round one line of a question: it would take its room, and the line would never be whole on screen. */
+    :is(.menu, .details, .notice > p, [data-open] > .rail-exact) {
+      border: 1px solid;
+    }
+  }
+}

@@ -193,3 +193,44 @@ export function exactOf(all: Evidence, tool: string, card?: CardSays): Exact {
   }
   return { what: "Request", lines: [...name, ...rest], folded };
 }
+
+/** What the rail shows of a question. */
+export interface ExactInRail extends Exact {
+  /** Whether a shell of a provider that never names a folder would run it: the rail says so beside the lines. */
+  readonly folderUnsaid: boolean;
+}
+
+/**
+ * The rail has no room for words beside the lines, so the lines say everything but these: that a shell runs in
+ * the thread's own folder (`place`), the agent's description of its command, which the card shows, what stands
+ * folded, whose number the rail gives, and `folderUnsaid`. Whatever else is asked for makes the text longer
+ * than one line, and a text of more than one line is opened before it can be allowed.
+ *
+ * Why the provider asks is a line, wherever the request has it from: Claude Code says it beside the input. So is
+ * the folder that Codex leaves out, which names one by rule. A line for each command of Claude Code's, which
+ * never names one, would teach people to press through.
+ */
+export function exactInRail(
+  all: Evidence,
+  { tool, reason }: PermissionRequest,
+  place: string | null,
+): ExactInRail {
+  const { command, cwd, description, reason: sent } = fields(all);
+  const isOwn = place !== null && cwd === place;
+  const says: CardSays = new Set(["description", ...(isOwn ? (["cwd"] as const) : [])]);
+  const { what, lines, folded } = exactOf(all, tool, says);
+  const isUnsaid = SHELLS.has(tool) && text(cwd) === null;
+  const asksByRule = CODEX_ASKS.has(tool);
+  // The input's own reason and its command are among the lines, and a description in its place is the agent's remark.
+  const isSaid = reason === null || [sent, command, description].includes(reason);
+  return {
+    what,
+    lines: [
+      ...lines,
+      ...(isUnsaid && asksByRule ? ["cwd: Not Stated"] : []),
+      ...(isSaid ? [] : linesOf(`reason: ${reason}`)),
+    ],
+    folded,
+    folderUnsaid: isUnsaid && !asksByRule,
+  };
+}

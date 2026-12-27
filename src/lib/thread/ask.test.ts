@@ -4,6 +4,7 @@ import type { PermissionRequest } from "#lib/recorder/recording";
 import {
   askedInShort,
   type Evidence,
+  exactInRail,
   exactOf,
   readEvidence,
   recordedEvidence,
@@ -377,5 +378,102 @@ describe("the evidence", () => {
     await expect(readEvidence(request, reader(threadEvents))).rejects.toThrow(
       "The Log Does Not Hold This Request",
     );
+  });
+});
+
+describe("what the rail says of a question", () => {
+  const HOME = "/w";
+  const known = threadRecording().requests.values().next().value;
+  if (known === undefined) throw new Error("The fixture has no request");
+  const inRail = (
+    tool: string,
+    input: Record<string, unknown>,
+    reason: string | null = null,
+    place: string | null = HOME,
+  ) => exactInRail(input, { ...known, tool, input, reason }, place);
+  const CODEX = "commandExecution";
+
+  it("is the command alone when it runs in the thread's own folder", () => {
+    const input = { command: "pnpm test", cwd: HOME, description: "Runs the tests" };
+    const alone = { what: "Command", lines: ["pnpm test"], folded: [], folderUnsaid: false };
+    expect(inRail("Bash", input)).toEqual(alone);
+  });
+
+  it.each([
+    ["the folder, when it is another", { command: "ls", cwd: "/etc" }, "cwd: /etc"],
+    ["a limit", { command: "ls", timeout: 9 }, "timeout: 9"],
+    ["a description that is no text", { command: "ls", description: 1 }, "description: 1"],
+  ])("names %s", (_, input, line) => {
+    expect(inRail("Bash", input).lines).toEqual(["ls", line]);
+  });
+
+  it("names the folder when the thread's own is not recorded", () => {
+    expect(inRail("Bash", { command: "ls", cwd: HOME }, null, null).lines).toContain("cwd: /w");
+  });
+
+  it("names why Claude Code asks, which stands beside its input", () => {
+    const input = { command: "ls /srv", description: "Lists the gauges" };
+    const why = "The path is outside the allowed folders";
+    expect(inRail("Bash", input, why).lines).toEqual(["ls /srv", `reason: ${why}`]);
+  });
+
+  it("does not take the agent's own description for a reason", () => {
+    const input = { command: "ls /srv", description: "Lists the gauges" };
+    expect(inRail("Bash", input, "Lists the gauges").lines).toEqual(["ls /srv"]);
+    expect(inRail("Task", { description: "Lists" }, "Lists").lines).toEqual([
+      "Task",
+      "description: Lists",
+    ]);
+  });
+
+  it("does not say a command twice that stands in the place of a reason", () => {
+    expect(inRail("Bash", { command: "ls /srv" }, "ls /srv").lines).toEqual(["ls /srv"]);
+    // As a line of a longer one it may be the agent's own, so the provider's is said.
+    const lines = ["ls /srv", "# Outside", "reason: # Outside"];
+    expect(inRail("Bash", { command: "ls /srv\n# Outside" }, "# Outside").lines).toEqual(lines);
+  });
+
+  it("names why Codex asks, once, also where only the request has it", () => {
+    const input = { command: "ls", cwd: HOME, reason: "writes outside", kind: "command" };
+    expect(inRail(CODEX, input, "writes outside").lines).toEqual(["ls", "reason: writes outside"]);
+    expect(inRail(CODEX, { ...input, reason: null }, "writes outside").lines).toEqual([
+      "ls",
+      "reason: writes outside",
+    ]);
+  });
+
+  it.each([
+    ["names none", {}],
+    ["leaves it out", { cwd: null }],
+    ["gives no text for it", { cwd: "" }],
+  ])("says in a line that Codex does not state the folder where it %s", (_, cwd) => {
+    const { lines, folderUnsaid } = inRail(CODEX, { command: "ls", ...cwd });
+    expect(lines).toContain("cwd: Not Stated");
+    expect(folderUnsaid).toBe(false);
+  });
+
+  it("says of Claude Code's shells that no folder is stated, and adds no line for it", () => {
+    for (const tool of ["Bash", "PowerShell"]) {
+      expect(inRail(tool, { command: "ls" })).toMatchObject({ lines: ["ls"], folderUnsaid: true });
+    }
+    expect(inRail("Bash", { command: "ls", cwd: "/etc" }).folderUnsaid).toBe(false);
+  });
+
+  it.each([
+    ["mcp__files__wipe", { command: "ls" }],
+    ["fileChange", { changes: [{ path: "a", diff: "+a" }] }],
+  ])("says nothing of a folder for %s, which is no shell", (tool, input) => {
+    const { lines, folderUnsaid } = inRail(tool, input);
+    expect(lines.join("\n")).not.toContain("cwd");
+    expect(folderUnsaid).toBe(false);
+  });
+
+  it("names a tool that no title names, and folds what is for programs", () => {
+    const forPrograms = { command: "ls", cwd: HOME, availableDecisions: ["accept"] };
+    expect(inRail(CODEX, forPrograms)).toMatchObject({
+      lines: ["ls"],
+      folded: [["availableDecisions: [", '  "accept"', "]"]],
+    });
+    expect(inRail("mcp__files__wipe", { command: "ls" }).lines).toEqual(["mcp__files__wipe", "ls"]);
   });
 });

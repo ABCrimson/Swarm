@@ -173,6 +173,7 @@ export function useAnswerGate(
     blockRef,
     aroundRef,
     wellRef,
+    isClear,
     over = false,
     onSent,
     onReadOn,
@@ -188,11 +189,16 @@ export function useAnswerGate(
     readonly aroundRef: RefObject<HTMLElement | null>;
     /** Its first child holds the text. */
     readonly wellRef: RefObject<HTMLElement | null>;
+    /**
+     * Whether what stands beside the well and is allowed with it can be read at this moment. A block whose words
+     * may be scrolled away while its text stands on the glass gives it, and is asked when a press begins and ends.
+     */
+    readonly isClear?: () => boolean;
     /** The thread does not ask it any more: neither button answers. */
     readonly over?: boolean;
     /** Once an answer is on its way: the block is about to leave. */
     readonly onSent: () => void;
-    /** A held Allow was pressed, and there is more to read. True when the block opened its text for that, and nothing scrolls. */
+    /** A held Allow was pressed, and there is more to read. True when the block moved for that itself, and nothing else scrolls. */
     readonly onReadOn?: () => boolean;
   },
 ): AnswerGate {
@@ -244,9 +250,11 @@ export function useAnswerGate(
   const seen = evidence !== null && begun && shown;
   const unsaid = evidence === null ? null : unsaidOf(request.tool, evidence);
   const denies = open && armed && !rest.paused;
+  /** Whether all of it that a press allows by is there at this moment. */
+  const isRead = (): boolean => seen && readable() && isClear?.() !== false;
   const note = (): void => {
     const deny = armedNow.current && !rest.pausedNow.current;
-    const allow = deny && !held.pausedNow.current && !isWritten && seen && readable();
+    const allow = deny && !held.pausedNow.current && !isWritten && isRead();
     beganRef.current = { deny, allow, round: round.current };
   };
   const send = (decision: PermissionDecision): void => {
@@ -311,14 +319,14 @@ export function useAnswerGate(
     const { deny: fair, allow } = press();
     // Every press that comes too early begins the pause again, so no run of quick presses gets through.
     const early = !fair || held.pausedNow.current;
-    const read = seen && readable();
+    const read = isRead();
     if (unsaid !== null || isWritten) return;
     if (!early && read && allow) {
       send("allow");
       return;
     }
     if (!early && !read) {
-      // A block that opens draws its text anew: what is there now is no place to read on from.
+      // A block that opens or moves draws its text anew: what is there now is no place to read on from.
       if (onReadOn?.() === true) rows.look();
       else readFurther();
       setTold(true);

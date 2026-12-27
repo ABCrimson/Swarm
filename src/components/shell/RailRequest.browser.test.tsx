@@ -1,0 +1,321 @@
+// The question under its row in Chromium and WebKit, in a rail of 264 px with
+// the shell's own styles: what is cut off cannot be allowed, and what moves
+// answers nothing. Time is read from the page's own events (RequestCard.browser.test.tsx).
+
+import "#test/browser-styles";
+import "#styles/shell.css";
+import "#styles/rail.css";
+// Its types give `cdp()` a `send`.
+import type {} from "@vitest/browser-playwright";
+import { flushSync } from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { cdp, page, server, userEvent } from "vitest/browser";
+import { RailRequest } from "#components/shell/RailRequest";
+import type { PermissionRequest } from "#lib/recorder/recording";
+import { agentPermissionRespond } from "#lib/tauri";
+import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
+import { useAnswers } from "#store/answers";
+import { threadRecording } from "#test/threads-fixture";
+
+const recording = threadRecording();
+let log = recording;
+vi.mock("#hooks/useRecorderFeed", () => ({
+  useRecorderFeed: () => ({ state: { recording: log } }),
+}));
+vi.mock(import("#lib/tauri"), { spy: true });
+
+const found = recording.requests.get(494_568);
+if (found === undefined) throw new Error("The fixture has no request");
+const known = { ...found, expires: null };
+
+let host: HTMLElement;
+let root: Root;
+let presses: number[];
+
+function rowFor(request: PermissionRequest): ThreadRow {
+  return {
+    id: request.worker,
+    title: "Backfill",
+    titleFrom: "worker",
+    kind: "agent",
+    status: { kind: "needs_you", since: request.at, request, deadline: null },
+    unheard: false,
+    family: "needs_you",
+    parent: null,
+    children: [],
+    repoRoot: null,
+    worktreePath: "/w",
+    branch: null,
+    baseCommit: null,
+    provider: "claude_code",
+    model: null,
+    tier: null,
+    open: true,
+    lastSeq: request.seq,
+    lastAt: request.at,
+    facts: NO_FACTS,
+  };
+}
+
+function mount(command: string, cwd: string | undefined = "/w", width = 264): void {
+  const input = cwd === "" ? { command } : { command, cwd };
+  const request = { ...known, input, reason: null };
+  log = { ...recording, requests: new Map([[request.seq, request]]) };
+  flushSync(() =>
+    root.render(
+      <div className="shell" style={{ inlineSize: width }}>
+        <nav className="rail">
+          <div className="rail-list">
+            <div data-above="" />
+            <ul>
+              <li>
+                <button type="button" className="row" data-thread={request.worker}>
+                  Backfill
+                </button>
+                <RailRequest thread={rowFor(request)} request={request} />
+              </li>
+            </ul>
+          </div>
+        </nav>
+      </div>,
+    ),
+  );
+}
+
+const allow = page.getByRole("button", { name: "Allow Once" });
+const deny = page.getByRole("button", { name: "Deny" });
+const well = page.getByRole("region", { name: /^The Exact Command/ });
+const live = "false";
+const answers = () =>
+  vi.mocked(agentPermissionRespond).mock.calls.map(([, , decision]) => decision);
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const note = (event: Event): void => {
+  presses.push(event.timeStamp);
+};
+const LONG = `rm -rf ./build ${"--exclude ./keep/this/folder ".repeat(12)}; rm -rf ~`;
+
+beforeEach(async () => {
+  vi.mocked(agentPermissionRespond).mockReset().mockResolvedValue({ applied: true });
+  useAnswers.setState({ answers: new Map(), reasons: new Map() });
+  presses = [];
+  document.documentElement.setAttribute("data-shell", "");
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  window.addEventListener("click", note, true);
+  window.focus();
+  await document.fonts.ready;
+});
+afterEach(() => {
+  window.removeEventListener("click", note, true);
+  root.unmount();
+  host.remove();
+  document.documentElement.removeAttribute("data-shell");
+});
+
+it("allows a command that stands there whole, once", async () => {
+  mount("pnpm test");
+  await expect.element(allow).toHaveAttribute("aria-disabled", live);
+  await allow.click();
+  expect(answers()).toEqual(["allow"]);
+  expect(document.activeElement?.getAttribute("data-thread")).toBe(known.worker);
+});
+
+it("holds one line whose end is cut off, opens it, and allows it at its end", async () => {
+  mount(LONG);
+  await expect.element(deny).toHaveAttribute("aria-disabled", live);
+  await pause(700);
+  await expect.element(allow).toHaveAttribute("aria-disabled", "true");
+  await allow.click({ force: true });
+  expect(answers()).toEqual([]);
+  await expect.element(page.getByRole("button", { name: "Close" })).toBeVisible();
+  const box = well.element();
+  expect(box.clientHeight).toBeLessThanOrEqual(124);
+  // Whoever jumps to the end at once has not seen what it is the end of.
+  await pause(700);
+  await expect.element(allow).toHaveAttribute("aria-disabled", "true");
+  box.scrollTop = box.scrollHeight;
+  await expect.element(allow).toHaveAttribute("aria-disabled", live);
+  await allow.click();
+  expect(answers()).toEqual(["allow"]);
+});
+
+it("reads on by presses alone, each after the one before was read", async () => {
+  mount(LONG);
+  await expect.element(deny).toHaveAttribute("aria-disabled", live);
+  const button = allow.element();
+  for (let i = 0; i < 8 && answers().length === 0; i++) {
+    await pause(1200);
+    if (button instanceof HTMLElement) button.click();
+  }
+  expect(answers()).toEqual(["allow"]);
+});
+
+it("is not read to its end while it is closed, by a key or by a script", async () => {
+  mount(`echo tides\n${"echo more\n".repeat(3)}rm -rf ~`);
+  await expect.element(deny).toHaveAttribute("aria-disabled", live);
+  const box = well.element();
+  if (box instanceof HTMLElement) box.focus();
+  await userEvent.keyboard("{End}");
+  box.scrollTop = box.scrollHeight;
+  await pause(1300);
+  expect(box.scrollTop).toBe(0);
+  await expect.element(allow).toHaveAttribute("aria-disabled", "true");
+  await expect.element(page.getByRole("button", { name: "Read 5 Lines" })).toBeVisible();
+});
+
+it("is held again when it is closed after it was read", async () => {
+  mount(LONG);
+  await expect.element(deny).toHaveAttribute("aria-disabled", live);
+  await allow.click({ force: true });
+  await pause(700);
+  const box = well.element();
+  box.scrollTop = box.scrollHeight;
+  await expect.element(allow).toHaveAttribute("aria-disabled", live);
+  await page.getByRole("button", { name: "Close" }).click();
+  await pause(1300);
+  expect(box.scrollTop).toBe(0);
+  await expect.element(allow).toHaveAttribute("aria-disabled", "true");
+  expect(answers()).toEqual([]);
+});
+
+it.for([
+  ["under the edge of the list", 4],
+  ["in the fade at that edge", 60],
+] as const)(
+  "brings what is said of a command back when that is %s, before it allows",
+  async ([, room]) => {
+    mount("pnpm test", "");
+    await expect.element(allow).toHaveAttribute("aria-disabled", live);
+    const list = host.querySelector(".rail-list");
+    const [above, words] = [
+      host.querySelector<HTMLElement>("[data-above]"),
+      page.getByText("Folder Not Stated").element(),
+    ];
+    if (list === null || above === null) throw new Error("The rail has no list");
+    // The command stands whole on the glass, and the words under it do not.
+    const down =
+      list.getBoundingClientRect().bottom - well.element().getBoundingClientRect().bottom;
+    above.style.blockSize = `${down - room}px`;
+    list.insertAdjacentHTML("beforeend", '<div style="block-size: 900px"></div>');
+    await pause(1300);
+    expect(list.scrollTop).toBe(0);
+    const button = allow.element();
+    if (button instanceof HTMLElement) button.click();
+    expect(answers()).toEqual([]);
+    expect(list.scrollTop).toBeGreaterThan(0);
+    expect(isOnTheGlass(words)).toBe(true);
+    await pause(1300);
+    if (button instanceof HTMLElement) button.click();
+    expect(answers()).toEqual(["allow"]);
+  },
+);
+
+it("allows nothing while something lies over what is said of it", async () => {
+  mount("pnpm test", "");
+  await expect.element(allow).toHaveAttribute("aria-disabled", live);
+  const { left, top, width } = page
+    .getByText("Folder Not Stated")
+    .element()
+    .getBoundingClientRect();
+  const over = document.createElement("div");
+  over.style.cssText = `position: fixed; left: ${left}px; top: ${top}px; width: ${width}px; height: 20px`;
+  host.append(over);
+  const button = allow.element();
+  if (button instanceof HTMLElement) button.click();
+  expect(answers()).toEqual([]);
+});
+
+/** Whether a pointer would hit `words` at both ends of each of its rows. */
+function isOnTheGlass(words: Element): boolean {
+  const range = document.createRange();
+  range.selectNodeContents(words);
+  const rows = [...range.getClientRects()];
+  return (
+    rows.length > 0 &&
+    rows.every(({ left, right, top, bottom }) =>
+      [left + 1, right - 1].every((x) =>
+        words.contains(document.elementFromPoint(x, (top + bottom) / 2)),
+      ),
+    )
+  );
+}
+
+it.for([
+  ["the rail", 264, 1],
+  ["a phone", 320, 1],
+  ["letters of twice the size", 264, 2],
+] as const)("says that no folder is stated, whole, in %s", async ([, width, zoom], context) => {
+  if (width * zoom > window.innerWidth) context.skip("The window has no room for it");
+  mount("pnpm test", "", width);
+  host.style.setProperty("zoom", `${zoom}`);
+  await expect.element(allow).toHaveAttribute("aria-disabled", live);
+  expect(isOnTheGlass(page.getByText("Folder Not Stated").element())).toBe(true);
+  expect(isOnTheGlass(allow.element())).toBe(true);
+});
+
+it("allows one line with forced colours, and says there what it does not state", async (context) => {
+  if (server.browser !== "chromium") context.skip("Only Chromium can be told to force them");
+  const features = [{ name: "forced-colors", value: "active" }];
+  await cdp().send("Emulation.setEmulatedMedia", { features });
+  try {
+    mount("pnpm test", "");
+    await expect.element(allow).toHaveAttribute("aria-disabled", live);
+    const words = page.getByText("Folder Not Stated").element();
+    expect(isOnTheGlass(words)).toBe(true);
+    expect(getComputedStyle(words).color).toBe(getComputedStyle(document.body).color);
+  } finally {
+    await cdp().send("Emulation.setEmulatedMedia", { features: [] });
+  }
+});
+
+it("keeps its size while an opened text is read to its end", async () => {
+  mount(LONG);
+  await expect.element(deny).toHaveAttribute("aria-disabled", live);
+  await allow.click({ force: true });
+  await pause(700);
+  const block = host.querySelector("[data-rail-ask]");
+  const before = block?.getBoundingClientRect().height;
+  const box = well.element();
+  for (const at of [40, 80, box.scrollHeight]) {
+    box.scrollTop = at;
+    await pause(600);
+    expect(block?.getBoundingClientRect().height).toBe(before);
+  }
+  await expect.element(allow).toHaveAttribute("aria-disabled", live);
+});
+
+it("answers nothing for a double click, on a held Allow or on one that opens the text", async (context) => {
+  mount(LONG);
+  await expect.element(deny).toHaveAttribute("aria-disabled", live);
+  await allow.dblClick({ force: true });
+  const [first = 0, second = 0] = presses.slice(-2);
+  if (second - first >= 480) context.skip("The two presses arrived half a second apart");
+  expect(answers()).toEqual([]);
+});
+
+it("answers nothing for an Enter that is held down", async () => {
+  mount(LONG);
+  await expect.element(deny).toHaveAttribute("aria-disabled", live);
+  const button = allow.element();
+  if (button instanceof HTMLElement) button.focus();
+  // Down once and repeated: a second `{Enter>}` would be a press of its own.
+  await userEvent.keyboard("{Enter>20}");
+  await pause(700);
+  await userEvent.keyboard("{/Enter}");
+  expect(answers()).toEqual([]);
+});
+
+it("waits again when a row comes in above it", async () => {
+  mount("pnpm test");
+  await expect.element(allow).toHaveAttribute("aria-disabled", live);
+  const above = host.querySelector<HTMLElement>("[data-above]");
+  if (above) above.style.blockSize = "32px";
+  // Pressed in the same task: no frame has seen the move.
+  const button = allow.element();
+  if (button instanceof HTMLElement) button.click();
+  expect(answers()).toEqual([]);
+  await expect.element(allow).toHaveAttribute("aria-disabled", "true");
+  await expect.element(allow).toHaveAttribute("aria-disabled", live);
+});
