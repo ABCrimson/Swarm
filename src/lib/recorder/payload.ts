@@ -168,6 +168,34 @@ function isAgain(input: unknown): boolean {
 }
 
 /**
+ * Whether `input` is that of a question of Codex's to run a call of `tool` outside its sandbox, in which it has failed:
+ * for a command an id says so, for a patch that it gives a reason at all. It proves that the call had begun, and it can
+ * be the first question about it: under `on-request` Codex starts what its sandbox holds in without asking.
+ */
+export function isRetry(tool: string, input: unknown): boolean {
+  const { approvalId, reason } = fields(input);
+  if (tool === "fileChange") return text(reason) !== null;
+  return tool === "commandExecution" && text(approvalId)?.startsWith("sandbox-retry:") === true;
+}
+
+/**
+ * Those of `calls` that the retry `ask` of a patch may be about, where they are several: they have the id that it names
+ * and had begun, and no result had come. What failed in the sandbox is one of them, and a result that says `declined`
+ * does not tell it from one that never began.
+ */
+export function maybeRetried<T extends Nameable>(
+  calls: readonly T[],
+  id: string,
+  { seq, tool, input }: Naming & { readonly tool: string },
+): readonly T[] {
+  if (tool !== "fileChange" || !isRetry(tool, input)) return [];
+  const open = calls.filter(
+    (call) => call.id === id && call.seq < seq && (call.endSeq === null || call.endSeq > seq),
+  );
+  return open.length > 1 ? open : [];
+}
+
+/**
  * The one of `calls` that the question `ask` is about, which names it by `id`; undefined where that is
  * not here. `calls` are those of the turn that asks, in their order. A model service can give one id to
  * several of them. A provider asks about one that waits, so it is one that had no result when it was
@@ -180,7 +208,7 @@ export function namedCall<T extends Nameable>(
   calls: readonly T[],
   id: string,
   { seq, input }: Naming,
-  taken: ReadonlySet<number>,
+  taken: Pick<ReadonlySet<number>, "has">,
 ): T | undefined {
   const before = calls.filter((call) => call.id === id && call.seq < seq);
   const open = before.filter(({ endSeq }) => endSeq === null || endSeq > seq);

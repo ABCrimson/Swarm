@@ -4,7 +4,15 @@
 // run only where that follows from what was recorded. Pure.
 
 import { mayBeResultOf, type PermissionDecision } from "#lib/agent-events";
-import { askedCall, fields, namedCall, sameInput, text } from "#lib/recorder/payload";
+import {
+  askedCall,
+  fields,
+  isRetry,
+  maybeRetried,
+  namedCall,
+  sameInput,
+  text,
+} from "#lib/recorder/payload";
 import {
   CODEX_ASKS,
   isHeldBack,
@@ -23,9 +31,12 @@ import { type AgentTranscriptItem, askSeq, type PermissionItem } from "#store/ag
 /**
  * What is known of the questions that a call was held up by. `denied`: nobody allowed it.
  * `untold`: it is over, and nothing says how it was answered. `begun`: it had begun when it was asked
- * about again, and nobody is known to have allowed what was asked then.
+ * about again, and nobody is known to have allowed what was asked then. `retried`: Codex asked to run it
+ * outside its sandbox, in which it had failed, and whatever was answered it had begun. `maybeRetried`: Codex
+ * asked that of it or of another call with its id.
  */
-export type QuestionState = "open" | "allowed" | "denied" | "untold" | "begun";
+export type QuestionState =
+  "open" | "allowed" | "denied" | "untold" | "begun" | "retried" | "maybeRetried";
 
 /** A call of a turn, with all that tells what became of it. */
 export interface KnownCall {
@@ -73,19 +84,55 @@ export function askedOf(
   return by === null || by === "provider" ? "untold" : "denied";
 }
 
+/** What is known of a call that no answer to a question takes back, the surest first. */
+const FOR_GOOD = ["retried", "maybeRetried"] as const;
+
 /**
- * What the questions of one call say together, where `now` is about the same call of `tool` as those
- * before it, which said `was`; undefined where there were none. One that was allowed had begun when it was
- * asked about again: Codex asks so for a command that failed in its sandbox, and never about a call that
- * it has not begun.
+ * What the questions of one call say together, where `now` is what the question `ask` says, which is about the
+ * same call as those before it, which said `was`; undefined where there were none. One that was allowed had
+ * begun when it was asked about again: Codex never asks twice about a call that it has not begun. Its question
+ * to run one outside the sandbox (`isRetry`) proves that alone.
  */
 export function askedAgain(
   was: QuestionState | null | undefined,
   now: QuestionState | null,
-  tool: string,
+  { tool, input }: { readonly tool: string; readonly input?: unknown },
 ): QuestionState | null {
-  if (was === undefined || now === "open" || now === "allowed") return now;
+  if (now === "open") return now;
+  if (isRetry(tool, input)) return "retried";
+  const known = FOR_GOOD.find((state) => state === was || state === now);
+  if (known !== undefined) return known;
+  if (was === undefined || now === "allowed") return now;
   return was === "allowed" || was === "begun" || CODEX_ASKS.has(tool) ? "begun" : now;
+}
+
+/**
+ * Adds to `asked`, by the seq of a call, what the question `ask` about the call `about` says of the `calls` of
+ * its turn, where it `says` so itself and names them by `id`. Where several may be meant by the retry of a patch,
+ * the tie to one of them is a guess, unless the question holds the patch that they all make: then their results
+ * are given out by the same rule.
+ */
+function noteAsk(
+  asked: Map<number, QuestionState | null>,
+  about: number,
+  says: QuestionState | null,
+  ask: { readonly seq: number; readonly tool: string; readonly input: unknown },
+  calls: Parameters<typeof maybeRetried>[0],
+  id: string | null,
+): void {
+  const endSeq = calls.find(({ seq }) => seq === about)?.endSeq ?? null;
+  // One that was over is not asked about again: the one that is meant is not here.
+  const isIt = endSeq === null || endSeq > ask.seq;
+  const state = askedAgain(asked.get(about), says, isIt ? ask : { tool: ask.tool });
+  asked.set(about, state);
+  if (id === null || state === "open") return;
+  const isOne = Array.isArray(fields(ask.input).changes);
+  for (const { seq } of maybeRetried(calls, id, ask)) {
+    const was = asked.get(seq);
+    if (seq === about ? !isOne : was !== "open" && was !== "retried") {
+      asked.set(seq, "maybeRetried");
+    }
+  }
 }
 
 /** The tools of Claude Code that only read. It runs those side by side. */
@@ -102,8 +149,11 @@ const OF_A_SERVER = "mcp__";
  */
 function resulted({ call, result, asked }: KnownCall): CallState {
   const back = result();
-  // Codex says so itself, whatever was answered: it gives an answer to another call where two share an id.
-  if (fields(back).status === "declined") return "notRun";
+  // Codex says so itself, whatever was answered: it gives an answer to another call where two share an id. It says
+  // the same of a patch that had failed in its sandbox, with a part of it written, and was not tried again.
+  if (fields(back).status === "declined") {
+    return asked === "retried" ? "ran" : asked === "maybeRetried" ? "requested" : "notRun";
+  }
   const outcome = requestOutcome(call.failed, back);
   if (outcome === "allowed") return call.failed && isStoppedRunning(back) ? "stopped" : "ran";
   if (asked === "denied") return "notRun";
@@ -178,7 +228,7 @@ function calledSo<T extends Parameters<typeof namedCall>[0][number]>(
   calls: readonly T[],
   id: string,
   ask: Parameters<typeof namedCall>[2],
-  taken: ReadonlySet<number>,
+  taken: Parameters<typeof namedCall>[3],
 ): T | undefined {
   const named = namedCall(calls, id, ask, taken);
   const waits = named !== undefined && (named.endSeq === null || named.endSeq > ask.seq);
@@ -210,12 +260,12 @@ export function recordedCalls(
   for (const seq of turn.requests) {
     const request = requests.get(seq);
     if (request == null || request.callSeq === null) continue;
-    const { callSeq: call, tool } = request;
-    asked.set(call, askedAgain(asked.get(call), askedOf(request, answers.get(seq) ?? null), tool));
+    const says = askedOf(request, answers.get(seq) ?? null);
+    noteAsk(asked, request.callSeq, says, request, turn.calls, request.call);
   }
   for (const { seq, name } of turn.calls) {
     const says = heard.get(seq);
-    if (says !== undefined) asked.set(seq, askedAgain(asked.get(seq), says, name));
+    if (says !== undefined) asked.set(seq, askedAgain(asked.get(seq), says, { tool: name }));
   }
   return turn.calls.map((call) => ({
     call,
@@ -248,12 +298,12 @@ function heardAsked(row: PermissionItem, answers: Answers): QuestionState {
 }
 
 /** Those of `rows`, which are the calls of a turn, that have the id `named`, as the log would hold them. */
-const callsSo = (rows: readonly CallRow[], named: string) =>
+const callsSo = (rows: readonly CallRow[], named: string | null) =>
   rows.flatMap((row) => {
-    if (row.isResultOnly || row.payload.toolUseId !== named) return [];
     const { payload, result, resultSeq = Number.POSITIVE_INFINITY } = row;
+    if (row.isResultOnly || payload.toolUseId !== named) return [];
     const endSeq = result === null ? null : resultSeq;
-    return { row, id: named, seq: Number(row.id), endSeq, input: payload.input };
+    return { row, id: payload.toolUseId, seq: Number(row.id), endSeq, input: payload.input };
   });
 
 /** A question of a chat, as it names its call. One that the log has not acknowledged is the newest. */
@@ -267,11 +317,10 @@ function namedRow(
   rows: readonly CallRow[],
   ask: PermissionItem,
   named: string,
-  asked: ReadonlyMap<CallRow, unknown>,
+  asked: ReadonlyMap<number, unknown>,
 ): CallRow | undefined {
-  const taken = new Set(rows.filter((row) => asked.has(row)).map(({ id }) => Number(id)));
   const find = CODEX_ASKS.has(ask.payload.tool) ? namedCall : calledSo;
-  return find(callsSo(rows, named), named, naming(ask), taken)?.row;
+  return find(callsSo(rows, named), named, naming(ask), asked)?.row;
 }
 
 /** What a chat says of a call: the row that tells it, too. */
@@ -300,8 +349,9 @@ export function heardCalls(
     items.filter((row) => row.kind === "tool_call"),
     ({ payload }) => payload.turnId,
   );
-  const asked = new Map<CallRow, QuestionState | null>();
-  const last = new Map<CallRow, PermissionItem>();
+  const asked = new Map<number, QuestionState | null>();
+  /** The last question about each. */
+  const last = new Map<number, PermissionItem>();
   for (const ask of items) {
     if (ask.kind !== "permission" || holds?.(ask.payload.turnId) === false) continue;
     const { turnId, requestId, tool, input, suggestedDecision } = ask.payload;
@@ -313,7 +363,7 @@ export function heardCalls(
       const { payload, result, resultSeq = since } = one;
       return (
         payload.name === tool &&
-        !asked.has(one) &&
+        !last.has(Number(one.id)) &&
         // One that was over is not asked about.
         (result === null || (says !== "open" && resultSeq >= since)) &&
         sameInput(payload.input, input, root)
@@ -325,13 +375,19 @@ export function heardCalls(
     const row =
       named === null
         ? rows.find(alike)
-        : (namedRow(rows, ask, named, asked) ??
+        : (namedRow(rows, ask, named, last) ??
           rows.find(
-            (one) => standsFor(one) && !asked.has(one) && mayBeResultOf(input, one.result?.content),
+            (one) =>
+              standsFor(one) &&
+              !last.has(Number(one.id)) &&
+              mayBeResultOf(input, one.result?.content),
           ));
     if (row === undefined) continue;
-    asked.set(row, askedAgain(asked.get(row), says, tool));
-    last.set(row, ask);
+    const about = Number(row.id);
+    // What came back can be heard before the word that the question is over.
+    const heard = says === "open" && row.result !== null && isRetry(tool, input) ? null : says;
+    noteAsk(asked, about, heard, { seq: since, tool, input }, callsSo(rows, named), named);
+    last.set(about, ask);
   }
   return new Map(
     [...turns].flatMap(([turn, rows]) => {
@@ -346,8 +402,8 @@ export function heardCalls(
           row,
           call: { id, seq: Number(row.id), at, end, endSeq: null, name, input, failed },
           result: () => result?.content,
-          asked: asked.get(row) ?? null,
-          ask: last.get(row) ?? null,
+          asked: asked.get(Number(row.id)) ?? null,
+          ask: last.get(Number(row.id)) ?? null,
         };
       });
       return [[turn, calls]];

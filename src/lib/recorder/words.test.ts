@@ -22,6 +22,7 @@ import {
   tell,
   workerName,
 } from "#lib/recorder/words";
+import { DECLINED, PATCH, retryOf } from "#test/codex-retry";
 import { type NightMoment, nightTime, recordedNight } from "#test/recorded-night";
 
 const night = recordedNight();
@@ -98,6 +99,30 @@ describe("tell", () => {
     const changes = [{ path: "/w/a.ts" }, { path: "/w/b.ts" }];
     expect(asks({ itemId: "c", changes })).toBe("Asked You To Edit /w/a.ts, /w/b.ts");
     expect(asks({ itemId: "c" })).toBe("Asked You To Use fileChange");
+  });
+
+  it("says of a patch that Codex asked to try again outside its sandbox that it failed", () => {
+    const rows: readonly (readonly [string, object])[] = [
+      ["agent_session_started", { provider: "codex", sessionKey: "s", cwd: "/w" }],
+      ["agent_turn_dispatched", {}],
+      ["agent_tool_call", { name: "fileChange", input: PATCH }],
+      [
+        "agent_permission_request",
+        { requestId: "0", tool: "fileChange", input: retryOf("s", "t") },
+      ],
+      ["agent_permission_resolved", { requestId: "0", by: "user", decision: "deny" }],
+      ["agent_tool_result", { isError: true, content: DECLINED }],
+    ];
+    const night = foldLog(
+      rows.map(([type, payload], seq) => ({
+        seq,
+        ts: seq * 1000,
+        type,
+        payload: { workerId: "w", turnId: "t", toolUseId: "call_0", ...payload },
+      })),
+    );
+    const moment = momentAt(night, 5);
+    expect(moment && spoken(tell(night, moment))).toBe("Failed To Edit a.txt, d/old.txt");
   });
 
   it("has words for every moment of the night, and a mark", () => {

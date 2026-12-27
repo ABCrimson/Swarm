@@ -10,6 +10,7 @@ import { useAgentSessionEvents } from "#hooks/useAgentSessionEvents";
 import { agentCancel, agentSendTurn } from "#lib/tauri";
 import { RpcTimeoutError } from "#lib/transport";
 import { useAgentSessionStore } from "#store/agent-sessions";
+import { DECLINED, PATCH, retryOf } from "#test/codex-retry";
 import type { LooseHandler } from "#test/mock-types";
 
 type Handler = LooseHandler<{ seq: number; payload: unknown }>;
@@ -491,6 +492,55 @@ describe("a tool call", () => {
       "Tool Call: commandExecution, Error",
       "Tool Call: commandExecution, Not Run",
     ]);
+  });
+
+  describe("that changes files and that Codex asks to try again outside its sandbox", () => {
+    const of = { turnId: "t1", toolUseId: "call_0" };
+    const asked = (reason: string | null) => {
+      render(<Harness />);
+      start("codex");
+      fire("agent_tool_call", { ...of, name: "fileChange", input: PATCH });
+      const input = { ...retryOf(W, "t1"), reason };
+      fire("agent_permission_request", { ...of, requestId: "0", tool: "fileChange", input });
+    };
+    const { reason } = retryOf(W, "t1");
+    const card = () => screen.getByLabelText(/^Tool Call/).getAttribute("aria-label");
+
+    it.each([
+      ["user", { decision: "deny" }],
+      ["user", { decision: "allow" }],
+      ["timeout", {}],
+      ["provider", {}],
+    ])("ran and failed, though it comes back as declined: %s %j", (by, more) => {
+      asked(reason);
+      resolved("0", by, more);
+      result("call_0", DECLINED);
+      expect(card()).toBe("Tool Call: fileChange, Error");
+    });
+
+    it("ran and failed also before the word that its question is over", () => {
+      asked(reason);
+      expect(card()).toBe("Tool Call: fileChange, Waiting For Your Answer");
+      result("call_0", DECLINED);
+      expect(card()).toBe("Tool Call: fileChange, Error");
+    });
+
+    it.each([
+      ["turn_cancelled", {}, "Stopped"],
+      ["session_closed", { cancelled: undefined, error: STDERR }, "Outcome Unknown"],
+    ])("had begun where its turn ended at the question: %s", (by, end, words) => {
+      asked(reason);
+      resolved("0", by);
+      settled(end);
+      expect(card()).toBe(`Tool Call: fileChange, ${words}`);
+    });
+
+    it("did not run where the question gives no reason, as the first one does", () => {
+      asked(null);
+      resolved("0", "user", { decision: "deny" });
+      result("call_0", DECLINED);
+      expect(card()).toBe("Tool Call: fileChange, Not Run");
+    });
   });
 
   it("is known by the id that a Claude Code question names, also where two are alike", () => {

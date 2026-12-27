@@ -182,9 +182,15 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
   stands there, and also where neither an answer nor a result was recorded.
 - **A call that is asked about again has begun, and no answer takes that back** (`askedAgain` in `evidence.ts`). Codex
   runs an allowed command in its sandbox and, when that fails, asks for the same call without one. Whatever became of
-  the second question, "Not Run" and "Nothing Was Changed." would be lies. Each question keeps its own row. Only a
-  result that says `declined` is "Not Run": Codex gives it to a call that never began, and a command that failed in its
-  sandbox ends as `failed`.
+  the second question, "Not Run" and "Nothing Was Changed." would be lies. Each question keeps its own row.
+- **A question to try outside the sandbox proves by itself that its call had begun** (`isRetry` in `payload.ts`), and it
+  can be the first one: under `on-request` Codex applies a patch in its sandbox unasked and asks once a file of it
+  fails, with the files before it on the disk. For a command the `approvalId` begins with `sandbox-retry:`, and for a
+  patch the question gives a reason. A patch that is denied then comes back as `declined`, the word that Codex also has
+  for a call that never began: it ran and failed. After any other question `declined` is "Not Run". Where the turn is
+  stopped or the worker killed at the question, no result comes: the call is "Began", and the turn says "What It Changed
+  Is Not Wholly Known.". Where two patches under one id may be meant, one that comes back as `declined` is "Requested"
+  (`maybeRetried`).
 - **Swarm declines a question by itself where Codex could give its answer to another one,** or where it could be about
   either of two patches that differ. Its row reads "Declined" with the reason, "Declined By Swarm" once it is open, and
   never "Withdrawn", which is what a provider does.
@@ -209,7 +215,8 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
   Recorded." by a call that can write and began, or may have, by a question that was allowed, or may have been, and has
   no call in the log, as those of a Codex sub-agent have none, and by anything a provider did itself that is not known
   only to read (`BLOCKS_THAT_READ`). An edit without a result, or with a failure that is not known to have come before
-  it wrote (`isBeforeWriting`), makes it "What It Changed Is Not Wholly Known.". Where other files are known to be
+  it wrote (`isBeforeWriting`), makes it "What It Changed Is Not Wholly Known.", and so does a sub-agent's question to
+  try a patch outside the sandbox, whatever was answered. Where other files are known to be
   written, such an edit, or a question about one that may have been allowed, makes their number "At Least".
 - **A turn that a person stopped was "Stopped By You", in ink.** `cancelled` says it for a Stop, a kill and a closing
   app. Its process can have ended with it, which the line then says. In a log without `cancelled` the turn that a kill

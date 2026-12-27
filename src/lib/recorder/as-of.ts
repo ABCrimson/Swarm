@@ -130,8 +130,8 @@ function callAt(
   for (const one of turn.requests) {
     const request = requests.get(one);
     if (request == null || request.callSeq === null || request.seq > seq) continue;
-    const { callSeq: call, tool } = request;
-    held.set(call, askedAgain(held.get(call), askedAt(request), tool));
+    const { callSeq: call } = request;
+    held.set(call, askedAgain(held.get(call), askedAt(request), request));
   }
   const open = turn.calls.filter((c) => c.seq <= seq && (c.endSeq === null || c.endSeq > seq));
   const states = callStates(

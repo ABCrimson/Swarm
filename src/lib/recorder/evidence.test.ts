@@ -11,8 +11,12 @@ import {
   type QuestionState,
   recordedStates,
 } from "#lib/recorder/evidence";
-import { LogFold, type PermissionRequest } from "#lib/recorder/recording";
-import type { AgentTranscriptItem } from "#store/agent-sessions";
+import { foldLog, LogFold, type PermissionRequest } from "#lib/recorder/recording";
+import {
+  type AgentTranscriptEvent,
+  type AgentTranscriptItem,
+  useAgentSessionStore,
+} from "#store/agent-sessions";
 import {
   DENIED_EDIT,
   DENIED_PATH,
@@ -20,6 +24,7 @@ import {
   MOVED_AWAY,
   SHELL_LOST,
 } from "#test/claude-refusals";
+import { DECLINED, PATCH, retryOf } from "#test/codex-retry";
 
 /** Claude Code's words for a call that it rejected, whether that waited or, in an older one, ran. */
 const REJECTED =
@@ -145,11 +150,17 @@ describe("what became of a call that has a result", () => {
 
   // Codex gives its answer to one of two calls with one id to the other one, and says so.
   it("one of Codex's that came back as declined did not run, whatever was answered", () => {
+    const declined = (asked: QuestionState | null) =>
+      callStates(
+        [{ ...call("fileChange", asked, ""), result: () => ({ status: "declined" }) }],
+        "codex",
+      );
     for (const asked of [null, "allowed", "begun", "denied", "untold"] as const) {
-      const known = call("commandExecution", asked, "");
-      const back = (status: string) => () => ({ status, exitCode: null });
-      expect(callStates([{ ...known, result: back("declined") }], "codex")).toEqual(["notRun"]);
+      expect(declined(asked)).toEqual(["notRun"]);
     }
+    // It says the same of one that failed in its sandbox and was not tried again.
+    expect(declined("retried")).toEqual(["ran"]);
+    expect(declined("maybeRetried")).toEqual(["requested"]);
   });
 
   it("one that did not fail ran, also where what came back speaks of a stop", () => {
@@ -309,6 +320,119 @@ describe("what the log says of the calls of a turn", () => {
     expect(said(asks(5, "r"))).toEqual([1, 4]);
     // A patch that failed in its sandbox is asked about again, with the reason.
     expect(said(asks(5, "r", "Retry Without Sandbox?"))).toEqual([1, 1]);
+  });
+});
+
+describe("what the log and a chat say of a question to try outside the sandbox", () => {
+  type Row = readonly [type: string, payload: object];
+  const PATCHES = "fileChange";
+  const COMMAND = "commandExecution";
+  const LS = { command: "ls" };
+  const other = { changes: [{ path: "/w/b.txt", kind: { type: "add" }, diff: "B" }] };
+  const { changes: _, ...bare } = retryOf("s", "t");
+  const calls = (name: string, input: object): Row => ["agent_tool_call", { name, input }];
+  const asks = (tool: string, input: object, requestId = "0"): Row => [
+    "agent_permission_request",
+    { requestId, tool, input: { itemId: "call_0", ...input } },
+  ];
+  const ends = (by: string, decision?: string, requestId = "0"): Row => [
+    "agent_permission_resolved",
+    { requestId, by, ...(decision && { decision }) },
+  ];
+  const back = (content: object, isError = true): Row => [
+    "agent_tool_result",
+    { isError, content },
+  ];
+  const declined = (what: object) => back({ ...DECLINED, ...what });
+  const retry = (command = "ls") => ({ command, approvalId: "sandbox-retry:7eada3ee" });
+
+  /** The states of the calls of `rows`, which the log and a chat that heard them all must agree on. */
+  const states = (...rows: readonly Row[]): CallState[] => {
+    const events = [["agent_turn_dispatched", {}] as const, ...rows].map(
+      ([type, payload], index): DomainEvent => ({
+        seq: index + 1,
+        ts: index,
+        type,
+        payload: { workerId: "w", turnId: "t", toolUseId: "call_0", ...payload },
+      }),
+    );
+    const recording = foldLog(events);
+    const turn = recording.turns.get("t");
+    if (turn === undefined) throw new Error("No turn");
+    useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
+    const chat = useAgentSessionStore.getState();
+    for (const event of events) chat.applyEvent(event as unknown as AgentTranscriptEvent);
+    const items = useAgentSessionStore.getState().transcripts.get("w")?.items ?? [];
+    const said = callStates(heardCalls(items, null).get("t") ?? [], "codex");
+    expect(said).toEqual(recordedStates(recording, turn));
+    return said;
+  };
+
+  it("is one about something that had begun, whatever was answered", () => {
+    const patch = [calls(PATCHES, PATCH), asks(PATCHES, retryOf("s", "t"))];
+    const command = [calls(COMMAND, LS), asks(COMMAND, retry())];
+    for (const asked of [patch, command]) {
+      expect(states(...asked)).toEqual(["held"]);
+      for (const end of [
+        ends("user", "deny"),
+        ends("user", "allow"),
+        ends("timeout"),
+        ends("provider"),
+        ends("turn_cancelled"),
+        ends("session_closed"),
+      ]) {
+        expect(states(...asked, end)).toEqual(["began"]);
+        expect(states(...asked, end, back({ status: "failed", exitCode: null }))).toEqual(["ran"]);
+        expect(states(...asked, end, back({ status: "declined" }))).toEqual(["ran"]);
+      }
+      // Its result is here before the end of its question, or that end was never recorded.
+      expect(states(...asked, back({ status: "declined" }))).toEqual(["ran"]);
+    }
+  });
+
+  it("is none about a part of a command, nor the first one about a patch", () => {
+    const part = asks(COMMAND, { ...LS, approvalId: "7eada3ee" });
+    const denied = [ends("user", "deny"), back({ status: "declined" })];
+    expect(states(calls(COMMAND, LS), part, ...denied)).toEqual(["notRun"]);
+    const first = asks(PATCHES, { ...retryOf("s", "t"), reason: null });
+    expect(states(calls(PATCHES, PATCH), first, ...denied)).toEqual(["notRun"]);
+    expect(states(calls(PATCHES, PATCH), first, ends("user", "deny"))).toEqual(["notRun"]);
+  });
+
+  it("does not say of which of two patches that differ it is", () => {
+    const both = [calls(PATCHES, PATCH), calls(PATCHES, other)];
+    const why = ends("provider");
+    const said = [...both, asks(PATCHES, bare), why];
+    expect(states(...said)).toEqual(["began", "began"]);
+    // One of them may come back as declined that never began.
+    expect(states(...said, declined(PATCH))).toEqual(["requested", "began"]);
+    const applied = back({ ...DECLINED, ...other, status: "completed" }, false);
+    expect(states(...said, declined(PATCH), applied)).toEqual(["requested", "ran"]);
+    const plain = [asks(PATCHES, { ...bare, reason: null }, "1"), ends("provider", undefined, "1")];
+    expect(states(...said, ...plain, declined(PATCH), declined(other))).toEqual([
+      "requested",
+      "requested",
+    ]);
+    // One that is over is not meant, also where the one that is has no row, and neither is one that began later.
+    const gone = [calls(PATCHES, other), declined(other), asks(PATCHES, bare)];
+    expect(states(...gone, ends("user", "deny"))).toEqual(["notRun"]);
+    const over = [calls(PATCHES, other), declined(other), calls(PATCHES, PATCH)];
+    expect(states(...over, asks(PATCHES, bare), why, declined(PATCH))).toEqual(["notRun", "ran"]);
+    const later = [calls(PATCHES, PATCH), asks(PATCHES, bare), why, ...both.slice(1)];
+    expect(states(...later, declined(PATCH), declined(other))).toEqual(["ran", "notRun"]);
+  });
+
+  it("is of one of two that make the same patch, which nobody can tell apart", () => {
+    const both = [calls(PATCHES, PATCH), calls(PATCHES, PATCH)];
+    const asked = asks(PATCHES, retryOf("s", "t"));
+    const applied = back({ ...DECLINED, status: "completed" }, false);
+    const denied = ends("user", "deny");
+    // The result that comes back as declined is given to the one that the question is tied to.
+    expect(states(...both, asked, denied, declined(PATCH), applied)).toEqual(["ran", "ran"]);
+    const again = [asks(PATCHES, retryOf("s", "t"), "1"), ends("provider", undefined, "1")];
+    expect(
+      states(...both, asked, ends("provider"), ...again, declined(PATCH), declined(PATCH)),
+    ).toEqual(["requested", "ran"]);
   });
 });
 

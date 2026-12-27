@@ -19,6 +19,7 @@ import { type AgentTranscriptEvent, useAgentSessionStore } from "#store/agent-se
 import { useAnswers } from "#store/answers";
 import { useWorkerStore } from "#store/workers";
 import { DENIED_PATH, MOVED_AWAY, SHELL_LOST } from "#test/claude-refusals";
+import { DECLINED, PATCH, retryOf } from "#test/codex-retry";
 import { installIntersectionObserver } from "#test/intersection-observer";
 
 const feed = vi.hoisted(() => ({ state: null as FeedState | null, retry: vi.fn() }));
@@ -1076,6 +1077,135 @@ describe("the tile while its thread lives", () => {
         render(<Thread />);
         expect(turns()[0]?.steps).toEqual(["Allowed touch a"]);
         expect(card()).toBeVisible();
+      });
+    });
+
+    describe("a patch that Codex asks to apply again, outside its sandbox", () => {
+      const row = (seq: number, type: string, payload: object) =>
+        inA(seq, type, { requestId: "0", toolUseId: "call_0", ...payload });
+      const begun = [codex, inA(3, "agent_turn_dispatched", { requestId: "m" })];
+      const called = row(4, "agent_tool_call", { name: "fileChange", input: PATCH });
+      const asked = row(5, "agent_permission_request", {
+        tool: "fileChange",
+        input: retryOf("own", "A"),
+      });
+      const ends = (by: string, more: object = {}) =>
+        row(6, "agent_permission_resolved", { by, ...more });
+      const denied = ends("user", { decision: "deny" });
+      const declined = row(7, "agent_tool_result", { isError: true, content: DECLINED });
+      const FAILED = "Edited a.txt, d/old.txt";
+      const BEGAN = "Began a.txt, d/old.txt No Result Recorded";
+      type Way = "live" | "in a log that cannot be read on" | "after a reload";
+      const WAYS: readonly Way[] = ["live", "in a log that cannot be read on", "after a reload"];
+      const CANCELLED = { status: "error", error: "Turn Interrupted", cancelled: true };
+      /** Of a turn that finished nothing is said of its files. */
+      const BROKEN = { status: "error", error: "Boom" };
+
+      /** What stands there of `events` and of the end of their turn: from both, from the chat alone, or from the log alone. */
+      const seen = (way: Way, events: readonly DomainEvent[], end: object = BROKEN) => {
+        hear([spawned, ...begun]);
+        const alone = way === "in a log that cannot be read on";
+        hear([...events, settles(10, "A", end)], !alone);
+        if (alone) feed.state = { ...(feed.state as FeedState), status: "failed", error: "No" };
+        if (way === "after a reload") {
+          act(() => useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true));
+        }
+        render(<Thread />);
+        for (const fold of screen.queryAllByRole("button", { expanded: false })) {
+          if (fold.matches(".fold")) fireEvent.click(fold);
+        }
+        return {
+          step: turns()[0]?.steps[0],
+          failed: screen.queryAllByText("Failed").length,
+          files: document
+            .querySelector(".ending p")
+            ?.textContent?.replace(
+              /^(?:Stopped By You|The Turn Ended|The Agent)[^.]*\. (?:The Agent.s Process Was Ended\. )?/,
+              "",
+            ),
+        };
+      };
+
+      it.each(
+        WAYS.flatMap((way) => [
+          ["denied", way, [called, asked, denied, declined], BROKEN, FAILED] as const,
+          ["denied by the clock", way, [called, asked, ends("timeout"), declined], BROKEN, FAILED],
+          ["given up", way, [called, asked, ends("provider"), declined], BROKEN, FAILED],
+          // Codex can take the answer to one question for that to another one of its id.
+          [
+            "allowed, and Codex says that it was not",
+            way,
+            [called, asked, ends("user", { decision: "allow" }), declined],
+            BROKEN,
+            FAILED,
+          ],
+          ["stopped", way, [called, asked, ends("turn_cancelled")], CANCELLED, BEGAN],
+          ["withdrawn", way, [called, asked, ends("provider")], CANCELLED, BEGAN],
+          [
+            "killed",
+            way,
+            [called, asked, ends("session_closed")],
+            { ...CUT, cancelled: true },
+            BEGAN,
+          ],
+        ]),
+      )("had begun, whatever became of the question: %s, %s", (_, way, events, end, step) => {
+        const failed = step === FAILED ? 1 : 0;
+        expect(seen(way, events, end)).toEqual({ step, failed, files: UNKNOWN });
+        expect(document.body).not.toHaveTextContent(NOTHING);
+        expect(document.body).not.toHaveTextContent("Not Run");
+      });
+
+      it("has failed as soon as its result is here, though nothing says how the question ended", () => {
+        hear([spawned, ...begun]);
+        hear([called, asked], false);
+        render(<Thread />);
+        expect(turns()[0]?.steps).toEqual([]);
+        hear([declined], false);
+        expect(turns()[0]?.steps).toEqual([FAILED]);
+        expect(screen.getByText("Failed")).toBeVisible();
+        hear([ends("turn_cancelled")], false);
+        expect(turns()[0]?.steps).toEqual([FAILED]);
+        expect(screen.getByText("Failed")).toBeVisible();
+      });
+
+      it("never began where the question was the first one, which gives no reason", () => {
+        const plain = { ...retryOf("own", "A"), reason: null };
+        const first = row(5, "agent_permission_request", { tool: "fileChange", input: plain });
+        expect(seen("after a reload", [called, first, denied, declined])).toEqual({
+          step: "Not Run a.txt, d/old.txt",
+          failed: 0,
+          files: NOTHING,
+        });
+      });
+
+      it.each([
+        ["of a sub-agent", "SUB"],
+        ["whose call is not loaded", "A"],
+      ])("may have written a part where only its question is here: %s", (_, turnId) => {
+        const input = retryOf(turnId === "A" ? "own" : "sub", turnId);
+        const question = row(5, "agent_permission_request", { turnId, tool: "fileChange", input });
+        const no = row(6, "agent_permission_resolved", { turnId, by: "user", decision: "deny" });
+        expect(seen("after a reload", [question, no]).files).toBe(UNKNOWN);
+      });
+
+      it.each(WAYS)("is one of two under one id, and nobody knows which: %s", (way) => {
+        const other = { changes: [{ path: "/w/b.txt", kind: { type: "add" }, diff: "B\n" }] };
+        const { changes: _, ...bare } = retryOf("own", "A");
+        const { files } = seen(way, [
+          called,
+          row(5, "agent_tool_call", { name: "fileChange", input: other }),
+          // The patches differ, so Swarm declines at once.
+          row(6, "agent_permission_request", { tool: "fileChange", input: bare }),
+          row(7, "agent_permission_resolved", { by: "provider", note: "Two Patches Differ" }),
+          row(8, "agent_tool_result", { isError: true, content: DECLINED }),
+          row(9, "agent_tool_result", { isError: true, content: { ...DECLINED, ...other } }),
+        ]);
+        expect(turns()[0]?.steps.slice(0, 2)).toEqual([
+          expect.stringMatching(/^Requested a\.txt, d\/old\.txt/),
+          expect.stringMatching(/^Requested b\.txt/),
+        ]);
+        expect(files).toBe(UNKNOWN);
       });
     });
 
