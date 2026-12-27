@@ -127,6 +127,8 @@ describe("useWorkerEvents", () => {
         state: "error",
         worktreePath: "C:/worktrees/alpha",
         branch: "swarm/alpha-11111111",
+        repoRoot: "C:/repo",
+        baseCommit: "deadbeef",
       });
     });
 

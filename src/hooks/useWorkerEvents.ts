@@ -46,7 +46,7 @@ export function useWorkerEvents(): void {
     const killedWhileHydrating = new Set<string>();
     const editsWhileHydrating = new Map<
       string,
-      Partial<Pick<Worker, "state" | "worktreePath" | "branch">>
+      Partial<Pick<Worker, "state" | "worktreePath" | "branch" | "repoRoot" | "baseCommit">>
     >();
 
     const offs = [
@@ -69,15 +69,18 @@ export function useWorkerEvents(): void {
         }
         updateState(workerId, state);
       }),
-      onEvent("worktree_created", ({ payload: { workerId, worktreePath, branch } }) => {
+      onEvent("worktree_created", ({ payload }) => {
+        const { workerId, worktreePath, branch, repoRoot, baseCommit } = payload;
         if (hydrating) {
           editsWhileHydrating.set(workerId, {
             ...editsWhileHydrating.get(workerId),
             worktreePath,
             branch,
+            repoRoot,
+            baseCommit,
           });
         }
-        setWorktreeInfo(workerId, worktreePath, branch);
+        setWorktreeInfo(workerId, worktreePath, branch, { repoRoot, baseCommit });
       }),
       onEvent("worker_killed", ({ payload: { workerId } }) => {
         if (hydrating) killedWhileHydrating.add(workerId);

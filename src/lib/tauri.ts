@@ -427,7 +427,8 @@ const UnixSecondsAsIso = z.int().transform((seconds) => new Date(seconds * 1000)
  * (`crates/swarm-core/src/worker/handle.rs`). `startedAt` is Unix
  * seconds; it becomes the ISO string `Worker.startedAt` holds. Rust
  * writes `pid`, `worktreePath` and `branch` as `null` when unset and
- * never omits them, so a renamed key fails the parse. `windowsBuild` may
+ * never omits them, so a renamed key fails the parse. `repoRoot`,
+ * `baseCommit`, `lastShippedSeq`, `lastShippedCommit` and `windowsBuild` may
  * be missing, because a daemon older than the field can serve this bundle.
  */
 const WorkerInfoSchema = z
@@ -439,10 +440,27 @@ const WorkerInfoSchema = z
     startedAt: UnixSecondsAsIso,
     worktreePath: z.string().nullable(),
     branch: z.string().nullable(),
+    repoRoot: z.string().nullish(),
+    baseCommit: z.string().nullish(),
+    lastShippedSeq: z.int().nonnegative().nullish(),
+    lastShippedCommit: z.string().nullish(),
     windowsBuild: z.int().nonnegative().nullish(),
   })
   .transform(
-    ({ id, state, name, pid, startedAt, worktreePath, branch, windowsBuild }): Worker => ({
+    ({
+      id,
+      state,
+      name,
+      pid,
+      startedAt,
+      worktreePath,
+      branch,
+      repoRoot,
+      baseCommit,
+      lastShippedSeq,
+      lastShippedCommit,
+      windowsBuild,
+    }): Worker => ({
       id,
       state,
       name,
@@ -450,6 +468,10 @@ const WorkerInfoSchema = z
       ...(pid == null ? {} : { pid }),
       ...(worktreePath == null ? {} : { worktreePath }),
       ...(branch == null ? {} : { branch }),
+      ...(repoRoot == null ? {} : { repoRoot }),
+      ...(baseCommit == null ? {} : { baseCommit }),
+      ...(lastShippedSeq == null ? {} : { lastShippedSeq }),
+      ...(lastShippedCommit == null ? {} : { lastShippedCommit }),
       ...(windowsBuild == null ? {} : { windowsBuild }),
     }),
   );
