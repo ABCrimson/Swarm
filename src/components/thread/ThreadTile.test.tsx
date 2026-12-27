@@ -1,5 +1,6 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { createStore, Provider } from "jotai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThreadTile } from "#components/thread/ThreadTile";
 import { AgentTurnRequestedPayloadSchema } from "#lib/agent-events";
@@ -8,6 +9,7 @@ import { foldLog } from "#lib/recorder/recording";
 import { NO_FACTS, type ThreadRow, threadsOf } from "#lib/thread/threads";
 import { turnsOf } from "#lib/thread/turns";
 import { useAgentSessionStore } from "#store/agent-sessions";
+import { selectedEventAtom } from "#store/selection";
 import { useThreadFacts } from "#store/thread-facts";
 import { installIntersectionObserver } from "#test/intersection-observer";
 import { NOW, THREADS, threadEvents, threadRecording } from "#test/threads-fixture";
@@ -233,6 +235,28 @@ describe("ThreadTile", () => {
     rerender(view({ ...row, open: null }));
     expect(screen.getByRole("textbox", { name: "Message" })).toBeVisible();
     expect(screen.queryByText("This Thread Has Ended")).toBeNull();
+  });
+
+  it("takes the step that is opened for the one that is read, in its own thread alone", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const store = createStore();
+    const at = (name: keyof typeof THREADS) => (
+      <Provider store={store}>{view(rowOf(name))}</Provider>
+    );
+    const { container, rerender } = render(at("harmonics"));
+    const picked = () => [...container.querySelectorAll("[data-picked]")];
+    await user.click(container.querySelector("button.fold") ?? container);
+    const step = container.querySelector(".step[data-kind='step'] .step-line");
+    if (step === null) throw new Error("No step");
+    await user.click(step);
+    const row = step.closest("[data-seq]");
+    expect(picked()).toEqual([row]);
+    expect(store.get(selectedEventAtom)).toEqual({
+      thread: THREADS.harmonics.id,
+      seq: Number(row?.getAttribute("data-seq")),
+    });
+    rerender(at("invoice-pdf"));
+    expect(picked()).toEqual([]);
   });
 
   describe("what came since the thread was left", () => {

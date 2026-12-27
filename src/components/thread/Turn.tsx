@@ -1,3 +1,4 @@
+import { useSetAtom } from "jotai";
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { Markdown } from "#components/thread/Markdown";
 import { Output } from "#components/thread/Output";
@@ -37,6 +38,7 @@ import {
   type TurnItem,
 } from "#lib/thread/turns";
 import { remaining, took } from "#lib/thread/words";
+import { selectedEventAtom } from "#store/selection";
 
 export interface TurnProps {
   readonly turn: ThreadTurn;
@@ -581,6 +583,10 @@ export function Turn({
   /** The selected event for which a fold was opened last: the reader may close it again. */
   const [shown, setShown] = useState<number | null>(null);
 
+  const setSelected = useSetAtom(selectedEventAtom);
+  /** The step that is read is the one that is selected. Its row is under the pointer, so nothing scrolls for it. */
+  const select = (seq: number): void => setSelected({ thread: turn.turn.worker, seq });
+
   const { outcome, endSeq } = turn.turn;
   const isTurn = turn.unstarted === null;
   const live = isTurn && outcome === "open";
@@ -649,6 +655,7 @@ export function Turn({
             next={next.some((one) => one.item === item)}
             wasOpen={opened.has(item.seq)}
             onOpen={(seq, isOpen) => {
+              select(seq);
               setOpened((was) => changed(was, seq, isOpen));
               if (stands) setReading((was) => changed(was, seq, isOpen));
             }}
@@ -769,6 +776,7 @@ export function Turn({
                   root={root}
                   provider={provider}
                   next={asked !== null && isOpen({ item })}
+                  onOpen={select}
                 />
               )}
             </Fragment>

@@ -19,9 +19,10 @@ import { day } from "#lib/recorder/clock";
 import { appLog } from "#lib/recorder/feed";
 import { neverRan, type Recording } from "#lib/recorder/recording";
 import type { LeftOver } from "#lib/thread/actions";
-import { holdLine } from "#lib/thread/hold";
+import { bringTo, holdLine } from "#lib/thread/hold";
 import { pagesOf, type TurnPage } from "#lib/thread/pages";
-import { newIn } from "#lib/thread/spine";
+import { rowIn } from "#lib/thread/places";
+import { newIn, rowAt } from "#lib/thread/spine";
 import type { ThreadStatus } from "#lib/thread/status";
 import type { ThreadRow } from "#lib/thread/threads";
 import { askedAt, contextOf, killedTurn, type ThreadTurn } from "#lib/thread/turns";
@@ -29,6 +30,7 @@ import { costLine } from "#lib/thread/words";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
 import { type ThreadQueue, useCompose } from "#store/compose";
 import { readingPlacesAtom } from "#store/places";
+import { type Selected, selectedEventAtom } from "#store/selection";
 import { useThreadFacts } from "#store/thread-facts";
 
 const DECIDED: Readonly<Record<PermissionDecision, string>> = {
@@ -437,6 +439,9 @@ function withoutQueued(log: ThreadTurns, queue: ThreadQueue | undefined): Thread
   return turns.length === log.turns.length ? log : { ...log, turns };
 }
 
+/** The selections that a tile has shown. A thread that is opened again goes back to none of them. */
+const shownBefore = new WeakSet<Selected>();
+
 /** One thread: what it is, what it did, what it asks, and what is said to it next. */
 export function ThreadTile({
   thread,
@@ -498,6 +503,40 @@ export function ThreadTile({
     enterTile(tileRef.current);
   }, [id]);
 
+  const selected = useAtomValue(selectedEventAtom);
+  const own = selected?.thread === id ? selected : null;
+  /** The row on which the selected event stands, and its turn. */
+  const at = own === null ? null : rowAt(log.turns, own.seq);
+  const stands = loaded && at !== null;
+  /** The thread that the effect below has opened: whoever comes back from the classic view is not moved. */
+  const openedRef = useRef<string | null>(null);
+  // A thread opens at the event it was opened for; else where its reader left it (`Scroller`); else
+  // where the unseen part begins; else at its end: there stands what it asks and what it does now.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once for a thread, when its log is there
+  useLayoutEffect(() => {
+    const tile = tileRef.current;
+    if (!loaded || tile === null || openedRef.current === id) return;
+    openedRef.current = id;
+    if (own !== null && at !== null && !shownBefore.has(own)) {
+      bringTo(() => rowIn(tile, at));
+      return;
+    }
+    if ((scrollerRef.current?.scrollTop ?? 0) < -1 || request !== null) return;
+    // A message that still waits stands after the turn that works.
+    const last = log.turns.findLast(({ unstarted }) => unstarted === null);
+    if (last?.turn.outcome === "open") return;
+    bringTo(() => {
+      const line = tile.querySelector<HTMLElement>(".new-since");
+      if (line !== null || fresh === null) return line;
+      // It begins among the steps of a closed fold, whose line says how many are new.
+      const turn = CSS.escape(fresh.turn);
+      return tile.querySelector<HTMLElement>(`.turn[data-turn="${turn}"] > .fold`);
+    }, 20);
+  }, [id, loaded]);
+  useLayoutEffect(() => {
+    if (stands && own !== null) shownBefore.add(own);
+  }, [stands, own]);
+
   return (
     // A press on its words takes the focus to the tile, never to `<body>`.
     <main ref={tileRef} className="tile" data-tile={id} tabIndex={-1}>
@@ -520,6 +559,8 @@ export function ThreadTile({
           common={{ seen: boundary?.seen ?? null, way: false }}
           own={{
             ...NOT_HERE,
+            pickedTurn: at?.turn ?? null,
+            pickedSeq: at?.seq ?? null,
             ...(fresh !== null && {
               newTurn: fresh.turn,
               newWhole: fresh.whole,
