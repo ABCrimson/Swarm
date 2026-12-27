@@ -769,7 +769,8 @@ impl ItemStatus {
 // ── Approvals ────────────────────────────────────────────────────────
 
 /// Parameters of the three approval requests (the fields read; the full
-/// object is forwarded as the permission request's `input`).
+/// object is forwarded as the permission request's `input`, which for a file
+/// change also gets the patch, because these parameters name only its item).
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApprovalRequest {

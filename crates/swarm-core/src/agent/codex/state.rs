@@ -159,15 +159,39 @@ pub(super) struct PendingApproval {
 pub(super) struct RunningCall {
     pub(super) turn_id: TurnId,
     pub(super) item_id: String,
-    /// The line of a command: what tells it from another one under its id.
-    pub(super) command: Option<String>,
+    pub(super) deed: Deed,
     /// The cause its row names.
     pub(super) from: Provenance,
 }
 
-impl RunningCall {
-    fn is(&self, turn_id: &str, item_id: &str, command: Option<&str>) -> bool {
-        self.turn_id == turn_id && self.item_id == item_id && self.command.as_deref() == command
+/// What a call does: what tells it from another one under its id.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Deed {
+    /// The line of a command.
+    Command(String),
+    /// The whole changes of a patch, as Codex listed them when it began. `None`
+    /// once its turn is over ([`Inner::release_turn`]).
+    Patch(Option<Value>),
+    /// The call of another tool.
+    Other,
+}
+
+impl Deed {
+    /// Whether a call that did `self` is one that began as `begun`. The changes of
+    /// a patch are the same when the path, the kind and the diff of each are.
+    fn is(&self, begun: &Self) -> bool {
+        match (self, begun) {
+            (Self::Patch(_), Self::Patch(None)) => true,
+            (Self::Patch(Some(Value::Array(done))), Self::Patch(Some(Value::Array(begun)))) => {
+                let same = |(done, begun): (&Value, &Value)| {
+                    ["path", "kind", "diff"]
+                        .iter()
+                        .all(|part| done.get(part) == begun.get(part))
+                };
+                done.len() == begun.len() && done.iter().zip(begun).all(same)
+            }
+            _ => self == begun,
+        }
     }
 }
 
@@ -259,9 +283,9 @@ pub(super) struct Inner {
     /// The tool calls in the log that have no result there, in its order. Codex
     /// can end one long after its turn.
     pub(super) running_calls: Vec<RunningCall>,
-    /// The places that two questions stood in at once, each with how many of
-    /// their calls have not completed. Until all have, another question there may
-    /// still get an answer to one of those.
+    /// The places where an answer could reach the wrong call, each with how many
+    /// questions were declined there whose calls have not completed. Until all
+    /// have, another question there may still get an answer to one of those.
     pub(super) contested: HashMap<AnswerSlot, usize>,
     /// Latest `thread/tokenUsage/updated` payload and its turn.
     pub(super) usage: Option<(TurnId, Value)>,
@@ -379,6 +403,7 @@ impl Inner {
     /// began another: writes its words, ends its questions and settles it.
     fn end_replaced(&mut self, shared: &Shared, before: Unasked) {
         self.write_unfinished(shared, Some(&before.id));
+        self.release_turn(&before.id);
         let cancelled = before.cancelling || self.stopped;
         let by = if cancelled {
             ResolvedBy::TurnCancelled
@@ -406,26 +431,61 @@ impl Inner {
         shared.mark_settled(before.id);
     }
 
+    /// Where the newest call of `turn_id` that the log holds without a result and
+    /// that did `deed` stands in [`Self::running_calls`]: one that is the same to
+    /// the letter, if there is one.
+    fn running(&self, turn_id: &str, item_id: &str, deed: &Deed) -> Option<usize> {
+        let newest = |is: &dyn Fn(&Deed) -> bool| {
+            self.running_calls.iter().rposition(|call| {
+                call.turn_id == turn_id && call.item_id == item_id && is(&call.deed)
+            })
+        };
+        newest(&|begun| begun == deed).or_else(|| newest(&|begun| deed.is(begun)))
+    }
+
     /// Whether the log holds this call of `turn_id` without a result.
-    pub(super) fn runs_call(&self, turn_id: &str, item_id: &str, command: Option<&str>) -> bool {
-        self.running_calls
-            .iter()
-            .any(|call| call.is(turn_id, item_id, command))
+    pub(super) fn runs_call(&self, turn_id: &str, item_id: &str, deed: &Deed) -> bool {
+        self.running(turn_id, item_id, deed).is_some()
     }
 
     /// Takes the newest such call out, because its result is here, and returns
-    /// the cause its row names.
+    /// the cause its row names. A result that is of none of them ends none.
     pub(super) fn end_call(
         &mut self,
         turn_id: &str,
         item_id: &str,
-        command: Option<&str>,
+        deed: &Deed,
     ) -> Option<Provenance> {
-        let at = self
-            .running_calls
-            .iter()
-            .rposition(|call| call.is(turn_id, item_id, command))?;
+        let at = self.running(turn_id, item_id, deed)?;
         Some(self.running_calls.remove(at).from)
+    }
+
+    /// The changes of each patch that runs under `item_id` in `turn_id`.
+    pub(super) fn running_patches(
+        &self,
+        turn_id: &str,
+        item_id: &str,
+    ) -> impl Iterator<Item = &Value> {
+        self.running_calls
+            .iter()
+            .filter(move |call| call.turn_id == turn_id && call.item_id == item_id)
+            .filter_map(|call| match &call.deed {
+                Deed::Patch(changes) => changes.as_ref(),
+                Deed::Command(_) | Deed::Other => None,
+            })
+    }
+
+    /// `turn_id` is over, so nothing asks about its calls any more: lets go of what
+    /// only a question needs. The calls themselves can still end.
+    pub(super) fn release_turn(&mut self, turn_id: &str) {
+        self.contested.retain(|slot, _| slot.turn_id != turn_id);
+        for call in &mut self.running_calls {
+            if let Deed::Patch(changes) = &mut call.deed
+                && call.turn_id == turn_id
+            {
+                *changes = None;
+            }
+        }
     }
 
     /// Marks the session closing because a person said so, unless it closes

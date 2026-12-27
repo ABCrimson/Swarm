@@ -283,7 +283,8 @@ pub struct OpenPermission {
     pub tool_use_id: Option<String>,
     /// The tool, as the event names it.
     pub tool: String,
-    /// The event's input, or a part of it (see `input_truncated`).
+    /// The event's input, or a part of it (see `input_truncated`). A long patch
+    /// is no part of it: its `changes` are whole or left out.
     pub input: serde_json::Value,
     /// `input` was cut to 64 KiB of JSON, or `message` to 4 KiB. Allow runs
     /// the whole input the session holds, so a client reads the event at `seq`,

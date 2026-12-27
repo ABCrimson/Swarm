@@ -864,6 +864,13 @@ pub struct AgentPermissionRequestPayload {
     /// The tool's proposed input, for display before approval.
     /// `Value::Null` when the provider did not report it (some denial
     /// reports carry only the tool's name).
+    ///
+    /// As the provider sent it, but for a file change of Codex's
+    /// (`fileChange`), which names only the item: `changes` holds the whole
+    /// patch then, as the `input` of the [`AgentToolCallPayload`] that runs
+    /// under that id has it. It is absent when none runs, as for a subagent's
+    /// question, and in rows of older builds: nobody can say then what Allow
+    /// would allow.
     pub input: serde_json::Value,
     /// The provider's own suggested decision, when it has one —
     /// advisory only, never auto-applied by SWARM. Always

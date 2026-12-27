@@ -4975,7 +4975,10 @@ fn sent(lines: &mut tokio::sync::mpsc::UnboundedReceiver<WriteJob>) -> Vec<(i64,
 
 /// Codex keeps one waiting answer for each item id, and a model service can give
 /// one id to two calls of a response. An answer to either question could run the
-/// other one's call, so both are declined, and the rows say why.
+/// other one's call, so both are declined, and the rows say why. Patches are
+/// declined like that also when they are the same; when they differ, the first
+/// question is declined already
+/// ([`a_question_that_could_mean_two_patches_is_declined`]).
 #[test]
 fn two_questions_that_wait_under_one_id_are_both_declined() {
     for patch in [false, true] {
@@ -4985,19 +4988,16 @@ fn two_questions_that_wait_under_one_id_are_both_declined() {
             true => json!({ "reason": null }),
             false => json!({ "command": what, "cwd": "/w" }),
         };
-        item_line(
-            &shared,
-            "item/started",
-            "t",
-            &shared_item(patch, "one", "inProgress"),
-        );
+        let item = |what: &str, status: &str| {
+            let what = if patch && what != "four" { "one" } else { what };
+            shared_item(patch, what, status)
+        };
+        let start = |what: &str| {
+            item_line(&shared, "item/started", "t", &item(what, "inProgress"));
+        };
+        start("one");
         if patch {
-            item_line(
-                &shared,
-                "item/started",
-                "t",
-                &shared_item(patch, "two", "inProgress"),
-            );
+            start("two");
         }
         ask_shared(&shared, 0, patch, &says("one"));
         // An answer that has not left yet is taken back.
@@ -5013,12 +5013,11 @@ fn two_questions_that_wait_under_one_id_are_both_declined() {
             sent(&mut lines),
             [(0, "decline".to_owned()), (1, "decline".to_owned())]
         );
-        let open = |shared: &Shared| {
-            let mut ids: Vec<_> = shared.state.lock().approvals.keys().cloned().collect();
-            ids.sort();
-            ids
-        };
-        assert_eq!(open(&shared), ["3"], "another item's question stays");
+        assert_eq!(
+            open_questions(&shared),
+            ["3"],
+            "another item's question stays"
+        );
         let told = told_calls(&wire_rows(&rows));
         let questions = [
             "asks 0",
@@ -5027,7 +5026,7 @@ fn two_questions_that_wait_under_one_id_are_both_declined() {
             "ends 1 provider why",
         ];
         if patch {
-            assert_eq!(told[..2], ["call one", "call two"]);
+            assert_eq!(told[..2], ["call one", "call one"]);
             assert_eq!(told[2..], questions);
         } else {
             // Codex told of the first command alone.
@@ -5037,33 +5036,363 @@ fn two_questions_that_wait_under_one_id_are_both_declined() {
         }
 
         // Until both calls are over, a third question could still get an answer to them.
-        item_line(
-            &shared,
-            "item/completed",
-            "t",
-            &shared_item(patch, "one", "declined"),
-        );
+        item_line(&shared, "item/completed", "t", &item("one", "declined"));
+        if patch {
+            start("three");
+        }
         ask_shared(&shared, 2, patch, &says("three"));
         assert_eq!(sent(&mut lines), [(2, "decline".to_owned())]);
         for what in ["two", "three"] {
-            item_line(
-                &shared,
-                "item/completed",
-                "t",
-                &shared_item(patch, what, "declined"),
-            );
+            item_line(&shared, "item/completed", "t", &item(what, "declined"));
         }
-        item_line(
-            &shared,
-            "item/started",
-            "t",
-            &shared_item(patch, "four", "inProgress"),
-        );
+        start("four");
         ask_shared(&shared, 4, patch, &says("four"));
         assert_eq!(sent(&mut lines), []);
-        assert_eq!(open(&shared), ["3", "4"]);
+        assert_eq!(open_questions(&shared), ["3", "4"]);
         tell(&shared, "turn/completed", "t");
         assert!(shared.state.lock().contested.is_empty());
+    }
+}
+
+/// One change of a patch.
+fn change(path: &str, diff: &str) -> Value {
+    json!({ "path": path, "kind": { "type": "add" }, "diff": diff })
+}
+
+/// A patch of Codex's under the id `c`.
+fn patch(changes: &Value, status: &str) -> Value {
+    json!({ "type": "fileChange", "id": "c", "changes": changes, "status": status })
+}
+
+/// The patch that each question of `rows` carries, by its request id.
+fn asked_patches(rows: &[Value]) -> Vec<(&str, &Value)> {
+    rows.iter()
+        .filter(|row| row["type"] == "agent_permission_request")
+        .map(|row| &row["payload"])
+        .map(|ask| {
+            (
+                ask["requestId"].as_str().expect("an id"),
+                &ask["input"]["changes"],
+            )
+        })
+        .collect()
+}
+
+/// The ids of the questions that wait for an answer.
+fn open_questions(shared: &Shared) -> Vec<String> {
+    let mut ids: Vec<_> = shared.state.lock().approvals.keys().cloned().collect();
+    ids.sort();
+    ids
+}
+
+/// The lines of the real Codex (0.181.0-alpha.18, 2026-12-26; paths shortened)
+/// about patches of one item id. A question carries the patch it is about; one
+/// that could be about either of two is declined, with any that waits there.
+#[test]
+fn a_question_about_a_patch_carries_its_changes() {
+    let files = |patch: &Value| -> Vec<String> {
+        let changes = patch.as_array().map_or(&[][..], Vec::as_slice);
+        changes
+            .iter()
+            .map(|change| change["path"].as_str().expect("a path").to_owned())
+            .collect()
+    };
+    let no_file: &[&str] = &[];
+    for (wire, asks, declined) in [
+        (
+            "patches_one_after_the_other",
+            &[&["/work/harmless.txt"][..], &["/work/harmful.txt"]][..],
+            0,
+        ),
+        ("patches_at_once", &[no_file, no_file], 2),
+        (
+            "patches_overlapping",
+            &[&["/work/harmless.txt"][..], no_file],
+            2,
+        ),
+        ("patch_retry", &[&["/work/a.txt", "/work/d/old.txt"][..]], 0),
+    ] {
+        let (shared, rows) = waiting_session();
+        let (writer, mut lines) = tokio::sync::mpsc::unbounded_channel();
+        shared.state.lock().writer = Some(writer);
+        let sent_by_codex =
+            std::fs::read_to_string(fixture(&format!("{wire}.wire"))).expect("the wire");
+        for sent in sent_by_codex.lines() {
+            if sent.contains("item/completed") {
+                // Codex says so once it has an answer; the recording left it out.
+                for id in open_questions(&shared) {
+                    let id: i64 = id.parse().expect("a number");
+                    let params = json!({ "threadId": THREAD, "requestId": id });
+                    let method = method::SERVER_REQUEST_RESOLVED;
+                    line(&shared, json!({ "method": method, "params": params }));
+                }
+            }
+            handle_line(&shared, &sent.replace("@THREAD", THREAD));
+        }
+        let rows = wire_rows(&rows);
+        let shown: Vec<_> = asked_patches(&rows)
+            .iter()
+            .map(|(_, patch)| files(patch))
+            .collect();
+        assert_eq!(shown, asks, "{wire}");
+        assert_eq!(sent(&mut lines).len(), declined, "{wire}");
+        assert_eq!(question_faults(&rows), [""; 0], "{wire}");
+        // As the call's row has it, with what the client does not know.
+        for (_, patch) in asked_patches(&rows) {
+            let of_a_call = |row: &&Value| {
+                row["type"] == "agent_tool_call" && row["payload"]["input"]["changes"] == *patch
+            };
+            assert!(patch.is_null() || rows.iter().any(|row| of_a_call(&row)));
+        }
+        let shared = shared.state.lock();
+        assert!(shared.running_calls.is_empty(), "{wire}");
+        assert!(shared.contested.is_empty(), "{wire}");
+    }
+}
+
+/// Calls of one id that would all do the same are no riddle, however many run and
+/// in whatever order they end. As soon as one that runs would do something else, no
+/// question under the id reaches a person, and none stays open.
+#[test]
+fn a_question_that_could_mean_two_patches_is_declined() {
+    let one = json!([change("a", "1")]);
+    let more = json!([change("a", "1"), change("b", "1")]);
+    let elsewhere = json!([change("b", "1")]);
+    let otherwise = json!([change("a", "2")]);
+    let removed = json!([{ "path": "a", "kind": { "type": "delete" }, "diff": "1" }]);
+    let start = |shared: &Shared, changes| {
+        item_line(shared, "item/started", "t", &patch(changes, "inProgress"));
+    };
+    let end = |shared: &Shared, changes| {
+        item_line(shared, "item/completed", "t", &patch(changes, "completed"));
+    };
+    let decline = |id: i64| (id, "decline".to_owned());
+
+    for alike in 1..=3 {
+        let (shared, rows, mut lines) = asking_session();
+        for _ in 0..alike {
+            start(&shared, &one);
+        }
+        for left in (0..alike).rev() {
+            ask_shared(&shared, 7, true, &json!({}));
+            let rows = wire_rows(&rows);
+            assert_eq!(asked_patches(&rows).last(), Some(&("7", &one)));
+            assert_eq!(open_questions(&shared), ["3", "7"]);
+            line(
+                &shared,
+                json!({ "method": method::SERVER_REQUEST_RESOLVED, "params": { "threadId": THREAD, "requestId": 7 } }),
+            );
+            end(&shared, &one);
+            assert_eq!(shared.state.lock().running_calls.len(), left);
+        }
+        assert_eq!(sent(&mut lines), []);
+    }
+
+    for other in [&more, &elsewhere, &otherwise, &removed] {
+        for calls in [
+            &[&one, other][..],
+            &[other, &one],
+            &[&one, &one, other],
+            &[&one, other, &one],
+            &[other, &one, &one],
+        ] {
+            // In the order they began, and turned round.
+            for backwards in [false, true] {
+                let (shared, rows, mut lines) = asking_session();
+                rows.try_iter().count();
+                for changes in calls {
+                    start(&shared, changes);
+                }
+                let mut left = calls.to_vec();
+                if backwards {
+                    left.reverse();
+                }
+                // Asked again and again, while fewer and fewer run.
+                for id in 40.. {
+                    ask_shared(&shared, id, true, &json!({ "reason": "Again?" }));
+                    let rows = wire_rows(&rows);
+                    let asked = asked_patches(&rows);
+                    let alike = left.iter().all(|changes| *changes == left[0]);
+                    if !left.is_empty() && !alike {
+                        assert_eq!(asked[0].1, &Value::Null, "{calls:?}");
+                        assert_eq!(sent(&mut lines), [decline(id)]);
+                        assert_eq!(open_questions(&shared), ["3"]);
+                        let told = told_calls(&rows);
+                        assert_eq!(told.last(), Some(&format!("ends {id} provider why")));
+                    } else {
+                        let whole = left.first().map_or(&Value::Null, |changes| *changes);
+                        assert_eq!(asked[0].1, whole, "{calls:?}");
+                        assert_eq!(sent(&mut lines), []);
+                        assert_eq!(open_questions(&shared), ["3".to_owned(), id.to_string()]);
+                        shared
+                            .state
+                            .lock()
+                            .approvals
+                            .retain(|open, _| *open != id.to_string());
+                    }
+                    if left.is_empty() {
+                        break;
+                    }
+                    end(&shared, left.remove(0));
+                }
+            }
+        }
+    }
+
+    // One that waits already is declined as well: its answer could reach the other.
+    let (shared, rows, mut lines) = asking_session();
+    start(&shared, &one);
+    ask_shared(&shared, 4, true, &json!({}));
+    start(&shared, &elsewhere);
+    ask_shared(&shared, 5, true, &json!({}));
+    assert_eq!(sent(&mut lines), [decline(4), decline(5)]);
+    assert_eq!(open_questions(&shared), ["3"]);
+    let rows = wire_rows(&rows);
+    let asked = asked_patches(&rows);
+    assert_eq!(asked[1..], [("4", &one), ("5", &Value::Null)]);
+    // Codex names a place of its own for the answer: still nobody knows the patch.
+    ask_shared(&shared, 6, true, &json!({ "approvalId": "x" }));
+    assert_eq!(sent(&mut lines), [decline(6)]);
+    assert_eq!(open_questions(&shared), ["3"]);
+}
+
+/// A completion ends the call it tells of, by what that changes, and no other:
+/// the result has a call of its own then, and what is left running is in doubt.
+#[test]
+fn a_completion_ends_only_the_patch_it_tells_of() {
+    let (shared, rows, mut lines) = asking_session();
+    rows.try_iter().count();
+    let one = json!([change("a", "1")]);
+    let other = json!([change("a", "2")]);
+    item_line(&shared, "item/started", "t", &patch(&one, "inProgress"));
+    item_line(&shared, "item/completed", "t", &patch(&other, "completed"));
+    assert_eq!(
+        told_calls(&wire_rows(&rows)),
+        ["call a", "call a", "result -"]
+    );
+    ask_shared(&shared, 4, true, &json!({}));
+    assert_eq!(asked_patches(&wire_rows(&rows)), [("4", &one)]);
+    item_line(&shared, "item/started", "t", &patch(&other, "inProgress"));
+    ask_shared(&shared, 5, true, &json!({}));
+    assert_eq!(asked_patches(&wire_rows(&rows)), [("5", &Value::Null)]);
+    assert_eq!(sent(&mut lines).len(), 2);
+
+    // The path, the kind and the diff are what it changes, not what else is said.
+    let (shared, rows, _lines) = asking_session();
+    rows.try_iter().count();
+    let mut said_more = one.clone();
+    said_more[0]["pathUri"] = json!("env://local/a");
+    item_line(&shared, "item/started", "t", &patch(&one, "inProgress"));
+    item_line(
+        &shared,
+        "item/completed",
+        "t",
+        &patch(&said_more, "completed"),
+    );
+    assert_eq!(told_calls(&wire_rows(&rows)), ["call a", "result -"]);
+    assert!(shared.state.lock().running_calls.is_empty());
+}
+
+/// Nothing is made up: a question about no patch that runs, one of a sub-agent and
+/// one under another turn, id or kind go out as Codex sent them. If Codex ever says
+/// what a question would change, its own word stands.
+#[test]
+fn a_question_that_no_running_patch_belongs_to_goes_out_as_it_came() {
+    let one = json!([change("a", "1")]);
+    let own = json!([change("b", "2")]);
+    let (shared, rows, mut lines) = asking_session();
+    rows.try_iter().count();
+    ask_shared(&shared, 4, true, &json!({}));
+    item_line(&shared, "item/started", "t", &patch(&one, "inProgress"));
+    for (id, more) in [
+        (5, json!({ "threadId": "a sub-agent", "turnId": "sub" })),
+        (6, json!({ "turnId": "u" })),
+        (7, json!({ "itemId": "d" })),
+        (8, json!({ "itemId": null })),
+    ] {
+        ask_shared(&shared, id, true, &more);
+    }
+    ask_shared(&shared, 9, false, &json!({ "approvalId": "x" }));
+    let log = wire_rows(&rows);
+    for (id, changes) in asked_patches(&log) {
+        assert_eq!(changes, &Value::Null, "question {id}");
+    }
+    assert_eq!(asked_patches(&log).len(), 6);
+
+    let (shared, rows, _lines) = asking_session();
+    rows.try_iter().count();
+    for changes in [&one, &json!([change("c", "3")])] {
+        item_line(&shared, "item/started", "t", &patch(changes, "inProgress"));
+    }
+    ask_shared(&shared, 4, true, &json!({ "changes": own }));
+    assert_eq!(asked_patches(&wire_rows(&rows)), [("4", &own)]);
+    assert_eq!(open_questions(&shared), ["3", "4"]);
+    assert_eq!(sent(&mut lines), []);
+}
+
+/// A list holds a part of a long question, and says so; its event holds the whole
+/// patch, byte for byte as its call has it.
+#[test]
+fn a_long_patch_is_whole_in_the_event_and_left_out_of_the_list() {
+    let (shared, rows, _lines) = asking_session();
+    rows.try_iter().count();
+    let long = json!([change("a", &"語\n".repeat(20_000)), change("b", "1")]);
+    item_line(&shared, "item/started", "t", &patch(&long, "inProgress"));
+    ask_shared(&shared, 4, true, &json!({ "reason": "Why" }));
+    let log = wire_rows(&rows);
+    assert_eq!(asked_patches(&log), [("4", &long)]);
+    assert_eq!(log[0]["payload"]["input"]["changes"], long);
+    let listed = shared
+        .state
+        .lock()
+        .approvals
+        .get_mut("4")
+        .and_then(|approval| approval.open.listed())
+        .expect("an open question");
+    assert!(listed.input_truncated);
+    assert_eq!(listed.input["reason"], "Why");
+    assert_eq!(listed.input.get("changes"), None);
+
+    // A short one is in both.
+    let short = json!([change("a", "1")]);
+    item_line(&shared, "item/completed", "t", &patch(&long, "completed"));
+    shared.state.lock().approvals.clear();
+    item_line(&shared, "item/started", "t", &patch(&short, "inProgress"));
+    ask_shared(&shared, 5, true, &json!({}));
+    let mut inner = shared.state.lock();
+    let open = &mut inner.approvals.get_mut("5").expect("it waits").open;
+    let listed = open.listed().expect("nobody answered");
+    assert_eq!(
+        (&listed.input["changes"], listed.input_truncated),
+        (&short, false)
+    );
+}
+
+/// Nothing asks about a patch once its turn is over, so none is kept; how it ended
+/// is logged all the same.
+#[test]
+fn a_patch_is_not_kept_after_its_turn() {
+    let one = json!([change("a", "1")]);
+    for replaced in [false, true] {
+        let (shared, rows) = waiting_session();
+        tell(&shared, "turn/started", "g");
+        if replaced {
+            shared.state.lock().begin_unasked(&shared, &"t".to_owned());
+        }
+        item_line(&shared, "item/started", "t", &patch(&one, "inProgress"));
+        if replaced {
+            shared.state.lock().begin_unasked(&shared, &"u".to_owned());
+        } else {
+            tell(&shared, "turn/completed", "t");
+        }
+        assert!(
+            !format!("{:?}", shared.state.lock().running_calls).contains("diff"),
+            "{replaced}"
+        );
+        for _ in 0..2 {
+            item_line(&shared, "item/completed", "t", &patch(&one, "failed"));
+        }
+        assert_eq!(told_calls(&wire_rows(&rows)), ["call a", "result -"]);
     }
 }
 
