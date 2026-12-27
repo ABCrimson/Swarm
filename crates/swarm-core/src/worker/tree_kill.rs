@@ -220,6 +220,19 @@ mod tests {
         crate::test_support::assert_gone_blocking(command, "the command");
     }
 
+    /// Git's own daemons and what a hook detached go on when git is done.
+    #[test]
+    fn test_what_a_child_leaves_lives_on_when_it_exits_by_itself() {
+        let (mut git, command) = git_with_a_command(" & :");
+        let status = git.wait().expect("git is reaped");
+        kill(&mut git);
+        drop(git);
+        let runs_on = crate::test_support::is_running(command);
+        crate::test_support::end(command);
+        assert!(status.success(), "git ends by itself: {status}");
+        assert!(runs_on, "the command ended with git");
+    }
+
     #[cfg(unix)]
     #[test]
     fn test_terminate_ends_a_child_by_sigterm() {

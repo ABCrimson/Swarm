@@ -208,6 +208,17 @@ pub(crate) fn pid_in(pidfile: &std::path::Path) -> u32 {
     }
 }
 
+/// Ends a process that a test left on purpose, by its number.
+pub(crate) fn end(pid: u32) {
+    let pid = pid.to_string();
+    let (program, args) = if cfg!(windows) {
+        ("taskkill", ["/F", "/PID", &pid])
+    } else {
+        ("kill", ["-s", "KILL", &pid])
+    };
+    let _ = std::process::Command::new(program).args(args).output();
+}
+
 /// Polls until `pid` is gone, or panics after 30 s.
 pub(crate) async fn assert_gone(pid: u32, what: &str) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);

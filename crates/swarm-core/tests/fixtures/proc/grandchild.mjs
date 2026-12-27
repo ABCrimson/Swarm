@@ -4,12 +4,12 @@
  * Bash tool call leaves a process running under the CLI
  * (crates/swarm-core/tests/proc_tree_stop.rs).
  *
- * Usage: node grandchild.mjs <pidfile>
+ * Usage: node grandchild.mjs <pidfile> [clean]
  *
  * The grandchild writes `{"pid":<this pid>,"grandchild":<own pid>}` to
  * <pidfile> once it runs. Neither process ends on its own: this one ignores
- * stdin EOF, and the grandchild only sleeps. SIGTERM keeps Node's default
- * action (the process ends).
+ * stdin EOF, or with `clean` exits 0 at it, and the grandchild only sleeps.
+ * SIGTERM keeps Node's default action (the process ends).
  */
 
 import { spawn } from "node:child_process";
@@ -23,3 +23,4 @@ spawn(process.execPath, [SHELL, "run", ...command], { stdio: "ignore", windowsHi
 // A pending timer keeps the event loop alive once stdin is gone.
 setInterval(() => {}, 60_000);
 process.stdin.resume();
+if (process.argv[3] === "clean") process.stdin.once("end", () => process.exit(0));
