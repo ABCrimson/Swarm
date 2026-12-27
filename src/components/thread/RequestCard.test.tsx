@@ -679,6 +679,17 @@ describe("RequestCard", () => {
     );
   });
 
+  it("calls the home folder by its name, and no worktree", () => {
+    render(
+      <RequestCard
+        thread={{ ...rowFor(long), worktreePath: "/home/ada", inHome: true }}
+        request={long}
+      />,
+    );
+    expect(screen.getByText("Home Folder").nextElementSibling).toHaveTextContent("/home/ada");
+    expect(screen.queryByText("Worktree")).toBeNull();
+  });
+
   it("says why Codex asks, also for a question that only the server's list names", async () => {
     const why = "The sandbox blocked it: retry with full network access?";
     const input = { command: "git push --force", reason: why, kind: "command" };

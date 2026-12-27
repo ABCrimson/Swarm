@@ -211,9 +211,10 @@ A press counts only when all that applies to it holds. The cases named here are 
 - **What a request does not say cannot be allowed** (`unsaidOf`, for the card and the classic chat). Codex may leave the
   command out, or blank, which is right only where it names a host to reach instead, and a question about a patch may
   have no changes (below). Such a card asks "For Permission", Allow is held for good, and Deny works.
-- **The card names the thread's own folder, and claims no more of the place.** Claude Code's requests name none, and its
-  shell stays where the command before it went: after `cd sub` the next one runs in `sub`. A place that a request names
-  and that is another is a line, so where there is none the command runs in that folder or the request does not say.
+- **The card names the thread's own folder, "Worktree" or "Home Folder", and claims no more of the place.** Claude Code's
+  requests name none, and its shell stays where the command before it went: after `cd sub` the next one runs in `sub`. A
+  place that a request names and that is another is a line, so where there is none the command runs in that folder or the
+  request does not say.
 - **The card opens at its top, always.** WebKit scrolls to what was focused a moment later, and to whatever has the
   focus by then, so a thread that is opened by two quick keys would show its question without who asks, the deadline and
   the reason. For the first 500 ms only a person scrolls what is asked (`useOpensAtTop`).
