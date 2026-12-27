@@ -591,7 +591,8 @@ impl AgentAdapter for CodexAdapter {
         let mut argv = prefix;
         argv.push("app-server".to_string());
 
-        let started = start_child(homes, spec.worker_id, program, argv, cwd.to_owned()).await?;
+        let started =
+            start_child(homes, spec.worker_id, program, argv, spec.folder.clone()).await?;
         let (
             PipedHandle {
                 stdin,

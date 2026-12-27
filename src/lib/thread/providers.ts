@@ -11,6 +11,9 @@ export type AgentProvider = Extract<ProviderId, "claude_code" | "codex">;
 
 export const AGENT_PROVIDERS: readonly AgentProvider[] = ["claude_code", "codex"];
 
+/** Swarm names no Windows sandbox in Codex's configuration, and without one Codex uses none. */
+const NO_SANDBOX = "On Windows There Is No Sandbox: What You Allow Can Write Anywhere.";
+
 /**
  * Plain-language trust tiers, restating what each adapter configures
  * (`crates/swarm-core/src/agent/claude_code/tier.rs`, `agent/codex/tier.rs`).
@@ -29,8 +32,9 @@ export const AGENT_PROVIDERS: readonly AgentProvider[] = ["claude_code", "codex"
  *   matched).
  * - Codex: Restricted = `approvalPolicy: "untrusted"` + read-only
  *   sandbox; Standard = `untrusted` + workspace-write sandbox, read-only
- *   in the home folder; Write-Enabled = `on-request` + workspace-write.
- *   Codex's approval requests are answered in the same two places.
+ *   and without a terminal for a command in the home folder;
+ *   Write-Enabled = `on-request` + workspace-write. Codex's approval
+ *   requests are answered in the same two places.
  *
  * In the home folder, and in a folder that contains it, the server refuses
  * Write-Enabled for both (`agent/work_folder.rs`).
@@ -55,17 +59,15 @@ export const TRUST_TIERS = {
   codex: {
     restricted: {
       label: "Restricted",
-      explanation: "Every Gated Action Asks You First, And The Sandbox Is Read-Only.",
+      explanation: `Every Gated Action Asks You First, And The Sandbox Is Read-Only. ${NO_SANDBOX}`,
     },
     standard: {
       label: "Standard",
-      explanation:
-        "Every Gated Action Asks You First; File Writes Are Sandboxed To The Folder It Works In, And The Home Folder Is Read-Only.",
+      explanation: `Every Gated Action Asks You First; File Writes Are Sandboxed To The Folder It Works In, And The Home Folder Is Read-Only. ${NO_SANDBOX}`,
     },
     write_enabled: {
       label: "Write-Enabled",
-      explanation:
-        "The Model Asks Only When It Decides To; File Writes Are Sandboxed To The Folder It Works In.",
+      explanation: `The Model Asks Only When It Decides To; File Writes Are Sandboxed To The Folder It Works In. ${NO_SANDBOX}`,
     },
   },
 } as const satisfies Record<

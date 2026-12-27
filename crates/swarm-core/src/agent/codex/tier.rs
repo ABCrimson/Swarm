@@ -68,14 +68,24 @@ pub(super) fn child_env(home: &Path) -> anyhow::Result<HashMap<String, String>> 
 ///   `~/.codex`, which the private `CODEX_HOME` (`super::home`) keeps out: a
 ///   command that its `rules/` allow runs unasked and outside the sandbox.
 /// - One Allow for a command that reads its input (a shell, `python`) covers
-///   what the model types into it later, if it runs in the ordinary sandbox
+///   what the model types into it later, if it was not started outside the sandbox
 ///   (`core/src/unified_exec/stdin_approval.rs`), so with a writable folder it
 ///   writes there and nobody is asked.
 ///
-/// Under `read-only` the project is not trusted, and no command can write in the
-/// sandbox. One that has to is asked about again when the sandbox stopped it, and
-/// runs outside it after an Allow; what is typed into such a one is asked about
-/// each time. A resume opens the thread with the policy of its folder too, and
+/// Under `read-only` the project is not trusted. On Linux and macOS no command can
+/// write in that sandbox; one that has to is asked about again when the sandbox
+/// stopped it, and runs outside it after an Allow. On Windows Codex runs a command
+/// in a sandbox only if its configuration names one
+/// (`core/src/config/windows_sandbox_config.rs`), and the private one names none, so
+/// the question before a command is all that stands between it and a write. There
+/// what is typed into it later would not be asked about either, `read-only` or not.
+/// So no command gets a terminal in such a folder, on any platform: the private
+/// configuration turns `unified_exec_tty` off (`super::home`), which refuses a
+/// command that wants one (`core/src/tools/handlers/unified_exec/preparation.rs`),
+/// and the input of every other is closed
+/// (`core/src/unified_exec/process_manager.rs`).
+///
+/// A resume opens the thread with the policy of its folder too, and
 /// [`verify_effective_policy`] refuses a server that applies a wider one.
 pub(super) fn policy(tier: TrustTier, folder: &WorkFolder) -> (AskForApproval, SandboxMode) {
     if folder.asks_first() {

@@ -121,7 +121,7 @@ Each worker's tier maps onto the provider's own permission settings ([ADR-0015](
 | `standard` | **Claude Code:** `--permission-mode manual`, deny list of `EnterWorktree`, `ExitWorktree`, `Agent(isolation:*)`, `SendMessage`, `ListAgents`, `ScheduleWakeup`, `Monitor` and destructive Bash patterns<br />**Codex:** `untrusted` approvals, `workspace-write` sandbox |
 | `write_enabled` | **Claude Code:** `--permission-mode acceptEdits`, the same deny list as `standard`<br />**Codex:** `on-request` approvals, `workspace-write` sandbox |
 
-In your home folder, or in a folder that contains it, no agent writes without asking you: `write_enabled` is refused there, and Codex runs `standard` with the `read-only` sandbox. A worktree and any folder below the home folder keep the tiers above.
+In your home folder, or in a folder that contains it, no agent writes without asking you: `write_enabled` is refused there, and Codex runs `standard` with the `read-only` sandbox and gives no command a terminal that it could type into later. On Windows Codex runs without a sandbox in every folder: there the questions are the gate, and a command that you allow can write anywhere. A worktree and any folder below the home folder keep the tiers above.
 
 No tier maps to Claude Code's `bypassPermissions`, and the Codex types have no `never` or `danger-full-access` variants, so those values cannot be put on the wire.
 

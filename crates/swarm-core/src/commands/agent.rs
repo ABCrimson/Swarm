@@ -1442,11 +1442,12 @@ mod tests {
             .unwrap()
     }
 
-    /// Codex's Standard has no writable folder where that would be the home
-    /// folder. A folder below it, and one whose name only begins like it, keep
-    /// both tiers.
+    /// Codex has no writable folder where that would be the home folder, and no
+    /// command there gets a terminal, into which the model could type without a
+    /// question. A folder below it, and one whose name only begins like it, keep
+    /// both tiers and the terminals.
     #[tokio::test]
-    async fn test_a_codex_session_around_home_has_no_writable_folder() {
+    async fn test_a_codex_session_around_home_has_no_writable_folder_and_no_terminal() {
         let (scratch, _scratch_cleanup) = crate::test_support::temp_dir("codex-record");
         let record = scratch.join("wire.jsonl");
         let (ctx, dir, _events) = test_ctx_with_codex(fake_codex_args(&record, "handshake.script"));
@@ -1461,16 +1462,35 @@ mod tests {
                 listed["sessions"][0]["trustTier"], tier,
                 "the tier is not renamed"
             );
+            let codex_home = ctx
+                .paths
+                .data_dir
+                .join("codex-home")
+                .join(id.as_str().unwrap());
+            let written = std::fs::read_to_string(codex_home.join("config.toml")).unwrap();
+            let no_terminal = written
+                .lines()
+                .any(|line| line == "unified_exec_tty = false");
             kill_worker(ctx.clone(), json!({"id": id})).await.unwrap();
             let params = thread_start(&record);
-            (params["approvalPolicy"].clone(), params["sandbox"].clone())
+            let [approval, sandbox] =
+                ["approvalPolicy", "sandbox"].map(|key| params[key].as_str().unwrap().to_owned());
+            (approval, sandbox, !no_terminal)
         };
-        let asks = (json!("untrusted"), json!("read-only"));
+        let is = |approval: &str, sandbox: &str, has_terminals| {
+            (approval.to_owned(), sandbox.to_owned(), has_terminals)
+        };
         for config in folders
             .iter()
             .filter(|config| !config.to_string().contains("gone"))
         {
-            assert_eq!(policy(config, "standard").await, asks, "{config}");
+            for tier in ["standard", "restricted"] {
+                assert_eq!(
+                    policy(config, tier).await,
+                    is("untrusted", "read-only", false),
+                    "{tier}: {config}"
+                );
+            }
         }
 
         let below = home.join("dev");
@@ -1480,12 +1500,12 @@ mod tests {
             let config = json!({"name": "w", "cwd": folder});
             assert_eq!(
                 policy(&config, "standard").await,
-                (json!("untrusted"), json!("workspace-write")),
+                is("untrusted", "workspace-write", true),
                 "{config}"
             );
             assert_eq!(
                 policy(&config, "write_enabled").await,
-                (json!("on-request"), json!("workspace-write")),
+                is("on-request", "workspace-write", true),
                 "{config}"
             );
         }

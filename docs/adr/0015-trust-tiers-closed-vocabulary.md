@@ -24,7 +24,12 @@ names. Absent means `standard`. Each adapter maps the tiers onto its provider:
 
 In the home folder, in a folder that contains it and in one that cannot be compared with it, a tier may not write
 without a question: `write_enabled` is refused for both providers, and Codex's `standard` runs under the `read-only`
-sandbox. A worktree that Swarm made and any folder below the home folder keep the table above.
+sandbox. No command of Codex gets a terminal there (`unified_exec_tty = false`), whatever the tier. A worktree
+that Swarm made and any folder below the home folder keep the table above.
+
+The sandboxes of the table hold on Linux and macOS. On Windows Codex sandboxes a command only where its
+configuration names a Windows sandbox, and the worker's private one ([ADR-0038](0038-agent-provider-trust-model.md))
+names none: the questions are the gate, and a command that was allowed can write anywhere.
 
 The dangerous values are **unconstructible**, not checked: no tier variant maps to
 `bypassPermissions`, and Codex's `AskForApproval` and `SandboxMode` types have no variants for `never`

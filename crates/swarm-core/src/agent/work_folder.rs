@@ -3,10 +3,11 @@
 //! A tier that writes without asking does so below the folder it works in. In
 //! the home folder that would be `~/.ssh`, the shell profiles and every
 //! project, so there no agent writes without a question: [`WorkFolder::admits`]
-//! refuses the Write-Enabled tier, and Codex's Standard gets no writable folder
-//! ([`WorkFolder::asks_first`], `codex/tier.rs`). The same holds for a folder
-//! that contains the home folder (a drive root, `/`, `/home`), and for one that
-//! cannot be compared with it.
+//! refuses the Write-Enabled tier, and Codex gets no writable folder and no
+//! terminal ([`WorkFolder::asks_first`], `codex/tier.rs`). The same holds for a
+//! folder that contains the home folder (a drive root, `/`, `/home`), and for one
+//! that cannot be compared with it. The home folder is the one of
+//! [`crate::paths::home_dir`], on Windows the profile folder whatever `HOME` says.
 //!
 //! Every way to a session goes through this: an
 //! [`AgentSpawnSpec`](super::AgentSpawnSpec) takes its folder as a
@@ -111,8 +112,9 @@ impl WorkFolder {
 /// 8.3 names, the `\\?\` form, a trailing slash and, where the file system
 /// ignores it, case. One folder can still have two canonical paths (a bind mount,
 /// a share of a local drive, a macOS firmlink), and the home folder can be a link
-/// that stands in `folder` and leads out of it. So it is also looked for below
-/// `folder`, under each end of its own path.
+/// that stands in `folder` and leads out of it. So whether `folder` contains it is
+/// not read off the two paths: it is looked for below `folder`, under each end of
+/// its real path and of the one it was named by.
 ///
 /// # Errors
 ///
@@ -127,9 +129,6 @@ fn reach(folder: &Path, home: &Path) -> io::Result<Reach> {
     let (at, real_home) = (folder.canonicalize()?, home.canonicalize()?);
     if is_same(&at, &real_home)? {
         return Ok(Reach::IsHome);
-    }
-    if real_home.starts_with(&at) {
-        return Ok(Reach::HoldsHome);
     }
     for path in [real_home.as_path(), home] {
         let names: Vec<&OsStr> = path
@@ -253,6 +252,20 @@ mod tests {
         assert_eq!(lies(&dir.join("home"), &home), Reach::HoldsHome);
     }
 
+    /// A link that leads to itself stands where the home folder would be: a read of
+    /// it fails for root too, and does not say that nothing is there.
+    #[test]
+    fn test_a_folder_in_which_the_home_cannot_be_looked_for_is_not_compared() {
+        let (dir, _cleanup) = temp_dir("work-folder");
+        let home = dir.join("home").join("ada");
+        let folder = dir.join("dev");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir(&folder).unwrap();
+        assert_eq!(lies(&folder, &home), Reach::Apart);
+        link_dir(&folder.join("ada"), &folder.join("ada"));
+        assert!(reach(&folder, &home).is_err());
+    }
+
     #[test]
     fn test_what_cannot_be_read_is_not_compared() {
         let (dir, _cleanup) = temp_dir("work-folder");
@@ -282,6 +295,32 @@ mod tests {
             .unwrap();
     }
 
+    /// `folder` through the share of its drive, which is there for an
+    /// administrator only.
+    #[cfg(windows)]
+    fn shared(folder: &Path) -> Option<PathBuf> {
+        let named = folder.display().to_string().replacen(':', "$", 1);
+        let share = PathBuf::from(format!(r"\\localhost\{named}"));
+        share.is_dir().then_some(share)
+    }
+
+    /// The home folder is a link, and what it leads to is seen under a second
+    /// path: there it goes by its real name, and the link is nowhere.
+    #[cfg(windows)]
+    #[test]
+    fn test_a_linked_home_is_found_through_a_share_of_where_it_leads() {
+        let (dir, _cleanup) = temp_dir("work-folder");
+        let real = dir.join("disk").join("u1");
+        fs::create_dir_all(&real).unwrap();
+        fs::create_dir(dir.join("home")).unwrap();
+        let home = dir.join("home").join("ada");
+        link_dir(&real, &home);
+        made_long_ago(&real);
+        if let Some(share) = shared(&dir.join("disk")) {
+            assert_eq!(lies(&share, &home), Reach::HoldsHome);
+        }
+    }
+
     /// Case, 8.3 names, the verbatim form and a share of the same drive.
     #[cfg(windows)]
     #[test]
@@ -302,9 +341,7 @@ mod tests {
         if let Some(short) = crate::test_support::short_name(&home) {
             assert_eq!(lies(&short, &home), Reach::IsHome);
         }
-        let share = PathBuf::from(format!(r"\\localhost\{}", named.replacen(':', "$", 1)));
-        // The share of a drive is there for an administrator only.
-        if share.is_dir() {
+        if let Some(share) = shared(&home) {
             made_long_ago(&home);
             assert_eq!(lies(&share, &home), Reach::IsHome);
             for above in share.ancestors().skip(1) {
