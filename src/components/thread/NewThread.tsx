@@ -80,7 +80,7 @@ const savedRoot = (): Promise<Saved> =>
     ),
   );
 
-/** The folder of the thread that was heard last. */
+/** The project of the thread that was heard last. */
 function lastFolder(rows: readonly ThreadRow[]): string | null {
   const [first] = rows
     .filter((row) => projectOf(row) !== null)
@@ -182,8 +182,10 @@ export function NewThread({
   if (!isSettled && !(isTouched && project !== undefined) && start?.state !== "starting") {
     const known = place.project ?? (from === undefined ? null : projectOf(from));
     const heard = [...rows.values()].filter(({ id }) => nameless?.has(id) ?? true);
-    const first = known ?? (status === "loading" ? null : lastFolder(heard));
-    if (first !== null) {
+    // The home folder is no project, so no other place says that the thread before stood there.
+    const goesHome = known === null && from?.inHome === true;
+    const first = known ?? (goesHome || status === "loading" ? null : lastFolder(heard));
+    if (goesHome || first !== null) {
       setProject(first);
       setSettled(true);
     } else if (project === undefined && status !== "loading" && saved !== undefined) {

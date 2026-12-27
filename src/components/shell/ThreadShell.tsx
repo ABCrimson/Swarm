@@ -104,7 +104,7 @@ export function ThreadShell(): React.ReactElement {
       setDraft(key, goOnText({ ...left, branch: row.branch }));
       if (left.request === null) useNotices.getState().say("Its Last Message Was Not Recorded");
     }
-    go({ kind: "new", project: row.repoRoot, from: row.id });
+    go({ kind: "new", project: projectOf(row), from: row.id });
   };
 
   const act = (row: ThreadRow, what: ThreadAct): void => {

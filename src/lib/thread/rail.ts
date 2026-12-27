@@ -11,12 +11,13 @@ const LOUD: ReadonlySet<string> = new Set(["needs_you", "failed", "limited"]);
 /** So many sub-agents stand under their parent; one line stands for the others. */
 const SHOWN_UNDER = 3;
 
-/** The folder a thread belongs to: its repository, else where it runs. */
+/** The project of a thread: its repository, else the folder where it runs. The home folder is none. */
 export function projectOf({
   repoRoot,
   worktreePath,
-}: Pick<ThreadRow, "repoRoot" | "worktreePath">): string | null {
-  return repoRoot ?? worktreePath;
+  inHome,
+}: Pick<ThreadRow, "repoRoot" | "worktreePath" | "inHome">): string | null {
+  return repoRoot ?? (inHome ? null : worktreePath);
 }
 
 const segments = (path: string): string[] => path.split(/[/\\]/).filter((name) => name !== "");
@@ -315,7 +316,7 @@ function projectGroups(
   return [...by]
     .map(([path, of]) => ({
       key: `in:${path ?? ""}`,
-      name: path === null ? "No Folder Recorded" : (names.get(path) ?? path),
+      name: path === null ? "No Project" : (names.get(path) ?? path),
       last: path === null ? 1 : 0,
       of,
     }))

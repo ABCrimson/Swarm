@@ -205,9 +205,9 @@ A press counts only when all that applies to it holds. The cases named here are 
 - **What a request does not say cannot be allowed** (`unsaidOf`, for the card and the classic chat). Codex may leave the
   command out, or blank, which is right only where it names a host to reach instead, and a question about a patch may
   have no changes (below). Such a card asks "For Permission", Allow is held for good, and Deny works.
-- **The card names the thread's worktree, and claims no more of the place.** Claude Code's requests name none, and its
+- **The card names the thread's own folder, and claims no more of the place.** Claude Code's requests name none, and its
   shell stays where the command before it went: after `cd sub` the next one runs in `sub`. A place that a request names
-  and that is another is a line, so where there is none the command runs in that worktree or the request does not say.
+  and that is another is a line, so where there is none the command runs in that folder or the request does not say.
 - **The card opens at its top, always.** WebKit scrolls to what was focused a moment later, and to whatever has the
   focus by then, so a thread that is opened by two quick keys would show its question without who asks, the deadline and
   the reason. For the first 500 ms only a person scrolls what is asked (`useOpensAtTop`).
@@ -429,7 +429,7 @@ own (`ThreadHistory` in `history.ts`), which pages back through `worker_events` 
 - **What a thread does now is told by the shared log alone.** A row whose state that log cannot tell says "Not Read"
   (`unheard` in `threads.ts`), also while its thread is open and was read whole by its own reader.
 - **What a thread is, its own reader may know better** (`beginning.ts`): its name, whether it is a plain terminal, its
-  worktree, repository, branch and first commit, its agent, model and tier, and who started it. The shared log lacks all
+  folder, repository, branch and first commit, its agent, model and tier, and who started it. The shared log lacks all
   of that when the thread began before it, and the list of workers forgets a worker that has ended. So what the reader
   learned is a source of the rows, and the head, the list, the palette and the page that starts a thread say the same.
   It never outweighs a title that a person gave, the listed worker, the live session or a later model, and it says
@@ -540,6 +540,10 @@ digit types a character, so in a text field Alt+N and the digits are the text's.
 - **The home folder never stands in for a folder that could not be read.** The page begins with the folder of the
   thread that was heard last, or else with the saved project root. Where neither is known because the log or the
   settings could not be read, it says why, and Start waits until a person chooses a folder; Home Folder is one of them.
+- **The home folder is no project.** An agent whose start names no folder works there: `agent_spawn` resolves it before
+  anything is spawned, for the shell and the session alike, or refuses. The session says so (`inHome`), and the row with
+  it, so the details, the card of a request and a thread that goes on from this one name that folder, while the folder
+  menu and the list by project have no such project (`projectOf`): it stands there under "No Project".
 - **The saved root and the home folder give way only to a thread that was there before the page.** A thread says where it
   works a moment after it began, so a page that was opened in that moment takes the folder once it is known, within 5 s
   (`FOLDER_WAIT_MS`) and before anybody did anything on the page. Any other thread that is heard changes nothing: the

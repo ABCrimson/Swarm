@@ -46,6 +46,7 @@ function rowFor(request: PermissionRequest): ThreadRow {
     repoRoot: null,
     worktreePath: "/home/dev/.swarm/worktrees/tern/w-1",
     branch: null,
+    inHome: false,
     baseCommit: null,
     provider: request.worker === THREADS.backfill.id ? "claude_code" : "codex",
     model: null,

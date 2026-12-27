@@ -720,6 +720,7 @@ mod tests {
             .spawn(AgentSpawnSpec {
                 worker_id,
                 cwd: dir.display().to_string(),
+                in_home: false,
                 model: None,
                 resume: None,
                 permission_mode: None,
@@ -1061,6 +1062,7 @@ mod tests {
         let spec = AgentSpawnSpec {
             worker_id: id,
             cwd: dir.display().to_string(),
+            in_home: false,
             model: None,
             resume: None,
             permission_mode: None,

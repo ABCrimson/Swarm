@@ -1204,6 +1204,7 @@ async fn test_a_client_that_attaches_late_lists_and_answers_an_open_question() {
             model: "opus".to_owned(),
             trust_tier: TrustTier::Standard,
             cwd: "/work".to_owned(),
+            in_home: None,
             capabilities: Capabilities {
                 partial_deltas: true,
                 resume: true,

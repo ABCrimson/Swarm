@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { DomainEvent } from "#lib/event-bus";
 import { foldLog, type Recording } from "#lib/recorder/recording";
 import { type Beginning, beginningOf, modelOf } from "#lib/thread/beginning";
+import { projectOf } from "#lib/thread/rail";
 import { NO_FACTS, type ThreadRow, type ThreadSources, threadsOf } from "#lib/thread/threads";
 import type { Worker } from "#store/types";
 
@@ -72,6 +73,55 @@ function rowIn(
   if (row === undefined) throw new Error("the list has the thread");
   return row;
 }
+
+/** An agent that was started in the home folder: no folder was named for it. */
+const atHome = event(3, "agent_session_started", {
+  provider: "codex",
+  model: "gpt-5.6",
+  cwd: "/home/ada",
+  inHome: true,
+});
+
+const CAPABILITIES = {
+  partialDeltas: true,
+  resume: true,
+  nativeCost: false,
+  permissionModes: ["standard"],
+  cancelGranularity: "graceful" as const,
+  interruptMidturn: true,
+  worktreeAware: true,
+  interactivePermissions: true,
+};
+
+describe("a thread in the home folder", () => {
+  const home = { worktreePath: "/home/ada", inHome: true };
+
+  it("says where it stands, and has no project, whoever tells of its start", () => {
+    const row = rowIn([spawned, atHome], null);
+    expect(row).toMatchObject(home);
+    expect(projectOf(row)).toBeNull();
+    expect(rowIn([killed], learned([spawned, atHome]))).toMatchObject(home);
+    expect(rowIn([killed, turn(905, "t2")], learned([spawned, atHome]))).toMatchObject(home);
+  });
+
+  it("is told by the live session where the log that has its start is not here", () => {
+    const session = {
+      workerId: ME,
+      provider: "codex" as const,
+      sessionKey: "k",
+      model: "gpt-5.6",
+      cwd: "/home/ada",
+      inHome: true,
+      capabilities: CAPABILITIES,
+    };
+    const live = { listed: false, sessions: new Map([[ME, session]]) };
+    expect(rowIn([turn(905, "t2")], null, live)).toMatchObject(home);
+    const named = new Map([[ME, { ...session, cwd: "/src/tides", inHome: undefined }]]);
+    const row = rowIn([turn(905, "t2")], null, { ...live, sessions: named });
+    expect(row).toMatchObject({ worktreePath: "/src/tides", inHome: false });
+    expect(projectOf(row)).toBe("/src/tides");
+  });
+});
 
 describe("a thread whose beginning only its own read has", () => {
   it("is called and placed by it once nobody else tells of its worker", () => {

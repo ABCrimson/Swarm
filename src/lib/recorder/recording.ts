@@ -415,8 +415,10 @@ export interface Lane {
   readonly tier: string | null;
   /** Whether its provider reports a price; null when its session start is not loaded. */
   readonly priced: boolean | null;
-  /** Its worktree. */
+  /** Its worktree, else the folder that its agent was started in. */
   readonly root: string | null;
+  /** Whether that is the home folder of whoever runs the server. */
+  readonly inHome: boolean;
   /** The branch checked out there, the repository it belongs to and the commit it began from; null without a `worktree_created`. */
   readonly branch: string | null;
   readonly repoRoot: string | null;
@@ -723,6 +725,7 @@ class LaneDraft {
   tier: string | null = null;
   priced: boolean | null = null;
   root: string | null = null;
+  inHome = false;
   branch: string | null = null;
   repoRoot: string | null = null;
   baseCommit: string | null = null;
@@ -798,6 +801,7 @@ class LaneDraft {
       tier: this.tier,
       priced: this.priced,
       root: this.root,
+      inHome: this.inHome,
       branch: this.branch,
       repoRoot: this.repoRoot,
       baseCommit: this.baseCommit,
@@ -1303,6 +1307,7 @@ class Folding {
         return mark({ kind: "spawned" });
       case "worktree_created":
         lane.root = text(p.worktreePath);
+        lane.inHome = false;
         lane.branch = text(p.branch);
         lane.repoRoot = text(p.repoRoot);
         lane.baseCommit = text(p.baseCommit);
@@ -1355,7 +1360,10 @@ class Folding {
         lane.tier = text(p.trustTier);
         const model = text(p.model);
         if (model !== null) lane.models.push({ seq, model, turn: null });
-        lane.root ??= text(p.cwd);
+        if (lane.root === null) {
+          lane.root = text(p.cwd);
+          lane.inHome = p.inHome === true;
+        }
         const { nativeCost } = fields(p.capabilities);
         lane.priced = typeof nativeCost === "boolean" ? nativeCost : null;
         const thread = text(p.sessionKey);

@@ -777,6 +777,7 @@ impl ClaudeCodeAdapter {
             model: init.resolve_model(&requested_model),
             trust_tier: tier,
             cwd: spec.cwd,
+            in_home: spec.in_home,
             capabilities: claude_code_capabilities(),
             started_at_ms: clock::unix_millis(),
             resumed,

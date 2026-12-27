@@ -293,6 +293,7 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 - **A thread shows a long reason whole.** A page that attached late showed only the first 4 KiB of why Claude Code asks, also once the whole request was there.
 - **A reason in Codex's request is not told as Codex's own.** It can be the agent's, and the request does not say which. The Recorder and Threads call it Reason Given and say so.
 - **The browser build starts over plain http from another machine.** Such a page has no `crypto.randomUUID`, so writing to the log and sending a message failed there. The app now brings its own.
+- **An agent that is started without a folder works in your home folder.** The start was refused after a terminal had been opened for it, so Home Folder on the page that starts a thread, and Spawn Worker without a project root, never got an agent. `agent_spawn` resolves the home folder before it spawns anything, for the terminal and the agent alike, and refuses where there is none. The session names it (`inHome`), and Threads counts it as no project.
 
 ### Security
 

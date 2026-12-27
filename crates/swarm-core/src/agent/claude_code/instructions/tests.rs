@@ -481,6 +481,7 @@ async fn recorded_initialize(cwd: &Path, tier: &str) -> Value {
         .spawn(AgentSpawnSpec {
             worker_id: Uuid::new_v4(),
             cwd: cwd.display().to_string(),
+            in_home: false,
             model: Some("sonnet".to_owned()),
             resume: None,
             permission_mode: Some(tier.to_owned()),

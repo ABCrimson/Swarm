@@ -61,7 +61,10 @@ export interface ThreadRow {
   readonly children: readonly string[];
   /** Null with no repository known: no worktree, no Ship. */
   readonly repoRoot: string | null;
+  /** Where it works: its worktree, or the folder that its agent was started in. */
   readonly worktreePath: string | null;
+  /** Whether that is the home folder, which is no project. */
+  readonly inHome: boolean;
   readonly branch: string | null;
   readonly baseCommit: string | null;
   readonly provider: string | null;
@@ -211,6 +214,11 @@ function rowOf(
   const gone = over || sources.sessionsListed || agentGone(lane);
   const beginning = beginningOf(lane, parent, sources.begun.get(id));
   const name = worker?.name ?? beginning.name;
+  // The live session says where it stands also where the log that has its start is not here.
+  const { root, inHome } =
+    beginning.root === null && session !== undefined
+      ? { root: session.cwd, inHome: session.inHome === true }
+      : beginning;
   return {
     id,
     title: facts.title ?? name ?? id.slice(0, 8),
@@ -226,7 +234,8 @@ function rowOf(
     parent,
     children,
     repoRoot: worker?.repoRoot ?? beginning.repoRoot,
-    worktreePath: worker?.worktreePath ?? beginning.root,
+    worktreePath: worker?.worktreePath ?? root,
+    inHome: worker?.worktreePath === undefined && inHome,
     branch: worker?.branch ?? beginning.branch,
     baseCommit: worker?.baseCommit ?? beginning.baseCommit,
     provider: session?.provider ?? beginning.provider,

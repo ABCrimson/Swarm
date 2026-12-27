@@ -414,17 +414,15 @@ pub fn do_spawn_worker(
     let slot = registry.reserve()?;
     let worker_id = Uuid::new_v4();
 
-    let isolation = match &config.repo_root {
-        Some(repo_root) if config.isolation == WorkerIsolation::Worktree => {
-            Some(WorktreeIsolation::create(
-                repo_locks,
-                &worktrees_root(registry)?,
-                worker_id,
-                &config.name,
-                repo_root,
-            )?)
-        }
-        _ => None,
+    let isolation = match config.isolated_repo() {
+        Some(repo_root) => Some(WorktreeIsolation::create(
+            repo_locks,
+            &worktrees_root(registry)?,
+            worker_id,
+            &config.name,
+            repo_root,
+        )?),
+        None => None,
     };
 
     let cwd = isolation

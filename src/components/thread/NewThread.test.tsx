@@ -276,6 +276,34 @@ describe("NewThread", () => {
     },
   );
 
+  /** The thread that was heard last stands in the home folder, and the one before it in a project. */
+  const withHome = (): Threads => {
+    const threads = working("/dev/atlas", null);
+    const two = threads.rows.get("two");
+    if (two === undefined) throw new Error("There are two threads");
+    const home = { ...two, worktreePath: "/home/ada", inHome: true };
+    return { ...threads, rows: new Map(threads.rows).set("two", home) };
+  };
+
+  it("does not take the home folder for a project because a thread stands in it", async () => {
+    await show(withHome());
+    expect(folder()).toHaveDisplayValue("atlas");
+    expect([...folder().querySelectorAll("option")].map(({ text }) => text)).toEqual([
+      "atlas",
+      "Home Folder",
+      "Another Folder…",
+    ]);
+  });
+
+  it("goes on in the home folder from a thread that stood there", async () => {
+    const user = userEvent.setup();
+    await show(withHome(), { ...PLACE, from: "two" });
+    expect(folder()).toHaveDisplayValue("Home Folder");
+    await user.type(box(), "Go On{Enter}");
+    await waitFor(() => expect(spawned()).toHaveLength(1));
+    expect(spawned()[0]?.[0]).toEqual({ name: "Go On" });
+  });
+
   it("keeps the folder that stands there when a thread begins elsewhere, whatever was typed", async () => {
     const { rerender } = await show();
     expect(folder()).toHaveDisplayValue("Home Folder");

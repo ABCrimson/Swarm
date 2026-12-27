@@ -152,6 +152,7 @@ impl Harness {
         AgentSpawnSpec {
             worker_id: Uuid::new_v4(),
             cwd: self.cwd.display().to_string(),
+            in_home: false,
             model: Some("sonnet".to_owned()),
             resume: None,
             permission_mode: None,
@@ -3252,6 +3253,7 @@ async fn spawn_refuses_an_empty_or_relative_cwd() {
     ] {
         let spec = AgentSpawnSpec {
             cwd: cwd.clone(),
+            in_home: false,
             ..harness.spec()
         };
         // `report_launch.mjs` exits at once, so a started CLI would fail

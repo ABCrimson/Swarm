@@ -48,6 +48,7 @@ const row = (family: StatusKind = "idle"): ThreadRow => ({
   repoRoot: null,
   worktreePath: null,
   branch: null,
+  inHome: false,
   baseCommit: null,
   provider: null,
   model: null,

@@ -318,6 +318,9 @@ pub struct AgentSessionSnapshot {
     pub trust_tier: TrustTier,
     /// Its working directory.
     pub cwd: String,
+    /// `true` when that is the user's home folder, which is no project.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub in_home: Option<bool>,
     /// What its provider can do.
     pub capabilities: Capabilities,
     /// When the session was announced, Unix ms.
@@ -344,6 +347,10 @@ pub struct AgentSpawnSpec {
     /// worker's worktree path when isolated, matching
     /// [`Capabilities::worktree_aware`].
     pub cwd: String,
+    /// Whether `cwd` is the user's home folder; the session says so in
+    /// `agent_session_started` and in its snapshot.
+    #[serde(default)]
+    pub in_home: bool,
     /// Model alias/id to request, when the provider supports selecting
     /// one. `None` defers to the provider's own default.
     #[serde(default)]
@@ -741,6 +748,7 @@ mod tests {
                         .clone()
                         .unwrap_or_else(|| "mock-model".to_string()),
                     cwd: spec.cwd.clone(),
+                    in_home: spec.in_home.then_some(true),
                     capabilities: self.capabilities(),
                     trust_tier: None,
                     resumed: None,
@@ -933,6 +941,7 @@ mod tests {
             .spawn(AgentSpawnSpec {
                 worker_id,
                 cwd: "/tmp/worktree".to_string(),
+                in_home: false,
                 model: Some("mock-model".to_string()),
                 resume: None,
                 permission_mode: None,

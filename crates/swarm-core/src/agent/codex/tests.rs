@@ -203,6 +203,7 @@ impl Harness {
         AgentSpawnSpec {
             worker_id: self.worker_id,
             cwd: self.scratch.path().display().to_string(),
+            in_home: false,
             model: model.map(str::to_owned),
             resume: resume.map(str::to_owned),
             permission_mode: tier.map(str::to_owned),
@@ -6121,6 +6122,7 @@ async fn spawn_refuses_an_empty_or_relative_cwd() {
     ] {
         let spec = AgentSpawnSpec {
             cwd: cwd.clone(),
+            in_home: false,
             ..h.spec(None, None, None)
         };
         let error = h.adapter.spawn(spec).await.err().expect("refused");

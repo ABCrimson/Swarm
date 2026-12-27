@@ -677,6 +677,7 @@ impl AgentAdapter for CodexAdapter {
                     model: opened.model,
                     trust_tier: tier,
                     cwd: spec.cwd,
+                    in_home: spec.in_home,
                     capabilities: codex_capabilities(),
                     started_at_ms: clock::unix_millis(),
                     resumed: spec.resume.is_some(),
