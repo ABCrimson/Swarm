@@ -9,9 +9,10 @@
 //! `<data dir>/codex-home/<worker id>`, holding a Swarm-written
 //! `config.toml` (no `[mcp_servers]`, no plugins, and eight of Codex's
 //! built-in features turned off: apps, remote plugins, computer use, the
-//! four browser features and skill MCP-dependency installs; see
-//! [`SWARM_CONFIG`]) and, when the operator is signed in through a file, a
-//! copy of the operator's `auth.json`.
+//! four browser features and skill MCP-dependency installs, see
+//! [`SWARM_CONFIG`]; around the user's home folder also the terminals of
+//! commands, see [`NO_TERMINAL`]) and, when the operator is signed in through a
+//! file, a copy of the operator's `auth.json`.
 //!
 //! Two limits were measured on codex-cli 0.168.0-alpha.1 (2026-11-04).
 //! User skills under `~/.agents/skills` are outside `CODEX_HOME` and still
@@ -42,6 +43,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use uuid::Uuid;
 
+use crate::agent::WorkFolder;
 use crate::agent::child_leases::ChildLeases;
 
 /// The variable Codex reads its home directory from.
@@ -62,7 +64,8 @@ const AUTH_FILE: &str = "auth.json";
 /// Where a fresh `auth.json` copy is written before it replaces the old one.
 const AUTH_STAGING_FILE: &str = "auth.json.swarm-staging";
 
-/// The whole `config.toml` of a private home, rewritten at every spawn.
+/// The `config.toml` of a private home, rewritten at every spawn; [`NO_TERMINAL`]
+/// follows where the worker's folder asks for it.
 /// It has no `[mcp_servers]` table and no plugins, and its `[features]`
 /// table turns off eight features that codex-cli 0.168.0-alpha.1, 0.172.0,
 /// 0.174.0-alpha.15, 0.180.0 and 0.181.0-alpha.18 all list as `stable`:
@@ -91,6 +94,15 @@ browser_use_external = false
 browser_use_full_cdp_access = false
 in_app_browser = false
 skill_mcp_dependency_install = false
+";
+
+/// What follows [`SWARM_CONFIG`], in its `[features]` table, where nothing may be
+/// written without a question ([`WorkFolder::asks_first`]). `super::tier::policy`
+/// says what Codex does with it.
+const NO_TERMINAL: &str = "\
+# This worker's folder is your home folder, contains it or could not be compared with it. No command
+# gets a terminal there, so nothing can be typed into one that you allowed before.
+unified_exec_tty = false
 ";
 
 /// Where the private homes live and where their `auth.json` comes from.
@@ -137,20 +149,21 @@ impl PrivateHomes {
             })
     }
 
-    /// Creates (or reuses) `worker_id`'s home, rewrites its `config.toml`
-    /// and brings its `auth.json` in line with the operator's: copied when
-    /// missing or older than the source, kept when newer (Codex refreshed
-    /// the token inside the private home), removed when the operator has
-    /// none. Everything Codex wrote there itself is left alone. Blocking
-    /// file I/O: call it off the async worker threads.
-    pub(super) fn prepare(&self, worker_id: Uuid) -> io::Result<PathBuf> {
+    /// Creates (or reuses) `worker_id`'s home, rewrites its `config.toml` for
+    /// a session in `folder` and brings its `auth.json` in line with the
+    /// operator's: copied when missing or older than the source, kept when
+    /// newer (Codex refreshed the token inside the private home), removed when
+    /// the operator has none. Everything Codex wrote there itself is left
+    /// alone. Blocking file I/O: call it off the async worker threads.
+    pub(super) fn prepare(&self, worker_id: Uuid, folder: &WorkFolder) -> io::Result<PathBuf> {
         let home = self.home(worker_id);
         let mut dir = fs::DirBuilder::new();
         dir.recursive(true);
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut dir, 0o700);
         dir.create(&home)?;
-        fs::write(home.join(CONFIG_FILE), SWARM_CONFIG)?;
+        let no_terminal = if folder.asks_first() { NO_TERMINAL } else { "" };
+        fs::write(home.join(CONFIG_FILE), [SWARM_CONFIG, no_terminal].concat())?;
         self.sync_auth(&home)?;
         Ok(home)
     }
@@ -201,7 +214,7 @@ impl PrivateHomes {
             .collect()
     }
 
-    fn home(&self, worker_id: Uuid) -> PathBuf {
+    pub(super) fn home(&self, worker_id: Uuid) -> PathBuf {
         self.root.join(worker_id.to_string())
     }
 

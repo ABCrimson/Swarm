@@ -22,6 +22,7 @@ use super::state::{RequestFailure, Shared};
 use super::tier::{NO_CWD_EXE_LOOKUP_ENV, child_env, policy, verify_effective_policy};
 use super::{CLIENT_NAME, CLIENT_TITLE};
 
+use crate::agent::WorkFolder;
 use crate::agent::adapter::{AgentSpawnSpec, TrustTier};
 use crate::agent::child_leases::ChildLease;
 use crate::agent::delivery::{self, Delivery};
@@ -188,7 +189,7 @@ pub(super) fn start_stdin_writer(
 pub(super) type StartedChild = DropGuard<(PipedHandle, ChildLease), fn((PipedHandle, ChildLease))>;
 
 /// Prepares `worker_id`'s private home and starts `program argv...` in
-/// `cwd` under it, on the blocking pool (file I/O and process creation
+/// `folder` under it, on the blocking pool (file I/O and process creation
 /// are blocking syscalls). A dropped caller leaves that blocking task
 /// running, so the child is guarded on its thread before it is sent: a
 /// send that fails, or that succeeds into a receiver dropped before it is
@@ -199,12 +200,12 @@ pub(super) async fn start_child(
     worker_id: Uuid,
     program: String,
     argv: Vec<String>,
-    cwd: String,
+    folder: WorkFolder,
 ) -> Result<StartedChild, AppError> {
     let lease = homes.children.lease(worker_id);
     let (sent, received) = oneshot::channel();
     drop(tokio::task::spawn_blocking(move || {
-        let started = start_in_home(&homes, worker_id, &program, &argv, &cwd)
+        let started = start_in_home(&homes, worker_id, &program, &argv, &folder)
             .map(|piped| DropGuard::new((piped, lease), stop_unclaimed as fn(_)));
         sent.send(started).ok();
     }));
@@ -220,12 +221,12 @@ fn start_in_home(
     worker_id: Uuid,
     program: &str,
     argv: &[String],
-    cwd: &str,
+    folder: &WorkFolder,
 ) -> anyhow::Result<PipedHandle> {
     let home = homes
-        .prepare(worker_id)
+        .prepare(worker_id, folder)
         .with_context(|| format!("preparing the private CODEX_HOME for worker {worker_id}"))?;
-    spawn_piped(program, argv, cwd, &child_env(&home)?)
+    spawn_piped(program, argv, folder.path(), &child_env(&home)?)
 }
 
 /// The [`StartedChild`] guard's drop action, for a spawn future dropped
@@ -511,14 +512,14 @@ pub(super) async fn open_thread(
     }
     shared.notify(method::INITIALIZED);
 
-    let (approval_policy, sandbox) = policy(tier);
+    let (approval_policy, sandbox) = policy(tier, &spec.folder);
     let opened = match spec.resume.as_deref() {
         Some(thread_id) => match shared
             .request(
                 method::THREAD_RESUME,
                 ThreadResumeParams {
                     thread_id,
-                    cwd: &spec.cwd,
+                    cwd: spec.folder.path(),
                     model,
                     approval_policy,
                     approvals_reviewer: ApprovalsReviewer::User,
@@ -537,7 +538,7 @@ pub(super) async fn open_thread(
             .request(
                 method::THREAD_START,
                 ThreadStartParams {
-                    cwd: &spec.cwd,
+                    cwd: spec.folder.path(),
                     model,
                     approval_policy,
                     approvals_reviewer: ApprovalsReviewer::User,

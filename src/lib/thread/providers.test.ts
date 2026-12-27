@@ -54,14 +54,17 @@ describe("TRUST_TIERS", () => {
       ],
     ]);
     expect(said(TRUST_TIERS.codex)).toEqual([
-      ["restricted", "Every Gated Action Asks You First, And The Sandbox Is Read-Only."],
+      [
+        "restricted",
+        "Every Gated Action Asks You First, And The Sandbox Is Read-Only. On Windows There Is No Sandbox: What You Allow Can Write Anywhere.",
+      ],
       [
         "standard",
-        "Every Gated Action Asks You First; File Writes Are Sandboxed To The Folder It Works In.",
+        "Every Gated Action Asks You First; File Writes Are Sandboxed To The Folder It Works In, And The Home Folder Is Read-Only. On Windows There Is No Sandbox: What You Allow Can Write Anywhere.",
       ],
       [
         "write_enabled",
-        "The Model Asks Only When It Decides To; File Writes Are Sandboxed To The Folder It Works In.",
+        "The Model Asks Only When It Decides To; File Writes Are Sandboxed To The Folder It Works In. On Windows There Is No Sandbox: What You Allow Can Write Anywhere.",
       ],
     ]);
   });

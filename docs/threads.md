@@ -567,6 +567,12 @@ digit types a character, so in a text field Alt+N and the digits are the text's.
   anything is spawned, for the shell and the session alike, or refuses. The session says so (`inHome`), and the row with
   it, so the details, the card of a request and a thread that goes on from this one name that folder, while the folder
   menu and the list by project have no such project (`projectOf`): it stands there under "No Project".
+- **In the home folder every change asks first, so Write-Enabled is off there.** The server refuses it
+  ([architecture](architecture.md#adapter-layer)), so with Home Folder, chosen or stood in, the page does not offer it
+  and says why. A thread that would have it, by choice or from the one it goes on from, falls to Standard on the page,
+  before Start, and has it back in another folder, unless a person pressed a tier meanwhile, the one that already shows
+  as chosen included. The page knows only Home Folder for the home folder: a path that
+  leads to it or around it, typed or picked, is refused at Start, and the page says what the server said.
 - **A worktree that Swarm made is no project either** (`asProject`): an agent that was started in it would get a
   worktree of a worktree. A row that names one and no repository has not said its folder yet.
 - **What the page begins with gives way only to a thread that was there before it.** A thread says where it works a
