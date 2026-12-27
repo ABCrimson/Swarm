@@ -229,6 +229,22 @@ describe("threadsOf", () => {
     });
   });
 
+  it("knows where the tree of a thread came from, also when the loaded log begins after that", () => {
+    const { id } = THREADS.tides;
+    const worker: Worker = {
+      id,
+      state: "running",
+      startedAt: "2026-12-24T12:00:00Z",
+      repoRoot: "/home/dev/src/tides",
+      baseCommit: "deadbeef",
+    };
+    const listed = { ...sources, recording: foldLog([], NOW), workers: new Map([[id, worker]]) };
+    expect(threadsOf(listed).get(id)).toMatchObject({
+      repoRoot: "/home/dev/src/tides",
+      baseCommit: "deadbeef",
+    });
+  });
+
   it("knows the newest thing heard of a thread", () => {
     const { id } = THREADS.tides;
     expect(rows.get(id)?.lastSeq).toBe(recording.lanes.get(id)?.heard.at(-1));

@@ -1,6 +1,6 @@
 # API Reference
 
-> The command, event and wire-protocol contract of the SWARM Orchestrator backend: 46 commands, one ordered event stream, two transports.
+> The command, event and wire-protocol contract of the SWARM Orchestrator backend: 49 commands, one ordered event stream, two transports.
 
 The backend is one Rust library, `swarm-core`, behind two shells. Both expose the same registry commands and the same event stream, over these transports (the desktop shell adds the [native commands](#native-commands-desktop-only)):
 
@@ -41,6 +41,8 @@ Application code never calls `invoke` or `listen` from `@tauri-apps/api` directl
   - [git_push](#git_push)
   - [ship_compare_url](#ship_compare_url)
   - [ship_context](#ship_context)
+  - [worker_changes](#worker_changes)
+  - [worker_file_diff](#worker_file_diff)
 - [Session Commands](#session-commands)
   - [create_session](#create_session)
   - [delete_session](#delete_session)
@@ -82,6 +84,7 @@ Application code never calls `invoke` or `listen` from `@tauri-apps/api` directl
   - [Failing Closed](#failing-closed)
   - [Receipts](#receipts)
   - [events_since](#events_since)
+  - [worker_events](#worker_events)
   - [startup_notices](#startup_notices)
   - [Subscribing](#subscribing)
 - [Wire Protocol (swarmd)](#wire-protocol-swarmd)
@@ -98,7 +101,7 @@ Application code never calls `invoke` or `listen` from `@tauri-apps/api` directl
 
 ### Conventions
 
-- **One table.** `swarm_core::commands::Registry` maps each command name to an `async fn(Ctx, serde_json::Value) -> Result<Value, Value>` and a `RemotePolicy`. It holds **38** commands. Eight more, `check_for_updates`, `open_worker_directory`, `send_notification` and the five `store_*` commands over the webview's store files (`swarm_core::commands::NATIVE_ONLY`), exist only as `#[tauri::command]` wrappers in `swarm-desktop` because they need the webview or the OS; they are not reachable through `swarmd`. That makes **45** commands on the desktop and 37 on the daemon.
+- **One table.** `swarm_core::commands::Registry` maps each command name to an `async fn(Ctx, serde_json::Value) -> Result<Value, Value>` and a `RemotePolicy`. It holds **41** commands. Eight more, `check_for_updates`, `open_worker_directory`, `send_notification` and the five `store_*` commands over the webview's store files (`swarm_core::commands::NATIVE_ONLY`), exist only as `#[tauri::command]` wrappers in `swarm-desktop` because they need the webview or the OS; they are not reachable through `swarmd`. That makes **49** commands on the desktop, and **39** that a client of the daemon can call: all but the two `Denied` ones, `read_file` and `write_file`.
 - **One macro on the desktop side.** `src-tauri/src/commands/mod.rs` declares one forwarder per registry command with the `commands!` macro, and its invoke handler routes those and the native commands, which are written by hand in `commands/native.rs` and `commands/native/store.rs`. The name list lives once in `src-tauri/src/commands/command_list.rs`, which `commands!` and `build.rs` (the ACL manifest, see [Who Can Call What](#who-can-call-what)) both `include!`, so a command cannot exist without its permission. Contract tests compare that list with `Registry::keys()` and `NATIVE_ONLY`, so a command added on one side only fails CI.
 - **Arguments are one JSON object.** Both dispatchers normalize them first: omitted or `null` becomes `{}`, and anything other than an object (a positional array, a bare string) is rejected before any policy check or handler runs with `Invalid Arguments: Expected A JSON Object.` On the desktop an invoke whose body is raw bytes is refused before that as ``Invalid Arguments: "<command>" Takes A JSON Object, Not Raw Bytes.`` Field names are `camelCase`. A missing required field is reported as ``Invalid Arguments: missing field `name` ``. The native commands are plain `#[tauri::command]`s, so their argument errors are Tauri's own (``invalid args `<arg>` for command `<name>`: ...``).
 - **Errors are values, mostly strings.** A failed registry command rejects with the registry's error `Value`. Almost always that is a plain string, the `Display` text of `swarm_core::error::AppError` (for example ``Worker `<uuid>` Not Found``, ``Registry At Capacity (64)``, ``Session `<uuid>` Not Found``, `AI Queue Full (256 Capacity)`). Three families carry structure instead: the ship commands reject with a [`ShipError`](#ship-commands) object and `agent_spawn` with `{ workerId, message }`, each once its arguments parse (arguments that do not deserialize get the string `Invalid Arguments: …`), and, outside the registry, the desktop-only `store_*` commands reject with a [`StoreError`](#store-commands) object `{ kind, message }`. An unknown command is the string ``Unknown Command: "<name>".``
@@ -125,6 +128,8 @@ Application code never calls `invoke` or `listen` from `@tauri-apps/api` directl
 | [`git_push`](#git_push) | `workerId`, `shipId`, `finalStep`, `expectedRemote?` | `PushOutcome` | Allowed |
 | [`ship_compare_url`](#ship_compare_url) | `workerId`, `shipId`, `title`, `body` | URL | Allowed |
 | [`ship_context`](#ship_context) | `workerId` | `ShipContext` | Allowed |
+| [`worker_changes`](#worker_changes) | `workerId` | `WorkerChanges` | Allowed |
+| [`worker_file_diff`](#worker_file_diff) | `workerId`, `path` | `FileDiff` | Allowed |
 | [`create_session`](#create_session) | `name`, `config`, provenance | `Session` | Allowed |
 | [`delete_session`](#delete_session) | `id`, provenance | `void` | Allowed |
 | [`list_sessions`](#list_sessions) | none | `Session[]` | Allowed |
@@ -146,6 +151,7 @@ Application code never calls `invoke` or `listen` from `@tauri-apps/api` directl
 | [`write_file`](#write_file) | `path`, `content`, provenance | `void` | **Denied** |
 | [`get_metrics`](#get_metrics) | none | `MetricsSnapshot` | Allowed |
 | [`events_since`](#events_since) | `afterSeq`, `limit?` | `StoredEvent[]` | Allowed |
+| [`worker_events`](#worker_events) | `workerId`, `beforeSeq?`, `afterSeq?`, `types?`, `limit?`, `maxBytes?` | `WorkerEventsPage` | Allowed |
 | [`startup_notices`](#startup_notices) | none | `SystemLogPayload[]` | Allowed |
 | [`bus_send`](#bus_send) | `fromWorkerId`, `toWorkerId?`, `topic`, `payload`, `causeSeq?` | `0` | Allowed |
 | [`bus_list_channels`](#bus_list_channels) | none | `string[]` | Allowed |
@@ -162,7 +168,7 @@ Application code never calls `invoke` or `listen` from `@tauri-apps/api` directl
 
 Three independent layers decide whether a command call runs. Each is enforced in code and pinned by a test; the webview chat's tools add a fourth, described below.
 
-1. **The Tauri ACL (desktop webview).** `src-tauri/build.rs` hands the command-name list to `tauri_build::AppManifest::commands`, which generates an `allow-<name>` / `deny-<name>` permission for every one of the 46 commands. `src-tauri/capabilities/default.json` grants 42 of those `allow-*` entries to the `main` window: every command except the four registry commands in [Built, Not Wired](#built-not-wired), which no frontend source calls (`app_commands_are_granted_one_by_one` checks the set against the `NOT_WIRED` list). It adds the `fs`, `dialog` and `opener` plugin permissions the page needs, and no `store:` permission (the app registers no store plugin): the webview reaches its store files through the [`store_*` commands](#store-commands) (`no_store_plugin_permission_is_granted`). From Tauri core it grants exactly `core:event:allow-listen`, `core:event:allow-unlisten` and `core:webview:allow-internal-toggle-devtools`, never `core:default`, so the page has no window, menu, tray, path, app, image or resources command. A command with no `allow-*` entry cannot be invoked by the webview at all. `capability_contract.rs` fails the build when the capability names a command that does not exist, omits one the frontend calls, grants a `NOT_WIRED` one, grants a bare non-`allow-` app permission, or grants any other `core:` permission (`core_grants_are_events_and_the_devtools_shortcut`). Those checks read `default.json` alone, so `default_json_is_the_only_capability` fails on any other entry under `capabilities/` and `config_contract.rs`'s `no_inline_capabilities` on a `capabilities` list in `tauri.conf.json`: tauri-build would compile either into the ACL. Any build through the Tauri CLI also leaves out every command the capability does not grant. tauri-cli sets `REMOVE_UNUSED_COMMANDS` whenever it loads a config with `build.removeUnusedCommands` on, so `pnpm tauri:build` and `pnpm tauri:dev` route only granted app and plugin commands (the `NOT_WIRED` four and the fs, opener, window, menu and updater commands the page has no grant for are not in the binary), and `packaged_builds_drop_ungranted_commands` keeps it on. Plain `cargo build` and `cargo test` do not set the variable and route every command, behind the same ACL.
+1. **The Tauri ACL (desktop webview).** `src-tauri/build.rs` hands the command-name list to `tauri_build::AppManifest::commands`, which generates an `allow-<name>` / `deny-<name>` permission for every one of the 49 commands. `src-tauri/capabilities/default.json` grants 45 of those `allow-*` entries to the `main` window: every command except the four registry commands in [Built, Not Wired](#built-not-wired), which no frontend source calls (`app_commands_are_granted_one_by_one` checks the set against the `NOT_WIRED` list). It adds the `fs`, `dialog` and `opener` plugin permissions the page needs, and no `store:` permission (the app registers no store plugin): the webview reaches its store files through the [`store_*` commands](#store-commands) (`no_store_plugin_permission_is_granted`). From Tauri core it grants exactly `core:event:allow-listen`, `core:event:allow-unlisten` and `core:webview:allow-internal-toggle-devtools`, never `core:default`, so the page has no window, menu, tray, path, app, image or resources command. A command with no `allow-*` entry cannot be invoked by the webview at all. `capability_contract.rs` fails the build when the capability names a command that does not exist, omits one the frontend calls, grants a `NOT_WIRED` one, grants a bare non-`allow-` app permission, or grants any other `core:` permission (`core_grants_are_events_and_the_devtools_shortcut`). Those checks read `default.json` alone, so `default_json_is_the_only_capability` fails on any other entry under `capabilities/` and `config_contract.rs`'s `no_inline_capabilities` on a `capabilities` list in `tauri.conf.json`: tauri-build would compile either into the ACL. Any build through the Tauri CLI also leaves out every command the capability does not grant. tauri-cli sets `REMOVE_UNUSED_COMMANDS` whenever it loads a config with `build.removeUnusedCommands` on, so `pnpm tauri:build` and `pnpm tauri:dev` route only granted app and plugin commands (the `NOT_WIRED` four and the fs, opener, window, menu and updater commands the page has no grant for are not in the binary), and `packaged_builds_drop_ungranted_commands` keeps it on. Plain `cargo build` and `cargo test` do not set the variable and route every command, behind the same ACL.
 2. **`RemotePolicy` (swarmd).** Every registry entry declares a policy, and `swarmd` dispatches every `rpc` through `Registry::dispatch_remote`, never `dispatch`. `Allowed` commands are reachable by any authenticated client (including `spawn_worker` and `worker_input`: running commands as the daemon's user is the product). `SecretFiltered` commands (`read_config`, `write_config`) are refused when the `key` argument looks like a credential (`is_secret_key`: split into words at `_`, `-`, `:`, `.`, spaces and camelCase; secret-shaped when the last word (skipping trailing version words such as `2` or `v2`, and ignoring trailing digits) is `key`, `apikey`, `token`, `secret`, `password`, `passwd`, `pat`, `credential` or `credentials`, or any word (trailing digits ignored) is `apikey`, `secret`, `password`, `passwd`, `credential` or `credentials`) with ``Remote Access To Secret-Shaped Config Keys Is Denied.``. `Denied` commands (`read_file`, `write_file`) never reach their handler: `"read_file" Is Not Available Over A Remote Connection.` The local `dispatch` path ignores the policy, because the desktop user is not the boundary it defends.
 3. **The file scope (`read_file` / `write_file`).** Both commands canonicalize the path against the real filesystem (symlinks resolved), confine it to fixed scopes and refuse a deny list of credential files for every caller that reaches them (a remote call never does: layer 2 denies it first). See [File System Commands](#file-system-commands).
 
@@ -374,6 +380,8 @@ Returns a list of all active workers as serializable info snapshots.
 | `startedAt`    | `number`         | Unix timestamp (seconds)           |
 | `worktreePath` | `string \| null` | Absolute path of this worker's git worktree, if it was spawned with isolation |
 | `branch`       | `string \| null` | Branch checked out in `worktreePath` (`swarm/<slug>-<id8>`), if isolated |
+| `repoRoot`     | `string \| null` | Root of the repository the worktree was made from, if isolated |
+| `baseCommit`   | `string \| null` | Commit the worktree began at, if isolated: what [`worker_changes`](#worker_changes) compares with |
 | `lastShippedSeq` | `number \| null` | Log `seq` the most recent successful ship pushed through; `null` until the first successful `git_push` for this worker (in-memory only, see [`git_stage_commit`](#git_stage_commit)) |
 | `lastShippedCommit` | `string \| null` | Commit sha of that ship |
 | `windowsBuild` | `number \| null` | Build number of the Windows whose ConPTY runs the worker (e.g. `26300`); `null` when the host is another system |
@@ -382,7 +390,7 @@ Returns a list of all active workers as serializable info snapshots.
 
 ```typescript
 const workers = await invoke("list_workers");
-// [{ id: "...", state: "running", name: "Agent 1", pid: 1234, startedAt: 1700000000, worktreePath: null, branch: null, lastShippedSeq: null, lastShippedCommit: null, windowsBuild: null }]
+// [{ id: "...", state: "running", name: "Agent 1", pid: 1234, startedAt: 1700000000, worktreePath: null, branch: null, repoRoot: null, baseCommit: null, lastShippedSeq: null, lastShippedCommit: null, windowsBuild: null }]
 ```
 
 ---
@@ -555,7 +563,7 @@ The ship chain turns a worker's finished work into a real commit, a real upstrea
 
 **Ownership split:** the worktree feature (`git::worktree`, `worker::lifecycle`) owns worktree creation/branch-naming/removal; ship owns commit/push and is the *only* writer of `WorkerHandle.lastShippedSeq`/`lastShippedCommit` (via `WorkerRegistry::set_last_shipped`, called only after a successful `git_push`). There is no separate `WorktreeRegistry` -- `swarm_core::git::ship::worktree_info_for_worker` is the thin accessor ship consumes instead of reaching into `WorkerHandle`'s fields directly. See [architecture.md](architecture.md) for the design.
 
-**Typed errors, not strings.** The mutating and preflight commands below reject with a structured `ShipError` object -- `{ kind, message, remedy, output }` -- instead of the plain-string convention the other commands use (these commands, too, reject with a plain string when their arguments do not parse (`Invalid Arguments: ...`) or their task panics; `ship_context` also does for an unreadable event log, and `validate_repo_root` always rejects with a string). This is a **documented divergence**: the Ship tab titles the notice by `kind` and shows a hint and a command for `remedy` (a non-fast-forward `pushRejected` carries `fetchAndRebase`, shown as `git pull --rebase origin <branch>`, never an automatic force-push), which a bare string can't carry. `message` is the lead: Title Case, saying what happened and, when no remedy follows, what to do, in one sentence, or two in `ship_compare_url`'s leads for an unreadable or non-GitHub `origin`, whose second says the push is unaffected, with commands, remotes and branches in backticks; it never carries git's text or a worker id. `output` is git's or a hook's own output, or the failed call's own error text, redacted by `swarm_core::redact` (git's stderr is also capped there), or the paths a refusal names, one per line, capped; it is an explicit `null` when there is none, as `remedy` is, and a `ship_settled` row persisted before the field existed replays without the key, which `ShipError` and `ShipErrorSchema` read as `null`.
+**Typed errors, not strings.** The mutating and preflight commands below reject with a structured `ShipError` object -- `{ kind, message, remedy, output }` -- instead of the plain-string convention the other commands use (these commands, too, reject with a plain string when their arguments do not parse (`Invalid Arguments: ...`) or their task panics; `ship_context` also does for an unreadable event log, and `validate_repo_root`, `worker_changes` and `worker_file_diff` always reject with a string). This is a **documented divergence**: the Ship tab titles the notice by `kind` and shows a hint and a command for `remedy` (a non-fast-forward `pushRejected` carries `fetchAndRebase`, shown as `git pull --rebase origin <branch>`, never an automatic force-push), which a bare string can't carry. `message` is the lead: Title Case, saying what happened and, when no remedy follows, what to do, in one sentence, or two in `ship_compare_url`'s leads for an unreadable or non-GitHub `origin`, whose second says the push is unaffected, with commands, remotes and branches in backticks; it never carries git's text or a worker id. `output` is git's or a hook's own output, or the failed call's own error text, redacted by `swarm_core::redact` (git's stderr is also capped there), or the paths a refusal names, one per line, capped; it is an explicit `null` when there is none, as `remedy` is, and a `ship_settled` row persisted before the field existed replays without the key, which `ShipError` and `ShipErrorSchema` read as `null`.
 
 **`ShipErrorKind` values:** `workerNotFound`, `noWorktree`, `primaryCheckout`, `invalidBranch`, `noRemote`, `nonGitHubHost`, `nothingToCommit`, `identityMissing`, `hookFailed`, `pushRejected`, `authExpired`, `timeout`, `unknown`. `noUpstream` is deliberately absent -- a fresh isolation branch having no upstream yet is a normal *preflight state* (`ShipPreflight.upstream: null`), never an error.
 
@@ -729,7 +737,7 @@ try {
 
 **Emits:** `ship_progress` (`step: "push"`), and (conditionally) `ship_settled` with `commitSha`/`pushedRef` set.
 
-**Client-side timeout discipline:** every wait is bounded, and the bounds come from one place. `rpcDeadlineMs(cmd)` in `src/lib/transport.ts` is how long `wsTransport.invoke` waits for an `rpcResult`. For a command that runs budgeted git calls it bounds the whole operation: the summed budgets of the git calls it runs, each counted once (a lock-contention retry and the ship-lock wait are not counted), plus `RPC_DEADLINE_MARGIN_MS`. That is `git_stage_commit` (7 scans, 3 mutations, 3 reads: the union over the staging modes, since no single mode runs every call), `git_push` (the push and 7 reads, the last being the `--set-upstream-to` bookkeeping that runs under the read budget), `git_ship_preflight` (5 scans, 4 reads) and `ship_compare_url` (4 reads); every other command gets `DEFAULT_RPC_DEADLINE_MS`. The `GIT_*_BUDGET_MS` constants equal the backend budgets below, and a test reads `git/cli.rs` to keep them equal. The per-repo ship lock wait is in none of the sums, so an expired deadline means the outcome is unknown, not that the command failed. The daemon sets no deadline of its own on an `rpc`; a ship mutation runs to completion even after the connection that sent it closes. A command's own error rejects as-is (a real failure). A reply that misses its deadline (`RpcTimeoutError`) or a socket that closes while the call is pending (`RpcConnectionLostError`) means the frame was sent and the outcome is unknown (`isOutcomeUnknown`), whereas a failure before the frame is sent (not connected, handshake, auth) means the command never reached the daemon. An `rpc` is sent only after `ready`, so a 4401 close during the handshake rejects with `DaemonAuthError`, a definite failure, and the transport never retries a refused token. A refusal on a socket the reconnect loop opened (a tab that was connected when the daemon restarted with a new token), which no caller awaits, goes to the transport's own `swarm://refused` channel instead, where `App` raises the same Live Updates Unavailable toast the first load's refusal does. Opening a fresh `#t=` link in the same tab is a fragment navigation with no reload: the transport's `hashchange` listener stores and scrubs the new token for the next reconnect, and reloads a page whose token was refused with the fragment still in its URL, so the reloaded page stores and scrubs it at startup (where `sessionStorage` throws, it keeps it in memory) and connects with it. Two watchdogs keep a long deadline from hiding a dead link, both resting on the daemon's `system_metrics` event every 500 ms: while any `rpc` is pending, the rpc watchdog abandons a socket that delivered no frame in the last `DEFAULT_RPC_DEADLINE_MS`, and while the socket is ready and has a `swarm://events` listener, the idle watchdog abandons one that delivered no frame in its window, which starts at `IDLE_SILENCE_MS` (5 s). A browser reports nothing of a message still in transit, and the heartbeats queue behind it, so a live link carrying one message that takes longer than the window to arrive looks dead too: each idle trip doubles the next socket's window, up to `DEFAULT_RPC_DEADLINE_MS` (5, 10, 20, 30 s), so such a message, if it is a persisted event, gets through after at most three reconnects, re-carried by the replay. Only a persisted event is re-carried: an `rpcResult` or ephemeral event a trip cut off is lost, and its retry runs at the window in force then. A widened socket keeps its window until the first check after its `replayEnd` that sees a frame, at most one window after the replay that re-carries the slow message; a link that dies before then is noticed within two widened windows (up to 60 s). From then on it watches at 5 s again, so a dead link is still noticed 5 to 10 s after its last frame and the socket after it starts at 10 s. A message that takes longer than 30 s to arrive trips every socket. Without waiting for the socket's `close` event, which a half-open socket may never deliver in time, the transport rejects the pending calls with `RpcConnectionLostError` and starts the reconnect, whose `hello` replays the log from `lastSeq`. `src/hooks/useShip.ts` records this attempt's `ship_progress` rows and `ship_settled` receipt from before the first invoke, because the receipt can arrive before the invoke resolves. The receipt may arrive after the final step's invoke has resolved, so its silence is measured from that moment and `SHIP_SETTLED_TIMEOUT_MS` (30 s) of it is not a failure. Neither is an invoke that ends with an unknown outcome: in both cases the flow is never marked failed. It stays `running` as an "Awaiting Confirmation" step, with no buttons, and a second ship request for the worker is dropped with an info toast, so a retry cannot duplicate the mutation. It reconciles from the daemon's persistent events for up to `rpcDeadlineMs` of the final step's command (after the 30 s of silence, when the reply was ok): a `ship_settled` receipt settles or fails the flow; a terminal `ship_progress` row for the lost command without a receipt allows `SHIP_SETTLED_TIMEOUT_MS` more for the receipt. If none arrives the flow returns to `idle` with a warning toast, and `ShipPanel` reloads the preview through a loud preflight, so no ship button shows until a current preview has loaded. The backend's git budgets cover the git work itself: `MUTATE_TIMEOUT` (`add`, `restore --staged`, `commit`, which runs the user's hooks) and `PUSH_TIMEOUT` (network transfer plus the `pre-push` hook) are 600 s each, `SCAN_TIMEOUT` 60 s, `READ_TIMEOUT` 15 s, `CREATE_TIMEOUT` (`git worktree add`) 120 s and `REMOVE_TIMEOUT` 600 s. A git step that runs out of budget rejects the invoke with a `timeout` ShipError, so a slow but successful commit or push is never reported as a timeout.
+**Client-side timeout discipline:** every wait is bounded, and the bounds come from one place. `rpcDeadlineMs(cmd)` in `src/lib/transport.ts` is how long `wsTransport.invoke` waits for an `rpcResult`. For a command that runs budgeted git calls it bounds the whole operation: the summed budgets of the git calls it runs, each counted once (a lock-contention retry and the ship-lock wait are not counted), plus `RPC_DEADLINE_MARGIN_MS`. That is `git_stage_commit` (7 scans, 3 mutations, 3 reads: the union over the staging modes, since no single mode runs every call), `git_push` (the push and 7 reads, the last being the `--set-upstream-to` bookkeeping that runs under the read budget), `git_ship_preflight` (5 scans, 4 reads), `ship_compare_url` (4 reads), and `worker_changes` and `worker_file_diff` (one read for the wait for a place, and one scan, which bounds the whole comparison); every other command gets `DEFAULT_RPC_DEADLINE_MS`. The `GIT_*_BUDGET_MS` constants equal the backend budgets below, and a test reads `git/cli.rs` to keep them equal. The per-repo ship lock wait is in none of the sums, so an expired deadline means the outcome is unknown, not that the command failed. The daemon sets no deadline of its own on an `rpc`; a ship mutation runs to completion even after the connection that sent it closes. A command's own error rejects as-is (a real failure). A reply that misses its deadline (`RpcTimeoutError`) or a socket that closes while the call is pending (`RpcConnectionLostError`) means the frame was sent and the outcome is unknown (`isOutcomeUnknown`), whereas a failure before the frame is sent (not connected, handshake, auth) means the command never reached the daemon. An `rpc` is sent only after `ready`, so a 4401 close during the handshake rejects with `DaemonAuthError`, a definite failure, and the transport never retries a refused token. A refusal on a socket the reconnect loop opened (a tab that was connected when the daemon restarted with a new token), which no caller awaits, goes to the transport's own `swarm://refused` channel instead, where `App` raises the same Live Updates Unavailable toast the first load's refusal does. Opening a fresh `#t=` link in the same tab is a fragment navigation with no reload: the transport's `hashchange` listener stores and scrubs the new token for the next reconnect, and reloads a page whose token was refused with the fragment still in its URL, so the reloaded page stores and scrubs it at startup (where `sessionStorage` throws, it keeps it in memory) and connects with it. Two watchdogs keep a long deadline from hiding a dead link, both resting on the daemon's `system_metrics` event every 500 ms: while any `rpc` is pending, the rpc watchdog abandons a socket that delivered no frame in the last `DEFAULT_RPC_DEADLINE_MS`, and while the socket is ready and has a `swarm://events` listener, the idle watchdog abandons one that delivered no frame in its window, which starts at `IDLE_SILENCE_MS` (5 s). A browser reports nothing of a message still in transit, and the heartbeats queue behind it, so a live link carrying one message that takes longer than the window to arrive looks dead too: each idle trip doubles the next socket's window, up to `DEFAULT_RPC_DEADLINE_MS` (5, 10, 20, 30 s), so such a message, if it is a persisted event, gets through after at most three reconnects, re-carried by the replay. Only a persisted event is re-carried: an `rpcResult` or ephemeral event a trip cut off is lost, and its retry runs at the window in force then. A widened socket keeps its window until the first check after its `replayEnd` that sees a frame, at most one window after the replay that re-carries the slow message; a link that dies before then is noticed within two widened windows (up to 60 s). From then on it watches at 5 s again, so a dead link is still noticed 5 to 10 s after its last frame and the socket after it starts at 10 s. A message that takes longer than 30 s to arrive trips every socket. Without waiting for the socket's `close` event, which a half-open socket may never deliver in time, the transport rejects the pending calls with `RpcConnectionLostError` and starts the reconnect, whose `hello` replays the log from `lastSeq`. `src/hooks/useShip.ts` records this attempt's `ship_progress` rows and `ship_settled` receipt from before the first invoke, because the receipt can arrive before the invoke resolves. The receipt may arrive after the final step's invoke has resolved, so its silence is measured from that moment and `SHIP_SETTLED_TIMEOUT_MS` (30 s) of it is not a failure. Neither is an invoke that ends with an unknown outcome: in both cases the flow is never marked failed. It stays `running` as an "Awaiting Confirmation" step, with no buttons, and a second ship request for the worker is dropped with an info toast, so a retry cannot duplicate the mutation. It reconciles from the daemon's persistent events for up to `rpcDeadlineMs` of the final step's command (after the 30 s of silence, when the reply was ok): a `ship_settled` receipt settles or fails the flow; a terminal `ship_progress` row for the lost command without a receipt allows `SHIP_SETTLED_TIMEOUT_MS` more for the receipt. If none arrives the flow returns to `idle` with a warning toast, and `ShipPanel` reloads the preview through a loud preflight, so no ship button shows until a current preview has loaded. The backend's git budgets cover the git work itself: `MUTATE_TIMEOUT` (`add`, `restore --staged`, `commit`, which runs the user's hooks) and `PUSH_TIMEOUT` (network transfer plus the `pre-push` hook) are 600 s each, `SCAN_TIMEOUT` 60 s, `READ_TIMEOUT` 15 s, `CREATE_TIMEOUT` (`git worktree add`) 120 s and `REMOVE_TIMEOUT` 600 s. A git step that runs out of budget rejects the invoke with a `timeout` ShipError, so a slow but successful commit or push is never reported as a timeout.
 
 ---
 
@@ -823,6 +831,117 @@ if (context.turns.length === 0) {
 ```
 
 **Emits:** nothing.
+
+---
+
+### `worker_changes`
+
+Read-only: the files that differ between a worker's worktree and the commit it began at (`baseCommit` in [`list_workers`](#list_workers)). It holds everything that differs from that commit, whoever changed it: committed, staged, unstaged and untracked files, and also what came into the worktree by a merge or a rebase. It answers for a worker that has ended as long as its worktree is still there. Emits no events.
+
+Nothing in the repository is obeyed, and git writes into a directory of the read's own. In the repository no more than the time of an object or of a pack can change, and its content does not. [Reading A Worktree](architecture.md#reading-a-worktree) says what the read promises and what it does not cover.
+
+**Parameters:**
+
+| Name       | Type     | Required | Description |
+|------------|----------|----------|-------------|
+| `workerId` | `string` | Yes      | UUID of the worker |
+
+**Returns:** `WorkerChanges`
+
+| Field        | Type             | Description |
+|--------------|------------------|-------------|
+| `baseCommit` | `string`         | The commit the worktree began at |
+| `headCommit` | `string \| null` | The commit it is at now; `null` on a branch that has none |
+| `files`      | `ChangedFile[]`  | By path, at most 2000 |
+| `notCompared` | `NotCompared[]` | What may differ and was not looked at, by path, at most 2000: `{ path, why }`. It names each submodule whose folder is not empty, with `why` `A Submodule, With A History Of Its Own`, and on Windows each file of the base or the index whose name Windows does not have, as one that is not UTF-8, with `why` `Its Name Is Not Possible On Windows` (in the `path` of these, `U+FFFD` stands for what is not UTF-8). With `why` `It Is Too Large To Be Compared Here` it names each tracked file of about 256 MiB or more, but only when git had to convert the line ends of one of them to compare it (`core.autocrlf`, a `text` attribute): it needs the whole file in memory for that, and may not have so much. With `why` `Its Content Is Not On This Machine` it names a folder for which a sparse index has one entry and whose tree is missing: nobody can say which files the index has there, so none of the base's is listed as deleted or as a `previousPath`. A file that is on the disk there is listed as `untracked`, one of the base as `modified` also when its text is as it was, unless an ignore file names it |
+| `truncated`  | `boolean`        | `true` when more files differ, or may differ, than are listed: there were more than 2000 of either list, git's listing went over 4 MiB, the untracked files could not be listed in 15 s (or in half of the time that was left, when that is less), or a directory could not be read, or git is Git for Windows before 2.55, which is not asked for untracked files |
+| `whyTruncated` | `string \| null` | Words for a person, when there is something they can do about it: `New Files Are Only Listed With Git 2.55 Or Newer` with a Git for Windows before that. `null` otherwise, also when `truncated` is `true` for another reason |
+
+**`ChangedFile` object:**
+
+| Field          | Type             | Description |
+|----------------|------------------|-------------|
+| `path`         | `string`         | Path in the worktree, with `/` between its parts |
+| `previousPath` | `string \| null` | Its path at the base, for a renamed file |
+| `status`       | `string`         | `"added"`, `"modified"`, `"deleted"` or `"renamed"`. A new file at a path whose old file was renamed is `"added"`. A file that only left the index (`git rm --cached`) is `"modified"` with `untracked`, also when its text is as it was, and `"deleted"` when an ignore file names it: ignored files are not looked at |
+| `insertions`, `deletions` | `number \| null` | Lines. `null` means **not counted**, never none: as for a binary or withheld file, for one that the base has and the index does not, for the untracked files past the 32 MiB that are read for one list, and for every file that git knows when it gave up over one that is too large for it, or took too long |
+| `binary`       | `boolean`        | Whether the file is no text |
+| `untracked`    | `boolean`        | Not in the index: git does not know the file yet or any more, or it stands in the place of a submodule |
+| `withheld`     | `string \| null` | Why its content is not shown; `null` when [`worker_file_diff`](#worker_file_diff) can be asked for it |
+
+**`withheld`** is one of:
+
+| Reason | The file |
+|--------|----------|
+| `Looks Like A Credential` | has a name that Ship refuses (see `SkippedFile` under [`git_ship_preflight`](#git_ship_preflight)), now or at the base. A deleted one is withheld too |
+| `Larger Than 5 MB` | is over 5 MiB, now or at the base |
+| `SWARM Configuration File` | is an untracked `.claude/settings.json` |
+| `Nested Git Repository` | is an untracked directory with a repository of its own (its `path` ends in `/`) |
+| `A Submodule, With A History Of Its Own` | is a submodule, listed when the index has another commit for it than the base, when one of the two does not have it, when it is unmerged, or when its folder is gone (but for one that a sparse checkout leaves out). Its folder is not looked into: see `notCompared` |
+| `Kept By A Git Filter, Which Is Not Run Here` | has a `filter` attribute, as with Git LFS |
+| `Behind A Link, Which Is Not Followed` | is below a directory that is a symbolic link or a junction. A file that was moved away from there is listed as deleted and as new, not as renamed |
+| `It Could Not Be Read` | is there and could not be looked at or opened, by itself or because of its directory. Git takes a file it cannot look at for deleted, so its `status` can say that. It is never the `previousPath` of another file, because nobody can know that |
+| `Its Content Is Not On This Machine` | is one that a sparse checkout leaves out, and the object that the index has for it is missing, as in a partial clone; nothing is fetched |
+| `Its Name Cannot Be Shown Exactly` | has a name that is not UTF-8 |
+| `Too Many Files Changed To Rule Out A Renamed Credential` | is new, and could be a renamed credential: one was deleted and git did not compare it with every new file, because there are too many or because it took more than half of the time that was left, or git's listing was cut |
+| `Could Be A Credential From Behind A Link` | is new, and a credential of the base is behind a link now, where git does not look: this could be it |
+
+**What an empty `files` does not say.** Whether the folder of a submodule is at the commit that the index has for it is not known, because only the submodule's own repository could say it, and that can be on another machine: `notCompared` names these. Ignored files are not looked at. A tracked file or a submodule that is marked "skip worktree" and is not on the disk, as in every sparse checkout, is taken for what the index has for it: it is listed when that differs from the base, and its patch shows that; otherwise it counts as unchanged. When a sparse index has one entry for its whole folder and the tree of that is missing, `notCompared` names the folder instead. A file that was rewritten with the same length and given its old modification time counts as unchanged, as it does for `git status`. What is told of a file is what it was at some moment of the read. A read that could not be finished is never an empty list: it is an error, or `truncated` is `true`.
+
+**Errors:** plain strings.
+
+| Error | When |
+|-------|------|
+| ``Worker `<uuid>` Not Found`` | Neither the registry nor the log knows the worker |
+| `This Thread Has No Worktree Of Its Own, So There Is Nothing To Compare.` | It was spawned without isolation |
+| `This Thread's Worktree Is Gone, So Its Files Cannot Be Compared.` | The folder was removed |
+| `This Thread's Folder Is No Longer A Git Worktree, So Its Files Cannot Be Compared.` | The folder is there and git does not know it as the top of a worktree |
+| `The Commit This Thread Began At Is No Longer In The Repository, So Its Files Cannot Be Compared.` | The base commit is gone |
+| `Some Of This Thread's First Files Are Not On This Machine, So Its Files Cannot Be Compared.` | An object of the base is missing, as in a partial clone; nothing is fetched |
+| `This Thread's Repository Stands For Too Many Files, So They Cannot Be Compared.` | The names in the index or in the base, with what git keeps beside each, are over 512 MiB together (about four million files), or the names in the index that the base does not have are over 256 MiB together, with about 160 bytes counted beside each (some 1.2 million files). A few small objects of a repository can stand for that many, so they are counted before git has to hold them |
+| `Too Many Reads Are Running. Try Again.` | Two comparisons were running and neither ended within 15 s |
+| ``Git Error: `git <command>` Timed Out After <n>s`` | The comparison did not end within 60 s, or git did not say within 15 s where the repository is |
+| `Git Error: ...`, `IO Error: ...` | Git or the disk failed otherwise, git needed more than 4 GiB of memory, or the index is one that is not read: it is damaged, a link or over 512 MiB, is split and has an entry for a whole folder, which git does not write, or names a file outside the worktree or in a way that git does not write (`d//f`). A base commit with such a name is not compared either |
+
+**Example:**
+
+```typescript
+const changes = await invoke("worker_changes", { workerId });
+for (const file of changes.files) {
+  if (file.withheld === null) {
+    const { patch } = await invoke("worker_file_diff", { workerId, path: file.path });
+  }
+}
+```
+
+---
+
+### `worker_file_diff`
+
+Read-only: the patch of one file that [`worker_changes`](#worker_changes) lists, made in the same way. Emits no events.
+
+**Parameters:**
+
+| Name       | Type     | Required | Description |
+|------------|----------|----------|-------------|
+| `workerId` | `string` | Yes      | UUID of the worker |
+| `path`     | `string` | Yes      | The file's `path` exactly as the list has it. It is compared with what git found and never opened as given, so another spelling, an absolute path or one with `..` finds nothing |
+
+**Returns:** `FileDiff`
+
+| Field       | Type      | Description |
+|-------------|-----------|-------------|
+| `patch`     | `string`  | Git's unified patch of the one file, with three lines of context; bytes that are not UTF-8 are replaced. For a binary file it says only that the two differ, and for a symbolic link it shows where the link points |
+| `truncated` | `boolean` | Whether the patch goes on: it is cut after a line, at 1 MiB or 20,000 lines |
+
+**Errors:** those of `worker_changes`, and:
+
+| Error | When |
+|-------|------|
+| `This File Does Not Differ From Where The Thread Began.` | The list has no such path |
+| `Not Shown: <reason>.` | The file is withheld, with a reason of the table above, or `notCompared` names the path or a folder above it |
+| `Not Shown: Not Every File Could Be Listed, And This One Was Not Found.` | The path was not found, and the listing is `truncated` |
+| `Not Shown: It Is No Longer A File Of This Worktree.` | What stands at the path now is no file that can be opened |
 
 ---
 
@@ -1791,6 +1910,54 @@ for (;;) {
 }
 ```
 
+### `worker_events`
+
+```typescript
+const page = await invoke("worker_events", { workerId });
+// { events: [...], nextBefore: 48211, asOfSeq: 60412 }
+```
+
+Returns one worker's **persisted** envelopes, the newest page first, in the shape [`events_since`](#events_since) gives them. A row is the worker's when its payload's `workerId` names it; a row that only has the worker as `originWorker` is not in it. The thread view reads a thread with it that began before the part of the log the page has loaded (`src/lib/thread/history.ts`). It answers for a worker that has ended too, and an engine with no database file returns an empty last page. Emits no events.
+
+**Parameters:**
+
+| Name        | Type       | Required | Description |
+|-------------|------------|----------|-------------|
+| `workerId`  | `string`   | Yes      | UUID of the worker |
+| `beforeSeq` | `number`   | No       | Return events with a smaller `seq`; without it, from the newest one down |
+| `afterSeq`  | `number`   | No       | Return events with a larger `seq`: what came since the last one a client has, without reading the log below it |
+| `types`     | `string[]` | No       | Only events of these [type tags](#type-tags), at most 64. An empty list matches nothing |
+| `limit`     | `number`   | No       | Most events in the page, default and maximum 5000 (`PAGE_LIMIT`); a larger value is clamped, and 0 counts as 1 |
+| `maxBytes`  | `number`   | No       | Most payload bytes in the page, default and maximum 1 MiB (`PAGE_BYTES`); a larger value is clamped. One event that is larger still comes, alone |
+
+**Returns:** `{ events, nextBefore, asOfSeq }`
+
+| Field        | Type             | Description |
+|--------------|------------------|-------------|
+| `events`     | `StoredEvent[]`  | Oldest first inside the page |
+| `nextBefore` | `number \| null` | `beforeSeq` for the next page down; `null` when there is none |
+| `asOfSeq`    | `number`         | The newest `seq` in the log when the page was read. Without `beforeSeq`, every event of the worker up to it is in this page or below it |
+
+**An empty page is not the end.** A page also ends when it has looked for 1 s, and may have found nothing by then. Only `nextBefore: null` is the end: `afterSeq` was reached, or the worker's `worker_spawned`, or, for a worker whose `worker_spawned` the log does not hold, the log's first row. So when all pages are read without `types` and `afterSeq` and the oldest event is not a `worker_spawned`, the beginning is not in this log. An id that the log does not know has only empty pages.
+
+**A long tool result comes cut.** An `agent_tool_result` whose `content` holds more than 32 KiB of text keeps the first 32 KiB (`TOOL_RESULT_CAP`), and its payload then says `truncated: true`. A Codex item keeps its `command` and `changes` whole, because they name the call that the result belongs to. `events_since({ afterSeq: seq - 1, limit: 1 })` brings the same row whole. The thread view says "Only The First 32 KB Are Here" under a cut one.
+
+```typescript
+// One thread, read back to its first event
+const events = [];
+let beforeSeq: number | undefined;
+for (;;) {
+  const page = await invoke("worker_events", { workerId, beforeSeq });
+  events.unshift(...page.events);
+  if (page.nextBefore === null) break;
+  beforeSeq = page.nextBefore;
+}
+```
+
+The log has no index on the worker, so a call reads through every row of the stretch it covers: use it for one opened thread, never for each row of a list ([Reading One Thread](performance.md#reading-one-thread)).
+
+**Errors:** plain strings. `Invalid Arguments: ...`, also `Invalid Arguments: At Most 64 Event Types`; ``Invalid UUID "<workerId>": ...``; `Too Many Reads Are Running. Try Again.` when four of these reads run and none ends within 10 s; and the text of a log that cannot be read.
+
 ### `startup_notices`
 
 ```typescript
@@ -1839,7 +2006,7 @@ Typed handlers receive the payload parsed by the schema for its event type (`EVE
 
 ## Wire Protocol (swarmd)
 
-Everything above describes the Tauri IPC transport (`invoke` / `listen` over `@tauri-apps/api`). `swarmd`, the headless daemon, exposes the SAME registry commands (every command in this document except the [Native Commands](#native-commands-desktop-only) -- `swarm_core::commands::NATIVE_ONLY` -- so 38) and the SAME envelope shape, over one authenticated WebSocket at `/ws`. Frame types are defined once, serde-only, in `swarm_core::protocol` (`crates/swarm-core/src/protocol.rs`, `PROTOCOL_VERSION` 1); the browser-side client is `src/lib/transport.ts`'s `wsTransport`. The server side is `crates/swarmd/src/ws.rs`; running and installing the daemon is covered in [The swarmd Daemon](daemon.md).
+Everything above describes the Tauri IPC transport (`invoke` / `listen` over `@tauri-apps/api`). `swarmd`, the headless daemon, exposes the SAME registry commands (every command in this document except the [Native Commands](#native-commands-desktop-only) -- `swarm_core::commands::NATIVE_ONLY` -- so 41) and the SAME envelope shape, over one authenticated WebSocket at `/ws`. Frame types are defined once, serde-only, in `swarm_core::protocol` (`crates/swarm-core/src/protocol.rs`, `PROTOCOL_VERSION` 1); the browser-side client is `src/lib/transport.ts`'s `wsTransport`. The server side is `crates/swarmd/src/ws.rs`; running and installing the daemon is covered in [The swarmd Daemon](daemon.md).
 
 ### Connecting
 
@@ -1914,7 +2081,7 @@ Past authentication, every `rpc` goes through `Registry::dispatch_remote`, which
 
 `ready`, `replayEnd`, and every `event` frame (replayed or live) share ONE bounded (4096) FIFO lane per connection -- this is what guarantees wire order matches seq order; splitting them across lanes would let a live event race a replay page and deliver frames out of seq order. Persistent events always enqueue, blocking the CONNECTION (never the engine) if the lane is momentarily full. Ephemeral events (`worker_output`, `system_metrics`, `system_log`, `agent_turn_delta`, terminal-source `worker_input`) are dropped once 512 frames are queued, so an ephemeral flood can never starve a persistent frame's send -- but anything that DOES get enqueued keeps its FIFO position. A slow link degrades to a choppy terminal and sparse metrics, never a stale or wrong application state.
 
-`rpcResult` frames (no seq, no ordering relationship to the event stream) and close frames ride a separate bounded (256) control lane that the writer serves before the event lane (only a liveness ping, which has a one-slot lane of its own, goes ahead of it), so a PTY flood cannot delay an RPC result -- the command that would stop the flood among them. Concurrently in-flight `rpc` tasks are capped per connection (8): above the cap, a new `rpc` frame gets an immediate `rpcResult` with `ok: false` and `Too Many Concurrent RPC Calls On This Connection.` rather than spawning an unbounded number of handler tasks. The daemon imposes no deadline on an `rpc`. The client-side `wsTransport.invoke` bounds every outstanding `rpc` by `rpcDeadlineMs(cmd)` (`src/lib/transport.ts`: for the git-backed ship commands, the summed budgets of the git calls the command runs plus a margin; `DEFAULT_RPC_DEADLINE_MS` for everything else), so a wedged call fails loud instead of hanging. A call whose `rpcResult` misses its deadline rejects with `RpcTimeoutError`, and one still pending when the socket closes rejects with `RpcConnectionLostError`; both mean the outcome is unknown, not that the command failed, and a late `rpcResult` inside the deadline is accepted normally. Because the daemon emits `system_metrics` every 500 ms, the client abandons a silent socket: the rpc watchdog one with a pending `rpc` that delivered no frame for `DEFAULT_RPC_DEADLINE_MS`, so a dead link is noticed within about two such periods regardless of a long command's deadline, and the idle watchdog one that is ready, has a `swarm://events` listener and delivered no frame in its window (`IDLE_SILENCE_MS`, 5 s, doubled for the next socket after each idle trip up to `DEFAULT_RPC_DEADLINE_MS`, because a message still in transit is invisible to the page and holds the heartbeats behind it; a widened socket watches at 5 s again once its replay has ended and a check sees a frame); the reconnect then replays the log from `lastSeq`.
+`rpcResult` frames (no seq, no ordering relationship to the event stream) and close frames ride a separate bounded (256) control lane that the writer serves before the event lane (only a liveness ping, which has a one-slot lane of its own, goes ahead of it), so a PTY flood cannot delay an RPC result -- the command that would stop the flood among them. Concurrently in-flight `rpc` tasks are capped per connection (8): above the cap, a new `rpc` frame gets an immediate `rpcResult` with `ok: false` and `Too Many Concurrent RPC Calls On This Connection.` rather than spawning an unbounded number of handler tasks. The daemon imposes no deadline on an `rpc`. The client-side `wsTransport.invoke` bounds every outstanding `rpc` by `rpcDeadlineMs(cmd)` (`src/lib/transport.ts`: for the git-backed ship commands and the two comparisons of a worktree, the summed budgets of the git calls the command runs plus a margin; `DEFAULT_RPC_DEADLINE_MS` for everything else), so a wedged call fails loud instead of hanging. A call whose `rpcResult` misses its deadline rejects with `RpcTimeoutError`, and one still pending when the socket closes rejects with `RpcConnectionLostError`; both mean the outcome is unknown, not that the command failed, and a late `rpcResult` inside the deadline is accepted normally. Because the daemon emits `system_metrics` every 500 ms, the client abandons a silent socket: the rpc watchdog one with a pending `rpc` that delivered no frame for `DEFAULT_RPC_DEADLINE_MS`, so a dead link is noticed within about two such periods regardless of a long command's deadline, and the idle watchdog one that is ready, has a `swarm://events` listener and delivered no frame in its window (`IDLE_SILENCE_MS`, 5 s, doubled for the next socket after each idle trip up to `DEFAULT_RPC_DEADLINE_MS`, because a message still in transit is invisible to the page and holds the heartbeats behind it; a widened socket watches at 5 s again once its replay has ended and a check sees a frame); the reconnect then replays the log from `lastSeq`.
 
 A connection that falls behind the server's broadcast fanout sees `RecvError::Lagged` internally -- the server heals it by re-running the identical `events_since` paging from its own last-sent cursor, transparently to the client (no "lag" frame exists; it looks like an ordinary, possibly-larger replay burst). Healing is repeatable.
 

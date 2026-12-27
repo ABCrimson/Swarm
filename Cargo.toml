@@ -136,10 +136,11 @@ rusqlite                  = { version = "=0.44.0", features = ["bundled"] }
 regex                     = "=1.13.2"
 sysinfo                   = "=0.40.5"
 tokio-util                = { version = "=0.7.20", features = ["rt"] }
-# `kill(-pgid, sig)` for swarm-core's process-tree stop without `unsafe`
-# (std has no stable group signal). Only the `process` API is used; no
-# `std`, since the errno needs just `Display`.
-rustix                    = { version = "=1.1.7", default-features = false, features = ["process"] }
+# swarm-core's process-tree stop (`kill(-pgid, sig)`; std has no stable group
+# signal), its open-file limit, and its reads inside a worktree (`openat` from an
+# open directory, so that no link on the way is followed), all without `unsafe`.
+# `std` turns its `OwnedFd` into a `File`.
+rustix                    = { version = "=1.1.7", default-features = false, features = ["fs", "process", "std"] }
 # The OS keychain behind swarm-core's `secrets` store: one native store per
 # desktop OS, each a feature that is inert elsewhere (`keychain` = macOS
 # Keychain, `windows` = Windows Credential Manager, `zsecret` = the Secret

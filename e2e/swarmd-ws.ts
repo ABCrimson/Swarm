@@ -22,14 +22,16 @@ import type { DomainEventFrame } from "./tauri-ipc.ts";
  * naming also each worker a published event spawned, until one kills it or
  * the log is reset, `events_since`
  * paging its own log (`limit` capped at `PAGE_LIMIT`, as the daemon caps
- * it), `list_agent_sessions` naming no session at its head,
+ * it), `worker_events` paging one worker's events of that log, newest page
+ * first, `list_agent_sessions` naming no session at its head,
  * `agent_send_turn` logging and publishing the message's
  * `agent_turn_requested` before it resolves to its `{ requestId, seq }`,
  * `agent_permission_respond` resolving to `{ applied: true }`, a command in
  * `unknown` refused as an older daemon refuses it, and any other command
  * resolving `null`. A script's own reply replaces any of these but
- * `events_since`. What a session writes (a turn's start, its rows, the end of
- * a question, the settle) is the spec's to publish.
+ * `events_since` and `worker_events`. What a session writes (a turn's
+ * start, its rows, the end of a question, the settle) is the spec's to
+ * publish.
  * The `system_metrics` heartbeat runs every 500 ms from the first
  * accepted socket on, whether or not a socket is open, and takes the next
  * seq without being logged, as the daemon's ephemeral events do
@@ -51,6 +53,8 @@ export interface SwarmdScript {
   readonly replies?: Readonly<Record<string, unknown>>;
   /** Commands this daemon is too old to know. */
   readonly unknown?: readonly string[];
+  /** Events of one thread to a page of `worker_events`; the daemon's own limit when absent. */
+  readonly threadPage?: number;
   /** Events already in the daemon's log when the page attaches. */
   readonly log?: readonly DomainEventFrame[];
 }
@@ -320,6 +324,22 @@ export class FakeSwarmd {
       // `clamp_limit` in `commands/orchestration.rs`: never more than `PAGE_LIMIT` rows.
       const pageSize = Math.min(Number(limit), CAPS.replayPageSize);
       return this.log.filter((e) => e.seq > Number(afterSeq)).slice(0, pageSize);
+    }
+    if (cmd === "worker_events") {
+      const { workerId, beforeSeq, afterSeq, limit = CAPS.replayPageSize } = args;
+      const before = typeof beforeSeq === "number" ? beforeSeq : Number.POSITIVE_INFINITY;
+      const after = typeof afterSeq === "number" ? afterSeq : 0;
+      const mine = this.log.filter(
+        ({ seq, payload }) =>
+          seq < before && seq > after && Reflect.get(Object(payload), "workerId") === workerId,
+      );
+      const size = Math.min(Number(limit), this.script.threadPage ?? CAPS.replayPageSize);
+      const events = mine.slice(-Math.max(1, size));
+      return structuredClone({
+        events,
+        nextBefore: events.length < mine.length ? (events[0]?.seq ?? null) : null,
+        asOfSeq: this.log.at(-1)?.seq ?? 0,
+      });
     }
     const replies: Readonly<Record<string, unknown>> = {
       ...FRESH_BACKEND,

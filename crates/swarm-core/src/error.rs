@@ -33,6 +33,7 @@ use serde::Serialize;
 /// | `Config`           | Settings or secret store I/O failed, or a value was refused |
 /// | `Git`              | A `git` invocation failed, or `git` is missing or too old |
 /// | `GitTimeout`       | A `git` invocation exceeded its wall-clock budget         |
+/// | `ThreadRead`       | A thread's files cannot be compared; the text is for the person |
 /// | `AgentSessionBusy` | A turn was sent while another was in flight               |
 /// | `AgentSessionStopped` | A person closed the session before it took the turn    |
 /// | `LineTooLong`      | A provider's NDJSON line exceeded the framer's cap        |
@@ -155,6 +156,11 @@ pub enum AppError {
         /// The budget it exceeded.
         timeout: std::time::Duration,
     },
+
+    /// A sentence for the person who asked to see a thread: why it cannot
+    /// be shown.
+    #[error("{0}")]
+    ThreadRead(String),
 
     /// A [`crate::agent::adapter::AgentSession::send_turn`] call arrived
     /// while a turn was already in flight on that session. Its own

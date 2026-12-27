@@ -244,6 +244,10 @@ export const RPC_DEADLINE_MARGIN_MS = 30_000;
  *   4 reads (`resolve_live_branch`, which runs only when no push is on
  *   record; `remote_url`; `resolve_base_branch`'s two queries;
  *   `READ_TIMEOUT` each) = 4 × 15 s.
+ * - `worker_changes` and `worker_file_diff` (`compare` in
+ *   `commands/git.rs`): at most `READ_TIMEOUT` for a place among the two
+ *   comparisons that run at once (`GIT_READS`), then one `SCAN_TIMEOUT` for
+ *   all the comparison's git calls and file reads together = 15 s + 60 s.
  *
  * Every other command gets {@link DEFAULT_RPC_DEADLINE_MS}. The ship
  * flow reuses this as the window in which a lost reply may still be
@@ -268,6 +272,9 @@ export function rpcDeadlineMs(cmd: string): number {
       return 5 * GIT_SCAN_BUDGET_MS + 4 * GIT_READ_BUDGET_MS + RPC_DEADLINE_MARGIN_MS;
     case "ship_compare_url":
       return 4 * GIT_READ_BUDGET_MS + RPC_DEADLINE_MARGIN_MS;
+    case "worker_changes":
+    case "worker_file_diff":
+      return GIT_READ_BUDGET_MS + GIT_SCAN_BUDGET_MS + RPC_DEADLINE_MARGIN_MS;
     default:
       return DEFAULT_RPC_DEADLINE_MS;
   }

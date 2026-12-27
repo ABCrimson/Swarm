@@ -18,6 +18,7 @@
   - [Workers and PTYs](#workers-and-ptys)
   - [Worktree Isolation](#worktree-isolation)
   - [Ship Chain](#ship-chain)
+  - [Reading A Worktree](#reading-a-worktree)
   - [The Causal Record](#the-causal-record)
   - [Adapter Layer](#adapter-layer)
   - [Message Bus](#message-bus)
@@ -88,7 +89,7 @@ Principles that hold throughout:
 | `crates/swarmd/` | The headless daemon: `auth`, `cli`, `exposure` (the plaintext exposure gate), `ws`, `serve_ui`, `stall` (the HTTP write-stall watch), and per-user service units in `service/`. |
 | `src-tauri/` | `swarm-desktop`, the Tauri shell: `lib.rs`, `startup.rs`, `lifecycle.rs`, `message_box.rs`, `quit_guard.rs`, `attention.rs`, `dialog_grants.rs`, `build.rs` (ACL manifest), `commands/{mod,native,command_list}.rs`, the test-only contract checks `capability_contract.rs`, `config_contract.rs` and `frontend_contract.rs`, `capabilities/default.json`, `tauri.conf.json`. |
 | `src/` | The frontend. `boot.ts` → `main.tsx` → `App.tsx`; `components/`, `hooks/`, `lib/`, `store/`, `pages/`, `workers/elk.worker.ts`, `styles/`, `test/`. |
-| `e2e/` | Playwright specs against the web build; no Tauri backend (the transcript, recorder, thread and rail specs stand one in at the IPC boundary, `e2e/tauri-ipc.ts`), and `serve-ui.spec.ts` and `thread.serve-ui.spec.ts` drive the `--mode web` bundle against a stand-in for the `swarmd` socket (`e2e/swarmd-ws.ts`). Chromium by default locally, WebKit and Firefox as opt-in projects; CI runs the Chromium and WebKit projects with `--shuffle` ([e2e.md](e2e.md)). |
+| `e2e/` | Playwright specs against the web build; no Tauri backend (the transcript, recorder, thread and rail specs stand one in at the IPC boundary, `e2e/tauri-ipc.ts`), and `serve-ui.spec.ts`, `thread.serve-ui.spec.ts` and `thread-history.serve-ui.spec.ts` drive the `--mode web` bundle against a stand-in for the `swarmd` socket (`e2e/swarmd-ws.ts`). Chromium by default locally, WebKit and Firefox as opt-in projects; CI runs the Chromium and WebKit projects with `--shuffle` ([e2e.md](e2e.md)). |
 | `biome-plugins/` | The raw-OKLCH GritQL plugins, their fixtures and `check-raw-oklch.ts` (`pnpm check:raw-oklch`). |
 | `scripts/`, `site/` | The React Compiler gate (`check-react-compiler.ts`), the first screen's weight gate (`check-first-screen.ts`), `sync-reference-repos.ts` (pinned upstream sources into the gitignored `.repos/`) and the documentation site build. |
 | `docs/` | This file, [api.md](api.md), [daemon.md](daemon.md), [adr/](adr/README.md), and the rest. |
@@ -111,7 +112,7 @@ at the repository root; run cargo from there. The frontend uses Node subpath imp
 | `events`, `orchestration` | The `SwarmEvent` enum and `EventSink`; the single-writer `OrchestrationEngine` and its SQLite `EventLog`. |
 | `worker` | `handle` (config, state), `lifecycle` (spawn, pause, resume, resize, input, kill), `pty`, `proc` (piped children and the NDJSON framer), `tree_kill` (process-tree termination), `registry`. |
 | `agent` | `adapter` (trait pair, capabilities), `claude_code`, `codex`, `snapshot` (a session as a list shows it, an open question and how it ends), `delivery` (how far a line to a provider got), `child_leases` (unreaped provider children a kill waits on), `scheduler`, `registry`. |
-| `git` | `cli` (runner, probe), `repo`, `worktree`, `remote`, `ship/*`, `causal`. |
+| `git` | `cli` (runner, probe), `repo`, `worktree`, `remote`, `ship/*`, `causal`, and `changes` with `sealed`, `index_file` and `inside` (a worktree compared without obeying its repository). |
 | `session` | `manager` (in memory), `persist` (`sessions.json`). |
 | `bus` | `channel` (topic registry), `router` (a send becomes an event). |
 | `config`, `state_file`, `stores`, `paths`, `clock`, `error`, `lock`, `metrics`, `protocol`, `redact`, `secrets` | Settings file, atomic JSON files, the webview's three store files (settings, snapshots, templates), data-directory paths, epoch timestamps, `AppError`, the single-instance lock, sampling, `swarmd` frames, secret redaction and size capping for surfaced text, the API key's store (OS keychain, or `swarm-secrets.json`). |
@@ -142,19 +143,19 @@ Every handler's logic exists once, in `swarm_core::commands::*`, keyed by name i
 declared `RemotePolicy` ([ADR-0021](adr/0021-command-registry-remote-policy.md)). The desktop shell
 calls `Registry::dispatch`; `swarmd` calls `Registry::dispatch_remote`, which enforces the policy.
 Arguments are one JSON object (omitted or `null` becomes `{}`; anything else is refused). There are
-**38** registry commands, plus **8** native ones that exist only in the desktop shell
+**41** registry commands, plus **8** native ones that exist only in the desktop shell
 (`check_for_updates`, `open_worker_directory`, `send_notification` and the five `store_*` commands
 over the webview's store files; `NATIVE_ONLY`).
 
 | Area | Commands | Remote policy |
 | --- | --- | --- |
 | Workers | `spawn_worker`, `pause_worker`, `resume_worker`, `kill_worker`, `list_workers`, `worker_input`, `resize_worker`, `set_max_workers` | Allowed |
-| Git and ship | `validate_repo_root`, `git_ship_preflight`, `git_stage_commit`, `git_push`, `ship_compare_url`, `ship_context` | Allowed |
+| Git and ship | `validate_repo_root`, `git_ship_preflight`, `git_stage_commit`, `git_push`, `ship_compare_url`, `ship_context`, `worker_changes`, `worker_file_diff` | Allowed |
 | Sessions | `create_session`, `delete_session`, `list_sessions`, `get_session`, `session_add_worker`, `session_remove_worker` | Allowed |
 | Provider agents | `agent_turn_started`, `agent_spawn`, `agent_send_turn`, `agent_cancel`, `agent_shutdown`, `agent_probe`, `agent_permission_respond`, `set_agent_concurrency`, `list_agent_sessions` | Allowed |
 | Config | `read_config`, `write_config` | SecretFiltered |
 | Files | `read_file`, `write_file` | Denied |
-| Metrics, log, bus | `get_metrics`, `events_since`, `startup_notices`, `bus_send`, `bus_list_channels` | Allowed |
+| Metrics, log, bus | `get_metrics`, `events_since`, `worker_events`, `startup_notices`, `bus_send`, `bus_list_channels` | Allowed |
 
 `Allowed` includes `spawn_worker` and `worker_input`: an authenticated remote client runs commands as
 the daemon's user. That is the product, not a gap. A contract test pins the `Denied` and
@@ -221,6 +222,11 @@ any thread/task ──EventSink::emit / emit_with / emit_awaiting_seq──▶ o
   events queued behind it wait too ([Event Log Persistence](performance.md#event-log-persistence)).
 - **Replay:** `events_since(afterSeq, limit?)` returns persisted rows after a seq, ascending, capped at
   (and defaulting to) 5000 per call. Clients use it for gap backfill; `swarmd` for connection replay.
+- **One thread:** `worker_events(workerId, beforeSeq?, afterSeq?, ...)` returns one worker's persisted rows, newest page
+  first, bounded in rows, bytes and time, with a tool result over 32 KiB cut and marked. The thread view uses it
+  for a thread that began before the loaded log, and shows it joined with what that log has
+  ([A Thread That Began Before The Loaded Log](threads.md#a-thread-that-began-before-the-loaded-log)). No index names the worker, so it reads through the log and is
+  never a read for each row of a list ([Reading One Thread](performance.md#reading-one-thread)).
 - **Receipts:** a terminal outcome is its own event (`ship_settled`, `agent_turn_settled`,
   `agent_permission_resolved`), never a flag on a stream event; the frontend awaits it with `waitFor`.
 
@@ -383,12 +389,14 @@ the mechanics ([ADR-0009](adr/0009-ship-chain-structural-guarantees.md)). The lo
 **The git runner** ([ADR-0012](adr/0012-single-git-runner.md)) spawns every git child with an argv vector,
 `-C <dir> -c core.longpaths=true`, `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`,
 `GIT_OPTIONAL_LOCKS=0` and `LC_ALL=C`, with inherited `GIT_DIR`-style variables removed; stdout comes
-back raw, stderr redacted then capped at 8 KB. Budgets:
+back raw, stderr redacted then capped at 8 KB. A run in the private git directory of
+[Reading A Worktree](#reading-a-worktree) also stops git at a number of bytes of output, and replaces every
+inherited `GIT_*` variable with its own. Budgets:
 
 | Budget | Value | Used for |
 | --- | --- | --- |
 | `READ_TIMEOUT` | 15 s | `rev-parse`, `config`, `remote get-url`, `symbolic-ref`, `worktree lock`/`unlock`/`prune`, `branch -d`, `--version` |
-| `SCAN_TIMEOUT` | 60 s | `status`, `diff --numstat`, `show --numstat`, `rev-list --count` |
+| `SCAN_TIMEOUT` | 60 s | `status`, `diff --numstat`, `show --numstat`, `rev-list --count`; one whole comparison of a worktree, its git calls and file reads together |
 | `CREATE_TIMEOUT` | 120 s | `worktree add` |
 | `MUTATE_TIMEOUT` | 600 s | `add`, `restore --staged`, `commit` (runs hooks) |
 | `PUSH_TIMEOUT` | 600 s | `push` (runs `pre-push`) |
@@ -410,6 +418,111 @@ receipt's Open Compare Page button opens a tab with `window.open`. The default c
 (`src/lib/ship-message.ts`: a Conventional Commit inferred from the paths the staging mode would commit and the diff
 stat), and each preflight regenerates it until the user edits it; a clean tree keeps the text, because the compare
 page's title comes from it.
+
+### Reading A Worktree
+
+`worker_changes` and `worker_file_diff` compare a thread's worktree with the commit it began at, for a page
+that may be a browser elsewhere. The repository is the agent's, and git obeys a repository: its
+configuration and attributes can name programs (`core.fsmonitor`, a clean filter, a textconv, an external
+diff). A plain `git diff` runs the fsmonitor and the filters and writes the index, even with
+`GIT_OPTIONAL_LOCKS=0`, `--no-ext-diff` and `--no-textconv`. So this read does not run in the repository's
+git directory. It keeps five promises:
+
+1. Nothing of the repository is run.
+2. No file outside the worktree is read or told.
+3. No other machine is contacted.
+4. What was not compared is said, and never told as unchanged.
+5. The answer, which may be an error, comes within the limits of time and memory named below.
+
+They hold for every state of the worktree, the index, the refs and the repository's own configuration, but for
+what "Not covered" names, and for every object store in which one name stands for one object, whatever is
+missing from it. A store in which one name stands for two different objects is a forgery that git itself never
+notices: it takes the one that it comes to first. The ways to use one that are known are closed, and beyond them
+nothing is promised.
+
+- **A private git directory** (`git/sealed.rs`), made in the system's temp directory for each read and
+  removed after it: its own configuration, copies of the worktree's index and of the repository's
+  `info/exclude` and `info/attributes`, and the repository's objects as an alternate. Git adds nothing there: an
+  object that it would write and that is there gets the time of now, it or its pack, and keeps its content. Only
+  settings that say how files are compared are carried over from the user's and the repository's
+  configuration (`core.autocrlf`, `core.ignoreCase` and the like), and `core.excludesFile` only when the
+  user or the system sets it.
+- **The repository itself is asked** only where it is, for `HEAD`, for its object format and for those
+  settings. No such question loads its index, because loading one can fetch a missing object, by a program
+  that the configuration names. `git/index_file.rs` reads what has to be known of the index: the shared part
+  of a split one, which entries are submodules, and that no entry's name leads out of the worktree or is
+  written in another way than git's own (`d//f`), under which git would not find it. An index with such a name
+  is refused, and so is a base commit with one.
+- **Git is not led behind a link.** It looks for the files of a directory, and for its attributes, behind a link
+  that stands in the directory's place, on Windows also on another machine. So names behind a link are taken
+  out of the copied index, and those of the base are kept out of every `diff`; they are listed as withheld.
+  Git's names are bytes. On Unix they are looked up as such. Windows has no name for bytes that are not UTF-8,
+  and git makes one up, so git is not given such a name there, and the answer has it under `notCompared`.
+- **Names are counted before git holds them.** Six small trees can stand for 10^12 files, by a folder of a
+  sparse index or by the base, and git runs out of memory over them. So their names are listed first in a
+  stream (`git ls-tree -r -z --name-only`), which keeps nothing, and is stopped at 512 MiB of index entries.
+  Git may allocate no more than 256 MiB in one piece, beside what the index needs (`GIT_ALLOC_LIMIT`). In a
+  store with two objects of one name git may list the one and expand the other, once it has looked for a missing
+  object or read that of a file in between. So a folder of the index whose tree is missing is cut out of the
+  copy before git loads it, and named under `notCompared`, because nobody can say what the index has there. And
+  the copied index has no time (0) for a `diff`, which otherwise opens the files that are as new as the index
+  while it walks through the base. Whatever is left, a git of these reads gets 4 GiB of memory, five times what
+  it takes for a million files: on Linux by `RLIMIT_DATA`, elsewhere by a look at it four times a second, which
+  stops it.
+- **What is too large does not take the rest along.** Git needs a whole file in memory to convert its line ends,
+  and gives up over one that is over its limit. Then the files of that size are taken out of the private index
+  and named under `notCompared`. When the comparison itself fails, or takes more than half of the time that is
+  left, the next one looks only for files that were renamed as they are, and the last one opens no file.
+- **The copied index goes without its list of trees.** Git takes a directory listed there for unchanged,
+  whatever its entries say, and the list is the agent's to write.
+- **No other repository in the worktree is looked into.** To compare a submodule git opens the `.git` in its
+  folder, which can lead to another machine; on Windows that offers the user's login there, and no option of
+  `git diff` stops it. So every submodule is marked "assume unchanged" in the private index, a file that is a
+  folder now is taken out of it, and `GIT_COMMON_DIR` names the private directory. What the index says of a
+  submodule is still compared. Whether its folder is at that commit is not known, so the answer names it under
+  `notCompared` unless the folder is empty. Git for Windows before 2.55 also goes where the `.git` file of an
+  untracked folder leads, and has no switch against it. It is not asked for untracked files, and with it
+  every list is `truncated` and says why (`whyTruncated`). What git then calls deleted is looked for, so a file
+  that only left the index is not told as gone. One that left it and is ignored is told so with every git: ignored
+  files are not looked at.
+- **The repository's commit-graph is not read.** Git believes what that file says of the tree of a commit
+  without looking at the commit, so it could give the base another tree.
+- **Git never opens the worktree's file for the text that is shown.** `git/inside.rs` opens it without
+  following a link anywhere in its path, and git gets its bytes on standard input. What a sparse checkout leaves
+  out is not there to be opened: its patch is made of the object that the index has, which git compared. On
+  Windows a short name (`ENV~1`) does not find the file it belongs to. A client's path is only compared with
+  what git listed.
+- **What Ship would refuse is named and not shown** (the deny list above, for both names of a renamed file). If
+  a credential is gone from its path, the untracked files are compared with it, and when git could not
+  compare them all, no added file is shown.
+- **A read that did not finish says so**: an error, or a list marked `truncated`, never an empty list. Git
+  leaves out what it cannot read and succeeds, so its warnings are read, and a file that it calls deleted is
+  looked for. Over a tracked file that it cannot open it gives up, so such files are taken out of the private
+  index and told as unread, and the comparison runs again.
+
+Not covered:
+
+- Git goes to wherever the repository's own files lead it, also to another machine: the worktree's `.git` file,
+  the `commondir` of its git directory, `objects/info/alternates` and those of the alternates, the files that
+  its configuration includes and that these include (`include.path`, `includeIf.<condition>.path`), the worktree
+  and the storage of references that it names (`core.worktree`, `extensions.refStorage`), and a link in the
+  place of any of them.
+- Git believes the repository's objects. An overwritten object of a folder of the base can hide a change.
+- A tracked file or a submodule that the index marks "skip worktree" and that is not on the disk is taken for
+  what the index has for it, as in every sparse checkout, and not for gone. The mark is the agent's to set.
+  Where the index has only a folder whose tree is missing, the folder is told as not compared.
+- On Windows a symbolic link in the worktree can lead to a directory of another machine, if the user may make
+  one. Git goes through it for an untracked folder whose `.git` is one or names a path through one.
+- Git can be kept at work for the 60 s that a read may last. Outside Linux it can have more than its 4 GiB for
+  the moment until it is looked at again.
+- A program that runs at the same time can swap a directory for a link while git runs, or put a folder with a
+  `.git` in the place of a file after the private index was refreshed. Git then goes there.
+- A secret under a plain name is shown when it is a copy of or a hard link to a denied file, when it was
+  renamed and more than half rewritten, when it was moved over a file that was there, or when the denied file
+  was not in the commit the thread began at.
+- Ignored files are not listed. A file rewritten with the same length and its old modification time counts
+  as unchanged, as for `git status`. What is told of a file is what it was at some moment of the read.
+- On Windows a directory that is swapped for a link and back again within one open is not noticed.
 
 ### The Causal Record
 
@@ -578,7 +691,7 @@ over its whole process tree.
 
 `AppError` (`thiserror`, serialised as its display string) has these variants: `WorkerNotFound`,
 `WorkerClosing`, `PtySpawn`, `Ipc`, `Ai`, `Io`, `PermissionDenied`, `RegistryFull`, `Serialization`, `SessionNotFound`,
-`ChannelClosed`, `EventLog`, `QueueFull`, `Config`, `Git`, `GitTimeout`, `AgentSessionBusy`,
+`ChannelClosed`, `EventLog`, `QueueFull`, `Config`, `Git`, `GitTimeout`, `ThreadRead`, `AgentSessionBusy`,
 `AgentSessionStopped`, `LineTooLong`. Registry handlers return `Result<Value, Value>`; the error value is
 usually a string.
 The ship commands reject with a `ShipError` object, `{ kind, message, remedy, output }`
@@ -644,7 +757,7 @@ with a `StoreError` object.
 **Capabilities** (`capabilities/default.json`, [ADR-0030](adr/0030-tauri-3-alpha-capability-scoped-fs.md)):
 from Tauri core only `core:event:allow-listen`, `core:event:allow-unlisten` and
 `core:webview:allow-internal-toggle-devtools` (the injected inspector shortcut), never `core:default`
-(pinned by `core_grants_are_events_and_the_devtools_shortcut`); one `allow-<command>` grant per app command the frontend calls (42 of the 46; the four registry commands with no frontend caller, `get_session`, `agent_shutdown`, `bus_send` and `bus_list_channels`, get none; nothing else is invocable; pinned by `app_commands_are_granted_one_by_one` against the `NOT_WIRED` list), `dialog:allow-open` and `dialog:allow-save` (no message box), and no `store:` permission (pinned by `no_store_plugin_permission_is_granted`); fs `read-file`, `read-dir`, `stat` and
+(pinned by `core_grants_are_events_and_the_devtools_shortcut`); one `allow-<command>` grant per app command the frontend calls (45 of the 49; the four registry commands with no frontend caller, `get_session`, `agent_shutdown`, `bus_send` and `bus_list_channels`, get none; nothing else is invocable; pinned by `app_commands_are_granted_one_by_one` against the `NOT_WIRED` list), `dialog:allow-open` and `dialog:allow-save` (no message box), and no `store:` permission (pinned by `no_store_plugin_permission_is_granted`); fs `read-file`, `read-dir`, `stat` and
 `write-file` with **no static path scope** (only what the user picks in a dialog), `fs:deny-default` and
 a deny list (app data, `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.config/gh`, `.claude`,
 `.codex`, `.git-credentials`, `.netrc`, `.npmrc`, `.pypirc`, `.cargo/credentials.toml`,
@@ -984,7 +1097,7 @@ total.
 | `read_file` / `write_file` commands | Absolute paths, canonicalized (symlinks, 8.3 short names) before the scope and deny checks; reads limited to the data directory and `$HOME`, writes to the data directory and `~/.swarm`; `swarm-config.json` and `swarm-secrets.json` (the API key), every path under `<data dir>/codex-home/` (the Codex workers' homes), the daemon token and its temp form, and eighteen home credential stores (`~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.config/gh`, `~/.claude`, `~/.codex`, `~/.git-credentials`, `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.cargo/credentials`, `~/.cargo/credentials.toml`, `~/.config/gcloud`, `~/AppData/Roaming/GitHub CLI`, `~/AppData/Roaming/gcloud`) are never accessible; the app's own state files in the data directory (`swarm-events.db`, `sessions.json`, `daemon.lock`, `swarm-settings.json`, `swarm-snapshots.json`, `swarm-templates.json`, and names with those prefixes) are never writable; Windows writes refuse `:`, a trailing `.` or space and device names; `Denied` remotely ([ADR-0035](adr/0035-ai-tool-approval-and-fs-scope.md)). |
 | Webview AI tools | Every tool that acts on the machine, `kill_worker` included, needs the user's per-call answer inside its own `execute`; session grants are exact to tool, worker and arguments ([ADR-0035](adr/0035-ai-tool-approval-and-fs-scope.md)). |
 | Provider permissions | Closed trust tiers, no bypass modes ([ADR-0015](adr/0015-trust-tiers-closed-vocabulary.md)). |
-| Git | No force push, no hook bypass, deny list, primary-checkout guard, secret redaction ([ADR-0009](adr/0009-ship-chain-structural-guarantees.md), [ADR-0012](adr/0012-single-git-runner.md)). |
+| Git | No force push, no hook bypass, deny list, primary-checkout guard, secret redaction; a thread's changes are read without obeying its repository ([Reading A Worktree](#reading-a-worktree)) ([ADR-0009](adr/0009-ship-chain-structural-guarantees.md), [ADR-0012](adr/0012-single-git-runner.md)). |
 | Data files | Atomic writes, quarantine of damaged files, owner-only config and token ([ADR-0026](adr/0026-rust-owns-config-and-sessions.md)). |
 
 See [SECURITY.md](../SECURITY.md) for the reporting policy.

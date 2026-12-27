@@ -74,12 +74,17 @@ interface WorkerStoreActions {
   readonly removeWorker: (id: string) => void;
   readonly appendOutput: (id: string, data: string) => void;
   /**
-   * Mirrors a worker's `worktreePath`/`branch` from the backend
-   * `worktree_created` event (see `#hooks/useWorkerEvents`). A no-op
-   * if the worker isn't (yet) in the store; `worker_spawned` is
+   * Mirrors a worker's `worktreePath`/`branch`, and in `from` where the
+   * tree came from, from the backend `worktree_created` event (see
+   * `#hooks/useWorkerEvents`). A no-op if the worker isn't (yet) in the store; `worker_spawned` is
    * emitted before `worktree_created`, so it normally is.
    */
-  readonly setWorktreeInfo: (id: string, worktreePath: string, branch: string) => void;
+  readonly setWorktreeInfo: (
+    id: string,
+    worktreePath: string,
+    branch: string,
+    from?: Pick<Worker, "repoRoot" | "baseCommit">,
+  ) => void;
 }
 
 /**
@@ -132,12 +137,13 @@ export const useWorkerStore = create<WorkerStoreState & WorkerStoreActions>()(
         });
       },
 
-      setWorktreeInfo(id, worktreePath, branch) {
+      setWorktreeInfo(id, worktreePath, branch, from = {}) {
         set((s) => {
           const w = s.workers.get(id);
           if (w) {
             w.worktreePath = worktreePath;
             w.branch = branch;
+            Object.assign(w, from);
           }
         });
       },

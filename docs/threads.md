@@ -340,6 +340,44 @@ A press counts only when all that applies to it holds. The cases named here are 
   wrote the link. It is drawn there without an `href`, so that a middle click or a drag cannot take the window to the
   page either. In a browser it opens a new tab. Words that do not say where a link leads are followed by its address.
 
+## A Thread That Began Before The Loaded Log
+
+The shared log holds the newest events of all threads. A thread whose beginning is not among them has a reader of its
+own (`ThreadHistory` in `history.ts`), which pages back through `worker_events` and hears the live events.
+
+- **An event that the log holds is on the page, or the page says that something is missing there.** The reader keeps the
+  spans of the log's seqs in which it holds every event of the thread. Only a proof adds one: a page, for the seqs that
+  this one call looked through and no others; live events that follow each other without a jump; and what the shared
+  log has loaded. What lies between two spans is a gap, and a tear in the recording. The next read asks for it, so nothing
+  has to remember that a jump was heard while a read was under way.
+- **A gap is called lost only after a read of it failed.** Until then the page says "Part Of This Thread Is Still Being
+  Read." (`closing`): a thread that is opened again can have one when the shared log was read anew and begins after what
+  was held. After a failure the alert stands until the gap is closed, also while the next jump has it read again; the
+  next visit and "Read It Again" start over. "Load Earlier Turns" asks for it too.
+- **What was heard after many jumps is taken in at once** (`#settle`). One such step goes through all the spans, and the
+  replay after a reconnect can jump thousands of times, because deltas are never logged.
+- **A page answers only for its own call.** `asOfSeq` counts for the call without `beforeSeq` that brought it. Taken from
+  a later call, further down, it would vouch for events that no call has looked at.
+- **What is shown is never older than the shared log.** `ThreadHistory.over` takes in what the shared log holds in the same
+  render, before any read, so a thread that is opened again shows how it went on while the read waits, and after it
+  failed. While the reader holds nothing that the shared log lacks, the shared recording itself is shown.
+- **What is held is never let go while the thread is open,** also when the shared log is read again and comes back with
+  less, so no turn leaves the screen. The pages of the last eight threads are kept for the next visit.
+- **What the page says of completeness is judged by the recording that it shows** (`recording` of `useThreadTurns`):
+  "At Least", the context and the cost, the turn that a kill ended, and what is missing. The shared log would call a
+  turn partial that is whole here, and knows nothing of a place that this reader could not read.
+- **A result that came cut says "Only The First 32 KB Are Here" under it** (`cut` of a step). `worker_events` cuts a
+  long one and marks its payload, for both providers alike. A copy that ends where the result ends has the sentence at
+  its end (`sayInCopies` in `StepRow.tsx`), because what is pasted would pass for the whole. Where the shared log or a
+  live event has the same row whole, that one takes the place of the cut one.
+- **`useThreadTurns.generated.test.tsx` holds what is shown, what is called missing and which results are cut against a
+  plain model,** over generated logs, dropped events, visits, a change of thread, failures, page borders and all of that
+  while a fold is under way. A failure names its case, and the same number makes the same case again. It replaces the
+  event bus and the reader of the shared log, and it judges neither the words of the page nor its cost: those have
+  cases of their own beside the code.
+- **The list is made of the shared log alone.** A row whose state that log cannot tell says "Not Read" (`unheard` in
+  `threads.ts`), also while its thread is open and was read whole by its own reader.
+
 ## Who Sends What Waits
 
 A message to a thread that works waits in a queue over the message box. The queue is this browser's, and no server

@@ -46,7 +46,10 @@ export function useWorkerEvents(): void {
       addMissingWorkers,
     } = useWorkerStore.getState();
     const gone = new Set<string>();
-    const edits = new Map<string, Partial<Pick<Worker, "state" | "worktreePath" | "branch">>>();
+    const edits = new Map<
+      string,
+      Partial<Pick<Worker, "state" | "worktreePath" | "branch" | "repoRoot" | "baseCommit">>
+    >();
 
     const forget = (workerId: string): void => {
       gone.add(workerId);
@@ -98,9 +101,11 @@ export function useWorkerEvents(): void {
         edits.set(workerId, { ...edits.get(workerId), state });
         updateState(workerId, state);
       }),
-      onEvent("worktree_created", ({ payload: { workerId, worktreePath, branch } }) => {
-        edits.set(workerId, { ...edits.get(workerId), worktreePath, branch });
-        setWorktreeInfo(workerId, worktreePath, branch);
+      onEvent("worktree_created", ({ payload }) => {
+        const { workerId, worktreePath, branch, repoRoot, baseCommit } = payload;
+        const from = { repoRoot, baseCommit };
+        edits.set(workerId, { ...edits.get(workerId), worktreePath, branch, ...from });
+        setWorktreeInfo(workerId, worktreePath, branch, from);
       }),
       onEvent("worker_killed", ({ payload }) => forget(payload.workerId)),
       onAttached(() => {
