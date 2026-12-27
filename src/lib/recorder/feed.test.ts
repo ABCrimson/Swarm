@@ -67,8 +67,9 @@ class FakeLog {
     for (const handler of [...this.#attached]) handler();
   }
 
-  get listening(): number {
-    return this.#listeners.size;
+  /** How many listen to it, and how many wait for it to attach. */
+  get listening(): readonly [number, number] {
+    return [this.#listeners.size, this.#attached.size];
   }
 
   /** Persists what the engine persists, then delivers; `lost` skips the delivery. */
@@ -351,6 +352,28 @@ describe("a read that failed", () => {
     expect(tries()).toBeLessThanOrEqual(8);
   });
 
+  it("is tried once a minute after the last pause, however much is heard, and anew from the first after a press", async () => {
+    const { log, feed, tries } = await failing();
+    const at: number[] = [];
+    let began = Date.now();
+    let seq = 12;
+    /** A jump each half second. */
+    const hear = async (ms: number) => {
+      at.length = 0;
+      for (began = Date.now(); Date.now() - began < ms; seq += 2) {
+        const had = tries();
+        log.emit(event(seq));
+        await vi.advanceTimersByTimeAsync(500);
+        if (tries() > had) at.push(Math.floor((Date.now() - began) / 1000));
+      }
+    };
+    await hear(320_000);
+    expect(at).toEqual([0, 1, 3, 7, 15, 31, 63, 123, 183, 243, 303]);
+    feed.retry();
+    await hear(70_000);
+    expect(at).toEqual([0, 1, 3, 7, 15, 31, 63]);
+  });
+
   it("brings what was missing to its place once it works, and closes the tears", async () => {
     const { log, feed, tries, works } = await failing();
     // What is heard and never recorded goes on before the jump.
@@ -421,7 +444,7 @@ describe("a read that failed", () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(feed.getState()).toMatchObject({ status: "ready", error: null });
     expect(seqs(feed)).toEqual(range(1, 10));
-    expect(log.listening).toBe(1);
+    expect(log.listening).toEqual([1, 1]);
   });
 });
 
@@ -431,7 +454,7 @@ describe("failing and stopping", () => {
     log.onRead = () => Promise.reject(new Error("Locked"));
     const feed = await follow(log);
     expect(feed.getState()).toMatchObject({ status: "failed", error: "Locked", recording: null });
-    expect(log.listening).toBe(0);
+    expect(log.listening).toEqual([0, 1]);
     log.onRead = () => {};
     feed.retry();
     expect(feed.getState()).toMatchObject({ status: "loading", error: null });
@@ -448,7 +471,7 @@ describe("failing and stopping", () => {
     log.emit(event(11));
     await settle();
     expect(changed).not.toHaveBeenCalled();
-    expect(log.listening).toBe(0);
+    expect(log.listening).toEqual([0, 0]);
     off();
   });
 
@@ -458,7 +481,7 @@ describe("failing and stopping", () => {
     feed.start();
     stop = feed.start();
     await settle();
-    expect(log.listening).toBe(1);
+    expect(log.listening).toEqual([1, 1]);
     expect(seqs(feed)).toEqual(range(1, 10));
   });
 });

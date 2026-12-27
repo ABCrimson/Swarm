@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { DomainEvent } from "#lib/event-bus";
 import { foldLog } from "#lib/recorder/recording";
-import { keepLeavers, noteBeginning, useBeginnings } from "#store/beginnings";
+import { keepLeavers, noteBeginning, noteName, useBeginnings } from "#store/beginnings";
 import type { Worker } from "#store/types";
 import { useWorkerStore } from "#store/workers";
 
@@ -58,6 +58,15 @@ describe("noteBeginning", () => {
     expect([...kept()]).toEqual([["t0", expect.objectContaining({ name: "t0" })]]);
     open("t1", "x".repeat(15_000));
     expect(kept().has("t1")).toBe(true);
+  });
+});
+
+describe("noteName", () => {
+  it("names a thread that has no name yet, and leaves the one that is known", () => {
+    useBeginnings.setState({ threads: new Map() });
+    noteName("t0", "Tides");
+    noteName("t0", "Buoys");
+    expect([...kept()]).toEqual([["t0", expect.objectContaining({ name: "Tides" })]]);
   });
 });
 
