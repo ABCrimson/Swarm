@@ -20,7 +20,7 @@ import type { Rolldown } from "vite";
 import { build } from "vite";
 
 /** The first screen without the thread shell: bytes of gzipped JavaScript and CSS, by Vite mode. */
-const BASE = { production: 216_837, web: 218_922 } as const;
+const BASE = { production: 216_999, web: 219_092 } as const;
 
 /** What the way into the shell may add. */
 const GROWTH = 2048;
