@@ -1,12 +1,12 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createStore, Provider } from "jotai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThreadComposer } from "#components/thread/ThreadComposer";
 import { agentCancel, agentSendTurn } from "#lib/tauri";
 import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
 import { RpcConnectionLostError } from "#lib/transport";
 import { useAgentSessionStore } from "#store/agent-sessions";
+import { useCompose } from "#store/compose";
 import { THREADS, threadRecording } from "#test/threads-fixture";
 
 vi.mock("#lib/tauri", async (original) => ({
@@ -39,13 +39,10 @@ const idle: ThreadRow = {
   facts: NO_FACTS,
 };
 
-let store: ReturnType<typeof createStore>;
 const view = (thread = idle, cost = "$0.20 So Far") => (
-  <Provider store={store}>
-    <main data-tile={thread.id}>
-      <ThreadComposer thread={thread} cost={cost} />
-    </main>
-  </Provider>
+  <main data-tile={thread.id}>
+    <ThreadComposer thread={thread} cost={cost} onGoOn={vi.fn()} />
+  </main>
 );
 const box = () => screen.getByRole("textbox", { name: "Message" });
 const bubbles = () =>
@@ -56,7 +53,8 @@ const bubbles = () =>
 
 describe("ThreadComposer", () => {
   beforeEach(() => {
-    store = createStore();
+    localStorage.clear();
+    useCompose.setState({ drafts: new Map(), refusals: new Map(), queues: new Map() });
     useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
     vi.mocked(agentSendTurn).mockReset().mockResolvedValue({ requestId: "r", seq: 1 });
     vi.mocked(agentCancel).mockReset().mockResolvedValue(undefined);
@@ -115,7 +113,7 @@ describe("ThreadComposer", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("keeps one draft for each thread, for as long as the window lives", async () => {
+  it("keeps one draft for each thread", async () => {
     const user = userEvent.setup();
     const other = { ...idle, id: "22222222-2222-4333-8444-555555555555" };
     const { rerender, unmount } = render(view());

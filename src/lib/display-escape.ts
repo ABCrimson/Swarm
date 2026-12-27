@@ -232,7 +232,20 @@ export function escapeForDisplay(value: string): string {
   return escapeWith(value, false);
 }
 
-/** The same for a text whose own lines stand where it is drawn (`white-space: pre-wrap`): only its line breaks stay. */
+/** A letter of a script that is written from right to left. */
+const RIGHT_TO_LEFT =
+  /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
+
+/**
+ * A name in a sentence of Swarm's own, safe to show. One with letters of a right-to-left script
+ * stands between isolates (U+2068, U+2069): the words around it would else change the order of its own.
+ */
+export function nameInSentence(name: string): string {
+  const shown = escapeForDisplay(name);
+  return RIGHT_TO_LEFT.test(shown) ? `\u2068${shown}\u2069` : shown;
+}
+
+/** `escapeForDisplay` for a text whose own lines stand where it is drawn (`white-space: pre-wrap`): only its line breaks stay. */
 export const escapeLines = (value: string): string =>
   value.split("\n").map(escapeForDisplay).join("\n");
 

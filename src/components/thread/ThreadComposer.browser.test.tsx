@@ -3,6 +3,7 @@
 
 import "#test/browser-styles";
 import "#styles/shell.css";
+import "#styles/rail.css";
 import { createStore, Provider } from "jotai";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
@@ -10,6 +11,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { ThreadTile } from "#components/thread/ThreadTile";
 import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
+import { useCompose } from "#store/compose";
 import { threadRecording } from "#test/threads-fixture";
 
 const recording = threadRecording();
@@ -47,13 +49,23 @@ const asks: ThreadRow = {
 let host: HTMLElement;
 let root: Root;
 
+/** Draws the thread with nothing typed yet. */
 async function draw(thread: ThreadRow, width: number, height: number): Promise<void> {
   await page.viewport(width, height);
+  localStorage.clear();
+  useCompose.setState({ drafts: new Map(), refusals: new Map(), queues: new Map() });
   flushSync(() =>
     root.render(
       <Provider store={createStore()}>
         <div data-frame="threads" data-depth="thread" className="shell">
-          <ThreadTile thread={thread} onBack={() => {}} onWorkers={() => {}} />
+          <ThreadTile
+            thread={thread}
+            rows={new Map()}
+            onBack={() => {}}
+            onAct={() => {}}
+            onGoOn={() => {}}
+            onWorkers={() => {}}
+          />
         </div>
       </Provider>,
     ),
@@ -124,6 +136,53 @@ it("grows by whole lines to two fifths of the window, and scrolls inside", async
   await expect.poll(() => text.element().clientHeight).toBe(312);
   expect(text.element().scrollHeight).toBeGreaterThan(1000);
 });
+
+it.each([
+  [320, 568],
+  [390, 844],
+  [760, 500],
+  [1280, 800],
+])(
+  "keeps the box, the way on and every message in reach over a long queue, at %s x %s",
+  async (width, high) => {
+    await draw({ ...asks, status: { kind: "idle", since: 0 } }, width, high);
+    const messages = Array.from({ length: 12 }, (_, at) => ({
+      ...{ id: `${at}`, text: `${at} ${"w".repeat(400)}`, at, sending: at === 0, now: false },
+    }));
+    const queue = { messages, held: "failed", why: "The Queue Is Full", sender: "gone" } as const;
+    flushSync(() => useCompose.setState({ queues: new Map([[asks.id, queue]]) }));
+    const region = page.getByRole("region", { name: "Queued Messages" }).element();
+    const list = region.querySelector("ol");
+    const inside = (element: Element | null, frame: DOMRect): boolean => {
+      const { top, bottom, left, right } = element?.getBoundingClientRect() ?? new DOMRect();
+      return (
+        top >= frame.top - 1 && bottom <= frame.bottom + 1 && left >= 0 && right <= frame.right
+      );
+    };
+    const whole = new DOMRect(0, 0, width, high);
+    for (const part of [composer(), region.querySelector(".queue-note"), list]) {
+      expect(inside(part, whole)).toBe(true);
+    }
+    expect(document.documentElement.scrollWidth).toBe(width);
+    const least = width < 760 ? 44 : 24;
+    const buttons = [...region.querySelectorAll("button")];
+    expect(buttons.map(({ textContent }) => textContent)).toHaveLength(2 + 11 * 3);
+    for (const button of buttons) {
+      button.focus();
+      // WebKit scrolls to it with one of the next frames.
+      await expect.poll(() => inside(button, list?.getBoundingClientRect() ?? whole)).toBe(true);
+      const { height: tall, width: wide } = button.getBoundingClientRect();
+      expect(Math.min(tall, wide)).toBeGreaterThanOrEqual(least);
+    }
+    // The text is cut after two lines, and its row is no higher.
+    const words = region.querySelector(".queued-text")?.getBoundingClientRect().height;
+    expect(words).toBe(40);
+    // Changed, the field has all the width, and the box stays where it is.
+    await page.getByRole("button", { name: "Edit" }).last().click();
+    await expect.element(page.getByRole("textbox", { name: "Change The Message" })).toHaveFocus();
+    expect(inside(composer(), whole)).toBe(true);
+  },
+);
 
 it.each([390, 1280])("draws the whole ring of a focused send button, at %s", async (width) => {
   await draw({ ...asks, status: { kind: "idle", since: 0 }, family: "idle" }, width, 844);

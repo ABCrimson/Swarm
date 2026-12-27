@@ -21,7 +21,10 @@ import type { Page } from "@playwright/test";
 export interface IpcScript {
   /** Fixed results per command name. */
   readonly replies?: Readonly<Record<string, unknown>>;
-  /** `read_config` results per config key (`swarm-config.json`, or the keychain for the API key). */
+  /**
+   * `read_config` results per config key (`swarm-config.json`, or the keychain for the API key).
+   * What the page writes takes their place, also after a reload.
+   */
   readonly config?: Readonly<Record<string, unknown>>;
   /** The persisted events `events_since` pages through, in seq order; what is emitted later joins them. */
   readonly log?: readonly DomainEventFrame[];
@@ -75,6 +78,8 @@ export async function installTauriIpc(page: Page, script: IpcScript = {}): Promi
       const listeners = new Map<string, Set<number>>();
       const calls: IpcProbe["calls"] = [];
       const written = [...log];
+      const KEPT = "swarm-e2e-config";
+      const kept: Record<string, unknown> = JSON.parse(sessionStorage.getItem(KEPT) ?? "{}");
       const spawned = new Map<unknown, unknown>();
       let nextId = 1;
 
@@ -101,7 +106,13 @@ export async function installTauriIpc(page: Page, script: IpcScript = {}): Promi
           }
           case "read_config": {
             const { key } = args;
-            return structuredClone(config[String(key)] ?? null);
+            return structuredClone(kept[String(key)] ?? config[String(key)] ?? null);
+          }
+          case "write_config": {
+            const { key, value } = args;
+            kept[String(key)] = structuredClone(value);
+            sessionStorage.setItem(KEPT, JSON.stringify(kept));
+            return null;
           }
           case "events_since": {
             const { afterSeq = 0, limit = pageLimit } = args;

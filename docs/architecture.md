@@ -88,7 +88,7 @@ Principles that hold throughout:
 | `crates/swarmd/` | The headless daemon: `auth`, `cli`, `exposure` (the plaintext exposure gate), `ws`, `serve_ui`, `stall` (the HTTP write-stall watch), and per-user service units in `service/`. |
 | `src-tauri/` | `swarm-desktop`, the Tauri shell: `lib.rs`, `startup.rs`, `lifecycle.rs`, `message_box.rs`, `quit_guard.rs`, `attention.rs`, `dialog_grants.rs`, `build.rs` (ACL manifest), `commands/{mod,native,command_list}.rs`, the test-only contract checks `capability_contract.rs`, `config_contract.rs` and `frontend_contract.rs`, `capabilities/default.json`, `tauri.conf.json`. |
 | `src/` | The frontend. `boot.ts` → `main.tsx` → `App.tsx`; `components/`, `hooks/`, `lib/`, `store/`, `pages/`, `workers/elk.worker.ts`, `styles/`, `test/`. |
-| `e2e/` | Playwright specs against the web build; no Tauri backend (the transcript and recorder specs stand one in at the IPC boundary, `e2e/tauri-ipc.ts`), and `serve-ui.spec.ts` drives the `--mode web` bundle against a stand-in for the `swarmd` socket (`e2e/swarmd-ws.ts`). Chromium by default locally, WebKit and Firefox as opt-in projects; CI runs the Chromium and WebKit projects with `--shuffle` ([e2e.md](e2e.md)). |
+| `e2e/` | Playwright specs against the web build; no Tauri backend (the transcript, recorder, thread and rail specs stand one in at the IPC boundary, `e2e/tauri-ipc.ts`), and `serve-ui.spec.ts` and `thread.serve-ui.spec.ts` drive the `--mode web` bundle against a stand-in for the `swarmd` socket (`e2e/swarmd-ws.ts`). Chromium by default locally, WebKit and Firefox as opt-in projects; CI runs the Chromium and WebKit projects with `--shuffle` ([e2e.md](e2e.md)). |
 | `biome-plugins/` | The raw-OKLCH GritQL plugins, their fixtures and `check-raw-oklch.ts` (`pnpm check:raw-oklch`). |
 | `scripts/`, `site/` | The React Compiler gate (`check-react-compiler.ts`), the first screen's weight gate (`check-first-screen.ts`), `sync-reference-repos.ts` (pinned upstream sources into the gitignored `.repos/`) and the documentation site build. |
 | `docs/` | This file, [api.md](api.md), [daemon.md](daemon.md), [adr/](adr/README.md), and the rest. |
@@ -537,7 +537,7 @@ The data directory is Tauri's app data directory for the bundle identifier
 | --- | --- | --- |
 | `swarm-events.db` (+ `-wal`, `-shm`) | Rust | The event log. |
 | `sessions.json` | Rust | `{"sessions": [...]}`; saved after every create, delete and membership change. |
-| `swarm-config.json` | Rust | `max_workers`, `agent_concurrency`, `default_repo_root`, `shipCoAuthoredBy`, namespaced `<store>:<key>` entries (a key an older build left here is moved to the secret store at startup and on access). Owner-only on Unix. |
+| `swarm-config.json` | Rust | `max_workers`, `agent_concurrency`, `default_repo_root`, `shipCoAuthoredBy`, `thread_facts` (what a person did to each thread: title, pin, settled, snoozed, how far it was read), namespaced `<store>:<key>` entries (a key an older build left here is moved to the secret store at startup and on access). Owner-only on Unix. |
 | `swarm-secrets.json` | Rust | `anthropic_api_key`, written only by a process that found no OS keychain at its start; the next start that has one reads it back into the keychain's `swarm`/`anthropic_api_key` entry (one per OS user, [ADR-0026](adr/0026-rust-owns-config-and-sessions.md)) and deletes it from the file. Owner-only on Unix. |
 | `codex-home/<worker id>/` | Rust | Each Codex worker's private `CODEX_HOME` (Swarm `config.toml` with Codex's built-in apps, remote-plugin, computer-use, browser (four features) and skill MCP-install features off, a copy of `auth.json`, Codex state); kept for `thread/resume` while the worker exists; `kill_worker` deletes it once the worker is gone (`CodexAdapter::remove_worker_home`; a kill that fails with the worker still registered keeps it); the next start deletes the homes of workers that are gone (`CodexAdapter::sweep_homes`) ([ADR-0038](adr/0038-agent-provider-trust-model.md)). |
 | `daemon.lock`, `daemon.lock.json` | Rust | The single-instance lock and who holds it. |
@@ -739,7 +739,9 @@ boot.
 
 `index.html` loads `src/boot.ts`, which awaits `ensureTemporal()` and only then imports `main.tsx`
 ([ADR-0031](adr/0031-temporal-polyfill-boot-entry.md)): where the webview has no `Temporal`,
-`temporal-polyfill` is installed (as its own chunk) before any module that uses it evaluates.
+`temporal-polyfill` is installed (as its own chunk) before any module that uses it evaluates. In a browser that has
+the page over plain http from another machine, `ensureRandomUUID()` fills in `crypto.randomUUID`, which only a secure
+context has.
 `main.tsx` preloads `swarm-settings.json` in the desktop shell and suspends on it with `use()`, so the
 first render already shows persisted settings, then renders `App`. `App` connects the event bus and mounts
 the app-wide subscriptions once (`useWorkerEvents`, `useAgentSessionEvents`,
@@ -864,13 +866,15 @@ in `src/lib/event-payloads.ts`; `onEvent("*", …)` receives every raw envelope;
 
 ### State
 
-Three tiers ([ADR-0027](adr/0027-three-tier-frontend-state.md)):
+Three tiers ([ADR-0027](adr/0027-three-tier-frontend-state.md)), and beside them what a person did to the threads and typed for them:
 
 | Tier | Where | Examples |
 | --- | --- | --- |
 | Domain (Zustand 5, immer, `subscribeWithSelector`) | `src/store/` | `workers`, `sessions`, `agent-sessions`, `worker-agents`, `provenance`, `system`, `ai` (webview queue and accounting), `message-history`, `custom-tools`, `logs` |
 | Ephemeral UI (Jotai) | `store/ui.ts` | selection, current page, panels, `causalityInspectorAtom`, `reducedMotionAtom` (starts from the OS setting and follows it), perf overlay |
-| Persisted preferences (Jotai `atomWithSettings`) | `store/ui.ts` over `store/persisted.ts` | theme, pane sizes, app settings, keybindings, selected model; `swarm-settings.json`, validated per key |
+| Persisted preferences (Jotai `atomWithSettings`) | `store/ui.ts` and `store/places.ts` over `store/persisted.ts` | theme, pane sizes, app settings, keybindings, selected model, open threads and how their list is drawn; `swarm-settings.json`, or the browser's own storage outside the desktop shell, validated per key |
+| The threads' own (Zustand 5) | `src/store/`, loaded with the threads | `thread-facts` (title, pin, settled, snoozed, seen: the server's `thread_facts`, read when the threads open or the window is shown again, and written field by field), `answers` (one answer for each request, whichever surface gives it), `starts` (threads that are being started), `heard-turns`, `notices` |
+| What is typed (Zustand 5) | `store/compose.ts` over `lib/page-store.ts` | the draft of each message box and the queue of each thread: the browser's own storage in both builds, never the server; one window sends a queue, the one that it names |
 
 Stores holding `Map`/`Set` call immer's `enableMapSet()` at module load. Provenance ingest bypasses
 immer.

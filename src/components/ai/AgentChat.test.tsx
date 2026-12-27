@@ -551,6 +551,20 @@ describe("AgentChat", () => {
     expect(agentPermissionRespond).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "req-press", "allow");
   });
 
+  it("ignores the click of a pointer that it never saw go down, and takes one that no pointer made", async () => {
+    render(<Harness />);
+    startSession("claude_code", { interactivePermissions: true });
+    const input = { command: "ls" };
+    fire("agent_permission_request", { turnId: "t1", requestId: "req", tool: "Bash", input });
+    await arm();
+    for (const name of ["Allow", "Deny"]) {
+      fireEvent.click(screen.getByRole("button", { name }), { detail: 1 });
+    }
+    expect(agentPermissionRespond).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Allow" }), { detail: 0 });
+    expect(agentPermissionRespond).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "req", "allow");
+  });
+
   it.each([
     ["Allow", "allow"],
     ["Deny", "deny"],

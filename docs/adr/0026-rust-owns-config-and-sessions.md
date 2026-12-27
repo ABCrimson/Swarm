@@ -36,7 +36,8 @@ Two owners, no overlap:
   (fresh temp file, owner-only `0600` on Unix, fsync, rename over the target, fsync the directory).
   Config keys are written sorted; every read-modify-write cycle is serialised by a process-wide lock;
   a session save takes its snapshot inside the lock, so an older autosave can never overwrite a newer
-  one. `swarm-config.json` holds `max_workers`, `agent_concurrency`, `default_repo_root` and
+  one. `swarm-config.json` holds `max_workers`, `agent_concurrency`, `default_repo_root`,
+  `thread_facts` (what a person did to each thread, written by `src/store/thread-facts.ts`) and
   `shipCoAuthoredBy`, plus the frontend's namespaced `<store>:<key>` entries; `anthropic_api_key` goes
   through the same functions but lives in the secret store (amendment below).
 - **Rust keeps the webview's `swarm-settings.json`, `swarm-snapshots.json` and
@@ -61,9 +62,10 @@ Two owners, no overlap:
 
 ## Consequences
 
-- Settings and snapshots exist only in the desktop webview; the browser build served by `swarmd` has
-  no persisted settings. The store files are opened only by the process that holds the data
-  directory's instance lock.
+- Snapshots exist only in the desktop webview. The browser build served by `swarmd` keeps its settings
+  in the browser's own storage, one JSON value per key, so they belong to that browser and not to the
+  daemon; where storage is blocked or full they last as long as the page. The store files are opened
+  only by the process that holds the data directory's instance lock.
 - A crash, kill or power loss leaves each file whole, as its last completed save wrote it; the changes
   made since that save are lost: normally those of the last 100 ms, more while changes keep arriving
   less than 100 ms apart (each one moves the save), and after a failed save every change until the

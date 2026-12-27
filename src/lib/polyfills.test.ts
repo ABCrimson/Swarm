@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { ensureTemporal } from "#lib/polyfills";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ensureRandomUUID, ensureTemporal } from "#lib/polyfills";
 import { formatClock, formatDateTime, formatElapsed, formatRelativeTime } from "#lib/time";
 
 // Node ships Temporal, so the rest of the suite runs on the native one.
@@ -56,5 +56,21 @@ describe("ensureTemporal", () => {
     expect(globalThis.Temporal).not.toBe(native);
     expect(new Date(0).toTemporalInstant().epochMilliseconds).toBe(0);
     expect(sample()).toEqual(expected);
+  });
+});
+
+describe("ensureRandomUUID", () => {
+  it("fills in crypto.randomUUID where a page has none, and leaves a native one alone", () => {
+    const { randomUUID } = crypto;
+    ensureRandomUUID();
+    expect(crypto.randomUUID).toBe(randomUUID);
+    vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
+    ensureRandomUUID();
+    const made = [crypto.randomUUID(), crypto.randomUUID()];
+    vi.unstubAllGlobals();
+    for (const id of made) {
+      expect(id).toMatch(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/);
+    }
+    expect(new Set(made).size).toBe(2);
   });
 });

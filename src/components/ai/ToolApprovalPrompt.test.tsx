@@ -1289,6 +1289,17 @@ describe("ToolApprovalPrompt arming", () => {
     expect(await second).toMatchObject({ success: false });
   });
 
+  it("drops the click of a pointer that it never saw go down, and takes one that no pointer made", async () => {
+    render(<ToolApprovalPrompt workerId={W} />);
+    const [result] = await show("/home/u/a.txt");
+    arm();
+    for (const name of BUTTONS)
+      fireEvent.click(screen.getByRole("button", { name }), { detail: 1 });
+    expect(getPendingToolApprovals()).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Allow Once" }), { detail: 0 });
+    expect(await result).toMatchObject({ success: true });
+  });
+
   it.each(["Deny", "Allow Once", "Allow For Session"])(
     "drops a press of %s held over a restart of the arming, by pointer and by key",
     async (name) => {

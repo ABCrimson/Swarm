@@ -31,6 +31,8 @@ const threads: Threads = {
   retry: vi.fn(),
   rows,
   order: railOrder(rows, []),
+  now: NOW,
+  slots: null,
 };
 
 describe("Home", () => {
@@ -65,18 +67,6 @@ describe("Home", () => {
     expect(screen.queryByRole("list")).toBeNull();
     expect(screen.queryByText(/Not Known/)).toBeNull();
     expect(screen.queryByText(/Classic View/)).toBeNull();
-  });
-
-  it("says where a thread comes from while there is none, and leaves the way there to the rail", () => {
-    render(
-      <Home
-        threads={{ ...threads, rows: new Map(), order: railOrder(new Map(), []) }}
-        onOpen={vi.fn()}
-      />,
-    );
-    expect(screen.getByText("A Thread Started In The Classic View Appears Here")).toBeVisible();
-    // Its foot has "Classic View" at every width.
-    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it.each(["loading", "failed"] as const)(

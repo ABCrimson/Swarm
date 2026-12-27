@@ -110,7 +110,7 @@ it("says the day beside the column from 1,120 px on, under the request before, a
     flushSync(() =>
       root.render(
         <>
-          <ThreadHeader thread={row} onBack={() => {}} />
+          <ThreadHeader thread={row} rows={new Map()} onBack={() => {}} onAct={() => {}} />
           <div className="scroller">
             <div className="turn-row">
               <Turn {...{ turn, day, beside }} status={null} root={null} partial={false} />
@@ -140,7 +140,7 @@ it("says the day beside the column from 1,120 px on, under the request before, a
     expect(Math.abs((words?.top ?? 0) - prompt.top)).toBeLessThanOrEqual(4);
     expect(box(".turn-row").right).toBeGreaterThanOrEqual(end);
     expect(box(".tile-runs").left).toBe(words?.left);
-    expect(box(".tile-line").right).toBe(end);
+    expect(box(".tile-head > :last-child").right).toBe(end);
     expect(at(width, null).below).toBe(below);
   }
   for (const [width, beside] of [
@@ -247,7 +247,16 @@ it.each([390, 640])("shows the reason of a denial beside a long command, %i px w
 it("begins every title on one axis, and the facts beside it on another, whoever runs the thread", () => {
   const facts = (width: number, more: Partial<ThreadRow>) => {
     host.style.inlineSize = `${width}px`;
-    flushSync(() => root.render(<ThreadHeader thread={{ ...row, ...more }} onBack={() => {}} />));
+    flushSync(() =>
+      root.render(
+        <ThreadHeader
+          thread={{ ...row, ...more }}
+          rows={new Map()}
+          onBack={() => {}}
+          onAct={() => {}}
+        />,
+      ),
+    );
     const title = host.querySelector("h1");
     const [first] = host.querySelectorAll(".tile-line > span");
     if (!title || !first) throw new Error("No header");

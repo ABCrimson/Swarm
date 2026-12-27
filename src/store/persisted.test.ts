@@ -46,6 +46,7 @@ const setAtom = atomWithSettings<ReadonlySet<string>>("test:set", new Set(), {
 
 describe("#store/persisted", () => {
   beforeEach(() => {
+    localStorage.clear();
     tauri.active = true;
     resetPersistedSettingsCache();
   });
@@ -71,7 +72,7 @@ describe("#store/persisted", () => {
     warn.mockRestore();
   });
 
-  it("does not touch the settings store outside the desktop shell", async () => {
+  it("keeps settings in the page's storage outside the desktop shell, and not in the file's", async () => {
     tauri.active = false;
     await preloadSettings();
     const store = createStore();
@@ -81,8 +82,24 @@ describe("#store/persisted", () => {
     await settingsWritesSettled();
     expect(settingsStore.entries).not.toHaveBeenCalled();
     expect(settingsStore.set).not.toHaveBeenCalled();
-    // Nothing persisted, so a fresh jotai store starts from the default.
+    expect(createStore().get(counterAtom)).toBe(5);
+    await removePersistedSetting("test:counter");
     expect(createStore().get(counterAtom)).toBe(1);
+    expect(settingsStore.delete).not.toHaveBeenCalled();
+  });
+
+  it("lasts as long as the page where storage is blocked or full, or holds something else", () => {
+    tauri.active = false;
+    localStorage.setItem("test:counter", "{");
+    expect(createStore().get(counterAtom)).toBe(1);
+    const refuse = () => {
+      throw new DOMException("Blocked", "SecurityError");
+    };
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(refuse);
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(refuse);
+    const store = createStore();
+    store.set(counterAtom, 5);
+    expect(store.get(counterAtom)).toBe(5);
   });
 
   it("falls back to the initial value when the persisted value fails its schema", () => {

@@ -10,7 +10,6 @@ import { errorMessage } from "#lib/is-error";
 import { DEFAULT_REPO_ROOT_KEY, getPersistedRepoRoot } from "#lib/project-root";
 import {
   AgentSpawnCommandError,
-  agentProbe,
   agentSpawn,
   DESKTOP_ONLY_REASON,
   hasCapability,
@@ -18,57 +17,25 @@ import {
   validateRepoRoot,
   writeConfig,
 } from "#lib/tauri";
+import {
+  AGENT_PROVIDERS,
+  type AgentProvider,
+  DEFAULT_MODEL,
+  MODEL_PLACEHOLDER,
+  probe,
+  sharedRead,
+  TRUST_TIERS,
+} from "#lib/thread/providers";
 import { nextWorkerName } from "#lib/worker-name";
 import { useWorkerStore } from "#store/workers";
 
 /** Where a new worker's chat runs: the webview's own Claude client, or an attached agent CLI. */
 type SpawnProvider = "webview_anthropic" | "claude_code" | "codex";
 
-/** Providers that attach an agent session (and take a model alias and trust tier). */
-type AgentProvider = Extract<SpawnProvider, "claude_code" | "codex">;
-
-const AGENT_PROVIDERS: readonly AgentProvider[] = ["claude_code", "codex"];
-
 const ALL_PROVIDERS = ["webview_anthropic", ...AGENT_PROVIDERS] as const;
 
 /** Why an agent provider cannot be used: `null` = available, a string = the reason. */
 type ProbeReasons = Readonly<Partial<Record<AgentProvider, string | null>>>;
-
-/**
- * Reads in flight, keyed by what they read (a provider's probe, the saved
- * project root). Each open of the dialog pins the promises it was handed
- * (see {@link SpawnWorkerDialog}); a settled read leaves the cache, so the
- * next open probes and reads afresh — an install or sign-in done while the
- * app runs is picked up — while reads that overlap (Strict Mode's double
- * mount) share one call.
- */
-const inFlight = new Map<string, Promise<unknown>>();
-
-function sharedRead<T>(key: string, read: () => Promise<T>): Promise<T> {
-  const cached = inFlight.get(key) as Promise<T> | undefined;
-  if (cached !== undefined) return cached;
-  const promise = read();
-  inFlight.set(key, promise);
-  void promise.then(() => {
-    if (inFlight.get(key) === promise) inFlight.delete(key);
-  });
-  return promise;
-}
-
-/** Probes `p`; it never rejects, since a failed probe is itself a reason to disable the provider. The reason is the CLI's or transport's own text, escaped for display. */
-function probeReason(p: AgentProvider): Promise<string | null> {
-  return sharedRead(`probe:${p}`, () =>
-    agentProbe(p).then(
-      (report) =>
-        report.available
-          ? null
-          : report.detail != null
-            ? escapeForDisplay(report.detail)
-            : `${PROVIDER_LABELS[p]} CLI Not Available`,
-      (err: unknown) => `Probe Failed: ${escapeForDisplay(errorMessage(err))}`,
-    ),
-  );
-}
 
 /** The saved project root as the dialog opens: the validated root (or `null`), and what went wrong reading it. */
 interface SavedRoot {
@@ -104,12 +71,15 @@ function readSavedRoot(): Promise<SavedRoot> {
   });
 }
 
+const reasonOf = (provider: AgentProvider): Promise<string | null> =>
+  probe(provider).then(({ reason }) => reason);
+
 /** What the dialog reads as it opens, pinned for that open. */
 function openReads(): {
   readonly probes: Readonly<Record<AgentProvider, Promise<string | null>>>;
   readonly savedRoot: Promise<SavedRoot>;
 } {
-  const probes = { claude_code: probeReason("claude_code"), codex: probeReason("codex") };
+  const probes = { claude_code: reasonOf("claude_code"), codex: reasonOf("codex") };
   return { probes, savedRoot: readSavedRoot() };
 }
 
@@ -162,74 +132,6 @@ interface SpawnWorkerDialogProps {
   /** Called with the new worker's id after a successful spawn, before the dialog closes. */
   readonly onSpawned?: (workerId: string) => void;
 }
-
-/**
- * Plain-language trust tiers, restating what each adapter configures
- * (`crates/swarm-core/src/agent/claude_code/tier.rs`, `agent/codex/tier.rs`).
- *
- * - Claude Code: Restricted = `--restricted` + `--permission-mode
- *   dontAsk` plus a deny list for the writing tools; Standard =
- *   `--permission-mode manual` (commands with side effects and file
- *   edits are asked of the human); Write-Enabled = `--permission-mode
- *   acceptEdits` (file edits and mkdir/touch/rm/rmdir/cp/sed in the
- *   working directory run, as do mv before Claude Code 2.1.340 and
- *   PowerShell's Set-Content, Add-Content, Clear-Content and Remove-Item
- *   where that tool is on; other commands are asked). Asks are answered
- *   from the worker's chat. Restricted has no command tools; Standard and
- *   Write-Enabled deny a few destructive Bash spellings, a convenience
- *   fence and not a boundary (`rm -fr` is not matched).
- * - Codex: Restricted = `approvalPolicy: "untrusted"` + read-only
- *   sandbox; Standard = `untrusted` + workspace-write sandbox;
- *   Write-Enabled = `on-request` + workspace-write. Codex's approval
- *   requests are answered from the worker's chat.
- */
-const TRUST_TIER_INFO = {
-  claude_code: {
-    restricted: {
-      label: "Restricted",
-      explanation: "Commands And File Writes Are Denied — Read-Only Exploration.",
-    },
-    standard: {
-      label: "Standard",
-      explanation:
-        "Reads Run; Commands With Side Effects And File Edits Ask You First. Common Spellings Of sudo And rm -rf Are Blocked Outright.",
-    },
-    write_enabled: {
-      label: "Write-Enabled",
-      explanation:
-        "File Edits And The Commands mkdir, touch, rm, rmdir, cp And sed Run In The Working Directory Without Asking, And So Do mv Before Claude Code 2.1.340 And PowerShell's Set-Content, Add-Content, Clear-Content And Remove-Item; Other Commands Ask You First. Common Spellings Of sudo And rm -rf Are Blocked Outright.",
-    },
-  },
-  codex: {
-    restricted: {
-      label: "Restricted",
-      explanation: "Every Gated Action Asks You First, And The Sandbox Is Read-Only.",
-    },
-    standard: {
-      label: "Standard",
-      explanation: "Every Gated Action Asks You First; File Writes Are Sandboxed To The Worktree.",
-    },
-    write_enabled: {
-      label: "Write-Enabled",
-      explanation:
-        "The Model Asks Only When It Decides To; File Writes Are Sandboxed To The Worktree.",
-    },
-  },
-} as const satisfies Record<
-  AgentProvider,
-  Record<TrustTier, { readonly label: string; readonly explanation: string }>
->;
-
-/** A model alias each CLI understands; Codex runs its own configured default when blank. */
-const DEFAULT_MODEL_ALIAS = { claude_code: "sonnet", codex: "" } as const satisfies Record<
-  AgentProvider,
-  string
->;
-
-const MODEL_PLACEHOLDER = {
-  claude_code: "E.g. Sonnet Or Opus",
-  codex: "Blank Uses Codex's Configured Default",
-} as const satisfies Record<AgentProvider, string>;
 
 function isAgentProvider(p: SpawnProvider): p is AgentProvider {
   return p === "claude_code" || p === "codex";
@@ -357,7 +259,7 @@ export function SpawnWorkerDialog({
     webviewReason === null ? "webview_anthropic" : "claude_code",
   );
   const [modelAliases, setModelAliases] = useState<Record<AgentProvider, string>>({
-    ...DEFAULT_MODEL_ALIAS,
+    ...DEFAULT_MODEL,
   });
   const [trustTier, setTrustTier] = useState<TrustTier>("standard");
   // The probes and the saved-root read, started once per open. Only the
@@ -614,7 +516,7 @@ export function SpawnWorkerDialog({
                 <legend className={`${FIELD_LABEL_CLASS} mb-2`}>Trust Tier</legend>
                 <div className="flex flex-col gap-1.5">
                   {TrustTierSchema.options.map((tier) => {
-                    const info = TRUST_TIER_INFO[agent][tier];
+                    const info = TRUST_TIERS[agent][tier];
                     const explanationId = `${titleId}-tier-${tier}`;
                     return (
                       <label key={tier} className={tierCardClass(trustTier === tier)}>

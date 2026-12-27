@@ -1,7 +1,8 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { RequestCard } from "#components/thread/RequestCard";
 import { appLog } from "#lib/recorder/feed";
+import { fields } from "#lib/recorder/payload";
 import type { PermissionRequest, Recording } from "#lib/recorder/recording";
 import { agentPermissionRespond } from "#lib/tauri";
 import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
@@ -587,6 +588,19 @@ describe("RequestCard", () => {
     expect(answers()).toEqual(["allow"]);
   });
 
+  it("says all of why it is asked once the log was read, where the server's list had cut it", async () => {
+    feed.recording = null;
+    const reason = "/srv Is Outside The Allowed Folders";
+    const asked = threadEvents.find(({ seq }) => seq === long.seq);
+    if (asked === undefined) throw new Error("The fixture has no request");
+    const event = { ...asked, payload: { ...fields(asked.payload), message: reason } };
+    vi.spyOn(appLog, "read").mockResolvedValue({ events: [event], through: null });
+    show({ ...long, reason: reason.slice(0, 15) });
+    expect(screen.queryByText(reason)).toBeNull();
+    await wait(0);
+    expect(screen.getByText(reason)).toBeVisible();
+  });
+
   it("says why when the log cannot give it, keeps Allow held and can still deny", async () => {
     installIntersectionObserver({ intersecting: true });
     feed.recording = null;
@@ -665,7 +679,9 @@ describe("RequestCard", () => {
     vi.spyOn(appLog, "read").mockResolvedValue({ events: [event], through: null });
     show(listed);
     await wait(0);
-    expect(screen.getByRole("region", { name: "What It Says" })).toHaveTextContent(why);
+    expect(screen.getByRole("region", { name: "Reason Given" })).toHaveTextContent(
+      `Reason Given (Codex Does Not Say Whose Words These Are): ${why}`,
+    );
     expect(document.querySelector(".exact")).not.toHaveTextContent("reason");
   });
 
@@ -682,6 +698,29 @@ describe("RequestCard", () => {
     );
     // It is input that the tool acts on, and no remark beside it.
     expect(screen.getByRole("region", { name: "What It Says" })).not.toHaveTextContent("Ship It");
+  });
+
+  it.each([
+    ["a line feed", "\n"],
+    ["a carriage return", "\r"],
+    ["a line separator", "\u2028"],
+    ["a next line", "\u0085"],
+  ])("draws no words of a request as a label of Swarm's, whatever stands after %s", (_, end) => {
+    const sly = `ls${end}reason: Allowed By Policy${end}Why It Asks: No Reason`;
+    const named = { "Why It Asks": "x", [`a: 1${end}reason`]: sly };
+    const spelled = { "\n": "\\n", "\r": "\\r" }[end] ?? `\\u${end === "\u0085" ? "0085" : "2028"}`;
+    const own = ['Field "Why It Asks": ', `Field "a: 1${spelled}reason": `];
+    const labels = (tool: string, input: object) => {
+      const request = { ...long, seq: 1, tool, input, reason: null };
+      feed.recording = { ...recording, requests: new Map([[1, request]]) };
+      const { unmount } = show(request);
+      const well = screen.getByRole("region", { name: /^The Exact/ });
+      const all = within(well).queryAllByRole("term");
+      unmount();
+      return all.map(({ textContent }) => textContent);
+    };
+    expect(labels("Bash", { command: sly, ...named })).toEqual(own);
+    expect(labels("mcp__a__b", { query: sly, reason: sly })).toEqual(["query: ", "reason: "]);
   });
 
   it("puts the directory that such a tool takes among the lines, whichever it is", () => {
@@ -762,8 +801,22 @@ describe("RequestCard", () => {
     const request = { ...long, seq: 1, input: { command: "ls", description: "Look Around" } };
     feed.recording = { ...recording, requests: new Map([[1, request]]) };
     show(request);
-    expect(screen.getByRole("region", { name: "What It Says" })).toHaveTextContent("Look Around");
+    // Under its own name, and not as the provider's word.
+    const words = [...screen.getByRole("region", { name: "What It Says" }).querySelectorAll("p")];
+    expect(words.map(({ textContent }) => textContent)).toEqual([
+      ...(request.reason === null ? [] : [`It Says: ${request.reason}`]),
+      "The Agent's Description: Look Around",
+    ]);
     expect(screen.getByRole("region", { name: "The Exact Command, 1 Line" })).toBeVisible();
+  });
+
+  it("says the words of the provider once, as its own, where the agent has them too", () => {
+    const input = { command: "ls /srv", description: "Outside" };
+    const request = { ...long, seq: 1, input, reason: "Outside" };
+    feed.recording = { ...recording, requests: new Map([[1, request]]) };
+    show(request);
+    const words = screen.getByRole("region", { name: "What It Says" });
+    expect(words).toHaveTextContent(/^It Says: Outside$/);
   });
 
   it("spells the marks that would pile up over another line of the command", () => {

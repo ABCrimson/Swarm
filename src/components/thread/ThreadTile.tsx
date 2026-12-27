@@ -1,13 +1,15 @@
 import { useAtomValue } from "jotai";
 import { Fragment, type RefObject, useLayoutEffect, useRef, useState } from "react";
+import type { ThreadAct } from "#components/shell/ThreadMenu";
 import { PassingButton } from "#components/thread/PassingButton";
+import { Quote } from "#components/thread/Quote";
 import { askTitle, RequestCard } from "#components/thread/RequestCard";
 import { ThreadComposer } from "#components/thread/ThreadComposer";
 import { ThreadHeader } from "#components/thread/ThreadHeader";
 import { ToLatest } from "#components/thread/ToLatest";
 import { Quiet, Turn, type TurnProps } from "#components/thread/Turn";
 import { useBeyond } from "#hooks/useBeyond";
-import { focusTile } from "#hooks/useHandOff";
+import { enterTile } from "#hooks/useHandOff";
 import { useRecorderFeed } from "#hooks/useRecorderFeed";
 import { type ThreadTurns, useThreadTurns } from "#hooks/useThreadTurns";
 import type { PermissionDecision } from "#lib/agent-events";
@@ -15,6 +17,7 @@ import { escapeForDisplay } from "#lib/display-escape";
 import { day } from "#lib/recorder/clock";
 import { appLog } from "#lib/recorder/feed";
 import { neverRan, type Recording } from "#lib/recorder/recording";
+import type { LeftOver } from "#lib/thread/actions";
 import { holdLine } from "#lib/thread/hold";
 import { pagesOf, type TurnPage } from "#lib/thread/pages";
 import type { ThreadStatus } from "#lib/thread/status";
@@ -22,6 +25,7 @@ import type { ThreadRow } from "#lib/thread/threads";
 import { contextOf, killedTurn, type ThreadTurn } from "#lib/thread/turns";
 import { costLine } from "#lib/thread/words";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
+import { type ThreadQueue, useCompose } from "#store/compose";
 import { readingPlacesAtom } from "#store/places";
 
 const DECIDED: Readonly<Record<PermissionDecision, string>> = {
@@ -354,17 +358,34 @@ function answeredIn(
     : null;
 }
 
+/** `log` without this window's messages that stand in the queue as "Sent?": there a person decides on them. */
+function withoutQueued(log: ThreadTurns, queue: ThreadQueue | undefined): ThreadTurns {
+  const queued = new Set(queue?.messages.map(({ id }) => id));
+  const turns = log.turns.filter(
+    ({ unstarted, prompt }) => unstarted !== "lost" || !queued.has(prompt?.own ?? ""),
+  );
+  return turns.length === log.turns.length ? log : { ...log, turns };
+}
+
 /** One thread: what it is, what it did, what it asks, and what is said to it next. */
 export function ThreadTile({
   thread,
+  rows,
   waiting = 0,
   onBack,
+  onAct,
+  onGoOn,
   onWorkers,
 }: {
   readonly thread: ThreadRow;
+  /** All threads, as in `ThreadMenu`. */
+  readonly rows: ReadonlyMap<string, ThreadRow>;
   /** How many other threads need you. */
   readonly waiting?: number;
   readonly onBack: () => void;
+  readonly onAct: (thread: ThreadRow, act: ThreadAct) => void;
+  /** Leads an ended thread on in a new one. */
+  readonly onGoOn: (left: LeftOver) => void;
   /** To the Workers page of the classic view. */
   readonly onWorkers: () => void;
 }): React.ReactElement {
@@ -375,7 +396,10 @@ export function ThreadTile({
   const elsewhere = ELSEWHERE[kind];
   const request = status.kind === "needs_you" && elsewhere === undefined ? status.request : null;
   const { recording } = useRecorderFeed(appLog).state;
-  const log = useThreadTurns(id);
+  const queue = useCompose((s) => s.queues.get(id));
+  const known = useThreadTurns(id);
+  // Under a question, and in a thread that has ended, the queue gives way to the transcript.
+  const log = request === null && thread.open !== false ? withoutQueued(known, queue) : known;
   const answered = request === null ? answeredIn(log.turns) : null;
   /** This window's own messages that stand in the transcript. */
   const standing = new Set(log.turns.flatMap(({ prompt }) => prompt?.own ?? []));
@@ -396,16 +420,13 @@ export function ThreadTile({
   useLayoutEffect(() => {
     // A dialog over both frames gives its focus back by itself.
     if (document.activeElement?.closest('dialog, [role="dialog"]')) return;
-    const tile = tileRef.current;
-    const question = tile?.querySelector<HTMLElement>("[data-ask] .exact");
-    if (question) question.focus({ preventScroll: true });
-    else focusTile(tile);
+    enterTile(tileRef.current);
   }, [id]);
 
   return (
     // A press on its words takes the focus to the tile, never to `<body>`.
     <main ref={tileRef} className="tile" data-tile={id} tabIndex={-1}>
-      <ThreadHeader thread={thread} waiting={waiting} onBack={onBack} />
+      <ThreadHeader {...{ thread, rows, waiting, onBack, onAct }} />
       {/* A question that comes while the thread is open takes no focus, so it is said, and so is
           the answer, with which the card goes. A line that stands before its words come is read
           out; the key makes the next question, in the same words, a new one. */}
@@ -430,8 +451,21 @@ export function ThreadTile({
       ) : (
         <Dock key={`dock-${id}`}>
           {request !== null && <RequestCard key={request.seq} thread={thread} request={request} />}
-          <ThreadComposer thread={thread} cost={cost} standing={standing} />
+          <ThreadComposer
+            thread={thread}
+            cost={cost}
+            standing={standing}
+            onGoOn={(unsent) => {
+              // One whose words are missing is the last message all the same.
+              const { text = null, cutFrom = null } =
+                log.turns.findLast(({ wordless }) => wordless !== "nobody")?.prompt ?? {};
+              onGoOn({ request: text, isCut: cutFrom !== null, unsent });
+            }}
+          />
         </Dock>
+      )}
+      {elsewhere === undefined && thread.open !== false && (
+        <Quote key={`quote-${id}`} thread={id} tileRef={tileRef} />
       )}
     </main>
   );

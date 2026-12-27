@@ -39,18 +39,19 @@ const PRESSES = ["pointerdown", "keydown", "click"] as const;
  * whatever is under the pointer, so browser permission prompts restart their
  * delay on focus too. Focus moving inside the page is not a window focus
  * event, and a document going hidden leaves the call as it is. It runs too
- * when any `<dialog>` fires `cancel` or `close`, and when the command palette
- * closes: a call that arrives under a modal dialog or the palette arms behind
- * it, and the press that dismisses it (a backdrop click, Escape, a palette
- * item chosen over the buttons) would otherwise reach a button nobody could
- * read. The palette is a Radix dialog, not a `<dialog>`, and fires neither
- * event, so its open atom is watched instead. `cancel` comes before the
- * second click of a double click on the backdrop where the engine has
- * `closedby`; `close` is queued and arrives up to a frame later, so a press
- * between a `close()` call (a dialog's own button, or the backdrop fallback
- * where `closedby` is missing) and that event is not covered. A button that
- * has focus when a restart disables it loses focus to the page, and it does
- * not come back on arming; Tab continues from the button's place.
+ * when any `<dialog>` fires `cancel` or `close`, when a popover begins to
+ * close (its `beforetoggle`), and when the command palette closes: a call that
+ * arrives under a modal dialog, a menu or the palette arms behind it, and the
+ * press that dismisses it (a backdrop click, Escape, an entry chosen over the
+ * buttons) would otherwise reach a button nobody could read. The palette is a
+ * Radix dialog, not a `<dialog>`, and fires none of these, so its open atom is
+ * watched instead. `cancel` comes before the second click of a double click on
+ * the backdrop where the engine has `closedby`; `close` is queued and arrives
+ * up to a frame later, so a press between a `close()` call (a dialog's own
+ * button, or the backdrop fallback where `closedby` is missing) and that event
+ * is not covered. A button that has focus when a restart disables it loses
+ * focus to the page, and it does not come back on arming; Tab continues from
+ * the button's place.
  *
  * `armed` draws the buttons; `armedNow` is the arming at this moment, which
  * an answer and a press read. A restart from outside an input event renders
@@ -116,6 +117,9 @@ export function useArmed(moving?: React.RefObject<Element | null>): {
       look();
       watch = requestAnimationFrame(everyFrame);
     };
+    const onToggle = ({ newState }: ToggleEvent): void => {
+      if (newState === "closed") restart();
+    };
     const onVisibility = (): void => {
       if (document.visibilityState === "visible") restart();
     };
@@ -127,9 +131,10 @@ export function useArmed(moving?: React.RefObject<Element | null>): {
     }
     window.addEventListener("focus", restart);
     document.addEventListener("visibilitychange", onVisibility);
-    // A dialog's cancel and close do not bubble, so they are captured.
+    // None of the three bubbles, so they are captured.
     document.addEventListener("cancel", restart, true);
     document.addEventListener("close", restart, true);
+    document.addEventListener("beforetoggle", onToggle, true);
     const unsubscribePalette = store.sub(commandPaletteOpenAtom, () => {
       if (!store.get(commandPaletteOpenAtom)) restart();
     });
@@ -140,6 +145,7 @@ export function useArmed(moving?: React.RefObject<Element | null>): {
       document.removeEventListener("visibilitychange", onVisibility);
       document.removeEventListener("cancel", restart, true);
       document.removeEventListener("close", restart, true);
+      document.removeEventListener("beforetoggle", onToggle, true);
       unsubscribePalette();
       disarm();
     };

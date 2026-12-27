@@ -22,6 +22,11 @@ export interface PaletteCommand {
 /** The commands of a frame that loads after the first screen, for as long as it is on screen. */
 export const frameCommandsAtom = atom<readonly PaletteCommand[]>([]);
 
+/** Those of the threads' frame that follow what it shows, read each time the palette opens. */
+export const shellCommandsAtom = atom<{ readonly read: () => readonly PaletteCommand[] } | null>(
+  null,
+);
+
 /** Currently selected worker UUID, or `null` if none selected. */
 export const selectedWorkerIdAtom = atom<string | null>(null);
 

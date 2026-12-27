@@ -1,22 +1,82 @@
-import { useState } from "react";
-import { RailRow } from "#components/shell/RailRow";
+import { useAtomValue, useSetAtom } from "jotai";
+import {
+  createContext,
+  type RefObject,
+  use,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { RailFoot } from "#components/shell/RailFoot";
+import { RailRequest } from "#components/shell/RailRequest";
+import { ageOf, RailRow } from "#components/shell/RailRow";
+import { type MenuAct, type ThreadAct, ThreadMenu } from "#components/shell/ThreadMenu";
+import { ARMING_DELAY_MS } from "#hooks/useArmed";
 import { useNow } from "#hooks/useNow";
+import { useSteadyList } from "#hooks/useSteadyList";
 import type { Threads } from "#hooks/useThreads";
-import type { Section } from "#lib/thread/threads";
-
-/** A settled thread's section has no name: nothing settles one. */
-const NAMES: Partial<Record<Section, string>> = {
-  needs_you: "Needs You",
-  working: "Working",
-  finished: "Finished",
-  quiet: "Quiet",
-};
-
-/** Where a thread comes from, for whoever has none. */
-export const FIRST_THREAD = "A Thread Started In The Classic View Appears Here";
+import { escapeForDisplay } from "#lib/display-escape";
+import { formatBinding } from "#lib/keybindings";
+import type { PermissionRequest } from "#lib/recorder/recording";
+import { rename } from "#lib/thread/actions";
+import { isBound, rowKey } from "#lib/thread/keys";
+import {
+  isOpen,
+  projectNames,
+  projectOf,
+  type RailFamily,
+  type RailGroup,
+  railGroups,
+  shownIds,
+} from "#lib/thread/rail";
+import type { ThreadRow } from "#lib/thread/threads";
+import { frameAtom } from "#store/places";
+import { useThreadFacts } from "#store/thread-facts";
+import { commandPaletteOpenAtom, keybindingsAtom } from "#store/ui";
 
 /** An age under a minute is in seconds. */
 const TICK_MS = 1000;
+/** So many rows have a digit that opens them. */
+const DIGITS = 9;
+
+const Now = createContext(0);
+
+/** The time for the rows under it: when a second passes, only what reads it is rendered. */
+function Clock({ children }: { readonly children: React.ReactNode }): React.ReactElement {
+  return <Now value={useNow(TICK_MS)}>{children}</Now>;
+}
+
+/** When a row got the focus that no person put there. */
+const cameAt = new WeakMap<HTMLElement, number>();
+
+/** Whether a press on `row` may have been meant for what had the focus before it. One that comes too early begins the wait again. */
+function isTooEarly(row: HTMLElement): boolean {
+  const at = cameAt.get(row);
+  if (at === undefined || performance.now() - at >= ARMING_DELAY_MS) return false;
+  cameAt.set(row, performance.now());
+  return true;
+}
+
+/** Brings `block` whole into the list. Whether it had to move: then nobody has read it where it is. */
+function bringsIntoSight(block: Element): boolean {
+  const { top } = block.getBoundingClientRect();
+  block.scrollIntoView({ block: "nearest" });
+  return Math.abs(block.getBoundingClientRect().top - top) > 1;
+}
+
+/** A key that is still down types nothing into what has the focus next, until any other press. */
+function muteWhileDown({ code }: KeyboardEvent): void {
+  const down = new AbortController();
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.repeat && event.code === code) event.preventDefault();
+      else down.abort();
+    },
+    { signal: down.signal, capture: true },
+  );
+}
 
 /**
  * Focuses a button of the rail and brings it into sight. WebKit scrolls to what
@@ -28,11 +88,16 @@ function focusInSight(target: HTMLElement | null | undefined): void {
   target?.scrollIntoView({ block: "nearest" });
 }
 
-/** Puts the focus on the rail's one Tab stop, or on its first button while it has no rows; `still` scrolls nothing. */
+/**
+ * Puts the focus on the rail's one Tab stop, or on its first button while it has no rows; `still` scrolls
+ * nothing. Nobody chose that row, so A and D answer nothing there for a while (`isTooEarly`). The text of a question takes the focus too, and stands before the rows under it.
+ */
 export function focusRail(rail: Element | null | undefined, still = false): void {
   // Two lookups: one selector for both would find whichever stands first.
   const target =
-    rail?.querySelector<HTMLElement>('[tabindex="0"]') ?? rail?.querySelector("button");
+    rail?.querySelector<HTMLElement>('[data-thread][tabindex="0"]') ??
+    rail?.querySelector("button");
+  if (target && target !== document.activeElement) cameAt.set(target, performance.now());
   if (still) target?.focus({ preventScroll: true });
   else focusInSight(target);
 }
@@ -53,6 +118,13 @@ function rowAfter(key: string, index: number, count: number): number | null {
   }
 }
 
+/** The thread whose row `target` is; undefined for anything else. */
+function threadOf(target: EventTarget | null | undefined): string | undefined {
+  if (!(target instanceof HTMLElement)) return undefined;
+  const { thread } = target.dataset;
+  return thread;
+}
+
 /** The arrow keys, Home and End move over the rows of every section and stop at the ends. */
 function onRowsKeyDown(event: React.KeyboardEvent<HTMLElement>): void {
   const { target } = event;
@@ -66,37 +138,322 @@ function onRowsKeyDown(event: React.KeyboardEvent<HTMLElement>): void {
   focusInSight(rows[next]);
 }
 
-/** Every thread by what it needs, with the way home and the way back to the classic view. */
+/** A group of threads under its name. One that is put away is that line alone until it is opened. */
+function Group({
+  group,
+  open,
+  onFold,
+  children,
+}: {
+  readonly group: RailGroup;
+  readonly open: boolean;
+  readonly onFold: (key: string) => void;
+  readonly children: React.ReactNode;
+}): React.ReactElement {
+  const id = useId();
+  const name = escapeForDisplay(group.name);
+  return (
+    <section aria-labelledby={id}>
+      <h2 id={id}>
+        {group.folds ? (
+          <button
+            type="button"
+            className="rail-fold"
+            aria-expanded={open}
+            onClick={() => onFold(group.key)}
+          >
+            {name}
+          </button>
+        ) : (
+          name
+        )}
+      </h2>
+      {open && <ul>{children}</ul>}
+    </section>
+  );
+}
+
+/** What a row of the list draws and does, beside what its thread says. */
+interface RowView {
+  readonly current: boolean;
+  readonly tabbable: boolean;
+  readonly unread: boolean;
+  readonly project: string | null;
+  readonly dense: boolean;
+  readonly digit: number | null;
+  readonly hasMenu: boolean;
+  readonly isRenamed: boolean;
+  /** Of a sub-agent that a person put away, in an open family: "Settled" or "Snoozed". */
+  readonly away: string | null;
+}
+
+/** One thread of the list, with its question under it: here, so that only its age hangs on the clock. */
+function Thread({
+  row,
+  view: { isRenamed, ...view },
+  ask,
+  still,
+  onOpen,
+  onMenu,
+  onRenamed,
+  children,
+}: {
+  readonly row: ThreadRow;
+  readonly view: RowView;
+  readonly ask: PermissionRequest | undefined;
+  /** A menu hangs on a row of the list. */
+  readonly still: boolean;
+  readonly onOpen: (id: string) => void;
+  readonly onMenu: (id: string, source: HTMLElement, held: boolean) => void;
+  readonly onRenamed: (row: ThreadRow, typed: string | null, stay: boolean) => void;
+  /** The threads that it started. */
+  readonly children?: React.ReactNode;
+}): React.ReactElement {
+  const age = ageOf(row, use(Now), view.unread);
+  return (
+    <RailRow
+      {...view}
+      row={row}
+      asked={ask !== undefined}
+      age={age}
+      onOpen={onOpen}
+      onMenu={(source, held) => onMenu(row.id, source, held)}
+      onRenamed={isRenamed ? (typed, stay) => onRenamed(row, typed, stay) : undefined}
+    >
+      {ask !== undefined && (
+        <RailRequest
+          key={ask.seq}
+          thread={row}
+          request={ask}
+          over={row.status.kind !== "needs_you" || row.status.request.seq !== ask.seq}
+          still={still}
+        />
+      )}
+      {children}
+    </RailRow>
+  );
+}
+
+/**
+ * Every thread by what it needs or by its project, with its question under it. The list stands still
+ * under a pointer that is at work in it (`useSteadyList`).
+ */
 export function Rail({
   threads,
   focused,
+  isNew = false,
+  numbered,
+  heldRef,
   onOpen,
+  onAsk,
+  onAct,
+  onNew,
   onHome,
   onClassic,
 }: {
   readonly threads: Threads;
   /** The open thread's id; null while none is open. */
   readonly focused: string | null;
+  /** Whether the page that starts a thread is open. */
+  readonly isNew?: boolean;
+  /** Whether the first rows show the digits that open them. */
+  readonly numbered: boolean;
+  /** Whether a control of the frame has the focus (`ThreadShell`). */
+  readonly heldRef: RefObject<boolean>;
   readonly onOpen: (id: string) => void;
+  /** Leads to a question that is not in the list, because it is asked in its thread. */
+  readonly onAsk: (id: string) => void;
+  readonly onAct: (row: ThreadRow, act: ThreadAct) => void;
+  readonly onNew: () => void;
   readonly onHome: () => void;
   readonly onClassic: () => void;
 }): React.ReactElement {
   const { status, rows, order, retry } = threads;
-  const now = useNow(TICK_MS);
+  const { dense, byProject } = useAtomValue(frameAtom);
+  const setPalette = useSetAtom(commandPaletteOpenAtom);
+  const bindings = useAtomValue(keybindingsAtom);
+  const isUnsaved = useThreadFacts((s) => s.status === "failed");
+  const listRef = useRef<HTMLDivElement>(null);
   // The row that had the focus last is the Tab stop; opening a thread from elsewhere makes it that one.
   const [stop, setStop] = useState(focused);
-  const [opened, setOpened] = useState(focused);
-  if (focused !== opened) {
-    setOpened(focused);
+  const [was, setWas] = useState(focused);
+  if (focused !== was) {
+    setWas(focused);
     if (focused !== null) setStop(focused);
   }
-  const sections = [...order].flatMap(([section, ids]) => {
-    const name = NAMES[section];
-    const shown = ids.flatMap((id) => rows.get(id) ?? []);
-    return name === undefined || shown.length === 0 ? [] : [{ section, name, shown }];
-  });
-  const ids = sections.flatMap(({ shown }) => shown.map(({ id }) => id));
+  /** The groups and the families that a person opened. */
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const [menu, setMenu] = useState<{
+    readonly id: string;
+    readonly source: HTMLElement;
+    readonly held: boolean;
+  } | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  /** A key ended the change of a title: its row takes the focus back once it is there. */
+  const backRef = useRef(false);
+  // Both are drawn from the row, and leave with it.
+  if (menu !== null && !rows.has(menu.id)) setMenu(null);
+  if (renaming !== null && !rows.has(renaming)) setRenaming(null);
+
+  const { groups, letGo } = useSteadyList(
+    railGroups(rows, order, {
+      now: threads.now,
+      byProject,
+      onScreen: new Set(focused === null ? [] : [focused]),
+      opened,
+    }),
+    rows,
+    listRef,
+    // A digit names what stands beside it, a menu hangs on its row, and a title is changed in it.
+    numbered || menu !== null || renaming !== null,
+  );
+  const ids = shownIds(groups, opened);
+  const [stood, setStood] = useState(ids);
+  if (stood.join() !== ids.join()) {
+    setStood(ids);
+    const at = stop === null ? -1 : stood.indexOf(stop);
+    if (at !== -1 && !ids.includes(stood[at] ?? "")) {
+      // The row with the Tab stop left: the next one down that is still there has it, else the next one up.
+      const near = [...stood.slice(at + 1), ...stood.slice(0, at).reverse()];
+      setStop(near.find((id) => ids.includes(id)) ?? null);
+    }
+  }
   const tabbable = [stop, focused].find((id) => id !== null && ids.includes(id)) ?? ids[0];
+
+  // A thread whose state changes gets a new row in another section, or leaves
+  // the list of who needs you: the focus that its old row had goes to the Tab stop.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs again whenever a row may have left, here or on the first page
+  useLayoutEffect(() => {
+    const isBack = backRef.current;
+    backRef.current = false;
+    if (isBack || (heldRef.current && document.activeElement === document.body)) {
+      focusRail(listRef.current?.closest(".rail"), true);
+    }
+  }, [groups, order, renaming]);
+
+  const answer = (row: ThreadRow, which: "allow" | "deny"): void => {
+    const block = listRef.current?.querySelector(`[data-rail-ask="${row.id}"]`);
+    if (!block) {
+      if (row.status.kind === "needs_you") onAsk(row.id);
+    } else if (!bringsIntoSight(block)) {
+      // One gate for the key and for the button: a click that no pointer began.
+      block.querySelector<HTMLElement>(`[data-answer="${which}"]`)?.click();
+    }
+  };
+  const act = (row: ThreadRow, key: MenuAct): void => {
+    letGo();
+    if (key === "rename") setRenaming(row.id);
+    else onAct(row, key);
+  };
+  const onKeyDown = (event: React.KeyboardEvent<HTMLElement>): void => {
+    // The Enter that did something is still down, and would go on with whatever has the focus next.
+    if (event.repeat && event.key === "Enter") {
+      event.preventDefault();
+      return;
+    }
+    const { target, nativeEvent } = event;
+    if (isBound(nativeEvent, bindings)) return;
+    const row = rows.get(threadOf(target) ?? "");
+    const key = row === undefined ? null : rowKey(nativeEvent);
+    if (row === undefined || key === null) {
+      onRowsKeyDown(event);
+      return;
+    }
+    event.preventDefault();
+    muteWhileDown(nativeEvent);
+    if (key !== "allow" && key !== "deny") act(row, key);
+    else if (target instanceof HTMLElement && !isTooEarly(target)) answer(row, key);
+  };
+  const unfold = (key: string): void => {
+    letGo();
+    setOpened((now) => (now.has(key) ? now.difference(new Set([key])) : new Set([...now, key])));
+  };
+  const openMenu = (id: string, source: HTMLElement, held: boolean): void => {
+    setMenu({ id, source, held });
+  };
+  const renamed = (row: ThreadRow, typed: string | null, stay: boolean): void => {
+    letGo();
+    setRenaming(null);
+    if (stay) {
+      setStop(row.id);
+      backRef.current = true;
+    }
+    if (typed !== null) rename(row, typed);
+  };
+
+  const folders = [...rows.values()].map(projectOf).filter((path) => path !== null);
+  const names = projectNames(folders);
+  const projectName = (row: ThreadRow | undefined): string | null => {
+    const path = row === undefined || byProject || names.size < 2 ? null : projectOf(row);
+    return path === null ? null : escapeForDisplay(names.get(path) ?? path);
+  };
+  const thread = (
+    id: string,
+    { asks, away }: RailFamily,
+    project: string | null,
+    under?: React.ReactNode,
+  ): React.ReactNode => {
+    const row = rows.get(id);
+    if (row === undefined) return null;
+    const at = ids.indexOf(id);
+    return (
+      <Thread
+        key={id}
+        row={row}
+        view={{
+          current: id === focused,
+          tabbable: id === tabbable,
+          unread: status !== "ready" && row.lastSeq === 0,
+          project,
+          dense,
+          digit: numbered && at < DIGITS ? at + 1 : null,
+          hasMenu: menu?.id === id,
+          isRenamed: renaming === id,
+          away: away?.[id] ?? null,
+        }}
+        ask={asks.find(({ worker }) => worker === id)}
+        still={menu !== null}
+        onOpen={onOpen}
+        onMenu={openMenu}
+        onRenamed={renamed}
+      >
+        {under}
+      </Thread>
+    );
+  };
+  const family = (one: RailFamily): React.ReactNode => {
+    const { id, under, more, fewer } = one;
+    const project = projectName(rows.get(id));
+    const count = more.length;
+    return thread(
+      id,
+      one,
+      project,
+      (under.length > 0 || count > 0) && (
+        <ul className="rail-under">
+          {under.map((child) => {
+            // It is where its parent is, unless its own name says something else.
+            const own = projectName(rows.get(child));
+            return thread(child, one, own === project ? null : own);
+          })}
+          {(count > 0 || fewer) && (
+            <li key="more">
+              <button
+                type="button"
+                className="rail-more"
+                aria-expanded={count === 0}
+                onClick={() => unfold(id)}
+              >
+                {count > 0 ? `${count} More` : "Fewer"}
+              </button>
+            </li>
+          )}
+        </ul>
+      ),
+    );
+  };
+  const hanging = menu === null ? undefined : rows.get(menu.id);
+  const shortcut = formatBinding(bindings.commandPalette);
 
   return (
     <nav className="rail" aria-label="Threads">
@@ -104,7 +461,7 @@ export function Rail({
         <button
           type="button"
           className="brand"
-          aria-current={focused === null ? "page" : undefined}
+          aria-current={focused === null && !isNew ? "page" : undefined}
           onClick={onHome}
         >
           <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
@@ -112,23 +469,48 @@ export function Rail({
           </svg>
           Swarm
         </button>
+        <button
+          type="button"
+          className="rail-link"
+          aria-haspopup="dialog"
+          // The shortcut's "Ctrl" is either of the two.
+          aria-keyshortcuts={["Control", "Meta"]
+            .map((name) => shortcut.replace(/^Ctrl\b/, name))
+            .filter((keys, at, all) => all.indexOf(keys) === at)
+            .join(" ")}
+          onClick={() => setPalette(true)}
+        >
+          Search
+        </button>
+        <button
+          type="button"
+          className="rail-link"
+          aria-current={isNew ? "page" : undefined}
+          onClick={onNew}
+        >
+          New Thread
+        </button>
       </div>
       {/* biome-ignore lint/a11y/noStaticElementInteractions: the keys and the focus are the rows' own, which bubble to here */}
       <div
+        ref={listRef}
         className="rail-list"
-        onKeyDown={onRowsKeyDown}
+        data-dense={dense ? "" : undefined}
+        onKeyDown={onKeyDown}
         onFocus={({ target }) => {
-          const { thread } = target.dataset;
-          if (thread !== undefined) setStop(thread);
+          // Also from a row's menu button, or from its question.
+          const id = threadOf(target.closest("li")?.querySelector("[data-thread]"));
+          if (id !== undefined) setStop(id);
         }}
       >
-        {status === "loading" && <p className="rail-note">Reading The Log</p>}
-        {status === "ready" && ids.length === 0 && (
-          <div className="rail-note">
-            <p>No Threads Yet</p>
-            <p className="rail-way">{FIRST_THREAD}</p>
-          </div>
+        {isUnsaved && (
+          <p className="rail-note" role="alert">
+            Titles, Pins And What You Settled Could Not Be Read Or Saved. They Last As Long As This
+            Window.
+          </p>
         )}
+        {status === "loading" && <p className="rail-note">Reading The Log</p>}
+        {status === "ready" && groups.length === 0 && <p className="rail-note">No Threads Yet</p>}
         {status === "failed" && (
           <div className="rail-note" role="alert">
             <p>The Log Could Not Be Read. Your Threads Are Not Affected.</p>
@@ -145,30 +527,26 @@ export function Rail({
             </button>
           </div>
         )}
-        {sections.map(({ section, name, shown }) => (
-          <section key={section} aria-labelledby={`rail-${section}`}>
-            <h2 id={`rail-${section}`}>{name}</h2>
-            <ul>
-              {shown.map((row) => (
-                <RailRow
-                  key={row.id}
-                  row={row}
-                  now={now}
-                  current={row.id === focused}
-                  tabbable={row.id === tabbable}
-                  unread={status !== "ready" && row.lastSeq === 0}
-                  onOpen={onOpen}
-                />
-              ))}
-            </ul>
-          </section>
-        ))}
+        <Clock>
+          {groups.map((group) => (
+            <Group key={group.key} group={group} open={isOpen(group, opened)} onFold={unfold}>
+              {group.families.map(family)}
+            </Group>
+          ))}
+        </Clock>
       </div>
-      <div className="rail-foot">
-        <button type="button" className="rail-link" onClick={onClassic}>
-          Classic View
-        </button>
-      </div>
+      <RailFoot threads={threads} onClassic={onClassic} />
+      {menu !== null && hanging !== undefined && (
+        <ThreadMenu
+          key={menu.id}
+          thread={hanging}
+          rows={rows}
+          source={menu.source}
+          held={menu.held}
+          onAct={act}
+          onClose={() => setMenu(null)}
+        />
+      )}
     </nav>
   );
 }

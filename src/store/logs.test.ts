@@ -1,6 +1,6 @@
 // The live log-retention cap behind the Settings catalog.
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LogEntry } from "#store/logs";
 import { useLogStore } from "#store/logs";
 
@@ -9,6 +9,14 @@ function add(message: string, source = "system"): void {
 }
 
 const messages = (entries: readonly LogEntry[]): string[] => entries.map((e) => e.message);
+
+it("takes an entry in a page that is no secure context, each under a name of its own", () => {
+  vi.stubGlobal("crypto", {});
+  add("One");
+  add("Two");
+  vi.unstubAllGlobals();
+  expect(new Set(useLogStore.getState().entries.map(({ id }) => id)).size).toBe(2);
+});
 
 describe("log store retention cap", () => {
   beforeEach(() => {

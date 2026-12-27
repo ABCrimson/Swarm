@@ -1,7 +1,7 @@
 import { type RefObject, useLayoutEffect } from "react";
 
-/** The box of a tile's message. A question that asks why it is denied has one of its own, before it. */
-const MESSAGE = "textarea:not([data-ask] *)";
+/** The box of a tile's message. A question that asks why it is denied, and a queued message that is changed, have one of their own, before it. */
+const MESSAGE = "textarea:not([data-ask] *, .queued-edit *)";
 
 /**
  * Gives the focus to the tile that `from` stands in: to its message box, or to
@@ -11,6 +11,13 @@ const MESSAGE = "textarea:not([data-ask] *)";
 export function focusTile(from: Element | null): void {
   const coarse = globalThis.matchMedia?.("(pointer: coarse)").matches ?? false;
   focusPart(from, coarse ? null : MESSAGE);
+}
+
+/** Gives the focus to what `tile` waits for: the question it asks, else as {@link focusTile}. */
+export function enterTile(tile: Element | null): void {
+  const question = tile?.querySelector<HTMLElement>("[data-ask] .exact");
+  if (question) question.focus({ preventScroll: true });
+  else focusTile(tile);
 }
 
 /** A text box that lost the focus with its question, and what had the focus after it. */

@@ -136,12 +136,12 @@ describe("inside a turn", () => {
 
 describe("what is said of a request", () => {
   const input = { command: "rm -rf old", description: "Tidy Up" };
-  const facts = (message?: string) => {
+  const facts = (message?: string, more: object = { tool: "Bash", input }) => {
     const rows = [
       { ...row(1, "worker_spawned"), payload: { workerId: DESK, name: "Tides" } },
       {
         ...row(2, "agent_permission_request"),
-        payload: { workerId: DESK, turnId: "t", requestId: "q", tool: "Bash", input, message },
+        payload: { workerId: DESK, turnId: "t", requestId: "q", message, ...more },
       },
     ];
     const recording = foldLog(rows);
@@ -172,7 +172,8 @@ describe("what is said of a request", () => {
       name.nextElementSibling?.textContent,
     ]);
     unmount();
-    return said.filter(([name]) => name === "Reason" || name === "Description");
+    const names = new Set(["Reason", "Reason Given", "Whose Words", "Description"]);
+    return said.filter(([name]) => names.has(name ?? ""));
   };
 
   it("keeps the agent's words on its command apart from the provider's reason", () => {
@@ -180,6 +181,14 @@ describe("what is said of a request", () => {
     expect(facts("Outside The Worktree")).toEqual([
       ["Reason", "Outside The Worktree"],
       ["Description", "Tidy Up"],
+    ]);
+  });
+
+  it("does not call the reason that Codex gives Codex's own", () => {
+    const asked = { command: "ls", reason: "Needs The Network" };
+    expect(facts(undefined, { tool: "commandExecution", input: asked })).toEqual([
+      ["Reason Given", "Needs The Network"],
+      ["Whose Words", "Codex Does Not Say Whose Words These Are"],
     ]);
   });
 

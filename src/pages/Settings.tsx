@@ -784,8 +784,8 @@ export function Settings(): React.ReactElement {
           isTauri()
             ? "Saved On This Device"
             : hasTransport()
-              ? "Only The Stream Limit And Registry Cap Are Saved Outside The Desktop App"
-              : "Not Saved Outside The Desktop App"
+              ? "Saved In This Browser. The Stream Limit And Registry Cap Are Saved On The Server"
+              : "Saved In This Browser"
         }
       />
       {/* One ground under the whole column keeps its text off the particles. No backdrop-blur: it

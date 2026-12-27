@@ -2,11 +2,16 @@ import "#test/top-layer-shim";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createStore, Provider } from "jotai";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { ThreadShell } from "#components/shell/ThreadShell";
 import type { FeedState } from "#lib/recorder/feed";
+import { agentSendTurn, agentSpawn, validateRepoRoot } from "#lib/tauri";
+import { useAgentSessionStore } from "#store/agent-sessions";
 import { useAnswers } from "#store/answers";
+import { useCompose } from "#store/compose";
+import { undoLast } from "#store/notices";
 import { tilesAtom } from "#store/places";
+import { useThreadFacts } from "#store/thread-facts";
 import { currentPageAtom } from "#store/ui";
 import { useWorkerStore } from "#store/workers";
 import { installIntersectionObserver } from "#test/intersection-observer";
@@ -15,6 +20,15 @@ import { NOW, THREADS, threadRecording } from "#test/threads-fixture";
 const recording = threadRecording();
 const feed = vi.hoisted(() => ({ state: null as FeedState | null }));
 vi.mock("#hooks/useRecorderFeed", () => ({ useRecorderFeed: () => feed }));
+// What it reads and sends has suites of its own.
+vi.mock("#lib/thread/start", () => ({ startThreads: vi.fn() }));
+vi.mock("#lib/tauri", async (original) => ({
+  ...(await original<typeof import("#lib/tauri")>()),
+  agentProbe: vi.fn(async () => ({ available: true })),
+  agentSendTurn: vi.fn(async () => null),
+  agentSpawn: vi.fn(),
+  validateRepoRoot: vi.fn(),
+}));
 
 function show() {
   const store = createStore();
@@ -43,6 +57,8 @@ describe("ThreadShell", () => {
       earlierError: null,
     };
     useAnswers.setState({ answers: new Map() });
+    // Each case leaves threads that it opened, which are seen then.
+    useThreadFacts.setState({ facts: new Map() });
     const running = { id: tides.id, state: "running", startedAt: "2026-12-24T12:00:00Z" } as const;
     useWorkerStore.setState({ listed: true, workers: new Map([[tides.id, running]]) });
   });
@@ -84,6 +100,22 @@ describe("ThreadShell", () => {
     const answers = new Map([[494_568, { state: "sent", decision: "deny", at: NOW }]] as const);
     act(() => useAnswers.setState({ answers }));
     expect(row("Working")).toHaveFocus();
+  });
+
+  it("puts a thread away by a key on its row, and the row below it has the focus", async () => {
+    show();
+    const rail = screen.getByRole("navigation", { name: "Threads" });
+    const rows = () => [...rail.querySelectorAll<HTMLElement>("[data-thread]")];
+    const rowOf = (id: string) => rail.querySelector<HTMLElement>(`[data-thread="${id}"]`);
+    const { id } = THREADS.tabs;
+    const below = rows()[rows().findIndex(({ dataset: { thread } }) => thread === id) + 1];
+    rowOf(id)?.focus();
+    await userEvent.setup().keyboard("s");
+    expect(rowOf(id)).toBeNull();
+    expect(within(rail).getByRole("button", { name: "Settled, 1" })).toBeVisible();
+    expect(below).toHaveFocus();
+    act(() => void undoLast());
+    expect(rowOf(id)).toBeInTheDocument();
   });
 
   it("leaves the focus where a person let go of it", async () => {
@@ -141,7 +173,7 @@ describe("ThreadShell", () => {
     show();
     const rail = within(screen.getByRole("navigation", { name: "Threads" }));
     const asking = within(rail.getByRole("region", { name: "Needs You" }));
-    expect(asking.getAllByRole("button")).toHaveLength(4);
+    expect(asking.getAllByRole("img", { name: /Needs You|Failed|Limited/ })).toHaveLength(4);
     const line = screen
       .getAllByRole("status")
       .find((one) => one.parentElement?.hasAttribute("data-frame"));
@@ -149,6 +181,36 @@ describe("ThreadShell", () => {
     await userEvent.setup().click(asking.getByRole("button", { name: /Backfill/ }));
     expect(line).toHaveTextContent("2 Other Threads Need You");
     expect(screen.getByRole("button", { name: "Back To Threads, 2 Need You" })).toBeVisible();
+  });
+
+  it("leads an ended thread on in a new one with what never went out, and once only", async () => {
+    const user = userEvent.setup();
+    useCompose.setState({ drafts: new Map(), refusals: new Map(), queues: new Map() });
+    useWorkerStore.setState({ listed: true, workers: new Map() });
+    useAgentSessionStore.setState({ ended: new Map([[tides.id, { seq: 1e6, provider: null }]]) });
+    onTestFinished(() => useAgentSessionStore.setState({ ended: new Map() }));
+    useCompose.getState().enqueue(tides.id, "Then The Moon");
+    useCompose.getState().setDraft(`thread:${tides.id}`, "And The Sun");
+    vi.mocked(agentSpawn).mockResolvedValue("next");
+    vi.mocked(validateRepoRoot).mockResolvedValue("/home/dev/almanac");
+    show();
+    await user.click(screen.getByRole("button", { name: /Offline Tide Tables/ }));
+    const goOn = () => user.click(screen.getByRole("button", { name: /^New Thread With/ }));
+    await goOn();
+    const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "What Should Be Done?" });
+    expect(box.value).toMatch(/\n\nThen The Moon\n\nAnd The Sun\n\nThe work so far is on the/);
+    await user.type(box, " Go On.");
+    const typed = box.value;
+    // A second press does not write over what was typed there.
+    await user.click(screen.getByRole("button", { name: "Back To Threads" }));
+    await user.click(screen.getByRole("button", { name: /Offline Tide Tables/ }));
+    await goOn();
+    expect(screen.getByRole("textbox", { name: "What Should Be Done?" })).toHaveValue(typed);
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(agentSendTurn).toHaveBeenCalledTimes(1));
+    // It went out with the new thread, and waits in the old one no more.
+    await waitFor(() => expect(useCompose.getState().queues.has(tides.id)).toBe(false));
+    expect([...useCompose.getState().drafts]).toEqual([]);
   });
 
   it("has nothing open when the thread is in no list any more", () => {
