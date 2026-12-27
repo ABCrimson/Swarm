@@ -970,6 +970,32 @@ describe("a result", () => {
     play(...events);
     expect(results()).toEqual(expected.map(([seq, came]) => [`${seq}`, came]));
   });
+
+  it.each([
+    ["in the order of their calls", ["+one", "+two"]],
+    ["in the other order", ["+two", "+one"]],
+  ])("of a patch belongs to the call with the same whole changes: %s", (_, order) => {
+    const patch = (diff: string) => ({ changes: [{ path: "/w/a", kind: { type: "add" }, diff }] });
+    const calls = ["+one", "+two"].map(
+      (diff, at): AgentTranscriptEvent => ({
+        type: "agent_tool_call",
+        seq: at + 1,
+        payload: { ...of("t1"), name: "fileChange", input: patch(diff) },
+      }),
+    );
+    const ends = order.map(
+      (diff, at): AgentTranscriptEvent => ({
+        type: "agent_tool_result",
+        seq: at + 3,
+        payload: { ...of("t1"), isError: false, content: { ...patch(diff), status: "completed" } },
+      }),
+    );
+    play(...calls, ...ends);
+    expect(results()).toMatchObject([
+      ["1", patch("+one")],
+      ["2", patch("+two")],
+    ]);
+  });
 });
 
 describe("a question that ended", () => {

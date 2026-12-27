@@ -27,10 +27,10 @@ import {
   type CardSays,
   type Evidence,
   exactOf,
-  isUnsaid,
   readEvidence,
   recordedEvidence,
   SHELLS,
+  unsaidOf,
 } from "#lib/thread/ask";
 import { directionRuns } from "#lib/thread/bidi";
 import { isLogged } from "#lib/thread/live";
@@ -427,7 +427,7 @@ function PathText({ path }: { readonly path: string }): React.ReactNode {
  * tool or begins the command, must have been there for as long once. A press on
  * a held Allow reads on instead, from the first row that was not shown yet.
  * Whoever scrolls past lines may allow, and is told how many. A request that
- * does not say what it would run can only be denied (`isUnsaid`). Deny waits only
+ * does not say what it would do can only be denied (`unsaidOf`). Deny waits only
  * for the card to stand still, because refusing what nobody has read is safe.
  * Key it by the request's `seq`: another question is another card.
  */
@@ -510,7 +510,7 @@ export function RequestCard({
   });
 
   const seen = evidence !== null && begun && shown;
-  const unsaid = evidence !== null && isUnsaid(request.tool, evidence);
+  const unsaid = evidence === null ? null : unsaidOf(request.tool, evidence);
   const note = (): void => {
     const deny = armedNow.current && !rest.pausedNow.current;
     const allow = deny && !held.pausedNow.current && seen && readable();
@@ -576,7 +576,7 @@ export function RequestCard({
     // Every press that comes too early begins the pause again, so no run of quick presses gets through.
     const early = !fair || held.pausedNow.current;
     const read = seen && readable();
-    if (unsaid) return;
+    if (unsaid !== null) return;
     if (!early && read && allow) {
       send("allow");
       return;
@@ -594,8 +594,8 @@ export function RequestCard({
   // One short line, whose room is always kept: the buttons beside it must not move for it.
   const hold =
     evidence !== null
-      ? unsaid
-        ? "It Does Not Say What It Would Run"
+      ? unsaid !== null
+        ? `It Does Not Say What It Would ${unsaid}`
         : !known
           ? ""
           : seen
@@ -722,7 +722,7 @@ export function RequestCard({
           <button
             type="button"
             className="button main"
-            aria-disabled={!denies || held.paused || !seen || unsaid}
+            aria-disabled={!denies || held.paused || !seen || unsaid !== null}
             aria-describedby={unread === null ? holdId : faultId}
             onClick={onAllow}
           >

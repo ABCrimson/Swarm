@@ -235,6 +235,11 @@ export const AgentPermissionRequestPayloadSchema = z.object({
    */
   toolUseId: z.string().nullish(),
   tool: z.string(),
+  /**
+   * What the tool would be given. A `fileChange` of Codex's has the whole patch in `changes`, as its
+   * `agent_tool_call` has it: Codex names only the item, and the adapter adds the patch that runs under that
+   * id. Without them (a sub-agent's question, a log of an older build) nobody can say what Allow would allow.
+   */
   input: z.unknown(),
   suggestedDecision: PermissionDecisionSchema.nullish(),
   denialSubclass: z.string().nullish(),
@@ -398,19 +403,37 @@ export type AgentSessionList = z.infer<typeof AgentSessionListSchema>;
 interface Deed {
   readonly command?: unknown;
   readonly changes?: unknown;
-  readonly path?: unknown;
 }
-const isDeed = (value: unknown): value is Deed => typeof value === "object" && value !== null;
 
-/** What a call, or the result of one, says that it does: its command, or the files that it changes. Only Codex's results say it. */
-function deedOf(value: unknown): unknown {
-  const { command, changes } = isDeed(value) ? value : {};
+/**
+ * What a call, or the result of one, says that it does: its command, or the changes it makes to files, of
+ * which `parts` names the fields that count, by default all. Only Codex's results say it.
+ */
+function deedOf(value: unknown, parts?: string[]): unknown {
+  const { command, changes }: Deed = Object(value);
   if (command !== undefined || !Array.isArray(changes) || changes.length === 0) return command;
-  return JSON.stringify(changes.map((change) => (isDeed(change) ? change.path : change)));
+  return JSON.stringify(changes, parts);
 }
 
 /** Whether the result `content` can be that of a call with `input`: false when both name a command, or the files they change, and not the same. */
 export function mayBeResultOf(input: unknown, content: unknown): boolean {
-  const [asked, ran] = [deedOf(input), deedOf(content)];
+  const [asked, ran] = [input, content].map((value) => deedOf(value, ["path"]));
   return asked === undefined || ran === undefined || asked === ran;
+}
+
+/**
+ * The one of `calls`, which share an id and are in their order, that the result `content` belongs to: the
+ * newest that names the same command, or the same changes to the letter, or else the newest that it may be of
+ * ({@link mayBeResultOf}). Undefined where it is of none of them.
+ */
+export function newestOf<T>(
+  calls: readonly T[],
+  inputOf: (call: T) => unknown,
+  content: unknown,
+): T | undefined {
+  const did = deedOf(content);
+  return (
+    calls.findLast((call) => did && deedOf(inputOf(call)) === did) ??
+    calls.findLast((call) => mayBeResultOf(inputOf(call), content))
+  );
 }

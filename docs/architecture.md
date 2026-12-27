@@ -756,8 +756,8 @@ than every event at or below its `asOfSeq`, and older than every event above it.
 ahead of queued events, so an event the list already covers can still arrive after it; such an event adds its
 row and neither starts a turn nor opens a question. A list can miss a session that was still being attached, so
 the first event past the list from a session the store does not know reads the list again. A listed question can
-lack its seq, a part of its input or a file change's patch. `src/hooks/useWholeRequest.ts` takes the seq from
-the next lists and the other two from `events_since`, and Allow is held until all of it is there, because Allow
+lack its seq or a part of its input, such as a long patch. `src/hooks/useWholeRequest.ts` takes the seq from
+the next lists and the input from `events_since`, and Allow is held until all of it is there, because Allow
 runs the input the session holds and not the one on screen. `agent_permission_resolved` closes a question's row
 in every window and says who or what ended it. A daemon of 0.14.1 or older sends none: until the turn settles,
 only a list that no longer names the question closes its row there, so a row that has its deadline from a list
@@ -790,15 +790,17 @@ writes rows and its settle until its process is dead. So where the message's own
 reply to its send, only a list that names the session tells that a settle with no other row of its turn here
 ended a message that was never sent. A question is known by its request id, its turn and its seq, because a
 provider can ask again under the same id in the same turn. A tool call is not known by its `toolUseId` either: a
-model service can give one id to several calls, also in one turn. A result belongs to the newest call of its own
-turn that has the id, has no result yet and names no other command and no other files (a Codex result names its own),
-else to a call that is not here. A question belongs to the call it names among those that had begun: one that still
-waited when it was asked before one that was over, then one with the command it names, then one that no earlier
-question was about (a retry outside the sandbox asks about the same one again), then the newest. A Codex question is
-never about a later call; Claude Code can ask before its call is in the log, so there a call that comes later stands
-before one that was over. The threads, the Recorder and the chat join them in the same way (`namedCall` and `openCall`
-in `src/lib/recorder/payload.ts`, `callOfResult` in the store). The patch beside Allow is never the newest of
-several: `patchCall` finds the one that alone can be meant, or Allow is held and says so.
+model service can give one id to several calls, also in one turn. A result belongs to a call of its own turn that has
+the id and no result yet: the newest that names the same command or the same whole changes, else the newest that names
+no other command and no other files (a Codex result names its own), else one that is not here. A question belongs to
+the call it names among those that had begun: one that still waited when it was asked before one that was over, then
+one with the command it names, then one that no earlier question was about (a retry outside the sandbox asks about the
+same one again), then the newest. A Codex question is never about a later call; Claude Code can ask before its call is
+in the log, so there a call that comes later stands before one that was over. The threads, the Recorder and the chat join them in the same way (`namedCall` and `openCall`
+in `src/lib/recorder/payload.ts`, `callOfResult` in the store). None of that decides what stands
+beside Allow: a Codex question about a patch names only the id, so the adapter, which knows what runs under it at that
+moment, puts the changes into the question (`asked_patch` in `crates/swarm-core/src/agent/codex/reader.rs`), and
+declines it when patches that differ run there. A question that has no changes keeps Allow off.
 
 `useSettingsBridge` only starts and stops `src/lib/settings-sync.ts`, which subscribes to the jotai store with
 `store.sub` (a settings change re-renders no component), pushes persisted settings into the zustand stores and the backend,

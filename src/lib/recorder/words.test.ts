@@ -81,6 +81,25 @@ describe("tell", () => {
     );
   });
 
+  it("says what a question of Codex's about files would change, where the question holds it", () => {
+    const asks = (input: object) => {
+      const asked = foldLog([
+        {
+          seq: 1,
+          ts: 0,
+          type: "agent_permission_request",
+          payload: { workerId: "w", turnId: "t", requestId: "0", tool: "fileChange", input },
+        },
+      ]);
+      const [moment] = asked.moments;
+      if (moment === undefined) throw new Error("not marked");
+      return spoken(tell(asked, moment));
+    };
+    const changes = [{ path: "/w/a.ts" }, { path: "/w/b.ts" }];
+    expect(asks({ itemId: "c", changes })).toBe("Asked You To Edit /w/a.ts, /w/b.ts");
+    expect(asks({ itemId: "c" })).toBe("Asked You To Use fileChange");
+  });
+
   it("has words for every moment of the night, and a mark", () => {
     const present = { now: recording.to, waiting: new Set<number>() };
     for (const moment of recording.moments) {

@@ -4,7 +4,7 @@
 // run only where that follows from what was recorded. Pure.
 
 import { mayBeResultOf, type PermissionDecision } from "#lib/agent-events";
-import { askedCall, fields, namedCall, patchCall, sameInput, text } from "#lib/recorder/payload";
+import { askedCall, fields, namedCall, sameInput, text } from "#lib/recorder/payload";
 import {
   CODEX_ASKS,
   isHeldBack,
@@ -272,27 +272,6 @@ function namedRow(
   const taken = new Set(rows.filter((row) => asked.has(row)).map(({ id }) => Number(id)));
   const find = CODEX_ASKS.has(ask.payload.tool) ? namedCall : calledSo;
   return find(callsSo(rows, named), named, naming(ask), taken)?.row;
-}
-
-/** The row of the call whose patch a question of Codex's is about: that is what Allow allows. Undefined, too, where several may be meant. */
-export function patchRow(
-  items: readonly AgentTranscriptItem[],
-  ask: PermissionItem,
-): CallRow | undefined {
-  const named = askedCall(ask.payload);
-  if (named === null) return undefined;
-  const { turnId } = ask.payload;
-  const rows = items
-    .filter((row) => row.kind === "tool_call")
-    .filter(({ payload }) => payload.turnId === turnId);
-  const { seq } = naming(ask);
-  const asks = items
-    .filter((row) => row.kind === "permission")
-    .filter(({ payload }) => payload.turnId === turnId && askedCall(payload) === named)
-    .map(naming)
-    .filter((one) => one.seq < seq);
-  const call = patchCall(callsSo(rows, named), named, [...asks, naming(ask)]);
-  return call === "several" ? undefined : call?.row;
 }
 
 /** What a chat says of a call: the row that tells it, too. */

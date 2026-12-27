@@ -599,17 +599,11 @@ describe("AgentChat", () => {
     const user = userEvent.setup();
     render(<Harness />);
     startSession("codex", { interactivePermissions: true });
-    fire("agent_tool_call", {
-      turnId: "t1",
-      toolUseId: "patch-f",
-      name: "fileChange",
-      input: { changes: [{ path: "/r/a.ts", kind: "update" }] },
-    });
     fire("agent_permission_request", {
       turnId: "t1",
       requestId: "req-focus",
       tool: "fileChange",
-      input: { itemId: "patch-f" },
+      input: { itemId: "patch-f", changes: [{ path: "/r/a.ts", kind: "update" }] },
     });
 
     await arm();
@@ -673,18 +667,15 @@ describe("AgentChat", () => {
     const user = userEvent.setup();
     render(<Harness />);
     startSession("codex", { interactivePermissions: true });
-    fire("agent_tool_call", {
-      turnId: "t1",
-      toolUseId: "patch-11",
-      name: "fileChange",
-      input: { changes: [{ path: "/r/a.ts", kind: "update", diff: "x".repeat(600) }] },
-    });
 
     fire("agent_permission_request", {
       turnId: "t1",
       requestId: "req-11",
       tool: "fileChange",
-      input: { itemId: "patch-11" },
+      input: {
+        itemId: "patch-11",
+        changes: [{ path: "/r/a.ts", kind: "update", diff: "x".repeat(600) }],
+      },
     });
 
     await arm();
@@ -696,39 +687,41 @@ describe("AgentChat", () => {
     expect(screen.getByRole("button", { name: "Allow" })).toBeEnabled();
   });
 
-  it("holds Allow on a Codex fileChange request until its tool call, with the paths, has arrived", async () => {
+  it("shows the files of a Codex fileChange request before Allow, and holds it where they are not said", async () => {
     render(<Harness />);
     startSession("codex", { interactivePermissions: true });
-    // Codex says what it will change before it asks, and the page hears of it late.
-    const began = ++seq;
-    fire("agent_permission_request", {
-      turnId: "t1",
-      requestId: "req-patch",
-      tool: "fileChange",
-      input: { itemId: "patch-1" },
-    });
+    const asks = (requestId: string, input: object) =>
+      fire("agent_permission_request", {
+        turnId: "t1",
+        requestId,
+        tool: "fileChange",
+        input: { itemId: "patch-1", ...input },
+      });
+    asks("q1", { changes: [{ path: "/work/.git/hooks/pre-commit", kind: "add" }] });
 
     const request = screen.getByRole("group", { name: "Permission Request: fileChange" });
-    expect(request).toHaveTextContent("(Not Received Yet)");
-    await arm();
+    expect(request).toHaveTextContent("/work/.git/hooks/pre-commit");
     expect(screen.getByRole("button", { name: "Allow" })).toBeDisabled();
+    await arm();
+    expect(screen.getByRole("button", { name: "Allow" })).toBeEnabled();
+    fire("agent_permission_resolved", { turnId: "t1", requestId: "q1", by: "provider" });
 
-    const payload = {
-      workerId: WORKER_ID,
+    // The call under the id is no answer: which one is meant only the provider's side knows.
+    fire("agent_tool_call", {
       turnId: "t1",
       toolUseId: "patch-1",
       name: "fileChange",
-      input: { changes: [{ path: "/work/.git/hooks/pre-commit", kind: "add" }] },
-    };
-    act(() => registered.get("agent_tool_call")?.({ seq: began, payload }));
-
-    expect(request).toHaveTextContent("/work/.git/hooks/pre-commit");
-    expect(request).not.toHaveTextContent("(Not Received Yet)");
-    // The paths have only just appeared: Allow arms again, from now.
-    expect(screen.getByRole("button", { name: "Allow" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
+      input: { changes: [{ path: "/work/other", kind: "add" }] },
+    });
+    asks("q2", {});
     await arm();
-    expect(screen.getByRole("button", { name: "Allow" })).toBeEnabled();
+    const allow = screen.getByRole("button", { name: "Allow" });
+    expect(allow).toBeDisabled();
+    expect(allow).toHaveAccessibleDescription(
+      "The Request Does Not Say What It Would Change, So It Cannot Be Allowed. Deny Still Works.",
+    );
+    expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
+    expect(screen.getAllByRole("group", { name: /fileChange/ })[1]).not.toHaveTextContent("/work/");
   });
 
   it("keeps a request answerable when the answer fails, and expires it when its turn settles", async () => {
@@ -763,17 +756,11 @@ describe("AgentChat", () => {
     const user = userEvent.setup();
     render(<Harness />);
     startSession("codex", { interactivePermissions: true });
-    fire("agent_tool_call", {
-      turnId: "t1",
-      toolUseId: "patch-r",
-      name: "fileChange",
-      input: { changes: [{ path: "/r/a.ts", kind: "update" }] },
-    });
     fire("agent_permission_request", {
       turnId: "t1",
       requestId: "r",
       tool: "fileChange",
-      input: { itemId: "patch-r" },
+      input: { itemId: "patch-r", changes: [{ path: "/r/a.ts", kind: "update" }] },
     });
 
     await arm();

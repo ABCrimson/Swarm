@@ -334,9 +334,7 @@ test.describe("swarmd --serve-ui: an agent that is asking when the page loads", 
     ]);
   });
 
-  test("a Codex file change shows its patch from the log before Allow can be pressed", async ({
-    page,
-  }) => {
+  test("a Codex file change shows its own patch before Allow can be pressed", async ({ page }) => {
     const events = new EventLog();
     const [spawned, started] = events.agentWorker();
     if (!spawned || !started) throw new Error("agentWorker() gave no session");
@@ -346,14 +344,17 @@ test.describe("swarmd --serve-ui: an agent that is asking when the page loads", 
       turnId: "t1",
       toolUseId: "patch-1",
       name: "fileChange",
-      input: { changes: [{ path: "/work/repo/src/lib/format.ts", kind: "update" }] },
+      input: { changes: [{ path: "/work/repo/src/lib/other.ts", kind: "update" }] },
     });
     const ask = events.event("agent_permission_request", {
       workerId: AGENT_WORKER,
       turnId: "t1",
       requestId: "7",
       tool: "fileChange",
-      input: { itemId: "patch-1" },
+      input: {
+        itemId: "patch-1",
+        changes: [{ path: "/work/repo/src/lib/format.ts", kind: "update" }],
+      },
     });
     const daemon: FakeSwarmd = await installSwarmd(page, {
       token: TOKEN,
@@ -371,11 +372,10 @@ test.describe("swarmd --serve-ui: an agent that is asking when the page loads", 
     const chat = await openWorkerChat(app, AGENT_WORKER_NAME);
     const request = chat.getByRole("group", { name: "Permission Request: fileChange" });
     await expect(request).toContainText("/work/repo/src/lib/format.ts");
+    await expect(request).not.toContainText("other.ts");
     await answerRequest(request, "Allow");
 
     await expect(request).toContainText("Allowed");
-    const cmds = daemon.commands;
-    expect(cmds.indexOf("events_since")).toBeLessThan(cmds.indexOf("agent_permission_respond"));
   });
 
   test("a 200 KiB request cannot be allowed until all of it was read and shown", async ({

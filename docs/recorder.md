@@ -97,9 +97,11 @@ inferred one.
   in `causeSeq` (rows of 0.14.1 and older name none), which does not say what led to what inside the turn. So
   a link in the details is either the log's own `causeSeq` or a join on an id both events carry (tool call,
   turn, ship), and it always says which. An inferred link must never be drawn like a recorded one. Several
-  calls of a turn can share an id, so only three functions in `payload.ts` join by it: `openCall` for a result, `namedCall`
-  for a question or a refusal, and `patchCall` for the patch that a question is about.
-  Everything after it goes by the call's seq (`PermissionRequest.callSeq`, `callAt`).
+  calls of a turn can share an id, so the rules for joining by one stand in two functions of `payload.ts`: `openCall` for
+  a result, and `namedCall` for a question or a refusal. Where a call comes after its question or is not loaded, `#adopt`
+  and `#askedUnloaded` in the fold, `calledSo` in `evidence.ts` and `callOfResult` in the store apply them.
+  They say what became of a call, and never what a question asks for: that is in its own `input`, the patch included.
+  Everything after them goes by the call's seq (`PermissionRequest.callSeq`, `callAt`).
 - **Codex reports no price,** and its token usage is a running total over the thread. Take the last value;
   never sum it.
 - **The model can change inside a session.** `agent_model_changed` moves one turn (a Codex reroute) or every

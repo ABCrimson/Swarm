@@ -1258,33 +1258,49 @@ describe("the tile while its thread lives", () => {
         }
       });
 
-      it("show the patch of the one that is asked about, whatever comes under its id later", () => {
-        const patch = (seq: number, path: string) =>
-          inA(seq, "agent_tool_call", {
-            toolUseId: "c",
-            name: "fileChange",
-            input: { changes: [{ path, kind: { type: "add" }, diff: "+x" }] },
-          });
-        const asksToWrite = (seq: number, requestId: string) =>
+      describe("and that change files", () => {
+        const files = (path: string, diff = "+x") => ({
+          changes: [{ path, kind: { type: "add" }, diff }],
+        });
+        const patch = (seq: number, input: object) =>
+          inA(seq, "agent_tool_call", { toolUseId: "c", name: "fileChange", input });
+        const asksToWrite = (seq: number, requestId: string, input: object = {}) =>
           inA(seq, "agent_permission_request", {
             requestId,
             tool: "fileChange",
-            input: { itemId: "c", threadId: "own", turnId: "A" },
+            input: { itemId: "c", threadId: "own", turnId: "A", ...input },
           });
-        hear([spawned, ...begun, patch(4, "/w/first"), asksToWrite(5, "0"), patch(6, "/w/second")]);
-        const { unmount } = render(<Thread />);
-        expect(card()).toHaveTextContent("/w/first");
-        expect(card()).not.toHaveTextContent("/w/second");
-        unmount();
-        const answered = inA(7, "agent_permission_resolved", {
-          requestId: "0",
-          by: "user",
-          decision: "allow",
+
+        it("show the patch that the question holds, whatever has its id", () => {
+          const first = [patch(4, files("/w/first")), patch(5, files("/w/else"))];
+          hear([spawned, ...begun, ...first, asksToWrite(6, "0", files("/w/first"))]);
+          const { unmount } = render(<Thread />);
+          expect(card()).toHaveTextContent("/w/first");
+          expect(card()).not.toHaveTextContent("/w/else");
+          unmount();
+          const ended = inA(7, "agent_permission_resolved", { requestId: "0", by: "provider" });
+          hear([ended, asksToWrite(8, "1")]);
+          render(<Thread />);
+          expect(card()).not.toHaveTextContent("/w/");
+          expect(card()).toHaveTextContent("It Does Not Say What It Would Change");
         });
-        hear([answered, asksToWrite(8, "1")]);
-        render(<Thread />);
-        expect(card()).toHaveTextContent("/w/second");
-        expect(card()).not.toHaveTextContent("/w/first");
+
+        it.each(WAYS)("have each the result that names the same whole changes: %s", (way) => {
+          const [one, two] = [files("/w/a", "+one"), files("/w/a", "+two")];
+          const back = (seq: number, changes: object, status: string) =>
+            inA(seq, "agent_tool_result", {
+              toolUseId: "c",
+              isError: status !== "completed",
+              content: { type: "fileChange", id: "c", status, ...changes },
+            });
+          showOn(way, [
+            patch(4, one),
+            patch(5, two),
+            back(6, one, "declined"),
+            back(7, two, "completed"),
+          ]);
+          expect(steps()?.map((step) => step.split(" ")[0])).toEqual(["Not", "Edited"]);
+        });
       });
     });
 

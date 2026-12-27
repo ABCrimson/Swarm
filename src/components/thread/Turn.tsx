@@ -175,7 +175,7 @@ function mayHaveChanged(item: TurnItem, items: readonly TurnItem[]): boolean {
   return askedOf(request, answer) !== "denied" && !CHANGES_NOTHING.has(stepKind(tool, input));
 }
 
-/** Whether `item` is a question about an edit. Codex asks about one without naming its files. */
+/** Whether `item` is a question about an edit. One of a sub-agent of Codex's names no files. */
 const asksToEdit = (item: TurnItem): boolean =>
   item.kind === "ask" &&
   (item.request.tool === "fileChange" ||

@@ -728,6 +728,24 @@ describe("RequestCard", () => {
     expect(answers()).toEqual(["deny"]);
   });
 
+  it("never allows a patch of Codex's that the question does not hold", async () => {
+    installIntersectionObserver({ intersecting: true });
+    const input = { itemId: "call_1", changes: null };
+    const asked = { ...requestAt(492_542), seq: 1, tool: "fileChange", input };
+    feed.recording = { ...recording, requests: new Map([[1, asked]]) };
+    show(asked);
+    await wait(5000);
+    expect(button("Allow Once")).toHaveAccessibleDescription(
+      "It Does Not Say What It Would Change",
+    );
+    press("Allow Once");
+    await wait(1000);
+    press("Allow Once");
+    expect(answers()).toEqual([]);
+    press("Deny");
+    expect(answers()).toEqual(["deny"]);
+  });
+
   it("allows a request of Codex's without a command that names a host to reach", async () => {
     const networkApprovalContext = { host: "crates.io", protocol: "https" };
     const input = { command: null, kind: "command", networkApprovalContext };

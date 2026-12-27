@@ -519,17 +519,6 @@ describe("what is read back from the log", () => {
       { seq: 40, inputTruncated: false, askedAtMs: 1000 },
     ]);
   });
-
-  it("holds a patch's call once, before its question, also when its event comes too", () => {
-    const call = { workerId: W, turnId: "t1", toolUseId: "patch", name: "fileChange", input: {} };
-    store().hydrate(list(50, { openPermissions: [question()] }));
-
-    store().addPatchCall(39, call);
-    store().addPatchCall(39, call);
-    store().applyEvent({ type: "agent_tool_call", seq: 39, payload: call });
-
-    expect(chat().items.map((item) => item.id)).toEqual(["39", "40"]);
-  });
 });
 
 describe("removeSession", () => {

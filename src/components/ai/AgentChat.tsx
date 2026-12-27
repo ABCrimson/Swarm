@@ -13,13 +13,11 @@ import { PROVIDER_LABELS } from "#lib/agent-events";
 import { escapeForDisplay, settledStreamText, spellInvisibleInCode } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
 import { errorMessage } from "#lib/is-error";
-import { patchRow } from "#lib/recorder/evidence";
 import { isUnacknowledged } from "#lib/recorder/recording";
 import { agentCancel, agentPermissionRespond, agentSendTurn } from "#lib/tauri";
-import { isUnsaid } from "#lib/thread/ask";
+import { unsaidOf } from "#lib/thread/ask";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
 import { isOutcomeUnknown } from "#lib/transport";
-import { changesOf } from "#lib/whole-request";
 import {
   type AgentTranscriptItem,
   type PermissionItem,
@@ -416,28 +414,14 @@ function PermissionRow({
 }): React.ReactElement {
   const { payload, state } = item;
   const waiting = state === "pending" || state === "answering";
-  const { items } = useAgentTranscript(workerId);
-  // Codex's fileChange request names only its item: the paths and diff being approved are on that item's own tool call (same id, sent first).
-  // A result whose call is not here makes a row without the changes.
-  const isPatch = payload.tool === "fileChange";
-  const request = toRecord(payload.input);
-  const changes = isPatch ? changesOf(patchRow(items, item)?.payload.input) : null;
   // The exact arguments are what the user approves; the provider's message
   // is only prose beside them (Codex sends none).
-  const review = useApprovalReview(
-    payload.tool,
-    isPatch
-      ? {
-          ...request,
-          changes: changes ?? "(Not Received Yet)",
-        }
-      : payload.input,
-  );
+  const review = useApprovalReview(payload.tool, payload.input);
 
-  const whole = useWholeRequest(item, isPatch && changes === null);
+  const whole = useWholeRequest(item);
   const missingId = useId();
-  const unnamed = waiting && whole.kind === "whole" && isUnsaid(payload.tool, payload.input);
-  const unnamedId = useId();
+  const unsaid = waiting && whole.kind === "whole" ? unsaidOf(payload.tool, payload.input) : null;
+  const unsaidId = useId();
   // The transcript is pinned to its end, so the head of a tall request can lie above it.
   const rowRef = useRef<HTMLFieldSetElement>(null);
   const watch = { dwell: ARMING_DELAY_MS, live: true, aroundRef: scrollerRef, fades: true };
@@ -492,7 +476,7 @@ function PermissionRow({
   const [boxKept, setBoxKept] = useState(unshown);
   const isLong = unshown === "start" || unshown === "end";
   if (unshown !== null && unshown !== boxKept && (isLong || boxKept === null)) setBoxKept(unshown);
-  const held = review.blocked || whole.kind !== "whole" || unnamed || !begun || !read;
+  const held = review.blocked || whole.kind !== "whole" || unsaid !== null || !begun || !read;
   const note =
     !held && endShown && passed > 0 ? `You Scrolled Past ${pluralize("Line", passed)}` : null;
   const { expiresAtMs } = item;
@@ -506,7 +490,7 @@ function PermissionRow({
     [
       (review.blocked || unshown !== null || note !== null) && review.reasonId,
       whole.kind !== "whole" && missingId,
-      unnamed && unnamedId,
+      unsaid !== null && unsaidId,
     ]
       .filter((id) => id !== false)
       .join(" ") || undefined;
@@ -564,9 +548,9 @@ function PermissionRow({
       {waiting && whole.kind !== "whole" && (
         <MissingPart id={missingId} whole={whole} inputRef={inputRef} />
       )}
-      {unnamed && (
-        <p id={unnamedId} className={HOLD_REASON}>
-          The Request Does Not Say What It Would Run, So It Cannot Be Allowed. Deny Still Works.
+      {unsaid !== null && (
+        <p id={unsaidId} className={HOLD_REASON}>
+          {`The Request Does Not Say What It Would ${unsaid}, So It Cannot Be Allowed. Deny Still Works.`}
         </p>
       )}
       {waiting && (

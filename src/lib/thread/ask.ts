@@ -3,21 +3,16 @@
 // loaded log does not hold, from the log by the event's own seq. Pure but for
 // the reader that is passed in.
 
-import { type LogSource, PAGE_EVENTS } from "#lib/recorder/feed";
-import { fields, patchCall, patchIn, SEVERAL_PATCHES, text } from "#lib/recorder/payload";
-import {
-  CODEX_ASKS,
-  type PermissionRequest,
-  partlyLoaded,
-  type Recording,
-} from "#lib/recorder/recording";
+import type { LogSource } from "#lib/recorder/feed";
+import { fields, text } from "#lib/recorder/payload";
+import { CODEX_ASKS, type PermissionRequest, type Recording } from "#lib/recorder/recording";
 
-/** The whole input; Codex's patch joins it as `changes`. */
+/** The whole input. */
 export type Evidence = Readonly<Record<string, unknown>>;
 
 /** The tools whose `command` is a shell's. Another tool's field of that name means what that tool says. */
 export const SHELLS: ReadonlySet<string> = new Set(["Bash", "PowerShell", "commandExecution"]);
-/** Codex's request for a patch. It names only an item: what it would write is in that item's own call. */
+/** Codex's request for a patch, which is the `changes` of its input. */
 const PATCH = "fileChange";
 
 /** The command of an input; null where it is missing or blank, which would be drawn as nothing. */
@@ -30,13 +25,18 @@ const runsCommand = (tool: string, input: unknown): boolean =>
   SHELLS.has(tool) && commandOf(input) !== null;
 
 /**
- * Whether a request of Codex's to run something does not say what. Codex may leave the command out, which
- * is right only for one that names a host to reach instead. Nobody may allow what is not said.
+ * What a request of Codex's leaves out of what it would do; null where it says it. Codex may leave the command
+ * out, which is right only for one that names a host to reach instead, and a request about a patch has no
+ * changes where the adapter knew of none: a sub-agent's, or one of an older build. Nobody may allow what is
+ * not said.
  */
-export const isUnsaid = (tool: string, input: unknown): boolean =>
-  tool === "commandExecution" &&
-  commandOf(input) === null &&
-  fields(input).networkApprovalContext == null;
+export function unsaidOf(tool: string, input: unknown): "Run" | "Change" | null {
+  const { changes, networkApprovalContext } = fields(input);
+  if (tool === PATCH) return Array.isArray(changes) && changes.length > 0 ? null : "Change";
+  const isUnsaid =
+    tool === "commandExecution" && commandOf(input) === null && networkApprovalContext == null;
+  return isUnsaid ? "Run" : null;
+}
 
 /** What is asked for, in the shell's words. */
 export function askedFor({ tool, input }: PermissionRequest): string {
@@ -62,13 +62,6 @@ function evidence(input: unknown): Evidence {
   return typeof input === "object" && input !== null ? { ...input } : { input };
 }
 
-/** The request with the changes of its call; null when the call says none, so that nobody allows a patch unseen. */
-function patchEvidence(input: unknown, call: unknown): Evidence | null {
-  const { changes } = fields(call);
-  if (!Array.isArray(changes) || changes.length === 0) return null;
-  return { ...evidence(input), changes };
-}
-
 /** The evidence as far as `recording` holds all of it; null when the log must be read. */
 export function recordedEvidence(
   request: PermissionRequest,
@@ -76,21 +69,11 @@ export function recordedEvidence(
 ): Evidence | null {
   // A question made from the server's list may be cut at 64 KiB.
   const known = recording?.requests.get(request.seq);
-  if (recording === null || known === undefined) return null;
-  const { tool, input, call: id } = known;
-  if (tool !== PATCH) return evidence(input);
-  const turn = recording.turns.get(known.turn ?? "");
-  // In a part of the turn that is not loaded, the id may stand for another call.
-  if (turn === undefined || id === null || partlyLoaded(recording, turn)) return null;
-  const asks = turn.requests
-    .map((seq) => recording.requests.get(seq))
-    .filter((one) => one !== undefined)
-    .filter((one) => one.call === id && one.seq <= known.seq);
-  const call = patchCall(turn.calls, id, asks);
-  return call === undefined || call === "several" ? null : patchEvidence(input, call.input);
+  if (known === undefined) return null;
+  return evidence(known.input);
 }
 
-/** The evidence read from the log. Rejects, in words a person can read, when any part is not there. */
+/** The evidence read from the log. Rejects, in words a person can read, when it is not there. */
 export async function readEvidence(
   request: PermissionRequest,
   read: LogSource["read"],
@@ -106,14 +89,7 @@ export async function readEvidence(
   ) {
     throw new Error("The Log Does Not Hold This Request");
   }
-  if (asked.tool !== PATCH) return evidence(asked.input);
-  const call = text(fields(asked.input).itemId);
-  const { events } = await read(Math.max(0, seq - 1 - PAGE_EVENTS), PAGE_EVENTS);
-  const patch = patchIn(events, { seq, worker, turn: asked.turnId, call, input: asked.input });
-  if (patch === "several") throw new Error(SEVERAL_PATCHES);
-  const whole = patchEvidence(asked.input, fields(patch?.payload).input);
-  if (whole === null) throw new Error("The Log Does Not Hold The Patch");
-  return whole;
+  return evidence(asked.input);
 }
 
 /** Codex's fields that only say which request it is. */
