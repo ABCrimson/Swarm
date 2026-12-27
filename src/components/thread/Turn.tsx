@@ -433,9 +433,17 @@ function Says({
       {breaks[0] !== 0 && <Markdown text={text.slice(0, breaks[0])} />}
       {breaks.map((from, i) => (
         <Fragment key={from}>
-          <p className="said">
-            Words May Be Missing Here.{!ended && " The Whole Text Comes When This Part Is Done."}
-          </p>
+          {i < breaks.length - 1 ? (
+            // On a line that comes and goes the last place says it for all of them.
+            <p className="said">
+              <span aria-hidden="true">… </span>
+              <span className="sr-only">Words May Be Missing Here.</span>
+            </p>
+          ) : (
+            <p className="said">
+              Words May Be Missing Here.{!ended && " The Whole Text Comes When This Part Is Done."}
+            </p>
+          )}
           <Markdown text={text.slice(from, breaks[i + 1])} />
         </Fragment>
       ))}

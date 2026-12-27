@@ -277,7 +277,9 @@ describe("Turn", () => {
     const comes = "Words May Be Missing Here. The Whole Text Comes When This Part Is Done.";
     expect(words([])).toEqual(["One. Four. Six."]);
     expect(words([0])).toEqual([comes, "One. Four. Six."]);
-    expect(words([5, 11])).toEqual(["One.", comes, "Four.", comes, "Six."]);
+    // On a line that comes and goes the last place alone says what becomes of them.
+    const short = "… Words May Be Missing Here.";
+    expect(words([5, 11])).toEqual(["One.", short, "Four.", comes, "Six."]);
     // Nothing completes them once the server that had them is gone.
     expect(words([5], { ended: true })).toEqual([
       "One.",

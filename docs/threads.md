@@ -88,7 +88,8 @@ which Tauri never serves, so the desktop app draws none of this. `src/store/link
   Stop and the answers work by the same rules as before. Only the queue tries nothing meanwhile
   ([Who Sends What Waits](#who-sends-what-waits)).
 - **Words that streamed meanwhile are gone until their part is done,** because no log holds them. `breakStreams` marks
-  each stream when the page attaches, and the next piece of it stands after "Words May Be Missing Here". A page that is
+  each stream when the page attaches, and the next piece of it stands after "Words May Be Missing Here". Of several such
+  places in one text the last alone says so, and the others are "…". A page that is
   opened in the middle of a turn says so above the first words it hears (`turnInSight`), until something of that turn
   that the log keeps shows that the next part began in sight. Which words are missing nobody can tell, so it says "May".
 - **What an agent was writing when its server died is in no log.** The window that heard those words keeps them, and the
