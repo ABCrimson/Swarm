@@ -8,7 +8,7 @@
 import * as z from "zod";
 import { create } from "zustand";
 import { errorMessage, isError } from "#lib/is-error";
-import { newId, PAGE_ID, pageLives, withPageLock } from "#lib/page-lock";
+import { newId, PAGE_ID, pageLives, tellsWindows, withPageLock } from "#lib/page-lock";
 import { pageKeys, pageRead, pageStoreTakes, pageWrite } from "#lib/page-store";
 import type { Recording } from "#lib/recorder/recording";
 import { agentCancel, agentSendTurn } from "#lib/tauri";
@@ -24,6 +24,8 @@ const QUEUE = "swarm.queue.";
 const PAST = "swarm.past.";
 /** Where a stored queue that this version cannot read whole is put before it is written over. */
 const UNREAD = "swarm.unread.";
+/** What one window typed and another, which had not read it, wrote over: `<draft>.<id>`. */
+const ASIDE = "swarm.aside.";
 /** What is typed is written this often, and when the window goes. */
 const WRITE_AFTER_MS = 400;
 /** A window that is gone tells nobody, so the others are asked again after this long. */
@@ -69,6 +71,8 @@ export interface ThreadQueue {
    */
   readonly held: "restored" | "failed" | null;
   readonly why: string | null;
+  /** What else holds it, beside a doubt whether a message arrived. */
+  readonly also?: string | null;
   /** The window that sends it: this one, another that runs, or one that is gone. */
   readonly sender: "here" | "elsewhere" | "gone";
 }
@@ -115,8 +119,10 @@ const LOST = "No Answer Came. It May Have Gone Out Already";
 /** Why it waits when the turn before is over, and its end has not come. It goes on by itself once that says "ok". */
 const UNTOLD = "Nobody Has Said How The Turn Before It Ended";
 /** Whether nobody can say if `message` arrived: a person decides. One that is on its way out of a held queue is in no doubt. */
-export const isInDoubt = ({ sender, why }: ThreadQueue, { sending }: QueuedMessage): boolean =>
-  sending && (sender === "gone" || why === LOST);
+export const isInDoubt = (
+  { sender, why }: Pick<ThreadQueue, "sender" | "why">,
+  { sending }: QueuedMessage,
+): boolean => sending && (sender === "gone" || why === LOST);
 /** Threads where this window sends, with the message that it has handed over; null before that. */
 const going = new Map<string, string | null>();
 
@@ -142,10 +148,10 @@ function stored(thread: string): Stored | null {
 }
 
 /** A queue as it is shown and judged here. */
-function viewOf({ owner, why, messages }: Stored): ThreadQueue {
+function viewOf({ owner, why, also, messages }: Stored): ThreadQueue {
   const sender = owner === PAGE_ID ? "here" : lives.get(owner) === true ? "elsewhere" : "gone";
   const held = why !== null ? "failed" : sender === "gone" ? "restored" : null;
-  return { messages, held, why, sender };
+  return { messages, held, why, also, sender };
 }
 
 function showQueue(thread: string, queue: Stored | null): void {
@@ -230,9 +236,13 @@ function queueOf(thread: string): Stored | null {
   return judged(thread, { ...(isOlder ? doubted(queue) : queue), messages });
 }
 
+/** Why a queue waits that another window would send, and nobody knows of one that will. */
+export const senderAway = (): string =>
+  tellsWindows() ? "The Window That Would Send It Is Gone" : "Another Window May Still Send It";
+
 /** What a queue waits for, in words, for when another window goes on with it; null when for nothing. */
 const holdOf = ({ owner, why }: Stored): string | null =>
-  why ?? (lives.get(owner) === true ? null : "It Was Written Before This Window Opened");
+  why ?? (lives.get(owner) === true ? null : senderAway());
 
 /**
  * `queue` as this window goes on with it: what waited for a word before goes on
@@ -553,7 +563,12 @@ async function pump(thread: string): Promise<void> {
           const messages = queue.messages.map((one) =>
             one.id === id ? { ...one, id: lost ? id : newId(), sending: lost, now: false } : one,
           );
-          if (!lost) return { ...queue, why: errorMessage(error), also: null, messages };
+          if (!lost) {
+            const why = errorMessage(error);
+            // The doubt about another message is not over: a person still has to decide on that one.
+            const stays = queue.why === LOST && messages.some(({ sending }) => sending);
+            return { ...queue, ...(stays ? { also: why } : { why, also: null }), messages };
+          }
           // Another window may have heard from the log meanwhile that it went out, and taken it away.
           const stands = messages.some((one) => one.id === id);
           return { ...(stands ? doubted(queue) : queue), messages };
@@ -579,8 +594,30 @@ async function pump(thread: string): Promise<void> {
 export const stacked = (...texts: readonly string[]): string =>
   texts.filter((text) => text.trim() !== "").join("\n\n");
 
+/** Whether `part` stands in `text` as it was written: alone, or between empty lines. */
+export const holds = (text: string, part: string): boolean =>
+  `\n\n${text}\n\n`.includes(`\n\n${part}\n\n`);
+
+/** The words of the box `key` that were put aside, each under its name in the storage. */
+const asideOf = (key: DraftKey): readonly { readonly name: string; readonly text: string }[] =>
+  pageKeys(`${ASIDE}${key}.`)
+    .filter((name) => name.lastIndexOf(".") === ASIDE.length + key.length)
+    .map((name) => ({ name, text: pageRead(name) ?? "" }));
+
 const unwritten = new Set<DraftKey>();
 let timer: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Whether the draft that is stored may be written over by `text`. Words that this window never took in stand in
+ * another one's box: they are put aside first, and that window knows by it that its box was not read (`follow`).
+ */
+function mayWriteOver(key: DraftKey, text: string): boolean {
+  const theirs = pageRead(DRAFT + key);
+  if (theirs === null || theirs === kept.get(key) || holds(text, theirs)) return true;
+  if (asideOf(key).some((one) => one.text === theirs)) return true;
+  pageWrite(`${ASIDE}${key}.${newId()}`, theirs);
+  return pageStoreTakes();
+}
 
 /** Writes the drafts that changed. */
 function flush(): void {
@@ -591,7 +628,15 @@ function flush(): void {
     const text = drafts.get(key) ?? null;
     // Words that another window wrote since are not this one's to take away.
     const theirs = text === null && pageRead(DRAFT + key) !== (kept.get(key) ?? null);
+    if (text !== null && !mayWriteOver(key, text)) continue;
     if (!theirs) pageWrite(DRAFT + key, text);
+    if (text === null || pageStoreTakes()) {
+      // What this box held when it was put aside is stored again now, or was sent.
+      const was = kept.get(key);
+      for (const { name, text: words } of asideOf(key)) {
+        if (words === was || gathered.has(name)) pageWrite(name, null);
+      }
+    }
     if (text === null) kept.delete(key);
     else if (pageStoreTakes()) kept.set(key, text);
   }
@@ -610,6 +655,21 @@ function storedDrafts(): ReadonlyMap<DraftKey, string> {
 
 /** Each draft as this window last read or wrote it. */
 const kept = new Map(storedDrafts());
+/** The words put aside that the boxes of this window began with, by their names in the storage. */
+const gathered = new Set<string>();
+
+/** What the boxes begin with: the stored drafts, each under the words that were put aside for it. */
+function firstDrafts(): ReadonlyMap<DraftKey, string> {
+  const drafts = new Map(kept);
+  for (const name of pageKeys(ASIDE)) {
+    const key = name.slice(ASIDE.length, name.lastIndexOf("."));
+    if (!isDraftKey(key)) continue;
+    const [text, draft] = [pageRead(name) ?? "", drafts.get(key) ?? ""];
+    drafts.set(key, holds(draft, text) ? draft : stacked(text, draft));
+    gathered.add(name);
+  }
+  return drafts;
+}
 
 /** Puts `text` in a box; the reason why a message came back goes with the words it speaks of. */
 function put(key: DraftKey, text: string): void {
@@ -625,9 +685,13 @@ function put(key: DraftKey, text: string): void {
   });
 }
 
-/** Takes what another window did to a draft that nobody changed here since it was read. */
+/**
+ * Takes what another window did to a draft that nobody changed here since it was read. A window that had not read
+ * what stands here put it aside before it wrote: then each box keeps its own words.
+ */
 function follow(key: DraftKey): void {
-  if (useCompose.getState().drafts.get(key) !== kept.get(key)) return;
+  const mine = useCompose.getState().drafts.get(key);
+  if (mine !== kept.get(key) || asideOf(key).some(({ text }) => text === mine)) return;
   const text = pageRead(DRAFT + key) ?? "";
   if (text === "") kept.delete(key);
   else kept.set(key, text);
@@ -635,7 +699,7 @@ function follow(key: DraftKey): void {
 }
 
 export const useCompose = create<Compose>()((set, get) => ({
-  drafts: storedDrafts(),
+  drafts: firstDrafts(),
   refusals: new Map(),
   queues: new Map(),
   keeps: true,

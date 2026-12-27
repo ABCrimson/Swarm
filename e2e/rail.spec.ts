@@ -127,7 +127,7 @@ test.describe("The queue", () => {
     await shell.enter();
     await shell.open(TIDES);
     await emitEvents(page, attached(shell));
-    await expect(queue).toContainText("Held. This Queue Was Written Before This Window Opened");
+    await expect(queue).toContainText("Held. The Window That Would Send It Is Gone");
     await emitEvents(page, [settled(shell, "ok")]);
     await page.waitForTimeout(1000);
     expect(await ipcCalls(page, "agent_send_turn")).toEqual([]);

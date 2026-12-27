@@ -8,6 +8,7 @@ import { RpcTimeoutError } from "#lib/transport";
 import { useAgentSessionStore } from "#store/agent-sessions";
 import { runQueues, useCompose } from "#store/compose";
 import { undoLast, useNotices } from "#store/notices";
+import { useWorkerStore } from "#store/workers";
 import { installPageLocks } from "#test/page-locks";
 import { threadRecording } from "#test/threads-fixture";
 
@@ -319,16 +320,67 @@ describe("ThreadComposer over a turn that runs", () => {
     await waitFor(() => expect(sent()).toEqual(["Old"]));
   });
 
-  it("holds what a window before this one wrote, and says so", () => {
-    const old = [{ id: "1", text: "Old", at: 0, sending: false, now: false }];
-    const queued = { owner: "gone", why: null, messages: old };
-    localStorage.setItem(`swarm.queue.${ID}`, JSON.stringify(queued));
-    stop();
-    stop = runQueues();
+  it.each([
+    [true, "Held. The Window That Would Send It Is Gone"],
+    // Over plain http from another machine: that window may live, and its queue is its own.
+    [false, "Held Here. Another Window May Still Send It"],
+  ])(
+    "holds what another window wrote, and claims no more than it knows: Web Locks %s",
+    (locks, line) => {
+      if (locks) installPageLocks();
+      const old = [{ id: "1", text: "Old", at: 0, sending: false, now: false }];
+      const queued = { owner: "gone", why: null, messages: old };
+      localStorage.setItem(`swarm.queue.${ID}`, JSON.stringify(queued));
+      stop();
+      stop = runQueues();
+      render(view());
+      expect(queue()).toHaveTextContent(line);
+      expect(screen.getByRole("button", { name: "Send Them When It Is Idle" })).toBeVisible();
+      expect(sent()).toEqual([]);
+    },
+  );
+
+  it("says that the worker is paused where nothing goes out for that", async () => {
+    const user = userEvent.setup();
     render(view());
-    expect(queue()).toHaveTextContent("Held. This Queue Was Written Before This Window Opened");
-    expect(screen.getByRole("button", { name: "Send Them When It Is Idle" })).toBeVisible();
+    begin("t1");
+    await user.type(box(), "First{Enter}");
+    const paused = new Map([[ID, { id: ID, state: "paused", startedAt: "" }]] as const);
+    act(() => useWorkerStore.setState({ workers: paused }));
+    settle("t1");
+    expect(queue()).toHaveTextContent("Waits. The Worker Is Paused");
     expect(sent()).toEqual([]);
+    act(() => useWorkerStore.setState({ workers: new Map() }));
+    await waitFor(() => expect(sent()).toEqual(["First"]));
+  });
+
+  it("shows a message of several lines without spelling its breaks, and spells what hides", async () => {
+    const user = userEvent.setup();
+    render(view());
+    begin("t1");
+    await user.type(box(), "One{Shift>}{Enter}{Enter}{/Shift}two\u202E{Enter}");
+    expect(queue()).toHaveTextContent("One two\\u202E");
+  });
+
+  it("keeps both ways to decide on a message in doubt when the next one is refused, and says both", async () => {
+    installPageLocks();
+    const user = userEvent.setup();
+    vi.mocked(agentSendTurn).mockRejectedValueOnce(new RpcTimeoutError("agent_send_turn", 1));
+    render(view());
+    await user.type(box(), "First{Enter}");
+    await waitFor(() => expect(queue()).toHaveTextContent(/^Sent\?First/));
+    begin("t1");
+    await user.type(box(), "Second{Enter}");
+    settle("t1");
+    vi.mocked(agentSendTurn).mockRejectedValueOnce(new Error("The Queue Is Full"));
+    await user.click(screen.getByRole("button", { name: "Send Now" }));
+    await waitFor(() =>
+      expect(queue()).toHaveTextContent(
+        "Held. No Answer Came. It May Have Gone Out Already. The Queue Is Full",
+      ),
+    );
+    expect(screen.getByRole("button", { name: "Send Again" })).toBeVisible();
+    expect(queue()).not.toHaveTextContent("Going");
   });
 
   it("holds the queue after a turn that did not finish, until it is told to go on", async () => {

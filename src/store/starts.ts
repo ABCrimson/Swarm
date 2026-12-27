@@ -6,7 +6,7 @@ import { create } from "zustand";
 import { errorMessage } from "#lib/is-error";
 import { AgentSpawnCommandError } from "#lib/tauri";
 import { type NewThread, StartUnknownError, startThread } from "#lib/thread/actions";
-import { type DraftKey, useCompose } from "#store/compose";
+import { type DraftKey, holds, useCompose } from "#store/compose";
 
 export interface Start {
   /** `unknown`: no answer came, and the thread may run or not. */
@@ -37,12 +37,11 @@ function put(key: DraftKey, start: Start | null): void {
 function isSentNow(key: DraftKey, prompt: string): void {
   const from = key.slice("new:".length);
   const { drafts, queues, setDraft, remove } = useCompose.getState();
-  const told = (text: string): boolean => `\n\n${prompt}\n\n`.includes(`\n\n${text}\n\n`);
   for (const { id, text, sending } of queues.get(from)?.messages ?? []) {
-    if (!sending && told(text)) remove(from, id);
+    if (!sending && holds(prompt, text)) remove(from, id);
   }
   const typed = drafts.get(`thread:${from}`)?.trim();
-  if (typed !== undefined && told(typed)) setDraft(`thread:${from}`, "");
+  if (typed !== undefined && holds(prompt, typed)) setDraft(`thread:${from}`, "");
 }
 
 /**

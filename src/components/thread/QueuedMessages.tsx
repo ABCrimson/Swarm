@@ -2,16 +2,19 @@ import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { focusTile, useHandOff } from "#hooks/useHandOff";
 import { escapeForDisplay, nameInSentence } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
+import { tellsWindows } from "#lib/page-lock";
 import {
   isInDoubt,
   type QueuedMessage,
   rewrite,
+  senderAway,
   stacked,
   stopAndSend,
   type ThreadQueue,
   useCompose,
 } from "#store/compose";
 import { useNotices } from "#store/notices";
+import { useWorkerStore } from "#store/workers";
 
 /** One function for every render: another one would take the focus again. */
 const focusOnce = (box: HTMLTextAreaElement | null): void => box?.focus();
@@ -80,15 +83,26 @@ function Rewrite({
   );
 }
 
+const onOneLine = (text: string): string => text.replaceAll(/[\r\n]+/g, " ");
+
 /** Why nothing goes out, or when it does. */
-function lineOf(open: boolean, { held, why, sender }: ThreadQueue, someWent: boolean): string {
+function lineOf(
+  open: boolean,
+  { held, why, also, sender }: ThreadQueue,
+  { someWent, paused }: { readonly someWent: boolean; readonly paused: boolean },
+): string {
   if (!open) {
     return someWent
       ? "The Thread Has Ended. Swarm Does Not Know Whether The Agent Received What Was Sent"
       : "Never Sent. The Thread Has Ended";
   }
-  if (held === "restored") return "Held. This Queue Was Written Before This Window Opened";
-  if (held === "failed") return `Held. ${escapeForDisplay(why ?? "")}`;
+  if (held === "restored") return `${tellsWindows() ? "Held" : "Held Here"}. ${senderAway()}`;
+  if (held === "failed") {
+    return ["Held", why, also]
+      .flatMap((one) => (one == null ? [] : escapeForDisplay(one)))
+      .join(". ");
+  }
+  if (paused) return "Waits. The Worker Is Paused";
   return `Sent From ${sender === "here" ? "This" : "Another"} Window When The Turn Ends`;
 }
 
@@ -120,6 +134,7 @@ export function QueuedMessages({
   const queue = useCompose((s) => s.queues.get(thread));
   const keeps = useCompose((s) => s.keeps);
   const release = useCompose((s) => s.release);
+  const paused = useWorkerStore((s) => s.workers.get(thread)?.state === "paused");
   // What the transcript shows is not listed a second time.
   const messages = queue?.messages.filter(({ id }) => !standing.has(id)) ?? [];
   if (queue === undefined || messages.length === 0) return null;
@@ -130,7 +145,7 @@ export function QueuedMessages({
     // The button goes with its message, and must not take the focus with it.
     focusTile(ref.current);
     const undo = useCompose.getState().remove(thread, id);
-    useNotices.getState().say(`Removed: ${nameInSentence(text)}`, undo);
+    useNotices.getState().say(`Removed: ${nameInSentence(onOneLine(text))}`, undo);
   };
   const go = ({ id, text }: QueuedMessage): void => {
     focusTile(ref.current);
@@ -139,11 +154,8 @@ export function QueuedMessages({
       useNotices.getState().say(`The Turn Was Not Stopped. ${why}`);
     });
   };
-  const line = lineOf(
-    open,
-    queue,
-    messages.some(({ sending }) => sending),
-  );
+  const someWent = messages.some(({ sending }) => sending);
+  const line = lineOf(open, queue, { someWent, paused });
 
   return (
     <section ref={ref} className="queue" aria-label="Queued Messages">
@@ -161,7 +173,8 @@ export function QueuedMessages({
               ) : (
                 <>
                   <span className="queued-text" dir="auto">
-                    {escapeForDisplay(text)}
+                    {/* Two lines have room for more of it when its own breaks are spaces. */}
+                    {escapeForDisplay(onOneLine(text))}
                   </span>
                   <span className="queued-acts">
                     {open && !sending && (

@@ -988,6 +988,34 @@ describe("the doubt about a message", () => {
     return { ...opened, first: opened.queue()?.messages[0]?.id ?? "" };
   }
 
+  it("stays when the message after it is refused, and says that too", async () => {
+    installPageLocks();
+    const { enqueue, isInDoubt, queue, release, remove, stopAndSend, texts } = await openWindow();
+    send.mockRejectedValueOnce(lost());
+    enqueue(A, "One");
+    await settle();
+    enqueue(A, "Two");
+    const [one, two] = queue()?.messages ?? [];
+    if (one === undefined || two === undefined) throw new Error("Not queued");
+    send.mockRejectedValueOnce(new Error("The Queue Is Full"));
+    await stopAndSend(A, "Two", two.id);
+    await settle();
+    const doubts = () => {
+      const all = queue();
+      return all?.messages.filter((message) => isInDoubt(all, message)).map(({ text }) => text);
+    };
+    expect(texts()).toEqual(["Two", "One"]);
+    expect(doubts()).toEqual(["One"]);
+    expect(queue()).toMatchObject({ held: "failed", why: DOUBT, also: "The Queue Is Full" });
+    remove(A, queue()?.messages[0]?.id ?? "");
+    expect(doubts()).toEqual(["One"]);
+    remove(A, one.id);
+    enqueue(A, "Three");
+    await settle();
+    expect(sent().at(-1)).toEqual([A, "Three"]);
+    release(A);
+  });
+
   it("goes with it when it is removed, and comes back with an undo", async () => {
     const { first, queue, remove } = await inDoubt();
     const turn = begin();
@@ -1407,6 +1435,82 @@ describe("a draft", () => {
     a.setDraft(key, "");
     expect(localStorage.getItem(`swarm.draft.${key}`)).toBe("Mine, and more");
     expect(words(b)).toBe("Mine, and more");
+  });
+});
+
+describe("one draft in two windows that both hold words", () => {
+  const key = `thread:${A}` as const;
+  /** Each window writes what is not written yet, and hears of what the other wrote. */
+  const write = () => {
+    window.dispatchEvent(new Event("pagehide"));
+    window.dispatchEvent(new StorageEvent("storage", { key: `swarm.draft.${key}` }));
+  };
+  const kept = () => Object.keys(localStorage).filter((name) => name.startsWith("swarm.aside."));
+  /** `a` got a message back, and `b` typed meanwhile. */
+  async function apart() {
+    const [a, b] = [await openWindow(), await openWindow()];
+    const words = ({ useCompose }: typeof a) => useCompose.getState().drafts.get(key);
+    b.setDraft(key, "Another thou");
+    a.giveBack(A, "1", "Refused", "The Queue Is Full");
+    window.dispatchEvent(new Event("pagehide"));
+    b.setDraft(key, "Another thought");
+    write();
+    return { a, b, words };
+  }
+
+  it("leaves the words of a refused message in their box while somebody types in the other", async () => {
+    const { a, b, words } = await apart();
+    expect(words(a)).toContain("Refused");
+    expect(a.useCompose.getState().refusals.get(A)?.reason).toBe("The Queue Is Full");
+    expect(words(b)).toBe("Another thought");
+    // Whoever types on in the one takes nothing from the other.
+    a.setDraft(key, "Refused, and more");
+    write();
+    expect([words(a), words(b)]).toEqual(["Refused, and more", "Another thought"]);
+    b.setDraft(key, "Another thought, longer");
+    write();
+    expect([words(a), words(b)]).toEqual(["Refused, and more", "Another thought, longer"]);
+  });
+
+  it("has all of them in the box of the window that opens next, and none once they were sent", async () => {
+    const { a, b, words } = await apart();
+    a.setDraft(key, "Refused, and more");
+    write();
+    a.stop();
+    b.stop();
+    const next = await openWindow();
+    const text = words(next) ?? "";
+    expect(text.split("\n\n").toSorted()).toEqual(["Another thought", "Refused, and more"]);
+    next.setDraft(key, "");
+    expect(kept()).toEqual([]);
+    expect(localStorage.getItem(`swarm.draft.${key}`)).toBeNull();
+    expect(words(await openWindow())).toBeUndefined();
+  });
+
+  it("does not bring back what one of them sent, and keeps what the other holds", async () => {
+    const { a, b, words } = await apart();
+    b.setDraft(key, "");
+    write();
+    expect(words(a)).toContain("Refused");
+    expect(words(b)).toBeUndefined();
+    a.setDraft(key, "");
+    write();
+    expect(kept()).toEqual([]);
+    expect(words(await openWindow())).toBeUndefined();
+  });
+
+  it("writes over nothing that it could not put aside first", async () => {
+    const [a, b] = [await openWindow(), await openWindow()];
+    b.setDraft(key, "B");
+    a.setDraft(key, "A, which is longer");
+    b.stop();
+    window.dispatchEvent(new Event("pagehide"));
+    fill();
+    // The window's own timer writes, as nothing else tells it to.
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    expect(localStorage.getItem(`swarm.draft.${key}`)).toBe("A, which is longer");
+    expect(b.useCompose.getState()).toMatchObject({ keeps: false });
+    expect(b.useCompose.getState().drafts.get(key)).toBe("B");
   });
 });
 

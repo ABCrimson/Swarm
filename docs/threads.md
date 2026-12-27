@@ -340,15 +340,18 @@ that was done twice cannot.
 3. **A message is marked `sending` in the storage before it is handed over.** If its window dies then, it is "Sent?", and
    only a person sends it again or removes it. `release` refuses while such a one stands first.
 4. **A message that was refused goes back to the head, with the reason, and the queue is held.** One whose answer never
-   came stays "Sent?" until the log names it or a person decides (`mayHaveArrived`). Sent again, it has a new id.
+   came stays "Sent?" until the log names it or a person decides (`mayHaveArrived`), also when a later message is
+   refused meanwhile. Sent again, it has a new id.
 5. **When its window is gone, a queue is held** until a person says "Send Them When It Is Idle". A window shows that it
    lives by a Web Lock of its own (`announcePage`). A page that is no secure context, as over plain http from another
    machine, has no Web Locks. There nobody can say whether the other window lives, so each window sends its own queue
-   and holds every other one.
+   and holds every other one. The line under the queue says which of the two it is (`senderAway`).
 6. **"Send Now" stops the turn that runs and goes first** (`stopAndSend`). What was held behind it stays held.
 7. **A message that is being changed does not go out** (`rewrite`).
 8. **An undo brings a message back as it was held.** One that went out meanwhile does not come back.
 9. **Two windows can hold one draft.** The one that did not touch it follows the other. The one that did keeps its words.
+   A window that is about to write over words it never read puts them aside first (`swarm.aside.<box>.<id>`). By that the
+   window that shows them knows not to follow, and the next page that opens has all of them in the box.
 
 - **The storage can be full or refuse to be written.** The queue then lasts as long as its window and says so
   (`unkept`). The mark that a message was handed over is written even then, or the stored queue goes (`amend`).

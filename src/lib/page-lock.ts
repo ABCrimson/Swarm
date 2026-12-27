@@ -38,10 +38,13 @@ export function announcePage(): void {
   void navigator.locks.request(alive(PAGE_ID), {}, () => new Promise<never>(() => {}));
 }
 
+/** Whether this page can tell which windows run. */
+export const tellsWindows = (): boolean => "locks" in navigator;
+
 /** Whether the window `id` still runs. Without Web Locks nobody can say, and the answer is no. */
 export async function pageLives(id: string): Promise<boolean> {
   if (id === PAGE_ID) return true;
-  if (!("locks" in navigator)) return false;
+  if (!tellsWindows()) return false;
   const { held = [] } = await navigator.locks.query();
   return held.some(({ name }) => name === alive(id));
 }
