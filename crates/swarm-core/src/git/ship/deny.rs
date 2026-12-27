@@ -127,7 +127,6 @@ fn name_deny_reason(rel_path: &str, is_untracked: bool) -> Option<String> {
 
 /// Why a reader of the worktree is not shown `rel_path`, `bytes` long when
 /// that is known: what a ship would skip it for, without the word "Skipped".
-#[cfg_attr(not(test), expect(dead_code, reason = "Task 6 asks it"))]
 pub(in crate::git) fn withheld(
     rel_path: &str,
     is_untracked: bool,

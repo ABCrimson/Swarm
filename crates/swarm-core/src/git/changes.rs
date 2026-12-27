@@ -1,0 +1,1561 @@
+//! What a thread changed: its worktree beside the commit it began at.
+//!
+//! The repository is an agent's and may be hostile, so every git command here
+//! runs in a private git directory (`sealed`), and every file of the worktree
+//! is opened through no link (`inside`). What Ship would refuse to commit is
+//! named with Ship's reason and not shown, also under a new name. Nothing here
+//! reads as "nothing changed" when the read could not be finished: it is an
+//! error, or the list says that it is cut.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fs::{self, File};
+use std::io;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+
+use super::cli::{Bounded, GitOutput, READ_TIMEOUT, SCAN_TIMEOUT, subcommand};
+use super::inside::{self, Blocked, Found, Known, is_by_short_name, link_above, read_at_most};
+use super::sealed::{Sealed, refused};
+use super::ship::{MAX_STAGED_FILE_BYTES, withheld};
+use crate::error::AppError;
+
+const GONE: &str = "This Thread's Worktree Is Gone, So Its Files Cannot Be Compared.";
+const NOT_HERE: &str =
+    "Some Of This Thread's First Files Are Not On This Machine, So Its Files Cannot Be Compared.";
+const NO_BASE: &str = "The Commit This Thread Began At Is No Longer In The Repository, So Its Files Cannot Be Compared.";
+
+/// Why a file is named and not shown, beside Ship's own reasons.
+const INEXACT_NAME: &str = "Its Name Cannot Be Shown Exactly";
+const BEHIND_LINK: &str = "Behind A Link, Which Is Not Followed";
+const UNSURE: &str = "Too Many Files Changed To Rule Out A Renamed Credential";
+const SUBMODULE: &str = "A Submodule, With A History Of Its Own";
+const FILTERED: &str = "Kept By A Git Filter, Which Is Not Run Here";
+
+/// The most files in one list.
+const MAX_FILES: usize = 2000;
+/// The most that git may write of one listing.
+const MAX_LISTING: usize = 4 * 1024 * 1024;
+/// The most that is read to count the lines of the untracked files of one list.
+const MAX_COUNTED: u64 = 32 * 1024 * 1024;
+/// The most that git may write of the attributes of the listed files.
+const MAX_ATTRIBUTES: usize = 4 * MAX_LISTING;
+/// The most that git may write where it has nothing to say.
+const MAX_SILENCE: usize = 1024;
+/// A file with a NUL in its first bytes is binary, as for git.
+const LOOKED_AT_FOR_NUL: usize = 8000;
+
+/// The modes of git that a plain file, a link and a submodule have.
+const PLAIN: &str = "100644";
+const SUBMODULE_MODE: &str = "160000";
+
+/// What a worktree holds now, beside the commit it began at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerChanges {
+    /// The commit that the worktree began at.
+    pub base_commit: String,
+    /// `None` on a branch that has no commit.
+    pub head_commit: Option<String>,
+    /// By path. Empty means that git finds nothing that differs. Ignored files are
+    /// not looked at, and a file whose size and times are those in the index
+    /// counts as unchanged, as for `git status`.
+    pub files: Vec<ChangedFile>,
+    /// Whether more files differ, or may differ, than are listed here.
+    pub truncated: bool,
+}
+
+/// One file that differs from the commit the thread began at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedFile {
+    /// Its path in the worktree, with `/` between its parts.
+    pub path: String,
+    /// Its path at the base, for a renamed file.
+    pub previous_path: Option<String>,
+    /// What became of it.
+    pub status: ChangeStatus,
+    /// Lines; `None` when they were not counted (a binary, withheld or very large file).
+    pub insertions: Option<u64>,
+    /// As [`Self::insertions`].
+    pub deletions: Option<u64>,
+    /// Whether git, or a NUL near its beginning, says that it is no text.
+    pub binary: bool,
+    /// Not in the index: git does not know the file yet.
+    pub untracked: bool,
+    /// Why its contents are not shown, in Title Case; `None` when they can be asked for.
+    pub withheld: Option<String>,
+}
+
+/// What became of a file since the thread began.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeStatus {
+    /// It was not there.
+    Added,
+    /// Its text, its mode or its kind differs.
+    Modified,
+    /// It is not there any more.
+    Deleted,
+    /// It had another path.
+    Renamed,
+}
+
+/// The limits of one read; tests set smaller ones.
+#[derive(Clone, Copy)]
+struct Caps {
+    files: usize,
+    /// Bytes of each listing.
+    listing: usize,
+    /// Bytes read to count the lines of untracked files.
+    counted: u64,
+    /// `git diff -l`: git looks through at most this number squared of pairs.
+    renames: u32,
+    /// For the listing of untracked files.
+    untracked: Duration,
+}
+
+const CAPS: Caps = Caps {
+    files: MAX_FILES,
+    listing: MAX_LISTING,
+    counted: MAX_COUNTED,
+    renames: 1000,
+    untracked: READ_TIMEOUT,
+};
+
+/// What `worktree` holds now, beside `base`, the full id of the commit it began at.
+///
+/// Blocks for up to a minute; async callers run it inside
+/// `tokio::task::spawn_blocking`.
+///
+/// # Errors
+///
+/// * [`AppError::ThreadRead`]: the two cannot be compared; the text says why.
+/// * [`AppError::GitTimeout`]: they were not compared in time.
+/// * [`AppError::Git`], [`AppError::Io`]: git or the disk failed otherwise.
+pub fn changes(worktree: &Path, base: &str) -> Result<WorkerChanges, AppError> {
+    changes_within(worktree, base, CAPS)
+}
+
+fn changes_within(worktree: &Path, base: &str, caps: Caps) -> Result<WorkerChanges, AppError> {
+    let mut read = ThreadRead::open(worktree, base, caps)?;
+    let comparison = read.compare(true)?;
+    let untracked = read.untracked()?;
+    let moved = read.moved(&comparison, &untracked.paths)?;
+    let mut truncated = comparison.cut || untracked.cut;
+    let mut entries = joined(comparison.entries, untracked.paths, &moved.pairs);
+    truncated |= entries.len() > caps.files;
+    entries.truncate(caps.files);
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
+
+    let facts = read.facts(&entries)?;
+    let mut room = caps.counted;
+    let files = entries
+        .into_iter()
+        .zip(facts)
+        .map(|(entry, facts)| read.listed(entry, &facts, moved.unsure, &mut room))
+        .collect();
+    Ok(WorkerChanges {
+        base_commit: base.to_owned(),
+        head_commit: read.sealed.head().map(str::to_owned),
+        files,
+        truncated,
+    })
+}
+
+/// A file as it is at the base.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Original {
+    mode: String,
+    oid: String,
+}
+
+/// The lines that git counted in one file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Counts {
+    Lines { insertions: u64, deletions: u64 },
+    Binary,
+}
+
+/// One file that differs, before it was looked at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Entry {
+    path: String,
+    previous_path: Option<String>,
+    status: ChangeStatus,
+    untracked: bool,
+    original: Option<Original>,
+    /// As git found it in the worktree; `None` when it is gone or git does not
+    /// know it.
+    mode: Option<String>,
+    counts: Option<Counts>,
+}
+
+impl Entry {
+    fn untracked(path: String) -> Self {
+        Self {
+            path,
+            previous_path: None,
+            status: ChangeStatus::Added,
+            untracked: true,
+            original: None,
+            mode: None,
+            counts: None,
+        }
+    }
+
+    fn is_submodule(&self) -> bool {
+        let original = self.original.as_ref().map(|original| &original.mode);
+        [original, self.mode.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|mode| mode == SUBMODULE_MODE)
+    }
+}
+
+/// What `git diff` said of the worktree and the base.
+struct Comparison {
+    entries: Vec<Entry>,
+    /// Git was stopped before it had said everything.
+    cut: bool,
+    /// Git did not look at every pair that could be a rename.
+    renames_skipped: bool,
+}
+
+/// The files that git does not know.
+struct Untracked {
+    paths: BTreeSet<String>,
+    /// There are more, or may be.
+    cut: bool,
+}
+
+/// What became of the credentials that are gone from their paths.
+struct Moved {
+    /// The new, untracked path of each that was found, with its old one.
+    pairs: HashMap<String, String>,
+    /// Whether an added file could be one of them that was not found.
+    unsure: bool,
+}
+
+/// What has to be known of an entry to judge it, beside its name.
+struct Facts {
+    /// Whether a filter keeps the file in another form than the worktree has.
+    is_filtered: bool,
+    /// Whether an attribute tells git to call the file binary.
+    is_called_binary: bool,
+    /// Its size at the base.
+    original_bytes: Option<u64>,
+}
+
+/// What stands at the path of an entry now.
+enum Now {
+    File {
+        file: File,
+        bytes: u64,
+    },
+    Link {
+        target: String,
+    },
+    Nothing,
+    /// Something that is not shown, or nobody knows what.
+    Unknown,
+    /// It was not looked at.
+    Unseen,
+}
+
+/// One read of a thread's worktree.
+struct ThreadRead {
+    sealed: Sealed,
+    base: String,
+    caps: Caps,
+    known: Known,
+}
+
+impl ThreadRead {
+    fn open(worktree: &Path, base: &str, caps: Caps) -> Result<Self, AppError> {
+        let until = Instant::now() + SCAN_TIMEOUT;
+        match fs::symlink_metadata(worktree) {
+            Ok(meta) if meta.is_dir() => {}
+            Err(error) if !is_absent(&error) => return Err(error.into()),
+            _ => return Err(said(GONE)),
+        }
+        // A name, or a part of an id, could mean another commit tomorrow.
+        if !is_object_id(base) {
+            return Err(said(NO_BASE));
+        }
+        let sealed = Sealed::open(worktree, until)?;
+        let is_there = ["cat-file", "-e", &format!("{base}^{{commit}}")];
+        let looked = sealed.run(&is_there, None, MAX_SILENCE)?;
+        if !looked.output.success() {
+            let is_missing = looked
+                .output
+                .raw_stderr()
+                .contains("Not a valid object name");
+            return Err(if is_missing {
+                said(NO_BASE)
+            } else {
+                failure("cat-file", &looked.output)
+            });
+        }
+        Ok(Self {
+            sealed,
+            base: base.to_owned(),
+            caps,
+            known: Known::default(),
+        })
+    }
+
+    /// Runs git in the private directory. Its failure is an error here, and
+    /// [`Bounded::cut`] is not.
+    fn git(
+        &self,
+        args: &[&str],
+        stdin: Option<&[u8]>,
+        max_stdout: usize,
+    ) -> Result<Bounded, AppError> {
+        succeeded(args, self.sealed.run(args, stdin, max_stdout)?)
+    }
+
+    /// [`Self::git`], for an answer that is of no use in part.
+    fn whole(
+        &self,
+        args: &[&str],
+        stdin: Option<&[u8]>,
+        max_stdout: usize,
+    ) -> Result<GitOutput, AppError> {
+        let ran = self.git(args, stdin, max_stdout)?;
+        if ran.cut {
+            return Err(AppError::Git(format!(
+                "`git {}` said more than {max_stdout} bytes",
+                subcommand(args)
+            )));
+        }
+        Ok(ran.output)
+    }
+
+    /// The worktree beside the base, as far as git knows its files.
+    ///
+    /// Where git took another file for one of them, because Windows opens it by
+    /// its short name, git is asked again without that name: then it says that
+    /// the file is gone, which is so.
+    fn compare(&mut self, with_counts: bool) -> Result<Comparison, AppError> {
+        let limit = format!("-l{}", self.caps.renames);
+        let base = self.base.clone();
+        let mut args = vec!["diff", "--raw"];
+        if with_counts {
+            args.push("--numstat");
+        }
+        args.extend(["-z", "--no-abbrev", "--find-renames", &limit]);
+        args.extend(["--no-ext-diff", "--no-textconv", "--no-color", &base, "--"]);
+        loop {
+            let ran = self.git(&args, None, self.caps.listing)?;
+            let entries = parse_listing(&ran.output.stdout, ran.cut)?;
+            let root = self.sealed.root();
+            let mistaken: Vec<&str> = entries
+                .iter()
+                .filter(|entry| entry.status != ChangeStatus::Deleted)
+                .map(|entry| entry.path.as_str())
+                .filter(|path| is_by_short_name(root, path, &mut self.known))
+                .collect();
+            if mistaken.is_empty() {
+                return Ok(Comparison {
+                    entries,
+                    cut: ran.cut,
+                    renames_skipped: ran
+                        .output
+                        .raw_stderr()
+                        .contains("rename detection was skipped"),
+                });
+            }
+            let forget = ["update-index", "-z", "--force-remove", "--stdin"];
+            let forgotten = self.whole(&forget, Some(&nul_ended(&mistaken)), MAX_SILENCE)?;
+            if is_ignored(&forgotten) {
+                return Err(refused("update-index", &forgotten));
+            }
+        }
+    }
+
+    /// The files that git does not know, without the ignored ones. Git says
+    /// them only when it has all of them, so a listing that runs out of its time
+    /// has none.
+    fn untracked(&mut self) -> Result<Untracked, AppError> {
+        let args = ["ls-files", "--others", "--exclude-standard", "-z"];
+        let limit = self.caps.untracked.min(self.sealed.time_left() / 2);
+        let ran = match self.sealed.run_within(limit, &args, self.caps.listing) {
+            Err(AppError::GitTimeout { .. }) if !self.sealed.time_left().is_zero() => {
+                return Ok(Untracked {
+                    paths: BTreeSet::new(),
+                    cut: true,
+                });
+            }
+            ran => succeeded(&args, ran?)?,
+        };
+        let root = self.sealed.root();
+        let paths = ended_by_nul(&ran.output.stdout)
+            .map(|name| String::from_utf8_lossy(name).into_owned())
+            // Git walks into a junction. What is there is not the worktree's.
+            .map(|path| link_above(root, &path, &mut self.known).unwrap_or(path))
+            .collect();
+        Ok(Untracked {
+            paths,
+            cut: ran.cut,
+        })
+    }
+
+    /// Looks for the new names of the credentials that `comparison` says are
+    /// deleted. Git pairs a rename only with a path of the index, which does not
+    /// have what `mv` made: so the untracked paths are added to the private one.
+    fn moved(
+        &mut self,
+        comparison: &Comparison,
+        untracked: &BTreeSet<String>,
+    ) -> Result<Moved, AppError> {
+        let mut moved = Moved {
+            pairs: HashMap::new(),
+            unsure: comparison.cut,
+        };
+        let lost: HashSet<&str> = comparison
+            .entries
+            .iter()
+            .filter(|entry| is_lost_credential(entry, untracked))
+            .map(|entry| entry.path.as_str())
+            .collect();
+        if lost.is_empty() {
+            return Ok(moved);
+        }
+        moved.unsure |= comparison.renames_skipped;
+
+        let empty = empty_blob(&self.base);
+        let mut records = Vec::new();
+        for path in untracked.iter().filter(|path| self.can_be_moved_to(path)) {
+            records.extend_from_slice(format!("{PLAIN} {empty}\t{path}\0").as_bytes());
+        }
+        if records.is_empty() {
+            return Ok(moved);
+        }
+        let add = ["update-index", "-z", "--index-info"];
+        let added = self.sealed.run(&add, Some(&records), MAX_SILENCE)?;
+        moved.unsure |= is_ignored(&added.output);
+        if !added.output.success() {
+            moved.unsure = true;
+            return Ok(moved);
+        }
+        let second = self.compare(false)?;
+        moved.unsure |= second.cut || second.renames_skipped;
+        for entry in second.entries {
+            if entry.status == ChangeStatus::Renamed
+                && let Some(old) = entry.previous_path
+                && lost.contains(old.as_str())
+                && untracked.contains(&entry.path)
+            {
+                moved.pairs.insert(entry.path, old);
+            }
+        }
+        Ok(moved)
+    }
+
+    /// Whether an untracked path is asked about in [`Self::moved`]. The others
+    /// are withheld whatever they were called, or have no text to show.
+    fn can_be_moved_to(&self, path: &str) -> bool {
+        !path.contains(char::REPLACEMENT_CHARACTER)
+            && !path.ends_with('/')
+            && fs::symlink_metadata(self.sealed.root().join(path))
+                .is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_STAGED_FILE_BYTES)
+    }
+
+    /// What git knows of each of `entries`, in their order.
+    fn facts(&self, entries: &[Entry]) -> Result<Vec<Facts>, AppError> {
+        let sizes = self.original_sizes(entries)?;
+        let attributes = self.attributes(entries)?;
+        Ok(entries
+            .iter()
+            .zip(attributes)
+            .map(|(entry, (filter, diff))| Facts {
+                is_filtered: !matches!(filter.as_str(), "unspecified" | "unset"),
+                is_called_binary: diff == "unset",
+                original_bytes: entry
+                    .original
+                    .as_ref()
+                    .and_then(|original| sizes.get(&original.oid).copied()),
+            })
+            .collect())
+    }
+
+    /// The attributes `filter` and `diff` of each of `entries`, in their order.
+    fn attributes(&self, entries: &[Entry]) -> Result<Vec<(String, String)>, AppError> {
+        let paths: Vec<&str> = entries.iter().map(|entry| entry.path.as_str()).collect();
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let args = ["check-attr", "-z", "--stdin", "filter", "diff"];
+        let output = self.whole(&args, Some(&nul_ended(&paths)), MAX_ATTRIBUTES)?;
+        // `<path> NUL <attribute> NUL <value> NUL`, twice for each path.
+        let fields: Vec<&[u8]> = ended_by_nul(&output.stdout).collect();
+        let (answers, rest) = fields.as_chunks::<6>();
+        if answers.len() != paths.len() || !rest.is_empty() {
+            return Err(AppError::Git(
+                "`git check-attr` did not answer for every path".to_owned(),
+            ));
+        }
+        let text = |field: &[u8]| String::from_utf8_lossy(field).into_owned();
+        Ok(answers
+            .iter()
+            .map(|[_, _, filter, _, _, diff]| (text(filter), text(diff)))
+            .collect())
+    }
+
+    /// The sizes of what `entries` were at the base, by object id.
+    fn original_sizes(&self, entries: &[Entry]) -> Result<HashMap<String, u64>, AppError> {
+        let oids: BTreeSet<&str> = entries
+            .iter()
+            .filter_map(|entry| entry.original.as_ref())
+            .filter(|original| original.mode != SUBMODULE_MODE)
+            .map(|original| original.oid.as_str())
+            .collect();
+        if oids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let stdin: String = oids.iter().flat_map(|oid| [*oid, "\n"]).collect();
+        let args = ["cat-file", "--batch-check=%(objectname) %(objectsize)"];
+        let output = self.whole(&args, Some(stdin.as_bytes()), MAX_LISTING)?;
+        let mut sizes = HashMap::new();
+        for line in String::from_utf8_lossy(&output.stdout).lines() {
+            match line.split_once(' ') {
+                Some((_, "missing")) => return Err(said(NOT_HERE)),
+                Some((oid, size)) if let Ok(size) = size.parse() => {
+                    sizes.insert(oid.to_owned(), size);
+                }
+                _ => {
+                    return Err(AppError::Git(
+                        "unexpected `git cat-file --batch-check` line".to_owned(),
+                    ));
+                }
+            }
+        }
+        Ok(sizes)
+    }
+
+    /// Why `entry` is not shown, and what stands at its path now. The file of a
+    /// name that is not shown is not opened.
+    fn describe(
+        &mut self,
+        entry: &Entry,
+        facts: &Facts,
+        unsure: bool,
+    ) -> (Option<&'static str>, Now) {
+        if let Some(why) = self.refused_name(entry) {
+            return (Some(why), Now::Unseen);
+        }
+        let (now, bytes) = match entry.status {
+            ChangeStatus::Deleted => (Now::Nothing, None),
+            _ if self.sealed.time_left().is_zero() => (Now::Unseen, None),
+            _ => match self.look_at(&entry.path) {
+                Now::File { file, bytes } => (Now::File { file, bytes }, Some(bytes)),
+                now => (now, None),
+            },
+        };
+        let why = withheld(
+            &entry.path,
+            entry.untracked,
+            bytes.max(facts.original_bytes),
+        )
+        .or_else(|| (unsure && entry.status == ChangeStatus::Added).then_some(UNSURE))
+        .or_else(|| entry.is_submodule().then_some(SUBMODULE))
+        .or_else(|| facts.is_filtered.then_some(FILTERED));
+        (why, now)
+    }
+
+    /// Why the names of `entry` alone keep it from being shown.
+    fn refused_name(&mut self, entry: &Entry) -> Option<&'static str> {
+        let previous = entry.previous_path.as_deref();
+        if [Some(entry.path.as_str()), previous]
+            .into_iter()
+            .flatten()
+            .any(|path| path.contains(char::REPLACEMENT_CHARACTER))
+        {
+            return Some(INEXACT_NAME);
+        }
+        if link_above(self.sealed.root(), &entry.path, &mut self.known).is_some() {
+            return Some(BEHIND_LINK);
+        }
+        withheld(&entry.path, entry.untracked, None).or_else(|| withheld(previous?, false, None))
+    }
+
+    /// What stands at `path`, opened once and through no link.
+    fn look_at(&self, path: &str) -> Now {
+        match inside::find(self.sealed.root(), path) {
+            Ok(Found::File { file, bytes }) => Now::File { file, bytes },
+            Ok(Found::Link { target }) => Now::Link { target },
+            Ok(Found::Gone) => Now::Nothing,
+            Ok(Found::Directory) => Now::Unknown,
+            Err(blocked) => {
+                match blocked {
+                    Blocked::Name => tracing::debug!("a name of a worktree is not looked at"),
+                    Blocked::BehindLink { at } => {
+                        tracing::debug!(at, "a file of a worktree is behind a link");
+                    }
+                    Blocked::NotAFile => tracing::debug!("a path of a worktree is no file"),
+                    Blocked::Io(error) => {
+                        tracing::debug!(%error, "a file of a worktree could not be opened");
+                    }
+                }
+                Now::Unknown
+            }
+        }
+    }
+
+    /// `entry` as a person sees it. `room` is what may still be read to count
+    /// lines, and is used up here.
+    fn listed(&mut self, entry: Entry, facts: &Facts, unsure: bool, room: &mut u64) -> ChangedFile {
+        let (why, now) = self.describe(&entry, facts, unsure);
+        let is_untracked_file = entry.untracked && entry.original.is_none();
+        let counts = match (&why, now) {
+            (Some(_), _) => entry.counts.filter(|counts| *counts == Counts::Binary),
+            (None, Now::Unknown) => None,
+            // It went while it was looked at, and git counted what was there.
+            (None, Now::Nothing) if entry.status != ChangeStatus::Deleted => None,
+            (None, now) if is_untracked_file => counted(now, room),
+            (None, _) => entry.counts,
+        };
+        let (insertions, deletions) = match counts {
+            Some(Counts::Lines {
+                insertions,
+                deletions,
+            }) => (Some(insertions), Some(deletions)),
+            Some(Counts::Binary) | None => (None, None),
+        };
+        ChangedFile {
+            path: entry.path,
+            previous_path: entry.previous_path,
+            status: entry.status,
+            insertions,
+            deletions,
+            binary: counts == Some(Counts::Binary)
+                && (is_untracked_file || !facts.is_called_binary),
+            untracked: entry.untracked,
+            withheld: why.map(str::to_owned),
+        }
+    }
+}
+
+/// One list of what git compared and what it does not know: the entries that git
+/// has a record of first, then the others.
+fn joined(
+    compared: Vec<Entry>,
+    mut untracked: BTreeSet<String>,
+    moved: &HashMap<String, String>,
+) -> Vec<Entry> {
+    let new_path: HashMap<&str, &str> = moved
+        .iter()
+        .map(|(new, old)| (old.as_str(), new.as_str()))
+        .collect();
+    let mut entries: Vec<Entry> = compared
+        .into_iter()
+        .map(|mut entry| {
+            if entry.status != ChangeStatus::Deleted {
+                return entry;
+            }
+            if untracked.contains(&entry.path) {
+                // It left the index and not the disk.
+                untracked.remove(&entry.path);
+                entry.status = ChangeStatus::Modified;
+            } else if let Some(&new) = new_path.get(entry.path.as_str()) {
+                untracked.remove(new);
+                entry.previous_path = Some(std::mem::replace(&mut entry.path, new.to_owned()));
+                entry.status = ChangeStatus::Renamed;
+            } else {
+                return entry;
+            }
+            entry.untracked = true;
+            entry.counts = None;
+            entry
+        })
+        .collect();
+    entries.extend(untracked.into_iter().map(Entry::untracked));
+    entries
+}
+
+/// The lines of an untracked file, all of them new. `None` when it is too long
+/// for `room`, and then nothing after it is counted either.
+fn counted(now: Now, room: &mut u64) -> Option<Counts> {
+    let text = match now {
+        Now::File { mut file, bytes } => {
+            let Some(left) = room.checked_sub(bytes) else {
+                *room = 0;
+                return None;
+            };
+            *room = left;
+            read_at_most(&mut file, bytes).ok()??
+        }
+        Now::Link { target } => target.into_bytes(),
+        Now::Nothing | Now::Unknown | Now::Unseen => return None,
+    };
+    if has_nul(&text) {
+        return Some(Counts::Binary);
+    }
+    let ended = text.iter().filter(|&&byte| byte == b'\n').count();
+    let unended = !text.is_empty() && !text.ends_with(b"\n");
+    Some(Counts::Lines {
+        insertions: ended as u64 + u64::from(unended),
+        deletions: 0,
+    })
+}
+
+/// Whether git takes a file that begins with `text` for binary.
+fn has_nul(text: &[u8]) -> bool {
+    text.iter().take(LOOKED_AT_FOR_NUL).any(|&byte| byte == 0)
+}
+
+/// A path that is gone, that Ship refuses by its name, and that `untracked`
+/// does not have: what was in it may be anywhere now.
+fn is_lost_credential(entry: &Entry, untracked: &BTreeSet<String>) -> bool {
+    entry.status == ChangeStatus::Deleted
+        && withheld(&entry.path, false, None).is_some()
+        && !untracked.contains(&entry.path)
+}
+
+/// Reads the output of `git diff --raw --numstat -z --no-abbrev`: all records,
+/// `:<mode> <mode> <oid> <oid> <status> NUL <path> NUL`, with a second path for a
+/// rename, and then all counts, `<ins> TAB <del> TAB <path> NUL`, or
+/// `<ins> TAB <del> TAB NUL <old> NUL <new> NUL` for a rename.
+///
+/// Of an output that was `cut`, the record that it was cut in is left out. In a
+/// whole one, a record that cannot be read is an error.
+fn parse_listing(output: &[u8], cut: bool) -> Result<Vec<Entry>, AppError> {
+    let unreadable = || AppError::Git("unexpected `git diff --raw` record".to_owned());
+    if !cut && !output.is_empty() && !output.ends_with(b"\0") {
+        return Err(unreadable());
+    }
+    let mut entries: Vec<Entry> = Vec::new();
+    // By the bytes of the path: two names may be the same once they are decoded.
+    let mut index_of: HashMap<&[u8], usize> = HashMap::new();
+    let mut fields = ended_by_nul(output);
+    while let Some(record) = fields.next() {
+        let read = if let Some(record) = record.strip_prefix(b":") {
+            parse_record(record, &mut fields).map(|(path, entry)| {
+                // An unmerged path has a record of its own before its others.
+                if let Some(&index) = index_of.get(path) {
+                    entries[index] = entry;
+                } else {
+                    index_of.insert(path, entries.len());
+                    entries.push(entry);
+                }
+            })
+        } else {
+            parse_counts(record, &mut fields).map(|(path, counts)| {
+                if let Some(&index) = index_of.get(path) {
+                    entries[index].counts = Some(counts);
+                }
+            })
+        };
+        match read {
+            Some(()) => {}
+            None if cut => break,
+            None => return Err(unreadable()),
+        }
+    }
+    Ok(entries)
+}
+
+fn parse_record<'out>(
+    record: &[u8],
+    fields: &mut impl Iterator<Item = &'out [u8]>,
+) -> Option<(&'out [u8], Entry)> {
+    let mut words = str::from_utf8(record).ok()?.split(' ');
+    let [old_mode, mode, oid, _, status] = std::array::from_fn(|_| words.next());
+    let (old_mode, mode, oid, status) = (old_mode?, mode?, oid?, status?);
+    let exists = |mode: &&str| mode.contains(|digit| digit != '0');
+    let first = fields.next()?;
+    let (previous, path, status) = match status.as_bytes().first()? {
+        b'R' => (Some(first), fields.next()?, ChangeStatus::Renamed),
+        b'A' => (None, first, ChangeStatus::Added),
+        b'D' => (None, first, ChangeStatus::Deleted),
+        _ => (None, first, ChangeStatus::Modified),
+    };
+    let text = |path| String::from_utf8_lossy(path).into_owned();
+    let entry = Entry {
+        path: text(path),
+        previous_path: previous.map(text),
+        status,
+        untracked: false,
+        original: Some(old_mode).filter(exists).map(|mode| Original {
+            mode: mode.to_owned(),
+            oid: oid.to_owned(),
+        }),
+        mode: Some(mode).filter(exists).map(str::to_owned),
+        counts: None,
+    };
+    Some((path, entry))
+}
+
+fn parse_counts<'out>(
+    record: &'out [u8],
+    fields: &mut impl Iterator<Item = &'out [u8]>,
+) -> Option<(&'out [u8], Counts)> {
+    let mut parts = record.splitn(3, |&byte| byte == b'\t');
+    let (insertions, deletions, mut path) = (parts.next()?, parts.next()?, parts.next()?);
+    if path.is_empty() {
+        fields.next()?;
+        path = fields.next()?;
+    }
+    let number = |field| str::from_utf8(field).ok()?.parse().ok();
+    let counts = if (insertions, deletions) == (b"-", b"-") {
+        Counts::Binary
+    } else {
+        Counts::Lines {
+            insertions: number(insertions)?,
+            deletions: number(deletions)?,
+        }
+    };
+    Some((path, counts))
+}
+
+/// The parts of `output` that have their NUL. What comes after the last one was
+/// cut off.
+fn ended_by_nul(output: &[u8]) -> impl Iterator<Item = &[u8]> {
+    output
+        .split_inclusive(|&byte| byte == 0)
+        .filter_map(|part| part.strip_suffix(b"\0"))
+}
+
+fn nul_ended(paths: &[&str]) -> Vec<u8> {
+    paths
+        .iter()
+        .flat_map(|path| path.bytes().chain([0]))
+        .collect()
+}
+
+/// `ran`, or the error that git's failure is.
+fn succeeded(args: &[&str], ran: Bounded) -> Result<Bounded, AppError> {
+    if ran.cut || ran.output.success() {
+        Ok(ran)
+    } else {
+        Err(failure(&subcommand(args), &ran.output))
+    }
+}
+
+fn failure(command: &str, output: &GitOutput) -> AppError {
+    if output.raw_stderr().lines().any(names_unread_object) {
+        said(NOT_HERE)
+    } else {
+        refused(command, output)
+    }
+}
+
+/// `fatal: unable to read <oid>`, and `fatal: unable to read tree (<oid>)`: what
+/// git says when the object is in none of its directories.
+fn names_unread_object(line: &str) -> bool {
+    line.strip_prefix("fatal: unable to read ")
+        .is_some_and(|rest| {
+            let name = rest.strip_prefix("tree ").unwrap_or(rest);
+            is_object_id(name.trim_matches(['(', ')']))
+        })
+}
+
+/// Whether `git update-index` left out a path that it was given.
+fn is_ignored(output: &GitOutput) -> bool {
+    output.raw_stderr().contains("Ignoring path")
+}
+
+fn is_object_id(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// The id of the empty blob in the repository of `commit`. Git knows it without
+/// having it.
+fn empty_blob(commit: &str) -> &'static str {
+    if commit.len() == 64 {
+        "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"
+    } else {
+        "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+    }
+}
+
+fn is_absent(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
+}
+
+fn said(sentence: &str) -> AppError {
+    AppError::ThreadRead(sentence.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::git::cli::{self, args_in};
+    use crate::git::sealed::NOT_A_WORKTREE;
+    use crate::git::test_support::{TempRepo, arm, bytes_below, git_in, link_dir, write_file};
+
+    struct Thread {
+        repo: TempRepo,
+        wt: PathBuf,
+        base: String,
+    }
+
+    /// A worktree that began at a commit with `files`.
+    fn thread(tag: &str, files: &[(&str, &str)]) -> Thread {
+        let repo = TempRepo::new(tag);
+        for (name, text) in files {
+            repo.write(name, text);
+            repo.git(&["add", name]);
+        }
+        repo.git(&["commit", "--allow-empty", "-m", "base"]);
+        let wt = repo.add_worktree("wt", "swarm/thread");
+        let base = git_in(&wt, &["rev-parse", "HEAD"]).stdout_trimmed();
+        Thread { repo, wt, base }
+    }
+
+    impl Thread {
+        fn write(&self, name: &str, text: &str) {
+            write_file(&self.wt, name, text);
+        }
+        fn commit(&self) {
+            git_in(&self.wt, &["add", "-A"]);
+            git_in(&self.wt, &["commit", "-m", "work"]);
+        }
+        fn read(&self) -> WorkerChanges {
+            changes(&self.wt, &self.base).unwrap()
+        }
+        /// `status path +ins -del`, `?` for what is not counted, then the reason.
+        fn lines(&self) -> Vec<String> {
+            self.read().files.iter().map(line).collect()
+        }
+    }
+
+    fn line(file: &ChangedFile) -> String {
+        let count = |n: Option<u64>| n.map_or("?".to_owned(), |n| n.to_string());
+        let from = file
+            .previous_path
+            .as_ref()
+            .map_or(String::new(), |from| format!("{from} -> "));
+        let why = file
+            .withheld
+            .as_ref()
+            .map_or(String::new(), |why| format!(" ({why})"));
+        format!(
+            "{:?} {from}{} +{} -{}{why}",
+            file.status,
+            file.path,
+            count(file.insertions),
+            count(file.deletions)
+        )
+    }
+
+    const TEN: &str = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n";
+
+    #[test]
+    fn test_changes_holds_committed_uncommitted_and_untracked_together() {
+        let t = thread(
+            "changes",
+            &[
+                ("a.txt", "one\ntwo\n"),
+                ("gone.txt", "x\n"),
+                ("old.txt", TEN),
+                ("bin", "\0\u{1}"),
+            ],
+        );
+        t.write("a.txt", "one\n2\nthree\n");
+        t.write("committed.txt", "new\n");
+        std::fs::rename(t.wt.join("old.txt"), t.wt.join("new.txt")).unwrap();
+        std::fs::remove_file(t.wt.join("gone.txt")).unwrap();
+        t.commit();
+        t.write("a.txt", "one\n2\nthree\nfour\n");
+        t.write("bin", "\0\u{2}");
+        t.write("dir/untracked.txt", "u\nno newline");
+        t.write(".gitignore", "*.tmp\n");
+        t.write("ignored.tmp", "x");
+        assert_eq!(
+            t.lines(),
+            [
+                "Added .gitignore +1 -0",
+                "Modified a.txt +3 -1",
+                "Modified bin +? -?",
+                "Added committed.txt +1 -0",
+                "Added dir/untracked.txt +2 -0",
+                "Deleted gone.txt +0 -1",
+                "Renamed old.txt -> new.txt +0 -0",
+            ]
+        );
+        let read = t.read();
+        assert_eq!(read.base_commit, t.base);
+        assert_eq!(
+            read.head_commit.unwrap(),
+            git_in(&t.wt, &["rev-parse", "HEAD"]).stdout_trimmed()
+        );
+        assert!(!read.truncated);
+        let one = |path: &str| read.files.iter().find(|file| file.path == path).unwrap();
+        assert!(one("bin").binary && !one("a.txt").binary);
+        assert!(one("dir/untracked.txt").untracked && !one("committed.txt").untracked);
+    }
+
+    #[test]
+    fn test_only_untracked_files_and_then_nothing_at_all() {
+        let t = thread("untracked", &[("a.txt", "one\n")]);
+        t.write("a.txt", "one\n");
+        assert_eq!(
+            t.lines(),
+            Vec::<String>::new(),
+            "written again with the same text is no change"
+        );
+        t.write("b.txt", "");
+        assert_eq!(t.lines(), ["Added b.txt +0 -0"]);
+    }
+
+    #[test]
+    fn test_changes_runs_nothing_and_writes_nothing_in_a_hostile_repository() {
+        let t = thread("hostile", &[("a.txt", "one\n"), ("b.lfs", "one\n")]);
+        let marker = arm(&t.repo, &t.wt);
+        t.write("a.txt", "control\n");
+        cli::run(&args_in(&t.wt, &["diff", &t.base]), SCAN_TIMEOUT).unwrap();
+        assert!(marker.exists(), "the traps are armed");
+        std::fs::remove_file(&marker).unwrap();
+        t.write("a.txt", "two\n");
+        t.write("b.lfs", "two\n");
+        let before = bytes_below(t.repo.base());
+        assert_eq!(
+            t.lines(),
+            [
+                "Added .gitattributes +2 -0",
+                "Modified a.txt +1 -1",
+                "Modified b.lfs +? -? (Kept By A Git Filter, Which Is Not Run Here)",
+            ]
+        );
+        assert!(
+            !marker.exists(),
+            "{}",
+            std::fs::read_to_string(&marker).unwrap_or_default()
+        );
+        assert_eq!(bytes_below(t.repo.base()), before);
+    }
+
+    #[test]
+    fn test_a_denied_file_is_named_and_withheld_whichever_side_is_denied() {
+        let t = thread(
+            "denied",
+            &[
+                (".env", "KEY=1\n"),
+                ("id_rsa", TEN),
+                ("plain.txt", &format!("{TEN}11\n")),
+                ("server.pem", "x\n"),
+            ],
+        );
+        t.write(".env", "KEY=2\n");
+        std::fs::rename(t.wt.join("id_rsa"), t.wt.join("notes.txt")).unwrap();
+        std::fs::rename(t.wt.join("plain.txt"), t.wt.join("secret.txt")).unwrap();
+        std::fs::remove_file(t.wt.join("server.pem")).unwrap();
+        t.commit();
+        t.write("deploy.key", "k\n");
+        t.write("big.bin", &"x".repeat(5 * 1024 * 1024 + 1));
+        t.write(".claude/settings.json", "{}\n");
+        let why = "(Looks Like A Credential)";
+        assert_eq!(
+            t.lines(),
+            [
+                "Added .claude/settings.json +? -? (SWARM Configuration File)".to_owned(),
+                format!("Modified .env +? -? {why}"),
+                "Added big.bin +? -? (Larger Than 5 MB)".to_owned(),
+                format!("Added deploy.key +? -? {why}"),
+                format!("Renamed id_rsa -> notes.txt +? -? {why}"),
+                format!("Renamed plain.txt -> secret.txt +? -? {why}"),
+                format!("Deleted server.pem +? -? {why}"),
+            ]
+        );
+    }
+
+    /// `mv` and nothing else: the index does not know the new names.
+    #[test]
+    fn test_a_credential_that_was_moved_and_not_committed_is_withheld_under_its_new_name() {
+        let t = thread(
+            "moved",
+            &[("id_rsa", TEN), (".env", "KEY=1\n"), ("plain.txt", "p\n")],
+        );
+        for (old, new) in [
+            ("id_rsa", "notes.txt"),
+            (".env", "config.txt"),
+            ("plain.txt", "other.txt"),
+        ] {
+            std::fs::rename(t.wt.join(old), t.wt.join(new)).unwrap();
+        }
+        t.write("notes.txt", &format!("{TEN}11\n"));
+        assert_eq!(
+            t.lines(),
+            [
+                "Renamed .env -> config.txt +? -? (Looks Like A Credential)",
+                "Renamed id_rsa -> notes.txt +? -? (Looks Like A Credential)",
+                "Added other.txt +1 -0",
+                "Deleted plain.txt +0 -1",
+            ]
+        );
+        assert!(t.read().files[..3].iter().all(|file| file.untracked));
+    }
+
+    /// Past git's limit an edited rename is a deletion and an addition.
+    #[test]
+    fn test_no_added_file_is_shown_when_one_could_be_a_renamed_credential() {
+        let t = thread(
+            "unsure",
+            &[("id_rsa", TEN), ("a.txt", "aaaa\n"), ("b.txt", "bbbb\n")],
+        );
+        for name in ["id_rsa", "a.txt", "b.txt"] {
+            std::fs::remove_file(t.wt.join(name)).unwrap();
+        }
+        for n in ["1", "2", "3"] {
+            t.write(&format!("new{n}.txt"), &format!("{}\n", n.repeat(4)));
+        }
+        t.write("notes.txt", &format!("{TEN}11\n"));
+        let read = |renames| -> Vec<String> {
+            let caps = Caps { renames, ..CAPS };
+            changes_within(&t.wt, &t.base, caps)
+                .unwrap()
+                .files
+                .iter()
+                .map(line)
+                .collect()
+        };
+        let why = "(Too Many Files Changed To Rule Out A Renamed Credential)";
+        for state in ["untracked", "committed"] {
+            if state == "committed" {
+                t.commit();
+            }
+            assert_eq!(
+                read(1),
+                [
+                    "Deleted a.txt +0 -1".to_owned(),
+                    "Deleted b.txt +0 -1".to_owned(),
+                    "Deleted id_rsa +? -? (Looks Like A Credential)".to_owned(),
+                    format!("Added new1.txt +? -? {why}"),
+                    format!("Added new2.txt +? -? {why}"),
+                    format!("Added new3.txt +? -? {why}"),
+                    format!("Added notes.txt +? -? {why}"),
+                ],
+                "{state}"
+            );
+            let sure = read(1000);
+            assert!(
+                sure.contains(&"Added new1.txt +1 -0".to_owned()),
+                "{state}: {sure:?}"
+            );
+            assert_eq!(
+                sure.last().unwrap(),
+                "Renamed id_rsa -> notes.txt +? -? (Looks Like A Credential)",
+                "{state}"
+            );
+        }
+    }
+
+    /// Git walks into both without an end. What it knows of the tracked files still comes.
+    #[cfg(windows)]
+    #[test]
+    fn test_junctions_in_a_circle_leave_the_tracked_files_and_a_cut_list() {
+        let t = thread("circle", &[("a.txt", "one\n")]);
+        t.write("a.txt", "two\n");
+        t.write("d/f", "x\n");
+        for link in ["d/s1", "d/s2"] {
+            link_dir(&t.wt.join("d"), &t.wt.join(link));
+        }
+        let caps = Caps {
+            untracked: Duration::from_secs(1),
+            ..CAPS
+        };
+        let read = changes_within(&t.wt, &t.base, caps).unwrap();
+        assert_eq!(
+            read.files.iter().map(line).collect::<Vec<_>>(),
+            ["Modified a.txt +1 -1"]
+        );
+        assert!(read.truncated);
+    }
+
+    #[test]
+    fn test_names_come_through_as_they_are() {
+        let mut names = vec!["--output=x", "a b.txt", "[x].txt", "it's.txt", "é.txt"];
+        if cfg!(unix) {
+            names.extend(["co:lon", "line\nbreak", "ta\tb", "quo\"te"]);
+        }
+        let t = thread("names", &[]);
+        for name in &names {
+            t.write(name, "x\n");
+        }
+        let listed = |t: &Thread| {
+            t.read()
+                .files
+                .into_iter()
+                .map(|file| file.path)
+                .collect::<Vec<_>>()
+        };
+        names.sort_unstable();
+        assert_eq!(listed(&t), names, "untracked");
+        t.commit();
+        assert_eq!(listed(&t), names, "committed");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_a_name_that_is_not_utf8_is_listed_and_not_opened() {
+        use std::os::unix::ffi::OsStrExt;
+        let t = thread("raw-name", &[]);
+        std::fs::write(
+            t.wt.join(std::ffi::OsStr::from_bytes(b"caf\xe9.txt")),
+            "x\n",
+        )
+        .unwrap();
+        assert_eq!(
+            t.lines(),
+            ["Added caf\u{FFFD}.txt +? -? (Its Name Cannot Be Shown Exactly)"]
+        );
+    }
+
+    #[test]
+    fn test_a_linked_directory_is_one_entry_and_nothing_behind_it_is_named() {
+        let t = thread("linked", &[("dir/in.txt", "in\n")]);
+        let out = t.repo.base().join("out");
+        write_file(&out, "in.txt", "other\n");
+        write_file(&out, "deep/s.txt", "outside\n");
+        link_dir(&out, &t.wt.join("away"));
+        std::fs::remove_dir_all(t.wt.join("dir")).unwrap();
+        link_dir(&out, &t.wt.join("dir"));
+        let lines = t.lines();
+        assert!(
+            lines
+                .iter()
+                .all(|line| !line.contains("deep") && !line.contains("s.txt")),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line.starts_with("Added away ")),
+            "{lines:?}"
+        );
+        let tracked = lines.iter().find(|line| line.contains("dir/in.txt"));
+        assert!(
+            tracked.is_some_and(|line| line.ends_with("(Behind A Link, Which Is Not Followed)")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn test_a_file_that_left_the_index_and_not_the_disk_is_one_entry() {
+        let t = thread("uncached", &[("a.txt", "one\n")]);
+        git_in(&t.wt, &["rm", "--cached", "a.txt"]);
+        assert_eq!(t.lines(), ["Modified a.txt +? -?"]);
+        assert!(t.read().files[0].untracked);
+    }
+
+    #[test]
+    fn test_the_base_is_compared_wherever_head_is() {
+        let t = thread("head", &[("a.txt", "one\n")]);
+        t.write("a.txt", "two\n");
+        t.commit();
+        git_in(&t.wt, &["checkout", "--detach"]);
+        assert_eq!(t.lines(), ["Modified a.txt +1 -1"], "a detached HEAD");
+        t.repo.write("upstream.txt", "x\n");
+        t.repo.git(&["add", "."]);
+        t.repo.git(&["commit", "-m", "upstream"]);
+        git_in(&t.wt, &["rebase", "main"]);
+        assert_eq!(
+            t.lines(),
+            ["Modified a.txt +1 -1", "Added upstream.txt +1 -0"],
+            "what came with a rebase is here too"
+        );
+        git_in(&t.wt, &["checkout", "--orphan", "fresh"]);
+        assert_eq!(t.read().head_commit, None);
+        assert_eq!(t.lines().len(), 2);
+    }
+
+    #[test]
+    fn test_line_ends_that_git_converts_are_no_change() {
+        let t = thread("crlf", &[("a.txt", "one\ntwo\n")]);
+        t.repo.git(&["config", "core.autocrlf", "true"]);
+        t.write("a.txt", "one\r\ntwo\r\nthree\r\n");
+        assert_eq!(t.lines(), ["Modified a.txt +1 -0"]);
+    }
+
+    #[test]
+    fn test_a_text_file_that_attributes_call_binary_is_not_said_to_be_one() {
+        let t = thread("minus-diff", &[("a.txt", "one\n")]);
+        t.write(".gitattributes", "*.txt -diff\n");
+        t.write("a.txt", "two\n");
+        let file = t
+            .read()
+            .files
+            .into_iter()
+            .find(|file| file.path == "a.txt")
+            .unwrap();
+        assert!(!file.binary);
+        assert_eq!((file.insertions, file.withheld), (None, None));
+    }
+
+    #[test]
+    fn test_a_list_that_is_cut_says_so() {
+        let t = thread("many", &[("a.txt", "one\n")]);
+        t.write("a.txt", "two\n");
+        for n in 0..50 {
+            t.write(&format!("new/{n:02}.txt"), "x\n");
+        }
+        let read = |files, listing| {
+            changes_within(
+                &t.wt,
+                &t.base,
+                Caps {
+                    files,
+                    listing,
+                    ..CAPS
+                },
+            )
+            .unwrap()
+        };
+        assert!(!read(51, MAX_LISTING).truncated);
+        let few = read(10, MAX_LISTING);
+        assert_eq!((few.files.len(), few.truncated), (10, true));
+        assert_eq!(
+            few.files[0].path, "a.txt",
+            "what git knows comes before what it does not"
+        );
+        let short = read(51, 200);
+        assert!(short.truncated && short.files.len() < 51);
+        assert!(
+            short
+                .files
+                .iter()
+                .all(|file| file.path == "a.txt" || file.path.ends_with(".txt")),
+            "no half name"
+        );
+    }
+
+    #[test]
+    fn test_what_cannot_be_compared_says_why_and_is_never_an_empty_list() {
+        let t = thread("gone", &[("a.txt", "one\n")]);
+        let said = |worktree: &Path, base: &str| changes(worktree, base).unwrap_err().to_string();
+        assert_eq!(said(&t.wt, &"1".repeat(40)), NO_BASE);
+        assert_eq!(said(&t.wt, "--output=x"), NO_BASE);
+        assert_eq!(
+            said(&t.wt, "HEAD"),
+            NO_BASE,
+            "a name can move; a commit cannot"
+        );
+        assert_eq!(said(&t.repo.base().join("none"), &t.base), GONE);
+        let blob = git_in(&t.wt, &["rev-parse", "HEAD:a.txt"]).stdout_trimmed();
+        let object = t
+            .repo
+            .root()
+            .join(".git/objects")
+            .join(&blob[..2])
+            .join(&blob[2..]);
+        t.write("a.txt", "two\n");
+        std::fs::rename(&object, object.with_extension("away")).unwrap();
+        assert_eq!(said(&t.wt, &t.base), NOT_HERE);
+        std::fs::remove_file(t.wt.join(".git")).unwrap();
+        assert_eq!(said(&t.wt, &t.base), NOT_A_WORKTREE);
+        // The same inside another repository: git would go up to it.
+        let inner = t.repo.root().join("inner");
+        std::fs::create_dir(&inner).unwrap();
+        assert_eq!(said(&inner, &t.base), NOT_A_WORKTREE);
+    }
+
+    /// `git diff --raw --numstat -z` of a rename and of two names that look like
+    /// the start of something else.
+    #[test]
+    fn test_a_listing_is_read_to_its_cut_and_no_name_is_made_up() {
+        let (a, b, none) = ("a".repeat(40), "b".repeat(40), "0".repeat(40));
+        let whole = format!(
+            ":100644 100755 {a} {none} R090\0old.txt\0new.txt\0\
+             :000000 100644 {none} {none} A\0:colon\0\
+             :100644 000000 {b} {none} D\0-\t-\tdash\0\
+             3\t1\t\0old.txt\0new.txt\0\
+             2\t0\t:colon\0\
+             -\t-\t-\t-\tdash\0"
+        );
+        let read = |end: usize| parse_listing(&whole.as_bytes()[..end], true).unwrap();
+        let all = parse_listing(whole.as_bytes(), false).unwrap();
+        assert_eq!(all, read(whole.len()));
+        let short: Vec<_> = all
+            .iter()
+            .map(|e| {
+                (
+                    e.path.as_str(),
+                    e.previous_path.as_deref(),
+                    e.status,
+                    e.counts,
+                )
+            })
+            .collect();
+        let lines = |insertions, deletions| {
+            Some(Counts::Lines {
+                insertions,
+                deletions,
+            })
+        };
+        assert_eq!(
+            short,
+            [
+                (
+                    "new.txt",
+                    Some("old.txt"),
+                    ChangeStatus::Renamed,
+                    lines(3, 1)
+                ),
+                (":colon", None, ChangeStatus::Added, lines(2, 0)),
+                (
+                    "-\t-\tdash",
+                    None,
+                    ChangeStatus::Deleted,
+                    Some(Counts::Binary)
+                ),
+            ]
+        );
+        assert_eq!(
+            all[0].original,
+            Some(Original {
+                mode: "100644".to_owned(),
+                oid: a
+            })
+        );
+        assert_eq!(
+            (all[0].mode.as_deref(), all[2].mode.as_deref()),
+            (Some("100755"), None)
+        );
+        for end in 0..whole.len() {
+            let part = read(end);
+            assert!(
+                part.iter()
+                    .zip(&all)
+                    .all(|(part, whole)| part.path == whole.path),
+                "{end}"
+            );
+            // Only the end of a record can be the end of a whole output.
+            let taken_as_whole = parse_listing(&whole.as_bytes()[..end], false);
+            assert!(
+                taken_as_whole.is_err() || whole[..end].ends_with('\0') || end == 0,
+                "{end}"
+            );
+        }
+    }
+
+    /// `ENV~1` is a file of the base, and Windows' name for the ignored `.env`.
+    #[cfg(windows)]
+    #[test]
+    fn test_a_short_name_does_not_show_the_file_that_has_it() {
+        let t = thread(
+            "short-name",
+            &[
+                ("ENV~1", "old\n"),
+                ("MY-SEC~1/api.yaml", "old\n"),
+                ("a~1.txt", "one\n"),
+            ],
+        );
+        std::fs::remove_file(t.wt.join("ENV~1")).unwrap();
+        std::fs::remove_dir_all(t.wt.join("MY-SEC~1")).unwrap();
+        t.write(".env", "KEY=hunter2\nB=2\n");
+        t.write("my-secrets-dir/api.yaml", "token=hunter2\nb: 2\n");
+        t.write(".gitignore", ".env\nmy-secrets-dir\n");
+        t.write("a~1.txt", "two\n");
+        if !t.wt.join("ENV~1").exists() || !t.wt.join("MY-SEC~1").exists() {
+            println!("skipped: this volume makes no short names");
+            return;
+        }
+        for fscache in ["true", "false"] {
+            t.repo.git(&["config", "core.fscache", fscache]);
+            assert_eq!(
+                t.lines(),
+                [
+                    "Added .gitignore +2 -0",
+                    "Deleted ENV~1 +0 -1",
+                    "Deleted MY-SEC~1/api.yaml +0 -1",
+                    "Modified a~1.txt +1 -1",
+                ],
+                "fscache {fscache}"
+            );
+        }
+    }
+
+    /// Both sides changed the file, and nobody has settled it yet.
+    #[test]
+    fn test_an_unmerged_file_is_one_entry() {
+        let t = thread("unmerged", &[("a.txt", "one\n")]);
+        t.repo.write("a.txt", "theirs\n");
+        t.repo.git(&["commit", "-am", "theirs"]);
+        t.write("a.txt", "ours\n");
+        t.commit();
+        assert!(
+            !cli::run(&args_in(&t.wt, &["merge", "main"]), SCAN_TIMEOUT)
+                .unwrap()
+                .success()
+        );
+        assert_eq!(t.lines(), ["Modified a.txt +5 -1"]);
+        std::fs::remove_file(t.wt.join("a.txt")).unwrap();
+        assert_eq!(t.lines(), ["Deleted a.txt +0 -1"]);
+    }
+
+    #[test]
+    fn test_lines_are_counted_until_the_bytes_run_out() {
+        let t = thread("counted", &[]);
+        t.write("a.txt", "one\ntwo");
+        t.write("b.txt", "\0binary");
+        t.write("c.txt", "long line\n");
+        t.write("d.txt", "x\n");
+        let read = changes_within(
+            &t.wt,
+            &t.base,
+            Caps {
+                counted: 20,
+                ..CAPS
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            read.files.iter().map(line).collect::<Vec<_>>(),
+            [
+                "Added a.txt +2 -0",
+                "Added b.txt +? -?",
+                "Added c.txt +? -?",
+                "Added d.txt +? -?",
+            ]
+        );
+        assert_eq!(
+            read.files
+                .iter()
+                .map(|file| file.binary)
+                .collect::<Vec<_>>(),
+            [false, true, false, false]
+        );
+    }
+
+    /// A patch would show the lines that went, so the size at the base counts too.
+    #[test]
+    fn test_a_file_that_was_too_large_is_withheld_after_it_shrank_or_went() {
+        let large = "x\n".repeat(3 * 1024 * 1024);
+        let t = thread("shrank", &[("gone.txt", &large), ("small.txt", &large)]);
+        t.write("small.txt", "x\n");
+        std::fs::remove_file(t.wt.join("gone.txt")).unwrap();
+        assert_eq!(
+            t.lines(),
+            [
+                "Deleted gone.txt +? -? (Larger Than 5 MB)",
+                "Modified small.txt +? -? (Larger Than 5 MB)",
+            ]
+        );
+    }
+
+    #[test]
+    fn test_another_repository_in_the_worktree_is_named_and_not_looked_into() {
+        let t = thread("nested", &[("a.txt", "one\n")]);
+        for name in ["nested", "module"] {
+            std::fs::create_dir(t.wt.join(name)).unwrap();
+            git_in(&t.wt.join(name), &["init", "-b", "main"]);
+            t.write(&format!("{name}/in.txt"), "x\n");
+        }
+        let link = format!("160000,{},module", t.base);
+        git_in(&t.wt, &["update-index", "--add", "--cacheinfo", &link]);
+        assert_eq!(
+            t.lines(),
+            [
+                "Added module +? -? (A Submodule, With A History Of Its Own)",
+                "Added nested/ +? -? (Nested Git Repository)",
+            ]
+        );
+    }
+}

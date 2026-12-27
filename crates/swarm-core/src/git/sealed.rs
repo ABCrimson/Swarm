@@ -393,7 +393,7 @@ fn late(command: String) -> AppError {
     }
 }
 
-fn refused(command: &str, output: &GitOutput) -> AppError {
+pub(super) fn refused(command: &str, output: &GitOutput) -> AppError {
     AppError::Git(format!("`git {command}` failed: {}", output.stderr.trim()))
 }
 

@@ -247,9 +247,10 @@ pub(crate) fn link_dir(target: &Path, link: &Path) {
     std::os::unix::fs::symlink(target, link).expect("make the link");
     #[cfg(windows)]
     {
-        // `mklink` takes no verbatim path, which is what `canonicalize` gives.
+        // `mklink` takes no verbatim path, which is what `canonicalize` gives, and
+        // reads a `/` as the start of a switch.
         let plain = |path: &Path| {
-            let path = path.display().to_string();
+            let path = path.display().to_string().replace('/', r"\");
             path.strip_prefix(r"\\?\")
                 .map_or(path.clone(), str::to_owned)
         };
