@@ -12,9 +12,12 @@
 // tick, so what the cursor covers is read from the log and everything past it
 // arrives live. A jump in the live seqs is checked against the log, because
 // only that tells an event that was missed from one that was never persisted.
+// Where that read fails the recording has a tear, and goes on. The read is tried
+// again after growing pauses, however many jumps are heard meanwhile, at once
+// when the stream attaches anew, and by a press; what it brings goes to its place.
 
 import * as z from "zod";
-import { type DomainEvent, DomainEventSchema, onEvent } from "#lib/event-bus";
+import { type DomainEvent, DomainEventSchema, onAttached, onEvent } from "#lib/event-bus";
 import { getLastSeq } from "#lib/event-cursor";
 import { errorMessage } from "#lib/is-error";
 import { fields } from "#lib/recorder/payload";
@@ -29,6 +32,10 @@ const SLICE_EVENTS = 2000;
 const PUBLISH_EVERY_MS = 250;
 /** The most one step back may outgrow the last: an idle night is a long run of seqs without events. */
 const REACH_GROWTH = 16;
+/** How long after each failure in a row a read is tried again by itself. */
+const RETRY_AFTER_MS = [1000, 2000, 4000, 8000, 16_000, 32_000];
+/** After the last of those it is tried no more often than this, and only when something new is heard. */
+const RETRY_AT_MOST_EVERY_MS = 60_000;
 
 /** A forward read of the persisted log. */
 interface LogPage {
@@ -49,6 +56,8 @@ export interface LogSource {
   readonly subscribe: (listener: (event: DomainEvent) => void) => () => void;
   /** The newest seq already delivered live; 0 before the first. */
   readonly head: () => number;
+  /** Calls `handler` each time the live stream is there anew. A log that has none never says so. */
+  readonly onAttached?: (handler: () => void) => () => void;
 }
 
 const NEVER_PERSISTED = new Set([
@@ -83,6 +92,7 @@ export const appLog: LogSource = {
   },
   subscribe: (listener) => onEvent("*", listener),
   head: getLastSeq,
+  onAttached,
 };
 
 /** Some of the newest events before a point. */
@@ -232,6 +242,70 @@ class Inbox {
   }
 }
 
+/** When a read that failed is tried again. */
+class Retries {
+  readonly #go: () => void;
+  #timer: ReturnType<typeof setTimeout> | undefined;
+  /** How many failed in a row, by themselves. */
+  #failed = 0;
+  /** Before this time it is not tried once more on account of news. */
+  #notBefore = 0;
+  /** Whether a read failed and none has worked since. */
+  isWaiting = false;
+  /** Whether its time has come. */
+  isDue = false;
+
+  /** `go` is called when {@link isDue} becomes true. */
+  constructor(go: () => void) {
+    this.#go = go;
+  }
+
+  failed(): void {
+    const pause = RETRY_AFTER_MS[this.#failed];
+    this.stop();
+    this.isWaiting = true;
+    this.#failed += 1;
+    this.#notBefore = Date.now() + RETRY_AT_MOST_EVERY_MS;
+    if (pause !== undefined) this.#wait(pause);
+  }
+
+  /** Something was heard that the read would tell of. */
+  heard(): void {
+    if (this.#timer === undefined && !this.isDue) this.#wait(this.#notBefore - Date.now());
+  }
+
+  /** Tries at once what failed, and begins the pauses anew. */
+  readonly now = (): void => {
+    if (!this.isWaiting) return;
+    this.#failed = 0;
+    this.#fire();
+  };
+
+  /** A read has worked. */
+  worked(): void {
+    this.stop();
+    this.#failed = 0;
+  }
+
+  stop(): void {
+    clearTimeout(this.#timer);
+    this.#timer = undefined;
+    this.isWaiting = false;
+    this.isDue = false;
+  }
+
+  #wait(ms: number): void {
+    this.#timer = setTimeout(() => this.#fire(), ms);
+  }
+
+  #fire(): void {
+    clearTimeout(this.#timer);
+    this.#timer = undefined;
+    this.isDue = true;
+    this.#go();
+  }
+}
+
 export interface FeedState {
   /** `failed`: the log could not be read at all; {@link RecorderFeed.retry} starts over. */
   readonly status: "loading" | "ready" | "failed";
@@ -282,9 +356,17 @@ export class RecorderFeed {
   readonly #source: LogSource;
   readonly #listeners = new Set<() => void>();
   #state = LOADING;
+  /** Between a start and the next one, or the end of it. */
+  #session: AbortController | null = null;
+  /** The reading in it: it begins again where the first page failed. */
   #run: AbortController | null = null;
   #inbox: Inbox | null = null;
   #wanted = 0;
+  /** The read that failed is the one that began the recording, or else one of what a jump may hide. */
+  readonly #retries = new Retries(() => {
+    if (this.#state.recording === null) this.#begin();
+    else this.#inbox?.wake();
+  });
 
   constructor(source: LogSource = appLog) {
     this.#source = source;
@@ -301,11 +383,27 @@ export class RecorderFeed {
 
   /** Starts over from the newest events and follows the log until the returned function is called. */
   readonly start = (): (() => void) => {
+    this.#session?.abort();
+    const session = new AbortController();
+    this.#session = session;
+    this.#set(LOADING);
+    const { signal } = session;
+    const detach = this.#source.onAttached?.(this.#retries.now);
+    signal.addEventListener("abort", () => {
+      detach?.();
+      this.#run?.abort();
+      this.#retries.worked();
+    });
+    this.#begin();
+    return () => session.abort();
+  };
+
+  /** Reads from the newest events on. What is said meanwhile stays: that it loads, or why it could not. */
+  #begin(): void {
     this.#run?.abort();
     const run = new AbortController();
     this.#run = run;
     this.#wanted = 0;
-    this.#set(LOADING);
     // One tick for both, so that no event falls between them.
     const inbox = new Inbox(this.#source.head());
     const unsubscribe = this.#source.subscribe((event) => inbox.push(event));
@@ -318,14 +416,15 @@ export class RecorderFeed {
       if (run.signal.aborted) return;
       run.abort();
       inbox.isBehind = false;
+      if (this.#state.recording === null) this.#retries.failed();
       this.#set({ ...this.#state, status: "failed", error: errorMessage(error) });
     });
-    return () => run.abort();
-  };
+  }
 
-  /** Reads the log again after a failure, or to close a tear. */
+  /** Reads the log again after a failure. What is here stays when only a part of it is missing. */
   readonly retry = (): void => {
-    this.start();
+    if (this.#state.recording !== null && this.#retries.isWaiting) this.#retries.now();
+    else this.start();
   };
 
   /** Asks for the `count` events before the loaded ones. */
@@ -363,15 +462,26 @@ export class RecorderFeed {
       ({ floor, spread } = newest);
       await append(fold, newest.events, false, signal);
     }
+    /** Whether the next event goes behind a tear. */
     let torn = false;
+    /** What the log holds after this seq could not be read, and is not all here; null when nothing is missing. */
+    let missing: number | null = null;
     const publish = (more: Partial<FeedState> = {}) => {
       const earlier = first !== null && first.seq <= floor ? first : null;
       const recording = fold.snapshot(inbox.clock, { torn, earlier: earlier !== null });
       inbox.alarm = fold.silenceAt;
       inbox.publish();
       out.set(recording, inbox);
-      this.#set({ ...this.#state, status: "ready", recording, earlier, ...more });
+      this.#set({
+        ...this.#state,
+        status: "ready",
+        error: null,
+        recording,
+        earlier,
+        ...more,
+      });
     };
+    this.#retries.worked();
     publish();
 
     let checked = 0;
@@ -389,14 +499,18 @@ export class RecorderFeed {
         await append(fold, live, torn, signal);
         torn &&= live.length === 0;
         live = [];
+        if (missing !== null) {
+          // One read will answer for this one too, when its time comes.
+          torn = true;
+          this.#retries.heard();
+          continue;
+        }
         const reached = inbox.covered;
+        let after = Math.max(item.after, fold.lastSeq);
         try {
-          // What an earlier failed read left out starts at the fold's own end.
-          let after = torn ? fold.lastSeq : Math.max(item.after, fold.lastSeq);
           for (let through: number | null = after; through !== null && through < reached; ) {
             const page = await read(after, PAGE_EVENTS);
-            torn = false;
-            await append(fold, page.events, torn, signal);
+            await append(fold, page.events, false, signal);
             through = page.through;
             after = through ?? after;
           }
@@ -405,10 +519,36 @@ export class RecorderFeed {
           signal.throwIfAborted();
           console.error("recorder: could not read the events a live gap may hide", error);
           torn = true;
+          missing = after;
+          this.#retries.failed();
         }
       }
       await append(fold, live, torn, signal);
       torn &&= live.length === 0;
+
+      if (missing !== null && this.#retries.isDue) {
+        const reached = inbox.covered;
+        try {
+          const found: DomainEvent[] = [];
+          for (let through: number | null = missing; through !== null && through < reached; ) {
+            const page = await read(through, PAGE_EVENTS);
+            found.push(...page.events);
+            through = page.through;
+          }
+          for (const _ of fold.mend(found, missing, SLICE_EVENTS)) {
+            await breathe();
+            signal.throwIfAborted();
+          }
+          checked = reached;
+          torn = false;
+          missing = null;
+          this.#retries.worked();
+        } catch (error) {
+          signal.throwIfAborted();
+          console.error("recorder: could not read what is missing", error);
+          this.#retries.failed();
+        }
+      }
 
       const done: { loadingEarlier?: false; earlierError?: string } = {};
       if (this.#wanted > 0 && first !== null) {

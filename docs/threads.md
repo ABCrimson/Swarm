@@ -97,7 +97,8 @@ which Tauri never serves, so the desktop app draws none of this. `src/store/link
   turn says there and in every other window that they were not saved. After any other ending, a stop, a crash of the
   agent or an orderly end of the server, they are saved as a partial block.
 - **What could not be read meanwhile is read once more** when the stream attaches (`onAttached`): the list of the
-  sessions, what a person did to the threads, and on New Thread the agent's program and the folder.
+  sessions, what a person did to the threads, the part of the shared log that a read failed for
+  ([Reading The Log](recorder.md#reading-the-log)), and on New Thread the agent's program and the folder.
 
 ## When A Question May Be Answered
 

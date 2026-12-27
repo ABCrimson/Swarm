@@ -38,6 +38,7 @@ class FakeLog {
   /** Runs before each read answers. */
   onRead: (after: number) => void | Promise<void> = () => {};
   #listeners = new Set<(event: DomainEvent) => void>();
+  readonly #attached = new Set<() => void>();
 
   constructor(rows: readonly DomainEvent[], head = rows.at(-1)?.seq ?? 0) {
     this.rows = [...rows];
@@ -54,7 +55,16 @@ class FakeLog {
         return () => this.#listeners.delete(listener);
       },
       head: () => this.head,
+      onAttached: (handler) => {
+        this.#attached.add(handler);
+        return () => this.#attached.delete(handler);
+      },
     };
+  }
+
+  /** The stream is there anew. */
+  attach(): void {
+    for (const handler of [...this.#attached]) handler();
   }
 
   get listening(): number {
@@ -302,6 +312,116 @@ describe("the live seam", () => {
     log.emit({ ...tick(3), ts: 1_000_010 + 16 * 60_000 });
     await settle();
     expect(feed.getState().recording?.moments).toMatchObject([{ kind: "silent", seq: 1 }]);
+  });
+});
+
+describe("a read that failed", () => {
+  /** A log of ten events that is followed, and whose reads fail from then on; `tries` counts them. */
+  async function failing() {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const log = new FakeLog(range(1, 10).map((seq) => event(seq)));
+    const feed = await follow(log);
+    let tries = 0;
+    log.onRead = () => {
+      tries += 1;
+      return Promise.reject(new Error("Busy"));
+    };
+    return { log, feed, tries: () => tries, works: () => (log.onRead = () => {}) };
+  }
+
+  it("is tried once for a replay that jumps thirty times, and then after longer and longer pauses", async () => {
+    const { log, feed, tries } = await failing();
+    for (const seq of range(12, 70, 2)) {
+      log.emit(event(seq));
+      await vi.advanceTimersByTimeAsync(2);
+    }
+    expect(tries()).toBe(1);
+    const at: number[] = [];
+    const began = Date.now();
+    for (let had = 1; Date.now() - began < 600_000; await vi.advanceTimersByTimeAsync(100)) {
+      if (tries() > had) at.push(Math.round((Date.now() - began) / 1000));
+      had = tries();
+    }
+    expect(at).toEqual([1, 3, 7, 15, 31, 63]);
+    expect(seqs(feed)).toEqual([...range(1, 10), ...range(12, 70, 2)]);
+
+    // Later news is a reason to try again, and no more than once in a while.
+    for (const seq of range(80, 90, 2)) log.emit(event(seq));
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(tries()).toBeLessThanOrEqual(8);
+  });
+
+  it("brings what was missing to its place once it works, and closes the tears", async () => {
+    const { log, feed, tries, works } = await failing();
+    // What is heard and never recorded goes on before the jump.
+    log.emit(tick(11));
+    log.emit(event(12), true);
+    log.emit(event(14));
+    log.emit(tick(17));
+    log.emit(event(19), true);
+    log.emit(event(20));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(seqs(feed)).toEqual([...range(1, 10), 14, 20]);
+    expect(feed.getState().recording?.tears).toHaveLength(2);
+    const before = tries();
+    works();
+    log.emit(event(21));
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(before).toBe(1);
+    expect(seqs(feed)).toEqual([...range(1, 10), 12, 14, 19, 20, 21]);
+    expect(feed.getState().recording?.tears).toEqual([]);
+    const reads = log.reads.length;
+    log.emit(event(22));
+    await vi.advanceTimersByTimeAsync(100_000);
+    expect(log.reads).toHaveLength(reads);
+  });
+
+  it.each([
+    ["when the stream attaches anew", (log: FakeLog) => log.attach()],
+    ["by a press", (_: FakeLog, feed: RecorderFeed) => feed.retry()],
+  ])("is tried at once %s, and what is here stays meanwhile", async (_, again) => {
+    const { log, feed, works } = await failing();
+    log.emit(event(12), true);
+    log.emit(event(14));
+    await vi.advanceTimersByTimeAsync(200_000);
+    const shown: unknown[] = [];
+    feed.subscribe(() => shown.push(feed.getState().recording !== null));
+    works();
+    again(log, feed);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(seqs(feed)).toEqual([...range(1, 10), 12, 14]);
+    expect(shown).not.toContain(false);
+  });
+
+  it("is tried again where nothing was read yet, says why meanwhile, and stops with the reader", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const log = new FakeLog(range(1, 10).map((seq) => event(seq)));
+    let tries = 0;
+    log.onRead = () => {
+      tries += 1;
+      return Promise.reject(new Error("Locked"));
+    };
+    const feed = new RecorderFeed(log.source);
+    stop = feed.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const seen = new Set<string>();
+    feed.subscribe(() => seen.add(feed.getState().status));
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(tries).toBe(3);
+    expect([...seen]).toEqual(["failed"]);
+    stop();
+    log.attach();
+    await vi.advanceTimersByTimeAsync(100_000);
+    expect(tries).toBe(3);
+
+    stop = feed.start();
+    await vi.advanceTimersByTimeAsync(0);
+    log.onRead = () => {};
+    log.attach();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(feed.getState()).toMatchObject({ status: "ready", error: null });
+    expect(seqs(feed)).toEqual(range(1, 10));
+    expect(log.listening).toBe(1);
   });
 });
 
