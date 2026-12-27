@@ -149,7 +149,7 @@ function openRequest(input: StatusInput): PermissionRequest | null {
       callSeq: null,
       tool: asked.tool,
       input: asked.input,
-      reason: reasonOf(asked.input, asked.message ?? null),
+      reason: reasonOf(asked.tool, asked.input, asked.message ?? null),
       outcome: "waiting",
       end: null,
       endSeq: null,

@@ -235,6 +235,12 @@ it.each([390, 640])("shows the reason of a denial beside a long command, %i px w
   expect(command.clientWidth).toBeGreaterThan(80);
   expect(reason.clientWidth).toBeGreaterThan(120);
   const line = command.parentElement;
+  // And how much of the command is not there is said whole.
+  const [well, rest] = [line, host.querySelector(".rest")].map((part) =>
+    part?.getBoundingClientRect(),
+  );
+  expect(rest?.width).toBeGreaterThan(60);
+  expect(rest?.right).toBeLessThanOrEqual(well?.right ?? 0);
   expect(line?.scrollWidth).toBe(line?.clientWidth);
 });
 

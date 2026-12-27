@@ -20,8 +20,10 @@ use serde_json::{Map, Value};
 pub(crate) enum StoredObject {
     /// No file yet.
     Missing,
-    /// A JSON object. An empty or whitespace-only file reads as an empty
-    /// object: it holds nothing that a write could lose.
+    /// The file exists and is empty or holds only whitespace, as a cut write
+    /// or a full disk leaves it: nothing that a write could lose.
+    Blank,
+    /// A JSON object.
     Object(Map<String, Value>),
     /// The file exists but is not a JSON object.
     Malformed,
@@ -42,7 +44,7 @@ pub(crate) fn read_object(path: &Path) -> io::Result<StoredObject> {
         Err(e) => return Err(e),
     };
     if contents.trim().is_empty() {
-        return Ok(StoredObject::Object(Map::new()));
+        return Ok(StoredObject::Blank);
     }
     Ok(serde_json::from_str(&contents).map_or(StoredObject::Malformed, StoredObject::Object))
 }
@@ -137,15 +139,17 @@ mod tests {
     use std::assert_matches;
 
     #[test]
-    fn test_read_object_distinguishes_missing_empty_object_and_malformed() {
+    fn test_read_object_distinguishes_missing_blank_object_and_malformed() {
         let (dir, _cleanup) = temp_dir("state-file");
         let path = dir.join("state.json");
         assert_matches!(read_object(&path), Ok(StoredObject::Missing));
 
-        for empty in ["", "  \n", "{}"] {
-            fs::write(&path, empty).unwrap();
-            assert_matches!(read_object(&path), Ok(StoredObject::Object(map)) if map.is_empty());
+        for blank in ["", "  \n"] {
+            fs::write(&path, blank).unwrap();
+            assert_matches!(read_object(&path), Ok(StoredObject::Blank));
         }
+        fs::write(&path, "{}").unwrap();
+        assert_matches!(read_object(&path), Ok(StoredObject::Object(map)) if map.is_empty());
         fs::write(&path, r#"{"a":1}"#).unwrap();
         assert_matches!(read_object(&path), Ok(StoredObject::Object(map)) if map["a"] == 1);
 

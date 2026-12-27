@@ -14,6 +14,7 @@
 
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { getDefaultStore } from "jotai";
+import { Activity } from "react";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -218,6 +219,27 @@ describe("ParticleBackground canvas", () => {
       for (const callback of pending) callback(clock);
     }
   }
+
+  // The classic frame is hidden, not unmounted, while the threads are on screen.
+  it("takes its notice along when its frame is hidden, and tells it once", () => {
+    resetParticlesUnavailableWarning();
+    gpu = { ...gpu, device: null, failureReason: "No Compatible GPU Adapter Found" };
+    vi.mocked(toast).mockReturnValue(7);
+    const frame = (mode: "visible" | "hidden") => (
+      <Activity mode={mode}>
+        <ParticleBackground />
+      </Activity>
+    );
+    const { rerender } = render(frame("visible"));
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast.dismiss).not.toHaveBeenCalled();
+
+    rerender(frame("hidden"));
+    expect(toast.dismiss).toHaveBeenCalledExactlyOnceWith(7);
+
+    rerender(frame("visible"));
+    expect(toast).toHaveBeenCalledTimes(1);
+  });
 
   beforeEach(() => {
     setNavigatorGpu({});

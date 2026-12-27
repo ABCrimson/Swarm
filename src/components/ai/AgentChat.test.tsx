@@ -338,6 +338,20 @@ describe("AgentChat", () => {
     expect(screen.queryByRole("button", { name: "Allow" })).not.toBeInTheDocument();
   });
 
+  // The provider gave no reason: what the call is about stands among its arguments.
+  it.each([
+    ["Write", { file_path: "/w/notes.md", content: "Tides" }, ["/w/notes.md", "Tides"]],
+    ["Bash", { command: "rm -rf old", description: "Tidy up" }, ["rm -rf old", "Tidy up"]],
+  ])("shows all of a %s ask that has no message", (tool, input, said) => {
+    render(<Harness />);
+    startSession("claude_code", { interactivePermissions: true });
+
+    fire("agent_permission_request", { turnId: "t1", requestId: "ctl-4", tool, input });
+
+    const request = screen.getByRole("group", { name: `Permission Request: ${tool}` });
+    for (const words of said) expect(request).toHaveTextContent(words);
+  });
+
   it("answers a Claude Code can_use_tool ask over agent_permission_respond", async () => {
     const user = userEvent.setup();
     render(<Harness />);

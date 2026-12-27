@@ -42,7 +42,7 @@ import {
 
 /**
  * What the backend runs with while the `agent_concurrency` config key is
- * unset: `AgentSchedulerConfig::default().concurrent_limit` in
+ * unset, or its file is damaged: `AgentSchedulerConfig::default().concurrent_limit` in
  * `crates/swarm-core/src/agent/scheduler.rs`.
  */
 const BACKEND_DEFAULT_AGENT_CONCURRENCY = 3;
@@ -95,14 +95,15 @@ function createAgentConcurrencySync(store: Store) {
     async reconcile(): Promise<void> {
       if (reconciling || !hasTransport()) return;
       reconciling = true;
-      let backend: number;
+      let backend = BACKEND_DEFAULT_AGENT_CONCURRENCY;
       try {
-        backend =
-          (await readConfig("agent_concurrency", BackendAgentConcurrency)) ??
-          BACKEND_DEFAULT_AGENT_CONCURRENCY;
+        backend = (await readConfig("agent_concurrency", BackendAgentConcurrency)) ?? backend;
       } catch (err) {
         console.warn("useSettingsBridge: could not read agent_concurrency", err);
-        return;
+        // From a damaged file ("It Is Not A JSON Object", "It Is Empty": `read_file` in
+        // crates/swarm-core/src/config.rs) the backend took no cap either, so the field shows the
+        // default, unpushed: a push would replace the file. After any other failure nobody knows.
+        if (!String(err).includes(": It Is ")) return;
       }
       // The user already changed the cap while the read was in flight.
       if (sync.touched) return;

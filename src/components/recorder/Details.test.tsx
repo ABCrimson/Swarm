@@ -134,6 +134,60 @@ describe("inside a turn", () => {
   });
 });
 
+describe("what is said of a request", () => {
+  const input = { command: "rm -rf old", description: "Tidy Up" };
+  const facts = (message?: string) => {
+    const rows = [
+      { ...row(1, "worker_spawned"), payload: { workerId: DESK, name: "Tides" } },
+      {
+        ...row(2, "agent_permission_request"),
+        payload: { workerId: DESK, turnId: "t", requestId: "q", tool: "Bash", input, message },
+      },
+    ];
+    const recording = foldLog(rows);
+    const moment = momentAt(recording, 2);
+    if (moment === null) throw new Error("not loaded");
+    const deck = new Deck(
+      { recording, now: recording.to, live: new Set(), left: null },
+      { from: null },
+    );
+    const source: LogSource = {
+      read: readFrom(rows),
+      subscribe: () => () => undefined,
+      head: () => 0,
+    };
+    const { container, unmount } = render(
+      <Details
+        deck={deck}
+        source={source}
+        moment={moment}
+        ref={null}
+        inside={false}
+        onOpenWorker={vi.fn()}
+        onDone={vi.fn()}
+      />,
+    );
+    const said = [...container.querySelectorAll("dt")].map((name) => [
+      name.textContent,
+      name.nextElementSibling?.textContent,
+    ]);
+    unmount();
+    return said.filter(([name]) => name === "Reason" || name === "Description");
+  };
+
+  it("keeps the agent's words on its command apart from the provider's reason", () => {
+    expect(facts()).toEqual([["Description", "Tidy Up"]]);
+    expect(facts("Outside The Worktree")).toEqual([
+      ["Reason", "Outside The Worktree"],
+      ["Description", "Tidy Up"],
+    ]);
+  });
+
+  it("shows a log that holds them as the reason once, as it is", () => {
+    expect(facts("Tidy Up")).toEqual([["Reason", "Tidy Up"]]);
+  });
+});
+
 describe("a call that was stopped while it ran", () => {
   const STOPPED =
     "The user doesn't want to proceed with this tool use. The tool use was rejected.\n\nCorrection to the text above: this call was stopped while running, not refused before it ran. It may have run in part or in full, and its changes may have been written.";
