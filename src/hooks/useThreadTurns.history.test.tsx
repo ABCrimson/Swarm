@@ -3,8 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useThreadTurns } from "#hooks/useThreadTurns";
 import type { DomainEvent } from "#lib/event-bus";
 import type { FeedState } from "#lib/recorder/feed";
+import { fields } from "#lib/recorder/payload";
 import { foldLog, type Recording } from "#lib/recorder/recording";
 import type { WorkerEventsPage } from "#lib/thread/history";
+import { turnsOf } from "#lib/thread/turns";
 import { useAgentSessionStore } from "#store/agent-sessions";
 import { NOW, THREADS, threadEvents } from "#test/threads-fixture";
 
@@ -17,6 +19,8 @@ vi.mock("#hooks/useRecorderFeed", () => ({ useRecorderFeed: () => feed }));
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock(import("#lib/tauri"), async (original) => ({ ...(await original()), invoke }));
 
+/** The first of the thread's two turns, and the one that runs, behind which a message waits. */
+const FIRST = "b70535d1-261c-4102-a650-65187aee2581";
 const OPEN = "e85f9766-dea2-413b-b0ad-0c88b21800f9";
 const workerOf = ({ payload }: DomainEvent): unknown => Reflect.get(Object(payload), "workerId");
 /** The thread and the log of one case. What was read of a thread stays when its tile goes. */
@@ -59,10 +63,12 @@ const pagesOf =
     const events = all.slice(-size);
     return page(events, all.length > size ? (events[0]?.seq ?? null) : null);
   };
+/** What the page shows of `events`: the turns, and the message that waits for the last one. */
 const idsIn = (events: readonly DomainEvent[]) =>
-  foldLog(events)
-    .lanes.get(ME)
-    ?.turns.map(({ id }) => id) ?? [];
+  turnsOf(foldLog(events, NOW), ME, null).map(({ id }) => id);
+/** How many of the thread's last events go back into its first turn, and no further than its end. */
+const twoTurns = (): number =>
+  mine.length - mine.findLastIndex(({ payload }) => fields(payload).turnId === FIRST);
 
 describe("useThreadTurns, a thread that began before the loaded log", () => {
   beforeEach(() => {
@@ -98,8 +104,9 @@ describe("useThreadTurns, a thread that began before the loaded log", () => {
 
   it("takes no turn off the screen, however little a page of the thread holds", async () => {
     invoke.mockImplementation(pagesOf(10));
-    feed.state = from(last(52));
-    const known = idsIn(mine.slice(-52));
+    const back = twoTurns();
+    feed.state = from(last(back));
+    const known = idsIn(mine.slice(-back));
     expect(known.length).toBeGreaterThan(idsIn(mine.slice(-10)).length);
     const seen: { ids: string[]; waits: boolean; isShared: boolean; from: number }[] = [];
     const { result, rerender } = renderHook(() => {
@@ -111,30 +118,32 @@ describe("useThreadTurns, a thread that began before the loaded log", () => {
         isShared: recording === feed.state?.recording,
         from: first?.seq ?? 0,
       });
-      return { loadingEarlier, recording };
+      return { turns, loadingEarlier, recording };
     });
     await waitFor(() => expect(result.current.loadingEarlier).toBe(false));
     expect(result.current.recording).not.toBe(feed.state?.recording);
     for (const { ids, waits, isShared, from: first } of seen) {
       expect(ids).toEqual(expect.arrayContaining(known));
-      expect(first).toBeLessThanOrEqual(last(52));
+      expect(first).toBeLessThanOrEqual(last(back));
       expect(waits).toBe(isShared);
     }
 
     // Whoever loads more of the shared log takes nothing away either.
-    feed.state = from(last(65));
+    feed.state = from(last(back + 13));
     rerender();
     expect(result.current.recording).toBe(feed.state?.recording);
     await waitFor(() => expect(result.current.loadingEarlier).toBe(false));
     expect(result.current.recording).not.toBe(feed.state?.recording);
-    expect(result.current.recording?.lanes.get(ME)?.turns.map(({ id }) => id)).toEqual(
-      expect.arrayContaining(idsIn(mine.slice(-65))),
+    expect(result.current.turns.map(({ id }) => id)).toEqual(
+      expect.arrayContaining(idsIn(mine.slice(-back - 13))),
     );
     expect(feed.loadEarlier).not.toHaveBeenCalled();
   });
 
   it("has what was loaded when the thread is opened again", async () => {
-    invoke.mockImplementation(pagesOf(26));
+    // One page ends inside the turn that runs, and two reach into the first one.
+    const size = Math.ceil(twoTurns() / 2);
+    invoke.mockImplementation(pagesOf(size));
     const { result, rerender } = renderHook(({ id }) => useThreadTurns(id), {
       initialProps: { id: ME },
     });
@@ -142,8 +151,8 @@ describe("useThreadTurns, a thread that began before the loaded log", () => {
     act(() => result.current.loadEarlier());
     await waitFor(() => expect(result.current.loadingEarlier).toBe(false));
     const ids = result.current.turns.map(({ id }) => id);
-    expect(ids).toEqual(idsIn(mine.slice(-52)));
-    expect(ids.length).toBeGreaterThan(idsIn(mine.slice(-26)).length);
+    expect(ids).toEqual(idsIn(mine.slice(-2 * size)));
+    expect(ids.length).toBeGreaterThan(idsIn(mine.slice(-size)).length);
 
     // The beginning of this one is loaded, so there is nothing to read.
     const other = THREADS.harmonics.id;
@@ -211,7 +220,7 @@ describe("useThreadTurns, a thread that began before the loaded log", () => {
     const answer = pagesOf(20);
     invoke.mockImplementationOnce(answer).mockRejectedValueOnce("Event Log: disk I/O error");
     invoke.mockImplementation(answer);
-    feed.state = from(last(52));
+    feed.state = from(last(twoTurns()));
     const { result } = renderHook(() => useThreadTurns(ME));
     await waitFor(() => expect(result.current.earlierError).toBe("Event Log: disk I/O error"));
     expect(result.current.loadingEarlier).toBe(false);
