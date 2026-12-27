@@ -1,4 +1,5 @@
 import { Fragment, type RefObject, useEffect, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Output } from "#components/thread/Output";
 import { CodeText, MAX_MARKED_RUNS } from "#components/ui/CodeText";
 import { ARMING_DELAY_MS, useArmed } from "#hooks/useArmed";
@@ -418,6 +419,9 @@ function PathText({ path }: { readonly path: string }): React.ReactNode {
   });
 }
 
+/** As many letters are at most 3,072 bytes, and `agent_permission_respond` takes 4,096. */
+const LONGEST_NOTE = 1024;
+
 /**
  * A question of a provider, and its answer. Nothing answers it before it was on
  * screen: a press counts only when the card stood where it is for
@@ -445,6 +449,9 @@ export function RequestCard({
   const wellRef = useRef<HTMLElement>(null);
   const holdId = useId();
   const faultId = useId();
+  const whyId = useId();
+  const whyRef = useRef<HTMLButtonElement>(null);
+  const whyNotRef = useRef<HTMLTextAreaElement>(null);
   const { evidence, failure, readAgain } = useEvidence(request);
   const { armed, armedNow, round } = useArmed(cardRef);
   /** Whether the first line was on the glass once for as long as the last one must be. */
@@ -481,6 +488,15 @@ export function RequestCard({
   } | null>(null);
   const answered = useAnswers((s) => s.answers.get(request.seq));
   const open = answered === undefined || answered.state === "failed";
+  /**
+   * Why it is denied, as far as it is written; null while nobody asked to say so.
+   * The card goes while an answer is on its way, and what did not go out is there again.
+   */
+  const [whyNot, setWhyNot] = useState(() =>
+    answered?.state === "failed" ? (answered.note ?? null) : null,
+  );
+  /** Codex takes no words with an answer. */
+  const takesWords = thread.provider === "claude_code";
   useHandOff(cardRef);
   useOpensAtTop(bodyRef);
 
@@ -517,7 +533,10 @@ export function RequestCard({
     beganRef.current = { deny, allow, round: round.current };
   };
   const send = (decision: PermissionDecision): void => {
-    void useAnswers.getState().answer(request, decision).then(rest.pause);
+    void useAnswers
+      .getState()
+      .answer(request, decision, whyNot ?? undefined)
+      .then(rest.pause);
     focusTile(cardRef.current);
   };
   /** What a press on a held Allow does. The half second of the last line begins again. */
@@ -589,6 +608,15 @@ export function RequestCard({
     held.pause();
   };
 
+  const openWhyNot = (): void => {
+    flushSync(() => setWhyNot(""));
+    whyNotRef.current?.focus({ preventScroll: true });
+  };
+  const closeWhyNot = (): void => {
+    setWhyNot(null);
+    whyRef.current?.focus({ preventScroll: true });
+  };
+
   /** Why the log could not give the whole request. */
   const unread = evidence === null && failure !== null ? escapeForDisplay(failure) : null;
   // One short line, whose room is always kept: the buttons beside it must not move for it.
@@ -623,6 +651,8 @@ export function RequestCard({
       onPointerDownCapture={note}
       onKeyDownCapture={(event) => {
         if (event.key !== "Enter" && event.key !== " ") return;
+        // In the box of the reason they are letters, also while they are held down.
+        if (event.target instanceof HTMLTextAreaElement) return;
         if (!event.repeat) note();
         // A browser clicks a button on every repeat of a held Enter, and at the end of a held Space that only
         // repeats here because the focus came while it was down. Neither click says so.
@@ -715,7 +745,40 @@ export function RequestCard({
             )}
           </div>
         )}
+        {whyNot !== null && (
+          <textarea
+            ref={whyNotRef}
+            id={whyId}
+            className="ask-why"
+            rows={2}
+            dir="auto"
+            aria-label="Why Not"
+            placeholder="Why Not"
+            maxLength={LONGEST_NOTE}
+            value={whyNot}
+            onChange={({ currentTarget }) => setWhyNot(currentTarget.value)}
+            onKeyDown={(event) => {
+              const { isComposing, keyCode } = event.nativeEvent;
+              // As in the message box: 229 is still an input method's key.
+              if (event.key !== "Escape" || isComposing || keyCode === 229) return;
+              event.stopPropagation();
+              closeWhyNot();
+            }}
+          />
+        )}
         <div className="acts ask-acts">
+          {takesWords && (
+            <button
+              ref={whyRef}
+              type="button"
+              className="button plain"
+              aria-expanded={whyNot !== null}
+              aria-controls={whyNot === null ? undefined : whyId}
+              onClick={whyNot === null ? openWhyNot : closeWhyNot}
+            >
+              Say Why
+            </button>
+          )}
           <button type="button" className="button" aria-disabled={!denies} onClick={onDeny}>
             Deny
           </button>

@@ -105,6 +105,12 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
   command its directory and its description, which is a remark of the agent's, and beside a request of Codex's the
   reason. To every other tool a description is input to act on, so all of its fields are lines, those that are null
   too. Codex alone writes null for what it leaves out.
+- **A denial can say why, and an allowance never does.** "Say Why" opens a box over the answers, only for Claude Code:
+  Codex takes no words with an answer, and Swarm refuses a note for it. No key in the box answers anything. The box
+  moves the buttons, or takes its room from what is asked, so the card holds them as it does when anything else moves.
+  The card goes while the answer is on its way, so `useAnswers` keeps the words of one that failed, and they are in the
+  box again. A question that ends by itself while somebody types hands the focus to the transcript and not to the
+  message box, whose Enter would send the rest of the sentence (`useHandOff`).
 - **What a request does not say cannot be allowed** (`unsaidOf`, for the card and the classic chat). Codex may leave the
   command out, or blank, which is right only where it names a host to reach instead, and a question about a patch may
   have no changes (below). Such a card asks "For Permission", Allow is held for good, and Deny works.
@@ -310,8 +316,9 @@ their stylesheet are a chunk of their own that loads with the first visit.
   only the first gives way (`.ask-body` and `.ask-foot` in `shell.css`). A draft gives way before the command does, down
   to one line, and is back when the question is over. One part scrolls and not two: the command, or, in a window lower
   than 500 px, or lower than 660 px and narrower than 560 px, all that is asked, with the whole command in it. Below
-  420 px of height, or 480 px beside an answer that was not sent, the lines of the thread go first. "The card at every
-  size" (`RequestCard.sizes.browser.test.tsx`) measures this around every size at which the card changes its
+  420 px of height, or 480 px beside an answer that was not sent, the lines of the thread go first. The box for the
+  reason of a denial takes 84 px more, and in a window lower than 760 px one part scrolls while it is open. "The card
+  at every size" (`RequestCard.sizes.browser.test.tsx`) measures this around every size at which the card changes its
   layout.
 
 ## Colours

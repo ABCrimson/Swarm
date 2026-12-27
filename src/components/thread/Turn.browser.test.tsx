@@ -193,6 +193,32 @@ it("shows the whole command of a call that has no result, with what is not known
   expect(lost.getBoundingClientRect().left).toBe(target.getBoundingClientRect().left);
 });
 
+it("shows the reason of a denial on its own lines, and breaks a word that is longer than one", () => {
+  const recording = threadRecording();
+  const asked = recording.requests.get(494_568);
+  if (asked === undefined) throw new Error("The fixture has no request");
+  const note = `Not Today.\nUse https://staging.example.com/${"segments/".repeat(20)}`;
+  const request = { ...asked, by: "user", outcome: "denied", end: asked.at, note } as const;
+  host.style.inlineSize = "390px";
+  const { seq, at } = asked;
+  const item = { kind: "ask", seq, at, request, answer: "deny", untold: false } as const;
+  flushSync(() => root.render(<StepRow item={item} root={null} />));
+  const line = host.querySelector<HTMLElement>(".step-line");
+  if (line === null) throw new Error("No step");
+  flushSync(() => line.click());
+  const said = host.querySelector<HTMLElement>(".said");
+  const text = said?.firstChild;
+  if (said === null || !(text instanceof Text)) throw new Error("No ending");
+  const topOf = (word: string): number => {
+    const range = document.createRange();
+    range.setStart(text, text.data.indexOf(word));
+    range.setEnd(text, text.data.indexOf(word) + word.length);
+    return range.getBoundingClientRect().top;
+  };
+  expect(topOf("Use")).toBeGreaterThan(topOf("Today."));
+  expect(said.scrollWidth).toBeLessThanOrEqual(said.clientWidth);
+});
+
 it("begins every title on one axis, and the facts beside it on another, whoever runs the thread", () => {
   const facts = (width: number, more: Partial<ThreadRow>) => {
     host.style.inlineSize = `${width}px`;

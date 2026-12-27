@@ -23,7 +23,8 @@ export type AnswerState =
   | { readonly state: "sent"; readonly decision: PermissionDecision; readonly at: number }
   /** The question was over before this answer reached it: it counted for nothing. */
   | { readonly state: "late"; readonly at: number }
-  | { readonly state: "failed"; readonly message: string };
+  /** `note`: what was written to go with a denial, when no answer went out. */
+  | { readonly state: "failed"; readonly message: string; readonly note?: string };
 
 const isQuestion = (item: AgentTranscriptItem): item is PermissionItem =>
   item.kind === "permission";
@@ -108,8 +109,12 @@ function whyOver(
 interface AnswersStore {
   /** By the seq of the request, which stays unique when Codex numbers its requests again. */
   readonly answers: ReadonlyMap<number, AnswerState>;
-  /** Sends one answer. The first press wins; a request that failed to send can be answered again. */
-  readonly answer: (request: PermissionRequest, decision: PermissionDecision) => Promise<void>;
+  /** Sends one answer, a denial with the words in `note`. The first press wins; a request that failed to send can be answered again. */
+  readonly answer: (
+    request: PermissionRequest,
+    decision: PermissionDecision,
+    note?: string,
+  ) => Promise<void>;
 }
 
 export const useAnswers = create<AnswersStore>()((set, get) => {
@@ -117,7 +122,7 @@ export const useAnswers = create<AnswersStore>()((set, get) => {
     set(({ answers }) => ({ answers: new Map(answers).set(seq, answer) }));
   return {
     answers: new Map(),
-    async answer(request, decision) {
+    async answer(request, decision, note) {
       const { seq, worker, requestId } = request;
       const known = get().answers.get(seq);
       if (known !== undefined && known.state !== "failed") return;
@@ -132,17 +137,20 @@ export const useAnswers = create<AnswersStore>()((set, get) => {
         put(seq, { state: "failed", message: "This Request Has No Id To Answer" });
         return;
       }
+      const words = note?.trim();
+      // The command refuses words that come with an allowance.
+      const said = words && decision === "deny" ? ([words] as const) : ([] as const);
       put(seq, { state: "sending", decision });
       moveChatRow(request, "answering");
       try {
-        const reply = await agentPermissionRespond(worker, requestId, decision);
+        const reply = await agentPermissionRespond(worker, requestId, decision, ...said);
         // A daemon that answers nothing took it.
         const applied = reply?.applied !== false;
         const at = Date.now();
         put(seq, applied ? { state: "sent", decision, at } : { state: "late", at });
         moveChatRow(request, applied ? decision : "gone");
       } catch (error) {
-        put(seq, { state: "failed", message: errorMessage(error) });
+        put(seq, { state: "failed", message: errorMessage(error), ...(words && { note: words }) });
         // Only a row that this answer holds: the chat may have sent one of its own since.
         moveChatRow(request, "pending", "answering");
       }

@@ -114,13 +114,21 @@ const button = (name: string): HTMLElement => {
 const hits = (element: Element, x: number, y: number): boolean =>
   element.contains(document.elementFromPoint(x, y));
 
+/** Writes `text` into the box of the reason, as a person does. */
+function write(text: string): void {
+  const box = one(".ask-why");
+  if (!(box instanceof HTMLTextAreaElement)) throw new Error("No box");
+  Reflect.set(HTMLTextAreaElement.prototype, "value", text, box);
+  flushSync(() => box.dispatchEvent(new Event("input", { bubbles: true })));
+}
+
 /** All that is wrong with the card as it stands. */
 function faults(height: number, roomy: number): string[] {
   const wrong: string[] = [];
   const well = one(".exact");
   const row = Number.parseFloat(getComputedStyle(well).lineHeight);
   const text = one(".exact pre");
-  for (const name of ["Deny", "Allow Once"]) {
+  for (const name of ["Say Why", "Deny", "Allow Once"]) {
     const { left, right, top, bottom } = button(name).getBoundingClientRect();
     if (top < 0 || bottom > height) wrong.push(`${name} is out of the window`);
     if (!hits(button(name), (left + right) / 2, (top + bottom) / 2)) wrong.push(`${name} is under`);
@@ -139,7 +147,7 @@ function faults(height: number, roomy: number): string[] {
   // What the agent says and why an answer was not sent scroll by themselves when they are long.
   const scrollers = [...document.querySelectorAll(".ask, .ask *")].filter(
     (el) =>
-      !el.matches(":is(.ask-words, .ask-failed), :is(.ask-words, .ask-failed) *") &&
+      !el.matches(":is(.ask-words, .ask-failed, .ask-why), :is(.ask-words, .ask-failed) *") &&
       el.scrollHeight - el.clientHeight >= 4 &&
       /auto|scroll/.test(getComputedStyle(el).overflowY),
   );
@@ -203,6 +211,15 @@ describe("The card at every size", () => {
             const open = faults(height, 0).filter((fault) => /window|under|glass/.test(fault));
             found.push(...open.map((fault) => `unfolded, ${fault}`));
             flushSync(() => more.click());
+          }
+          if (draft === 0) {
+            flushSync(() => button("Say Why").click());
+            // A window with 84 px more has room for the box as well.
+            const open = faults(height, roomy + 84);
+            write(lines(12));
+            const long = faults(height, Number.POSITIVE_INFINITY);
+            found.push(...[...open, ...long].map((fault) => `with a reason, ${fault}`));
+            flushSync(() => button("Say Why").click());
           }
           if (found.length > 0) {
             wrong.push(

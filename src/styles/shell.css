@@ -363,12 +363,17 @@
     --axis: 76px;
     --col: min(100cqi - 96px, clamp(600px, 100cqi - 576px, 680px));
     /* What the head, the message box and the least of a question take of a low window. */
-    --asks: calc(296px + var(--fault, 0px));
+    --asks: calc(296px + var(--fault, 0px) + var(--why, 0px));
   }
 
   /* An answer that was not sent, or a question that was not read, and why. */
   .tile:has(.ask-fault) {
     --fault: 42px;
+  }
+
+  /* The box for the reason of a denial, at two lines. */
+  .tile:has(.ask-why) {
+    --why: 64px;
   }
 
   @container tile (width < 600px) {
@@ -983,6 +988,9 @@
     color: var(--color-fg-muted);
     font-size: 12px;
     line-height: 20px;
+    /* The reason of a denial, on the lines it was written on. An address in it may be longer than one. */
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 
   @container tile (width >= 600px) {
@@ -1347,6 +1355,29 @@
     color: var(--color-rose);
   }
 
+  /* Why it is denied: two lines, and up to five while they are needed. */
+  .ask-why {
+    display: block;
+    width: 100%;
+    min-height: calc(2lh + 12px);
+    max-height: calc(5lh + 12px);
+    margin-bottom: 12px;
+    padding: 6px 12px;
+    border-radius: 8px;
+    background: var(--color-surface-0);
+    color: var(--color-fg-bright);
+    font-size: 13px;
+    line-height: 20px;
+    overflow-wrap: anywhere;
+    field-sizing: content;
+    resize: none;
+
+    &:focus {
+      outline: 1px solid var(--color-border-control);
+      outline-offset: -1px;
+    }
+  }
+
   /* The room of the command: as much as it needs, up to 10 lines and part of the next, which says
      that there is more. It alone gives way, down to two lines and part of the third, or to all of
      a shorter command: with a basis of its own, the least height of a flex item is the smaller of
@@ -1623,6 +1654,15 @@
     &.tall {
       height: 32px;
       padding: 0 16px;
+    }
+
+    &.plain {
+      --tint: 0%;
+      color: var(--color-fg);
+
+      &:hover {
+        --tint: 9%;
+      }
     }
 
     &.main {
@@ -1952,7 +1992,7 @@
       .home {
         --axis: 28px;
         --col: calc(100cqi - 56px);
-        --asks: calc(320px + var(--fault, 0px));
+        --asks: calc(320px + var(--fault, 0px) + var(--why, 0px));
       }
     }
 
@@ -2026,6 +2066,10 @@
       min-height: 44px;
       margin-block: -10px;
       border-block: 10px solid transparent;
+      font-size: 16px;
+    }
+
+    .ask-why {
       font-size: 16px;
     }
 
@@ -2169,9 +2213,14 @@
       padding: 6px 16px 8px;
     }
 
-    .ask-fault {
+    .ask-fault,
+    .ask-why {
       grid-column: 1 / -1;
       margin-bottom: 6px;
+    }
+
+    .ask-why {
+      grid-row: 2;
     }
 
     .ask-failed {
@@ -2179,7 +2228,7 @@
     }
 
     .ask-acts {
-      grid-area: 2 / 2;
+      grid-area: 3 / 2;
 
       > .button {
         flex: none;
@@ -2187,7 +2236,7 @@
     }
 
     .ask-hold {
-      grid-area: 2 / 1;
+      grid-area: 3 / 1;
       align-self: center;
       min-height: 0;
       margin-top: 0;
@@ -2239,6 +2288,41 @@
     }
   }
 
+  /* The same while a reason is written: in a window as low as this its box takes the room of a
+     second scroller, and stays at two lines. */
+  @media (height < 760px) {
+    .ask:has(.ask-why) {
+      .ask-body > .exact-room {
+        flex: none;
+        height: auto;
+        max-height: none;
+      }
+
+      .exact {
+        overflow: visible;
+
+        &:focus-visible {
+          outline: 0;
+        }
+      }
+
+      .ask-body > .out {
+        max-height: none;
+      }
+
+      /* The ring of the focus is on what scrolls. */
+      .ask-body:has(> .exact-room > .exact:focus-visible) {
+        border-radius: 12px 12px 4px 4px;
+        outline: 2px solid var(--color-plasma);
+        outline-offset: -2px;
+      }
+
+      .ask-why {
+        max-height: calc(2lh + 12px);
+      }
+    }
+  }
+
   /* ── What the system asks for ──────────────────── */
   @media (prefers-reduced-motion: reduce) {
     [data-frame],
@@ -2262,7 +2346,8 @@
     }
 
     .button,
-    .composer {
+    .composer,
+    .ask-why {
       box-shadow: inset 0 0 0 1px var(--color-fg);
     }
   }
@@ -2289,6 +2374,7 @@
     }
 
     .ask,
+    .ask-why,
     .composer {
       border: 1px solid;
     }

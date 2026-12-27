@@ -40,7 +40,8 @@ export function endedWords(
   const name = provider === null ? "The Provider" : providerName(provider);
   switch (by) {
     case "user": {
-      const why = note === null ? "" : `: ${escapeForDisplay(note)}`;
+      // The box it is written in takes more than one line.
+      const why = note === null ? "" : `: ${note.split("\n").map(escapeForDisplay).join("\n")}`;
       return `${outcome === "allowed" ? "Allowed" : "Denied"} By You${at}${why}`;
     }
     case "timeout":

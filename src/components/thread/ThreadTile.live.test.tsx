@@ -274,6 +274,33 @@ describe("the tile while its thread lives", () => {
     expect(spoken()).toBe(said);
   });
 
+  it("has the reason of a denial that was not sent again, and the focus in the message box", async () => {
+    vi.mocked(agentPermissionRespond).mockRejectedValueOnce(new Error("Gone"));
+    hear([spawned, calls(2, "A", "Bash", COMMAND), asks(3, "A")]);
+    render(<Thread />);
+    fireEvent.click(screen.getByRole("button", { name: "Say Why" }));
+    const why = () => screen.getByRole("textbox", { name: "Why Not" });
+    fireEvent.change(why(), { target: { value: "Not Today" } });
+    await act(() => vi.advanceTimersByTimeAsync(1100));
+    const deny = screen.getByRole("button", { name: "Deny" });
+    deny.focus();
+    fireEvent.click(deny);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(card()).toHaveTextContent("Your Answer Was Not Sent. Gone");
+    expect(why()).toHaveValue("Not Today");
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveFocus();
+  });
+
+  it("does not make a message of a reason that is typed when its question ends", () => {
+    hear([spawned, calls(2, "A", "Bash", COMMAND), asks(3, "A")]);
+    render(<Thread />);
+    fireEvent.click(screen.getByRole("button", { name: "Say Why" }));
+    expect(screen.getByRole("textbox", { name: "Why Not" })).toHaveFocus();
+    hear([settles(4, "A", { status: "error", error: "Cancelled" })]);
+    expect(card()).toBeNull();
+    expect(screen.getByRole("log")).toHaveFocus();
+  });
+
   it("says what the classic chat answered", () => {
     hear([spawned, calls(2, "A", "Bash", COMMAND), asks(3, "A")]);
     render(<Thread />);

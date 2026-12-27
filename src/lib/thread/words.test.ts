@@ -50,6 +50,11 @@ describe("endedWords", () => {
       { by: "user", outcome: "denied", note: "Not\u202E Now" },
       "Denied By You At 07:05: Not\\u202E Now",
     ],
+    // Whoever wrote it on two lines reads it on two.
+    [
+      { by: "user", outcome: "denied", note: "Not Now.\nUse \u202EThe Copy" },
+      "Denied By You At 07:05: Not Now.\nUse \\u202EThe Copy",
+    ],
     [{ by: "timeout", outcome: "timedOut" }, "Nobody Answered. Codex Denied It At 07:05"],
     [{ by: "provider", outcome: "abandoned" }, "Withdrawn By Codex At 07:05"],
     [

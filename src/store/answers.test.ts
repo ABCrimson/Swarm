@@ -173,6 +173,24 @@ describe("useAnswers", () => {
     expect(respond).toHaveBeenCalledTimes(1);
   });
 
+  it("sends what was written with a denial, and nothing with an allowance", async () => {
+    await useAnswers.getState().answer(REQUEST, "deny", " Not Today \n");
+    expect(respond).toHaveBeenLastCalledWith(WORKER, "0", "deny", "Not Today");
+    await useAnswers.getState().answer({ ...REQUEST, seq: 41 }, "deny", "  ");
+    expect(respond.mock.lastCall).toEqual([WORKER, "0", "deny"]);
+    await useAnswers.getState().answer({ ...REQUEST, seq: 42 }, "allow", "Go");
+    expect(respond.mock.lastCall).toEqual([WORKER, "0", "allow"]);
+  });
+
+  it.each(["deny", "allow"] as const)(
+    "keeps what was written when no %s went out",
+    async (decision) => {
+      respond.mockRejectedValueOnce(new Error("Gone"));
+      await useAnswers.getState().answer(REQUEST, decision, "Not Today");
+      expect(known()).toEqual({ state: "failed", message: "Gone", note: "Not Today" });
+    },
+  );
+
   it("says of an answer that came too late that it counted for nothing", async () => {
     vi.useFakeTimers({ now: 1000 });
     chatAsks(40);
