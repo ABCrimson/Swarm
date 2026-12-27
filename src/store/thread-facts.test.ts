@@ -424,7 +424,7 @@ describe("what a window changed that was closed while the server was away", () =
     localStorage.setItem("swarm.facts.old", kept);
     installPageLocks();
     await openWindow();
-    expect(rowOf(A)).toMatchObject(SETTLE);
+    expect(rowOf(A)).toMatchObject({ ...SETTLE, placedAt: NOW });
     // One that was changed by this version since stays.
     await elsewhere(async ({ update }) => {
       const undo = update(A, { pinned: true, settledAt: null });
@@ -472,6 +472,94 @@ describe("what a window changed that was closed while the server was away", () =
     await written();
     expect(rowOf(A)).toMatchObject(SETTLE);
   });
+
+  it.each([
+    ["pinned it", { pinned: true }],
+    ["settled it and brought it back", {}],
+  ])(
+    "gives way in a window that stayed open to one who %s after that, by a clock that is behind",
+    async (_, theirs) => {
+      installPageLocks();
+      const { load, now, update } = await openWindow();
+      vi.mocked(readConfig).mockRejectedValueOnce(away);
+      update(A, SETTLE);
+      update(A, { title: "Tides" });
+      await written();
+      await vi.advanceTimersByTimeAsync(60_000);
+      server = { [A]: { ...NO_FACTS, ...theirs, placedAt: NOW - 600_000 } };
+      await load();
+      const left = { ...NO_FACTS, ...theirs, title: "Tides", changedAt: expect.any(Number) };
+      expect(rowOf(A)).toEqual({ ...left, placedAt: NOW - 600_000 });
+      expect(now().facts.get(A)).toEqual(left);
+    },
+  );
+
+  it("goes by what was known in a window that stayed open, also where a clock that is ahead placed the thread before", async () => {
+    installPageLocks();
+    const ahead = { ...NO_FACTS, pinned: true, placedAt: NOW + 600_000 };
+    server = { [A]: ahead };
+    const { load, update } = await openWindow();
+    const settleAndWait = async () => {
+      vi.mocked(readConfig).mockRejectedValueOnce(away);
+      update(A, SETTLE);
+      await written();
+      await vi.advanceTimersByTimeAsync(60_000);
+    };
+    await settleAndWait();
+    await load();
+    expect(rowOf(A)).toMatchObject(SETTLE);
+    await settleAndWait();
+    server = { [A]: { ...ahead, placedAt: NOW + 700_000 } };
+    await load();
+    expect(rowOf(A)).toMatchObject({ pinned: true, settledAt: null });
+  });
+
+  it("gives way to what a window of an earlier version did since, which has no time", async () => {
+    await leave(({ update }) => update(A, { pinned: true }));
+    server = { [A]: { ...NO_FACTS, settledAt: NOW } };
+    await openWindow();
+    expect(rowOf(A)).toMatchObject({ pinned: false, settledAt: NOW });
+  });
+
+  it("stands in a window that stayed open where the act since is its own, whose reply was lost", async () => {
+    installPageLocks();
+    const { load, now, update } = await openWindow();
+    const { RpcConnectionLostError } = await import("#lib/transport");
+    vi.mocked(writeConfig).mockImplementationOnce(async (_, value) => {
+      server = structuredClone(value);
+      throw new RpcConnectionLostError("write_config");
+    });
+    update(A, { pinned: true });
+    await written();
+    expect(now().status).toBe("unknown");
+    vi.mocked(readConfig).mockRejectedValueOnce(away);
+    update(A, SETTLE);
+    await written();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await load();
+    expect(rowOf(A)).toMatchObject(SETTLE);
+  });
+
+  it.each([
+    ["stands", "before it", 0, SETTLE],
+    ["gives way", "after it", 2000, { pinned: true, settledAt: null }],
+  ])(
+    "%s in a window that stayed open to what a closed one of this browser kept %s",
+    async (_, __, late, stands) => {
+      installPageLocks();
+      const { load, update } = await openWindow();
+      vi.mocked(readConfig).mockRejectedValueOnce(away);
+      const change = { pinned: true, settledAt: null, placedAt: NOW + late };
+      const kept = { [A]: { change, was: { ...NO_FACTS, placedAt: null } } };
+      localStorage.setItem("swarm.facts.closed", JSON.stringify(kept));
+      await vi.advanceTimersByTimeAsync(1000);
+      update(A, SETTLE);
+      await written();
+      await vi.advanceTimersByTimeAsync(60_000);
+      await load();
+      expect(rowOf(A)).toMatchObject(stands);
+    },
+  );
 
   it("takes back what was undone, and is left alone while its window lives", async () => {
     server = { [A]: { title: "Tides" } };

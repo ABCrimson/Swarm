@@ -509,11 +509,12 @@ that was done twice cannot.
   the storage takes nothing does a change last as long as its window, and the list says that.
 - **Pinned, settled and snoozed are one act, and the act has a time** (`placedAt` of a row). Values alone would not tell
   that another browser settled the thread and took that back meanwhile. So what a closed window kept of the three goes
-  whole, and only where their values and that time are still those that it knew; of two closed windows the later act
-  stands. A window that stayed open while the server was away gives way as well where the server has a later act. What
-  is done now is never dropped for that (`WAITED_MS`), because the clocks of two machines may differ. Reading or
-  renaming a thread moves `changedAt` and not `placedAt`, and a row or a kept change of an older version has none: there
-  the values decide.
+  whole, and only where their values and that time are still those that it knew. A window that stayed open while the
+  server was away gives way in the same way (`fitting`). Neither asks which of the two acts was the later one, because
+  the clocks of two machines may differ: an act that waited gives way to every one that its window knew nothing of, also
+  to one that was done before it. What is done now stands (`WAITED_MS`). Of two acts that windows of one browser kept,
+  which have one clock, the later one stands. Reading or renaming a thread moves `changedAt` and not `placedAt`, and a
+  row or a kept change of an older version has none: there the values decide.
 - **Settling ends no process.** It changes where a row stands. A thread that works, asks or has a message in its queue
   cannot be settled, and the notice says why. A turn that begins or ends later in it, or in one that it started, brings
   it back. A snoozed thread wakes for less: a question, or a turn that failed since, and else when its time comes.

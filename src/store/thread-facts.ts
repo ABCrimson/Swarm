@@ -9,7 +9,7 @@
 //
 // Where a thread stands in the list is one act of three fields: whoever settles it lets its pin
 // go. The row has the time of the last one (`placedAt`), and an act that waited gives way to one
-// that somebody made since.
+// that it knew nothing of.
 
 import * as z from "zod";
 import { create } from "zustand";
@@ -27,7 +27,7 @@ const UNSAVED = "swarm.facts.";
 const WRITE_AFTER_MS = 400;
 /** The config file is written whole each time, so what nobody touched for longest leaves it first. */
 const MOST_ROWS = 2000;
-/** An act that waited longer than this gives way to a later one. Until then the clocks of two machines may differ. */
+/** An act that waited longer than this gives way to one that this window knew nothing of. One that is done now stands. */
 const WAITED_MS = 5000;
 /** The fields that say where a thread stands, and beside them the time at which somebody put it there. */
 const PLACING: readonly string[] = ["pinned", "settledAt", "snoozedUntil"];
@@ -79,6 +79,13 @@ const withoutPlace = (fields: Fields): Fields =>
   Object.fromEntries(Object.entries(fields).filter(([name]) => !PLACE.has(name)));
 /** `fields` without a time that no act of theirs has. */
 const timed = (fields: Fields): Fields => (places(fields) ? fields : withoutPlace(fields));
+/** Whether nobody placed the thread between `was` and `row`. What an earlier version kept may lack fields, and has no time. */
+const isPlacedAs = (row: Fields, was: Fields): boolean =>
+  [...PLACE].every(
+    (name) =>
+      (name !== PLACED_AT && !Object.hasOwn(was, name)) ||
+      Object.is(row[name] ?? null, was[name] ?? null),
+  );
 
 const isRow = (row: unknown): row is Fields =>
   typeof row === "object" && row !== null && !Array.isArray(row);
@@ -92,6 +99,11 @@ const unsaved = new Map<string, Fields>();
  * back. It gives nothing back over another one: that came from somebody since.
  */
 const takesBack = new Map<string, Fields>();
+/**
+ * When each act of this window was done, by the time that it has (`placedAt`), which is later where a
+ * clock that is ahead placed the thread before. The server may hold one although its reply was lost.
+ */
+const mine = new Map<number, number>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 /** A change that can be undone, until it is saved. */
@@ -176,10 +188,17 @@ function keepUnsaved(
   else takesBack.set(id, Object.fromEntries(still));
 }
 
-/** `change` without what an undo would give back over a newer value of `row`, or an act that waited over a later one. */
-function fitting(id: string, row: Fields, change: Fields, at: number): Fields {
+/**
+ * `change` without what an undo would give back over a newer value of `row`, or an act that waited
+ * over one that was done meanwhile. `row` is `held`, what the server holds, with what closed windows
+ * of this browser left. Those have the clock of this one, and the later act stands. The clock of
+ * another machine may differ, so there it counts that this window knew nothing of the act.
+ */
+function fitting(id: string, held: Fields, row: Fields, change: Fields, at: number): Fields {
   const time = placedAt(change);
-  const isOld = at - time > WAITED_MS && placedAt(row) > time;
+  const isKnown = isPlacedAs(held, rowIn(id)) || mine.has(placedAt(held));
+  const waited = at - (mine.get(time) ?? at);
+  const isOld = waited > WAITED_MS && (!isKnown || placedAt(row) > time);
   return timed(
     Object.fromEntries(
       Object.entries(isOld ? withoutPlace(change) : change).filter(
@@ -209,7 +228,7 @@ function taken(id: string, asked: Fields, sent: Fields): void {
 /** Keeps in this browser what the server has not taken yet: the window may be closed before it does. */
 function remember(): void {
   const left = [...unsaved].map(([id, change]) => {
-    const known = rowHere(id);
+    const known = rowIn(id);
     const names = new Set([...Object.keys(change), ...(places(change) ? PLACE : [])]);
     const was = [...names].map((name) => [name, Reflect.get(known, name)]);
     return [id, { change, was: Object.fromEntries(was) }];
@@ -240,10 +259,11 @@ async function takeOver(all: Map<string, unknown>, at: number) {
     const row = all.get(id) ?? { ...NO_FACTS };
     if (!isRow(row)) continue;
     const same = (name: string): boolean => Object.is(row[name] ?? null, was[name] ?? null);
-    const stood =
-      same(PLACED_AT) && PLACING.every((name) => !Object.hasOwn(was, name) || same(name));
     // An earlier version kept no time with it.
-    const acts = stood && places(change) ? { [PLACED_AT]: at, ...change } : withoutPlace(change);
+    const acts =
+      places(change) && isPlacedAs(row, was)
+        ? { [PLACED_AT]: at, ...change }
+        : withoutPlace(change);
     const part = Object.entries(acts).filter(([name]) => PLACE.has(name) || same(name));
     if (part.length === 0) continue;
     all.set(id, laidOver(id, row, at, Object.fromEntries(part)));
@@ -267,23 +287,20 @@ async function save(): Promise<void> {
   try {
     await withPageLock("swarm-thread-facts", async () => {
       const began = ++asked;
-      const all = await stored();
+      const held = await stored();
+      const all = new Map(held);
       const at = Date.now();
       const left = await takeOver(all, at);
-      const rowOf = (id: string): Fields => {
-        const row = all.get(id);
-        return isRow(row) ? row : { ...NO_FACTS };
-      };
       const asks = ready(all).map(([id, change]) => ({
         id,
         change,
-        sent: fitting(id, rowOf(id), change, at),
+        sent: fitting(id, rowIn(id, held), rowIn(id, all), change, at),
       }));
       const writes = asks.filter(({ sent }) => Object.keys(sent).length > 0);
       const ids = new Set(writes.map(({ id }) => id));
       laid = [...steps].filter(({ id, over }) => over === null && ids.has(id));
-      for (const step of laid) step.over = rowOf(step.id);
-      for (const { id, sent } of writes) all.set(id, laidOver(id, rowOf(id), at, sent));
+      for (const step of laid) step.over = rowIn(step.id, all);
+      for (const { id, sent } of writes) all.set(id, laidOver(id, rowIn(id, all), at, sent));
       wrote = left.changed || writes.length > 0;
       const next = wrote ? kept(all) : all;
       if (wrote) await writeConfig(KEY, Object.fromEntries(next));
@@ -305,9 +322,9 @@ function later(): void {
   timer = setTimeout(() => void save(), WRITE_AFTER_MS);
 }
 
-/** What this window knows the server to hold of a thread. */
-function rowHere(id: string): Fields {
-  const row = rows.get(id);
+/** What `all` holds of a thread; by default what this window knows the server to hold. */
+function rowIn(id: string, all = rows): Fields {
+  const row = all.get(id);
   return isRow(row) ? row : { ...NO_FACTS };
 }
 
@@ -315,7 +332,7 @@ function rowHere(id: string): Fields {
 function factsHere(id: string): ThreadFacts {
   const change = unsaved.get(id);
   if (change === undefined) return factsOf(rows.get(id));
-  return factsOf(laidOver(id, rowHere(id), Date.now(), change));
+  return factsOf(laidOver(id, rowIn(id), Date.now(), change));
 }
 
 /** Shows what the server held at `when`, unless something newer is shown already. */
@@ -341,10 +358,12 @@ export const useThreadFacts = create<FactsStore>()((set, get) => {
     gone: readonly string[] = [],
     took: Fields = {},
   ): void => {
-    const known = { ...rowHere(id), ...unsaved.get(id) };
+    const known = { ...rowIn(id), ...unsaved.get(id) };
     // Later than what this window knows of, whatever clock that one was made by.
-    const time = places(part) ? { [PLACED_AT]: Math.max(Date.now(), placedAt(known) + 1) } : {};
-    const left = Object.entries({ ...unsaved.get(id), ...part, ...time }).filter(
+    const time = Math.max(Date.now(), placedAt(known) + 1);
+    if (places(part)) mine.set(time, Date.now());
+    const placed = places(part) ? { [PLACED_AT]: time } : {};
+    const left = Object.entries({ ...unsaved.get(id), ...part, ...placed }).filter(
       ([name]) => !gone.includes(name),
     );
     const still = Object.entries(takesBack.get(id) ?? {}).filter(
