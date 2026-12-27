@@ -57,7 +57,7 @@ describe("TRUST_TIERS", () => {
       ["restricted", "Every Gated Action Asks You First, And The Sandbox Is Read-Only."],
       [
         "standard",
-        "Every Gated Action Asks You First; File Writes Are Sandboxed To The Folder It Works In.",
+        "Every Gated Action Asks You First; File Writes Are Sandboxed To The Folder It Works In, And The Home Folder Is Read-Only.",
       ],
       [
         "write_enabled",

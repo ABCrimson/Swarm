@@ -28,9 +28,12 @@ export const AGENT_PROVIDERS: readonly AgentProvider[] = ["claude_code", "codex"
  *   spellings, a convenience fence and not a boundary (`rm -fr` is not
  *   matched).
  * - Codex: Restricted = `approvalPolicy: "untrusted"` + read-only
- *   sandbox; Standard = `untrusted` + workspace-write sandbox;
- *   Write-Enabled = `on-request` + workspace-write. Codex's approval
- *   requests are answered in the same two places.
+ *   sandbox; Standard = `untrusted` + workspace-write sandbox, read-only
+ *   in the home folder; Write-Enabled = `on-request` + workspace-write.
+ *   Codex's approval requests are answered in the same two places.
+ *
+ * In the home folder, and in a folder that contains it, the server refuses
+ * Write-Enabled for both (`agent/work_folder.rs`).
  */
 export const TRUST_TIERS = {
   claude_code: {
@@ -57,7 +60,7 @@ export const TRUST_TIERS = {
     standard: {
       label: "Standard",
       explanation:
-        "Every Gated Action Asks You First; File Writes Are Sandboxed To The Folder It Works In.",
+        "Every Gated Action Asks You First; File Writes Are Sandboxed To The Folder It Works In, And The Home Folder Is Read-Only.",
     },
     write_enabled: {
       label: "Write-Enabled",

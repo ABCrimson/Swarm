@@ -125,17 +125,28 @@ function Choice({
   label,
   checked,
   onChoose,
+  offBy,
   inputRef,
 }: {
   readonly name: string;
   readonly label: string;
   readonly checked: boolean;
   readonly onChoose: () => void;
+  /** What says why it cannot be chosen now; without it, it can. */
+  readonly offBy?: string | undefined;
   readonly inputRef?: React.Ref<HTMLInputElement>;
 }): React.ReactElement {
   return (
     <label className="new-choice">
-      <input ref={inputRef} type="radio" name={name} checked={checked} onChange={onChoose} />
+      <input
+        ref={inputRef}
+        type="radio"
+        name={name}
+        checked={checked}
+        disabled={offBy !== undefined}
+        aria-describedby={offBy}
+        onChange={onChoose}
+      />
       {label}
     </label>
   );
@@ -225,7 +236,11 @@ export function NewThread({
   const ofFrom = agentOf(from) === provider ? (from?.model ?? null) : null;
   const model = typedModels[provider] ?? ofFrom ?? DEFAULT_MODEL[provider];
   const [pickedTier, setTier] = useState<TrustTier>();
-  const tier = pickedTier ?? tierOf(from) ?? "standard";
+  const wantedTier = pickedTier ?? tierOf(from) ?? "standard";
+  /** There the server refuses the tier that writes unasked. It comes back with another folder. */
+  const isHome = project === null;
+  const tier = isHome && wantedTier === "write_enabled" ? "standard" : wantedTier;
+  const tiersRef = useRef<HTMLDivElement>(null);
 
   const starting = start?.state === "starting";
   const ready = text.trim() !== "" && found?.reason === null && project !== undefined && !starting;
@@ -239,6 +254,13 @@ export function NewThread({
       mainRef.current?.focus({ preventScroll: true });
     }
   }, []);
+
+  useLayoutEffect(() => {
+    // A choice that goes off must not take the focus with it.
+    const off = tiersRef.current?.querySelector<HTMLInputElement>("input:disabled");
+    if (!isHome || off == null || off !== document.activeElement) return;
+    tiersRef.current?.querySelector<HTMLInputElement>("input:checked")?.focus();
+  }, [isHome]);
 
   useEffect(() => {
     hereRef.current = true;
@@ -577,7 +599,7 @@ export function NewThread({
 
             <fieldset aria-describedby={`${id}tier`}>
               <legend>Trust</legend>
-              <div className="new-track">
+              <div ref={tiersRef} className="new-track">
                 {TIERS.map((one) => (
                   <Choice
                     key={one}
@@ -585,10 +607,16 @@ export function NewThread({
                     label={TRUST_TIERS[provider][one].label}
                     checked={tier === one}
                     onChoose={() => setTier(one)}
+                    offBy={isHome && one === "write_enabled" ? `${id}off` : undefined}
                   />
                 ))}
               </div>
             </fieldset>
+            {isHome && (
+              <p id={`${id}off`} className="new-note" role="status">
+                In The Home Folder Every Change Asks You First, So Write-Enabled Is Off
+              </p>
+            )}
             <p id={`${id}tier`} className="new-note">
               {TRUST_TIERS[provider][tier].explanation}
             </p>
