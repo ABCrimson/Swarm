@@ -16,7 +16,7 @@ import { isRetry } from "#lib/recorder/payload";
 import { isBeforeWriting, isUnacknowledged, mayHaveRun, neverRan } from "#lib/recorder/recording";
 import { cutWords, dollars } from "#lib/recorder/words";
 import { holdLine } from "#lib/thread/hold";
-import { isLimit, type ThreadStatus } from "#lib/thread/status";
+import { isLimit, lastHeard, type ThreadStatus } from "#lib/thread/status";
 import {
   receiptLine,
   receiptOf,
@@ -26,6 +26,7 @@ import {
   type TurnItem,
 } from "#lib/thread/turns";
 import { remaining, took } from "#lib/thread/words";
+import { useLostAt } from "#store/link";
 
 export interface TurnProps {
   readonly turn: ThreadTurn;
@@ -276,7 +277,9 @@ const QUEUED = (
 );
 
 /** What an open turn is doing, in the words of the thread's state. */
-function Now({ status }: { readonly status: ThreadStatus }): React.ReactElement | null {
+function Now(props: { readonly status: ThreadStatus }): React.ReactElement | null {
+  const heardAt = useLostAt();
+  const status = lastHeard(props.status, heardAt);
   const { kind, since } = status;
   const words =
     kind === "working" ? (
@@ -285,6 +288,8 @@ function Now({ status }: { readonly status: ThreadStatus }): React.ReactElement 
       ) : (
         <span>Working</span>
       )
+    ) : kind === "needs_you" && heardAt !== null ? (
+      <span>{`Last Heard ${clock(heardAt || since)}, Waiting For Your Answer.`}</span>
     ) : kind === "needs_you" ? (
       <Since since={since} words="Waiting For Your Answer" form={elapsed} />
     ) : kind === "waiting" ? (

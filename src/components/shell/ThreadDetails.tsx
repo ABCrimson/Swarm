@@ -4,6 +4,7 @@ import { useNow } from "#hooks/useNow";
 import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
 import { elapsed } from "#lib/recorder/clock";
 import type { ThreadRow } from "#lib/thread/threads";
+import { useLostAt } from "#store/link";
 import { useNotices } from "#store/notices";
 import { useWorkerStore } from "#store/workers";
 
@@ -37,6 +38,7 @@ export function ThreadDetails({
   const worker = useWorkerStore((s) => s.workers.get(id));
   const listed = useWorkerStore((s) => s.listed);
   const now = useNow(1000);
+  const heardAt = useLostAt();
   const [refused, setRefused] = useState(false);
   const began = Date.parse(worker?.startedAt ?? "");
   // The number of a process that is gone may be another one's by now.
@@ -68,7 +70,10 @@ export function ThreadDetails({
         <Fact name="Thread" value={id} />
         <Fact name="Process" value={worker?.pid === undefined ? ended : `${worker.pid}`} />
         {ended === null && (
-          <Fact name="Running For" value={Number.isNaN(began) ? null : elapsed(now - began)} />
+          <Fact
+            name={heardAt === null ? "Running For" : "Was Running For"}
+            value={Number.isNaN(began) ? null : elapsed((heardAt ?? now) - began)}
+          />
         )}
         <Fact
           name="Folder"

@@ -15,6 +15,7 @@ import { useThreadFacts } from "#store/thread-facts";
 import { currentPageAtom } from "#store/ui";
 import { useWorkerStore } from "#store/workers";
 import { installIntersectionObserver } from "#test/intersection-observer";
+import { loseServer, serverIsBack } from "#test/server-link";
 import { NOW, THREADS, threadRecording } from "#test/threads-fixture";
 
 const recording = threadRecording();
@@ -34,12 +35,12 @@ function show() {
   const store = createStore();
   store.set(currentPageAtom, "recorder");
   store.set(currentPageAtom, "threads");
-  render(
+  const { container } = render(
     <Provider store={store}>
       <ThreadShell />
     </Provider>,
   );
-  return store;
+  return { store, container };
 }
 const title = () => screen.getByRole("heading", { level: 1 });
 const { tides } = THREADS;
@@ -73,8 +74,37 @@ describe("ThreadShell", () => {
     expect(title()).toHaveTextContent("2 Threads Need You");
   });
 
+  it("says in one line, whatever is open, that the server is away and that it is back", async () => {
+    const user = userEvent.setup();
+    vi.mocked(validateRepoRoot).mockResolvedValue("/home/dev/almanac");
+    const { container } = show();
+    const line = () => container.querySelector(".server");
+    // It stands before its words come, so that they are read out once.
+    expect(line()).toHaveAttribute("role", "status");
+    expect(line()).toBeEmptyDOMElement();
+    loseServer(NOW);
+    const words = line()?.textContent;
+    expect(words).toMatch(/^The Server Is Away\. Last Heard \d\d:\d\d\. Trying Again$/);
+    await user.click(screen.getByRole("button", { name: /Offline Tide Tables/ }));
+    expect(line()?.textContent).toBe(words);
+    await user.click(screen.getByRole("button", { name: "New Thread" }));
+    expect(line()?.textContent).toBe(words);
+    serverIsBack();
+    expect(line()?.textContent).toBe("The Server Is Back");
+  });
+
+  it.each([
+    [NOW - 86_400_000, false, /^The Server Is Away\. Last Heard Dec 23, \d\d:\d\d\. Trying Again$/],
+    [0, false, /^The Server Does Not Answer\. Trying Again$/],
+    [0, true, /^The Server Did Not Let This Page In\. Open The Link That swarmd Printed$/],
+  ])("says what is known of a server that is away: %j, %j", (heardAt, refused, words) => {
+    const { container } = show();
+    loseServer(heardAt, refused);
+    expect(container.querySelector(".server")?.textContent).toMatch(words);
+  });
+
   it("returns to the page of the classic view that was left", async () => {
-    const store = show();
+    const { store } = show();
     await userEvent.setup().click(screen.getByRole("button", { name: "Classic View" }));
     await waitFor(() => expect(store.get(currentPageAtom)).toBe("recorder"));
   });
@@ -214,7 +244,7 @@ describe("ThreadShell", () => {
   });
 
   it("has nothing open when the thread is in no list any more", () => {
-    const store = show();
+    const { store } = show();
     act(() =>
       store.set(tilesAtom, { open: [{ kind: "thread", id: "gone" }], focus: 0, sizes: [1] }),
     );

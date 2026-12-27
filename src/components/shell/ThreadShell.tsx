@@ -13,6 +13,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "re
 import { Home } from "#components/home/Home";
 import { NoticeLine } from "#components/shell/NoticeLine";
 import { focusRail, Rail } from "#components/shell/Rail";
+import { ServerLine } from "#components/shell/ServerLine";
 import { ThreadDetails } from "#components/shell/ThreadDetails";
 import type { ThreadAct } from "#components/shell/ThreadMenu";
 import { NewThread } from "#components/thread/NewThread";
@@ -294,6 +295,7 @@ export function ThreadShell(): React.ReactElement {
       <p role="status" className="sr-only">
         {waiting > 0 && needYou(waiting, focused === null ? "" : "Other ")}
       </p>
+      <ServerLine />
       <Rail
         threads={threads}
         focused={focused}

@@ -64,6 +64,28 @@ waiting, queued, finished, silent, stopped, new, idle, ended. A new state needs 
   one that does not closes it, as after a daemon that was started anew. The list is read after every attach, and at
   once where the connection stands and only the reply is missing (`listAfterLoss`).
 
+## When The Server Is Away
+
+Only a page that `swarmd` serves has a connection to lose. The transport reports it on `swarm://link` (`LINK_CHANNEL`),
+which Tauri never serves, so the desktop app draws none of this. `src/store/link.ts` holds what the frame says of it.
+
+- **One line says it, over the list and the tile** (`ServerLine`). It has a row of its own in the frame, so it is there
+  in every place and at every width and lies on nothing. Its box is a `role="status"` that stands before its words, so
+  they are read out once, and they name the time of the last frame and never a count that runs.
+- **A loss shorter than 2 s is not said** (`GRACE_MS`): the first attempts come after about half a second and a second.
+  A dead link that nobody closed is noticed 5 to 10 s after its last frame (`IDLE_SILENCE_MS`), and until then the page
+  still says what it said. A refused token is said at once, because no attempt mends it.
+- **"The Server Is Back" comes with the end of the replay,** not with the socket: by then this window has what it
+  missed. It stands for 5 s.
+- **What only the server can know is said as it was last heard** (`lastHeard` and `heardKind` in `status.ts`). A turn
+  that ran is "Last Heard ..., In The Middle Of This Turn", its row has the mark of a silent thread and a time in place
+  of a length, its section is "Was Working", an automatic denial says for when it is set, and a queue "Waits. The Server
+  Is Away".
+- **Those are words and marks alone.** `threadStatus` does not know of the connection, so no row changes its place, and
+  Stop, the queue and the answers work by the same rules as before.
+- **What could not be read meanwhile is read once more** when the stream attaches (`onAttached`): the list of the
+  sessions, what a person did to the threads, and on New Thread the agent's program and the folder.
+
 ## When A Question May Be Answered
 
 An answer runs a command, and the buttons of a new question can appear under a pointer that is already on its way

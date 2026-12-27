@@ -1,6 +1,6 @@
 import { expect, SwarmApp, test } from "./fixtures.ts";
 import { allow, command, showEnd } from "./shell.ts";
-import { installSwarmd } from "./swarmd-ws.ts";
+import { agentSessions, type FakeSwarmd, installSwarmd, listedSession } from "./swarmd-ws.ts";
 import type { DomainEventFrame } from "./tauri-ipc.ts";
 import { AGENT_WORKER, AGENT_WORKER_NAME, EventLog } from "./transcript.ts";
 
@@ -189,4 +189,60 @@ test("over plain http from another machine the app begins, and a window sends it
     .poll(() => daemon.rpcs.filter(({ cmd }) => cmd === "agent_send_turn").length)
     .toBe(1);
   await expect(page.getByText("Something Went Wrong")).toHaveCount(0);
+});
+
+test("a server that is gone is said in one line, nothing claims to run meanwhile, and a short loss is not said", async ({
+  page,
+}) => {
+  const events = new EventLog();
+  const [spawned, started] = events.agentWorker().map((event) => ({ ...event, ts: Date.now() }));
+  if (spawned === undefined || started === undefined) throw new Error("No agent worker");
+  const daemon: FakeSwarmd = await installSwarmd(page, {
+    token: TOKEN,
+    replies: {
+      list_agent_sessions: () =>
+        agentSessions(daemon.headSeq, [listedSession(started, [], "turn-1")]),
+    },
+  });
+  const app = new SwarmApp(page);
+  await page.goto(`/#t=${TOKEN}`);
+  await app.waitUntilReady();
+  const text = events.text(AGENT_WORKER, "turn-1", 0, "On it.");
+  daemon.publish([spawned, started, { ...text, ts: Date.now() }]);
+  await app.nav.getByRole("button", { name: "Threads" }).click();
+  const rail = page.getByRole("navigation", { name: "Threads" });
+  await rail.getByRole("button", { name: AGENT_WORKER_NAME }).click();
+  const tile = page.locator("[data-tile]");
+  await tile.getByRole("textbox", { name: "Message" }).fill("Then the release notes");
+  await page.keyboard.press("Enter");
+  const line = page.locator(".server");
+  await line.evaluate((box) => {
+    const said: string[] = [];
+    new MutationObserver(() => said.push(box.textContent)).observe(box, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+    Object.assign(window, { said });
+  });
+  const said = () => page.evaluate(() => Reflect.get(window, "said"));
+
+  await daemon.drop(1011, "Replay Failed");
+  await expect.poll(() => daemon.accepted.length).toBe(2);
+  await expect(tile.getByText(/^Working/)).toBeVisible();
+  expect(await said()).toEqual([]);
+
+  await daemon.goAway();
+  await expect(line).toHaveText(/^The Server Is Away\. Last Heard \d\d:\d\d\. Trying Again$/);
+  await expect(
+    tile.getByText(/^Last Heard \d\d:\d\d, In The Middle Of This Turn\.$/),
+  ).toBeVisible();
+  await expect(tile.getByText("Waits. The Server Is Away")).toBeVisible();
+  await expect(rail.getByRole("region", { name: "Was Working" })).toBeVisible();
+  await expect(page.locator(".shell")).not.toContainText(/Working \d|Sent From This Window/);
+  daemon.comeBack();
+  await expect(line).toHaveText("The Server Is Back", { timeout: 20_000 });
+  await expect(tile.getByText(/^Working/)).toBeVisible();
+  await expect(line).toBeEmpty({ timeout: 10_000 });
+  expect(await said()).toHaveLength(3);
 });

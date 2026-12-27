@@ -31,6 +31,16 @@ vi.mock("#lib/tauri", async (original) => ({
   validateRepoRoot: vi.fn(),
 }));
 
+/** Who hears that the server is there. */
+const attached = vi.hoisted(() => [] as (() => void)[]);
+vi.mock("#lib/event-bus", async (original) => ({
+  ...(await original<typeof import("#lib/event-bus")>()),
+  onAttached: (handler: () => void) => {
+    attached.push(handler);
+    return () => attached.splice(attached.indexOf(handler), 1);
+  },
+}));
+
 const rows = threadsOf({
   recording: threadRecording(),
   workers: new Map(),
@@ -159,6 +169,22 @@ describe("NewThread", () => {
     await user.click(screen.getByRole("button", { name: "Read It Again" }));
     expect(await screen.findByRole("radio", { name: "New Worktree" })).toBeChecked();
     expect(screen.getByRole("combobox", { name: "Folder" })).toHaveFocus();
+  });
+
+  it("reads what could not be read while the server was away, once it is back", async () => {
+    const gone = new Error("WebSocket Connection Failed.");
+    vi.mocked(validateRepoRoot).mockRejectedValueOnce(gone);
+    vi.mocked(agentProbe).mockRejectedValueOnce(gone);
+    await show(none, { ...PLACE, project: "/dev/tern" });
+    expect(screen.getByText(/^Probe Failed/)).toBeVisible();
+    expect(attached).toHaveLength(1);
+    await act(async () => attached[0]?.());
+    expect(screen.getByText("Claude Code 2.1.400")).toBeVisible();
+    expect(screen.getByRole("radio", { name: "New Worktree" })).toBeChecked();
+    // What is known is not asked for again.
+    await act(async () => attached[0]?.());
+    expect(agentProbe).toHaveBeenCalledTimes(2);
+    expect(validateRepoRoot).toHaveBeenCalledTimes(2);
   });
 
   it("does not take the home folder for a saved folder that could not be read", async () => {

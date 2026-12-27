@@ -1,5 +1,5 @@
 import { expect, SwarmApp, test } from "./fixtures.ts";
-import { agentSessions, type FakeSwarmd, installSwarmd } from "./swarmd-ws.ts";
+import { agentSessions, type FakeSwarmd, installSwarmd, listedSession } from "./swarmd-ws.ts";
 import type { DomainEventFrame } from "./tauri-ipc.ts";
 import {
   AGENT_WORKER,
@@ -278,17 +278,6 @@ test.describe("swarmd --serve-ui", () => {
 
 /** The agent worker as a cold attach lists it: Rust's `WorkerInfo`. */
 const LISTED_AGENT = { ...SNAPSHOT_WORKER, id: AGENT_WORKER, name: AGENT_WORKER_NAME };
-
-/** Rust's `AgentSessionSnapshot` of the session that `started` announced. */
-function listedSession(started: DomainEventFrame | undefined, openPermissions: readonly unknown[]) {
-  return {
-    ...started?.payload,
-    trustTier: "standard",
-    startedAtMs: started?.ts,
-    turn: { turnId: "t1", startedAtMs: started?.ts, cancelling: false },
-    openPermissions,
-  };
-}
 
 /** Rust's `OpenPermission` for a logged request, with its input whole or cut. */
 function listedQuestion(event: DomainEventFrame, cut?: unknown) {

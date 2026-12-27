@@ -6,6 +6,7 @@ import { useNow } from "#hooks/useNow";
 import { fitsWell, isClearAt, isWhole } from "#hooks/useShownToEnd";
 import { escapeForDisplay } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
+import { clock } from "#lib/recorder/clock";
 import { fields } from "#lib/recorder/payload";
 import type { PermissionRequest } from "#lib/recorder/recording";
 import { exactInRail } from "#lib/thread/ask";
@@ -13,17 +14,24 @@ import { countdown } from "#lib/thread/rail";
 import type { ThreadRow } from "#lib/thread/threads";
 import { remaining } from "#lib/thread/words";
 import { faultOf } from "#store/answers";
+import { useLostAt } from "#store/link";
 
 /** When the provider answers by itself. A component of its own: it alone renders every second. */
 function Countdown({ at }: { readonly at: number }): React.ReactElement {
   const now = useNow(1000);
   // The clock runs on while the machine sleeps, and the provider's timer does not.
   const left = at - now;
-  const words = left > 0 ? `Auto-Denies In ${remaining(left)}` : "Auto-Denies Soon";
+  const isAway = useLostAt() !== null;
+  // While the server is away nobody knows whether the agent that counts is still there.
+  const [seen, words] = isAway
+    ? [`At ${clock(at)}`, `Set To Auto-Deny At ${clock(at)}`]
+    : left > 0
+      ? [countdown(left), `Auto-Denies In ${remaining(left)}`]
+      : ["Soon", "Auto-Denies Soon"];
   return (
     <span className="rail-ask-expiry">
       <span aria-hidden="true" title={words}>
-        {left > 0 ? countdown(left) : "Soon"}
+        {seen}
       </span>
       <span className="sr-only">{words}</span>
     </span>

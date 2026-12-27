@@ -74,11 +74,29 @@
     }
   }
 
-  /* The rail and the tile on one ground, with no line between them. */
+  /* The rail and the tile on one ground, with no line between them, and over both what is said of the server. */
   .shell {
-    display: flex;
+    display: grid;
+    grid-template: auto minmax(0, 1fr) / auto minmax(0, 1fr);
     height: 100dvh;
     overflow: clip;
+  }
+
+  .server {
+    grid-column: 1 / -1;
+    background: var(--color-surface-1);
+    color: var(--color-fg-muted);
+    font-size: 13px;
+    line-height: 20px;
+
+    > p {
+      padding: 6px 12px;
+    }
+
+    strong {
+      color: var(--color-fg-bright);
+      font-weight: 500;
+    }
   }
 
   /* ── Marks ─────────────────────────────────────── */
@@ -163,7 +181,7 @@
   /* ── Rail ──────────────────────────────────────── */
   .rail {
     display: flex;
-    flex: none;
+    grid-area: 2 / 1;
     flex-direction: column;
     width: 264px;
     min-height: 0;
@@ -350,10 +368,10 @@
     container: tile / inline-size;
     position: relative;
     display: flex;
-    flex: 1 1 0;
+    grid-area: 2 / 2;
     flex-direction: column;
     min-width: 0;
-    height: 100%;
+    min-height: 0;
 
     /* It takes the focus of a press on its words, which no ring needs to say. */
     &:focus {
@@ -1975,7 +1993,12 @@
   /* 44 px to press, and as much drawn as before: the rest is a clear border. A `background`
      shorthand on one of these would undo the clip and paint it. */
   @media (width < 760px) {
+    .server > p {
+      padding-inline: 16px;
+    }
+
     .rail {
+      grid-column: 1 / -1;
       width: 100%;
     }
 

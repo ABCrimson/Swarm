@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { RequestCard } from "#components/thread/RequestCard";
 import { appLog } from "#lib/recorder/feed";
@@ -9,6 +9,7 @@ import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
 import { RpcConnectionLostError } from "#lib/transport";
 import { useAnswers } from "#store/answers";
 import { cover, installIntersectionObserver, setIntersecting } from "#test/intersection-observer";
+import { loseServer } from "#test/server-link";
 import { NOW, THREADS, threadEvents, threadRecording } from "#test/threads-fixture";
 
 const feed = vi.hoisted(() => ({ recording: null as Recording | null }));
@@ -112,6 +113,17 @@ describe("RequestCard", () => {
     expect(well).toHaveTextContent("--apply");
     expect(well).toHaveTextContent("started_on < '2026-12-01'");
     expect(screen.getByText("Auto-Denies In 4 min 09 s")).toBeVisible();
+  });
+
+  it("counts nothing down while the server is away", () => {
+    show();
+    loseServer(NOW - 60_000);
+    expect(screen.queryByText(/Auto-Denies/)).toBeNull();
+    expect(screen.getByText(/^Set To Auto-Deny At \d\d:\d\d$/)).toBeVisible();
+    cleanup();
+    show({ ...long, expires: null });
+    expect(screen.queryByText("Waits Until You Answer")).toBeNull();
+    expect(screen.getByText(/^Last Heard \d\d:\d\d$/)).toBeVisible();
   });
 
   it("says no time that has run out: the machine slept, and the provider's timer did not run on", () => {

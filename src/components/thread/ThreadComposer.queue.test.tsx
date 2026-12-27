@@ -10,6 +10,7 @@ import { runQueues, useCompose } from "#store/compose";
 import { undoLast, useNotices } from "#store/notices";
 import { useWorkerStore } from "#store/workers";
 import { installPageLocks } from "#test/page-locks";
+import { loseServer, serverIsBack } from "#test/server-link";
 import { threadRecording } from "#test/threads-fixture";
 
 vi.mock("#lib/tauri", async (original) => ({
@@ -125,6 +126,11 @@ describe("ThreadComposer over a turn that runs", () => {
         .getAllByRole("listitem")
         .map((row) => row.textContent),
     ).toEqual(["NextFirstEditSend NowRemove", "ThenSecondEditSend NowRemove"]);
+    expect(queue()).toHaveTextContent("Sent From This Window When The Turn Ends");
+    loseServer(0);
+    expect(queue()).not.toHaveTextContent("Sent From This Window");
+    expect(queue()).toHaveTextContent("Waits. The Server Is Away");
+    serverIsBack();
     expect(queue()).toHaveTextContent("Sent From This Window When The Turn Ends");
     expect(box()).toHaveValue("");
     settle("t1");

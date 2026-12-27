@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { Turn, type TurnProps } from "#components/thread/Turn";
 import type { ThreadStatus } from "#lib/thread/status";
 import { receiptOf, type StepKind, type ThreadTurn, turnsOf } from "#lib/thread/turns";
+import { loseServer, serverIsBack } from "#test/server-link";
 import { NOW, THREADS, threadRecording } from "#test/threads-fixture";
 
 const recording = threadRecording();
@@ -21,18 +22,9 @@ const working = (turn: ThreadTurn): ThreadStatus => ({
   turn: turn.turn,
   call: null,
 });
+const plain = { status: null, root: null, day: null, beside: false, partial: false };
 const show = (turn: ThreadTurn, props: Partial<TurnProps> = {}) =>
-  render(
-    <Turn
-      turn={turn}
-      status={null}
-      root={null}
-      day={null}
-      beside={false}
-      partial={false}
-      {...props}
-    />,
-  );
+  render(<Turn {...plain} turn={turn} {...props} />);
 const steps = (page: HTMLElement) => page.querySelectorAll("[data-seq]");
 
 describe("Turn", () => {
@@ -89,6 +81,21 @@ describe("Turn", () => {
     expect(screen.getByRole("button", { expanded: false, name: /14 Earlier Steps/ })).toBeVisible();
     expect(steps(container)).toHaveLength(4);
     expect(screen.getByText(/^Working /)).toBeVisible();
+  });
+
+  it("claims nothing of a turn that runs while the server is away", () => {
+    const turn = { ...done, turn: { ...done.turn, outcome: "open" as const, end: null } };
+    const request = recording.requests.get(494_568);
+    if (request === undefined) throw new Error("No request");
+    const { rerender } = show(turn, { status: working(turn) });
+    loseServer(NOW);
+    expect(screen.getByText(/^Last Heard \d\d:\d\d, In The Middle Of This Turn\.$/)).toBeVisible();
+    expect(screen.queryByText(/^Working/)).toBeNull();
+    const asks = { kind: "needs_you", since: request.at, request, deadline: null } as const;
+    rerender(<Turn {...plain} turn={turn} status={asks} />);
+    expect(screen.getByText(/^Last Heard \d\d:\d\d, Waiting For Your Answer\.$/)).toBeVisible();
+    serverIsBack();
+    expect(screen.getByText(/^Waiting For Your Answer \d/)).toBeVisible();
   });
 
   it("says how long nothing was recorded, past five minutes only", () => {

@@ -43,6 +43,7 @@ const load = async () => ({
   ...(await import("#components/shell/ThreadShell")),
   ...(await import("#store/answers")),
   ...(await import("#store/compose")),
+  ...(await import("#store/link")),
   ...(await import("#store/notices")),
   ...(await import("#store/places")),
   ...(await import("#store/thread-facts")),
@@ -495,6 +496,9 @@ describe("ThreadShell and what is put away", () => {
     expect(dialog).toHaveTextContent(hebrew.id);
     expect(dialog).toHaveTextContent("ProcessNot Recorded");
     expect(dialog).toHaveTextContent("Running For");
+    act(() => the.useLink.setState({ link: { kind: "away", heardAt: NOW, refused: false } }));
+    expect(dialog).toHaveTextContent("Was Running For");
+    act(() => the.useLink.setState({ link: { kind: "back" } }));
     act(() => the.useWorkerStore.setState({ workers: new Map() }));
     // Nothing runs, and one line says so.
     expect(dialog).toHaveTextContent("ProcessIt Has Ended");

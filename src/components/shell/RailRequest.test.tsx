@@ -8,6 +8,7 @@ import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
 import { RpcConnectionLostError } from "#lib/transport";
 import { useAnswers } from "#store/answers";
 import { installIntersectionObserver, setIntersecting } from "#test/intersection-observer";
+import { loseServer } from "#test/server-link";
 import { NOW, threadRecording } from "#test/threads-fixture";
 
 const feed = vi.hoisted(() => ({ recording: null as Recording | null }));
@@ -315,5 +316,9 @@ describe("RailRequest", () => {
     );
     expect(screen.getByText("Auto-Denies In 4 min 09 s")).toBeInTheDocument();
     expect(screen.getByText("4:09")).toHaveAttribute("title", "Auto-Denies In 4 min 09 s");
+    loseServer(NOW - 60_000);
+    const at = screen.getByText(/^Set To Auto-Deny At \d\d:\d\d$/).textContent.slice(-5);
+    expect(screen.queryByText(/^Auto-Denies/)).toBeNull();
+    expect(screen.getByText(`At ${at}`)).toBeVisible();
   });
 });

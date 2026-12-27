@@ -31,6 +31,7 @@ import {
   shownIds,
 } from "#lib/thread/rail";
 import type { ThreadRow } from "#lib/thread/threads";
+import { useLostAt } from "#store/link";
 import { frameAtom } from "#store/places";
 import { useThreadFacts } from "#store/thread-facts";
 import { commandPaletteOpenAtom, keybindingsAtom } from "#store/ui";
@@ -151,7 +152,9 @@ function Group({
   readonly children: React.ReactNode;
 }): React.ReactElement {
   const id = useId();
-  const name = escapeForDisplay(group.name);
+  // The threads keep their places while the server is away, and nobody knows whether they work.
+  const wasWorking = useLostAt() !== null && group.key === "working";
+  const name = wasWorking ? "Was Working" : escapeForDisplay(group.name);
   return (
     <section aria-labelledby={id}>
       <h2 id={id}>
@@ -209,7 +212,7 @@ function Thread({
   /** The threads that it started. */
   readonly children?: React.ReactNode;
 }): React.ReactElement {
-  const age = ageOf(row, use(Now), view.unread);
+  const age = ageOf(row, use(Now), useLostAt(), view.unread);
   return (
     <RailRow
       {...view}
@@ -273,6 +276,7 @@ export function Rail({
   const setPalette = useSetAtom(commandPaletteOpenAtom);
   const bindings = useAtomValue(keybindingsAtom);
   const saved = useThreadFacts((s) => s.status);
+  const isAway = useLostAt() !== null;
   const listRef = useRef<HTMLDivElement>(null);
   // The row that had the focus last is the Tab stop; opening a thread from elsewhere makes it that one.
   const [stop, setStop] = useState(focused);
@@ -508,7 +512,8 @@ export function Rail({
             No Answer Came. What You Named, Pinned Or Settled Last May Be Saved Already.
           </p>
         )}
-        {saved === "failed" && (
+        {/* It is read and saved once the server is back. */}
+        {saved === "failed" && !isAway && (
           <p className="rail-note" role="alert">
             Titles, Pins And What You Settled Could Not Be Read Or Saved. They Last As Long As This
             Window.

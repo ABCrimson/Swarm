@@ -13,6 +13,7 @@ import {
   unstopped,
   useCompose,
 } from "#store/compose";
+import { useLostAt } from "#store/link";
 import { useNotices } from "#store/notices";
 import { useWorkerStore } from "#store/workers";
 
@@ -89,7 +90,11 @@ const onOneLine = (text: string): string => text.replaceAll(/[\r\n]+/g, " ");
 function lineOf(
   open: boolean,
   { held, why, also, sender }: ThreadQueue,
-  { someWent, paused }: { readonly someWent: boolean; readonly paused: boolean },
+  {
+    someWent,
+    paused,
+    isAway,
+  }: { readonly someWent: boolean; readonly paused: boolean; readonly isAway: boolean },
 ): string {
   if (!open) {
     return someWent
@@ -102,6 +107,7 @@ function lineOf(
       .flatMap((one) => (one == null ? [] : escapeForDisplay(one)))
       .join(". ");
   }
+  if (isAway) return "Waits. The Server Is Away";
   if (paused) return "Waits. The Worker Is Paused";
   return `Sent From ${sender === "here" ? "This" : "Another"} Window When The Turn Ends`;
 }
@@ -134,6 +140,7 @@ export function QueuedMessages({
   const queue = useCompose((s) => s.queues.get(thread));
   const keeps = useCompose((s) => s.keeps);
   const release = useCompose((s) => s.release);
+  const isAway = useLostAt() !== null;
   const paused = useWorkerStore((s) => s.workers.get(thread)?.state === "paused");
   // What the transcript shows is not listed a second time.
   const messages = queue?.messages.filter(({ id }) => !standing.has(id)) ?? [];
@@ -154,7 +161,7 @@ export function QueuedMessages({
     });
   };
   const someWent = messages.some(({ sending }) => sending);
-  const line = lineOf(open, queue, { someWent, paused });
+  const line = lineOf(open, queue, { someWent, paused, isAway });
 
   return (
     <section ref={ref} className="queue" aria-label="Queued Messages">

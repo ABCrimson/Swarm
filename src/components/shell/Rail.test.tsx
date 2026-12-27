@@ -15,6 +15,7 @@ import type { Worker } from "#store/types";
 import { commandPaletteOpenAtom, keybindingsAtom } from "#store/ui";
 import { installIntersectionObserver } from "#test/intersection-observer";
 import "#test/top-layer-shim";
+import { loseServer, serverIsBack } from "#test/server-link";
 import { NOW, THREADS, threadEvents, threadRecording } from "#test/threads-fixture";
 
 const recording = threadRecording();
@@ -553,6 +554,31 @@ describe("Rail", () => {
     expect(rail()).not.toHaveTextContent("Turns In Use");
     rerender(view({ ...waiting, slots: full }));
     expect(rail()).toHaveTextContent("All 3 Turns In Use, 2 Wait For You");
+    loseServer(NOW);
+    expect(rail()).not.toHaveTextContent("Turns In Use");
+  });
+
+  it("claims of no thread that it works while the server is away, and moves none", () => {
+    vi.useFakeTimers({ now: NOW });
+    show();
+    const work = screen.getByRole("region", { name: "Working" });
+    const [first] = work.querySelectorAll<HTMLElement>("[data-thread]");
+    const before = rowsShown().map(({ dataset: { thread } }) => thread);
+    expect(within(work).getAllByRole("img", { name: "Working" }).length).toBeGreaterThan(0);
+    loseServer(NOW - 60_000);
+    const was = screen.getByRole("region", { name: "Was Working" });
+    expect(was).toContainElement(first ?? null);
+    expect(within(rail()).queryByRole("img", { name: /Working|Waiting/ })).toBeNull();
+    expect(within(was).getAllByText(/^Since \d\d:\d\d$/).length).toBeGreaterThan(0);
+    expect(rowsShown().map(({ dataset: { thread } }) => thread)).toEqual(before);
+    // No clock runs on for what only the server knows.
+    const ages = () => [...rail().querySelectorAll(".row-age")].map((age) => age.textContent);
+    const [asks] = ages();
+    expect(asks).toMatch(/^Since /);
+    act(() => vi.advanceTimersByTime(120_000));
+    expect(ages()[0]).toBe(asks);
+    serverIsBack();
+    expect(screen.getByRole("region", { name: "Working" })).toBeVisible();
   });
 
   it("does not say that what was put away is not saved when only the reply is missing", () => {
@@ -569,5 +595,8 @@ describe("Rail", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Titles, Pins And What You Settled Could Not Be Read Or Saved.",
     );
+    // It is read and saved once the server is back, and that it is away is said over the list.
+    loseServer(NOW);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

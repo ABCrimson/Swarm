@@ -1,9 +1,18 @@
 import { open as openFolderPicker } from "@tauri-apps/plugin-dialog";
-import { type SubmitEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  type SubmitEvent,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { focusTile } from "#hooks/useHandOff";
 import type { Threads } from "#hooks/useThreads";
 import { PROVIDER_LABELS, type TrustTier } from "#lib/agent-events";
 import { escapeForDisplay, nameInSentence } from "#lib/display-escape";
+import { onAttached } from "#lib/event-bus";
 import { errorMessage } from "#lib/is-error";
 import { getPersistedRepoRoot } from "#lib/project-root";
 import { hasCapability, validateRepoRoot } from "#lib/tauri";
@@ -217,6 +226,14 @@ export function NewThread({
     if (project == null) return;
     void readFolder(project).then((one) => setFolders((all) => new Map(all).set(project, one)));
   }, [project]);
+
+  const readFailed = useEffectEvent(() => {
+    if (found !== undefined && found.reason !== null) look(provider);
+    if (read !== undefined && read.root === null && !read.hasNone) lookInto(read.path);
+    if (saved !== undefined && saved.why !== null) void savedRoot().then(setSaved);
+  });
+  // What could not be read while the server was away is read as soon as it is back.
+  useEffect(() => onAttached(readFailed), []);
 
   const roots = [...rows.values()].map(projectOf);
   const names = projectNames(

@@ -6,9 +6,10 @@ import "#test/browser-styles";
 import { createStore, Provider } from "jotai";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { ThreadShell } from "#components/shell/ThreadShell";
+import { useLink } from "#store/link";
 import { useNotices } from "#store/notices";
 import { tilesAtom } from "#store/places";
 import { useThreadFacts } from "#store/thread-facts";
@@ -154,5 +155,36 @@ it.each([1280, 390, 320])(
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
     // Chromium gives it back to the menu's button. WebKit gave that none when it was pressed.
     expect(document.activeElement?.closest(".tile")).not.toBeNull();
+  },
+);
+
+it.each([390, 1440])(
+  "keeps a place of its own for what is said of the server, at %i px",
+  async (width) => {
+    onTestFinished(() => useLink.setState(useLink.getInitialState()));
+    // The most that it ever says.
+    const heardAt = new Date(2025, 8, 30, 23, 59).getTime();
+    flushSync(() => useLink.setState({ link: { kind: "away", heardAt, refused: true } }));
+    for (const place of [
+      { kind: "home" },
+      { kind: "thread", id: backfill.id },
+      { kind: "new", project: null, from: null },
+    ] as const) {
+      store.set(tilesAtom, { open: [place], focus: 0, sizes: [1] });
+      await show(width, null);
+      const line = host.querySelector(".server");
+      const { top, bottom, left, right } = line?.getBoundingClientRect() ?? new DOMRect();
+      expect([top, left, right]).toEqual([0, 0, width]);
+      expect(line?.scrollWidth).toBe(width);
+      expect(bottom).toBeGreaterThanOrEqual(32);
+      const below = [...host.querySelectorAll(".rail, .tile")]
+        .map((part) => part.getBoundingClientRect())
+        .filter((part) => part.width > 0);
+      expect(below.length).toBe(width === 390 ? 1 : 2);
+      for (const part of below) expect([part.top, part.bottom]).toEqual([bottom, 844]);
+      expect(below.at(-1)?.right).toBe(width);
+      const over = document.elementFromPoint(24, (top + bottom) / 2);
+      expect(line).toContainElement(over as HTMLElement);
+    }
   },
 );

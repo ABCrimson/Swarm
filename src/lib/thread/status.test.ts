@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { OpenPermission } from "#lib/agent-events";
 import { type Lane, SILENT_AFTER_MS } from "#lib/recorder/recording";
 import { isLogged, type LiveSession } from "#lib/thread/live";
-import { mostUrgent, nextChange, type StatusInput, threadStatus } from "#lib/thread/status";
+import {
+  lastHeard,
+  mostUrgent,
+  nextChange,
+  type StatusInput,
+  threadStatus,
+} from "#lib/thread/status";
 import { NOW, THREADS, threadRecording } from "#test/threads-fixture";
 
 const recording = threadRecording();
@@ -183,5 +189,27 @@ describe("mostUrgent and nextChange", () => {
     const late = NOW + 2 * SILENT_AFTER_MS;
     expect(nextChange([works], late)).toBe(late + 60_000);
     expect(nextChange([threadStatus(input(null))], NOW)).toBeNull();
+  });
+});
+
+describe("lastHeard", () => {
+  const { tides } = THREADS;
+  const working = threadStatus(input(laneOf(tides.id)));
+
+  it("says of what ran when the server was heard last only that", () => {
+    expect(working.kind).toBe("working");
+    expect(lastHeard(working, null)).toBe(working);
+    expect(lastHeard(working, NOW - 5_000)).toEqual({
+      kind: "silent",
+      since: NOW - 5_000,
+      turn: "turn" in working ? working.turn : null,
+    });
+    // A server that this window never heard: what the log says of it is all there is.
+    expect(lastHeard(working, 0)).toMatchObject({ kind: "silent", since: working.since });
+  });
+
+  it("leaves what is over as it is", () => {
+    const rests = { kind: "idle", since: NOW } as const;
+    expect(lastHeard(rests, NOW)).toBe(rests);
   });
 });

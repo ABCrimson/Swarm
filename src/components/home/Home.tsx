@@ -6,6 +6,7 @@ import { escapeForDisplay } from "#lib/display-escape";
 import { askedInShort } from "#lib/thread/ask";
 import { needing, type ThreadRow } from "#lib/thread/threads";
 import { needYou } from "#lib/thread/words";
+import { useLostAt } from "#store/link";
 
 /** An age under a minute is in seconds. */
 const TICK_MS = 1000;
@@ -44,6 +45,7 @@ export function Home({
 }): React.ReactElement {
   const { status, rows, order } = threads;
   const now = useNow(TICK_MS);
+  const heardAt = useLostAt();
   const waiting = needing(rows, order);
   return (
     <main className="tile" tabIndex={-1}>
@@ -57,7 +59,7 @@ export function Home({
               <RailRow
                 key={row.id}
                 row={row}
-                age={ageOf(row, now)}
+                age={ageOf(row, now, heardAt)}
                 current={false}
                 tabbable
                 unread={false}
