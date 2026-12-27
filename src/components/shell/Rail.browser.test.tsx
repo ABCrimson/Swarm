@@ -229,7 +229,11 @@ it.each([1000, 390])(
     parent?.querySelector<HTMLElement>(".rail-more")?.click();
     const { id } = THREADS.plans;
     await expect.poll(() => host.querySelector(`[data-thread="${id}"]`)).not.toBeNull();
-    change(id, { facts: { ...NO_FACTS, settledAt: NOW } });
+    // It failed before that: also the mark, which else has its own colour, goes quiet.
+    const failed = [...all.values()].find(({ status }) => status.kind === "failed");
+    if (failed === undefined) throw new Error("None failed");
+    const { status, family } = failed;
+    change(id, { status, family, facts: { ...NO_FACTS, settledAt: NOW } });
     const word = () => rowOf(id).querySelector<HTMLElement>(".row-away");
     await expect.poll(() => word()?.textContent).toBe("Settled");
     // It stays where the button takes the place of the age.
@@ -240,7 +244,13 @@ it.each([1000, 390])(
     expect(said.scrollWidth).toBeLessThanOrEqual(said.offsetWidth);
     expect(row.scrollWidth).toBeLessThanOrEqual(row.offsetWidth);
     const quiet = getComputedStyle(host.querySelector(".rail-more") ?? host).color;
-    expect([getComputedStyle(row).color, getComputedStyle(said).color]).toEqual([quiet, quiet]);
+    const mark = row.querySelector('.mark[data-kind="failed"] path');
+    if (mark === null) throw new Error("It has no mark");
+    expect([row, said, mark].map((part) => getComputedStyle(part).color)).toEqual([
+      quiet,
+      quiet,
+      quiet,
+    ]);
   },
 );
 

@@ -30,6 +30,11 @@
     flex: none;
   }
 
+  /* Its state is still in the shape. */
+  .row:has(> .row-away) :is(.mark-fill, .mark-wait, .mark-fail, .mark-live) {
+    color: inherit;
+  }
+
   .row-pin {
     width: 12px;
     height: 12px;
