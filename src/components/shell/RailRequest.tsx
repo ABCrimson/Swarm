@@ -86,8 +86,8 @@ export function RailRequest({
   };
   const { evidence, failure, readAgain } = useEvidence(request);
   const { what, lines, folded, folderUnsaid } = exactInRail(
-    evidence ?? { ...fields(request.input) },
-    request,
+    evidence ?? { input: { ...fields(request.input) }, reason: request.reason },
+    request.tool,
     thread.worktreePath,
   );
   const isClear = (): boolean =>

@@ -186,9 +186,9 @@ export function RequestCard({
   useHandOff(cardRef, question);
   useOpensAtTop(bodyRef);
 
-  const all = evidence ?? { ...fields(request.input) };
+  const all = evidence ?? { input: { ...fields(request.input) }, reason: request.reason };
   const isShell = SHELLS.has(request.tool);
-  const { cwd, description, reason } = fields(all);
+  const { cwd, description, reason } = fields(all.input);
   /** Where a shell would run, as far as the request says it: to another tool its `cwd` is a field like any. */
   const runsIn = isShell ? cwd : null;
   // Any place but the thread's own worktree is one of the lines, which have to be read. A request that names none
@@ -196,13 +196,13 @@ export function RequestCard({
   const isOwn = runsIn == null || runsIn === thread.worktreePath;
   const place = evidence === null || !isOwn ? null : thread.worktreePath;
   const card: CardSays = new Set(["description", "reason", ...(isOwn ? (["cwd"] as const) : [])]);
-  const { what, lines, folded } = exactOf(all, request.tool, card);
+  const { what, lines, folded } = exactOf(all.input, request.tool, card);
   const count = lines.length === 1 ? "1 Line" : `${lines.length} Lines`;
   // What the lines leave out beside a command or a patch is said here, from where they leave it out.
   const why = CODEX_ASKS.has(request.tool) ? text(reason) : null;
   const remark = isShell ? text(description) : null;
   const said = new Set(
-    [request.reason, ...(what === "Request" ? [] : [remark, why])].filter((one) => one !== null),
+    [all.reason, ...(what === "Request" ? [] : [remark, why])].filter((one) => one !== null),
   );
   const {
     answered,

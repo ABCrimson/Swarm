@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { RequestCard } from "#components/thread/RequestCard";
 import { appLog } from "#lib/recorder/feed";
+import { fields } from "#lib/recorder/payload";
 import type { PermissionRequest, Recording } from "#lib/recorder/recording";
 import { agentPermissionRespond } from "#lib/tauri";
 import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
@@ -585,6 +586,19 @@ describe("RequestCard", () => {
     await wait(1000);
     press("Allow Once");
     expect(answers()).toEqual(["allow"]);
+  });
+
+  it("says all of why it is asked once the log was read, where the server's list had cut it", async () => {
+    feed.recording = null;
+    const reason = "/srv Is Outside The Allowed Folders";
+    const asked = threadEvents.find(({ seq }) => seq === long.seq);
+    if (asked === undefined) throw new Error("The fixture has no request");
+    const event = { ...asked, payload: { ...fields(asked.payload), message: reason } };
+    vi.spyOn(appLog, "read").mockResolvedValue({ events: [event], through: null });
+    show({ ...long, reason: reason.slice(0, 15) });
+    expect(screen.queryByText(reason)).toBeNull();
+    await wait(0);
+    expect(screen.getByText(reason)).toBeVisible();
   });
 
   it("says why when the log cannot give it, keeps Allow held and can still deny", async () => {

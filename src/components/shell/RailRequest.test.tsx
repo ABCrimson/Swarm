@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { RailRequest } from "#components/shell/RailRequest";
+import { appLog } from "#lib/recorder/feed";
 import type { PermissionRequest, Recording } from "#lib/recorder/recording";
 import { agentPermissionRespond } from "#lib/tauri";
 import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
@@ -53,7 +54,9 @@ function rowFor(request: PermissionRequest): ThreadRow {
 }
 
 function show(input: unknown, over = false, more: Partial<PermissionRequest> = {}) {
-  const request = requestWith(input, more);
+  return draw(requestWith(input, more), over);
+}
+function draw(request: PermissionRequest, over = false) {
   return render(
     <ul>
       <li>
@@ -152,6 +155,28 @@ describe("RailRequest", () => {
     press("Allow Once");
     expect(respond).not.toHaveBeenCalled();
     expect(button("Close")).toBeVisible();
+  });
+
+  it("says all of why it is asked, of which the server's list holds the start alone", async () => {
+    installIntersectionObserver({ intersecting: true });
+    const input = { command: "ls /srv", cwd: PLACE };
+    const reason = "/srv Is Outside The Allowed Folders";
+    const request = requestWith(input, { reason: reason.slice(0, 15) });
+    feed.recording = null;
+    const payload = {
+      workerId: request.worker,
+      requestId: request.requestId,
+      tool: "Bash",
+      input,
+      message: reason,
+    };
+    const event = { seq: 1, ts: NOW, type: "agent_permission_request", payload };
+    vi.spyOn(appLog, "read").mockResolvedValue({ events: [event], through: null });
+    draw(request);
+    await wait(0);
+    expect(screen.getByRole("region", { name: "The Exact Command, 2 Lines" })).toHaveTextContent(
+      `reason: ${reason}`,
+    );
   });
 
   it("sends the reason with Deny that was written in the thread, and holds Allow while it stands", async () => {

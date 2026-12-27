@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import type { DomainEvent } from "#lib/event-bus";
+import { fields } from "#lib/recorder/payload";
 import type { PermissionRequest } from "#lib/recorder/recording";
 import {
   askedInShort,
-  type Evidence,
   exactInRail,
   exactOf,
+  type Input,
   readEvidence,
   recordedEvidence,
   unsaidOf,
@@ -67,7 +68,7 @@ const PATCH = [
 ];
 
 /** On a card that says all that one can. */
-const onCard = (all: Evidence, tool: string) =>
+const onCard = (all: Input, tool: string) =>
   exactOf(all, tool, new Set(["cwd", "description", "reason"]));
 
 /** The log as `events_since` reads it. */
@@ -79,7 +80,10 @@ const reader = (events: readonly DomainEvent[]) =>
 
 describe("exactOf", () => {
   it("is the command as it was sent, one line for each of its own", () => {
-    const { what, lines } = onCard(recordedEvidence(requestAt(BACKFILL), recording) ?? {}, "Bash");
+    const { what, lines } = onCard(
+      recordedEvidence(requestAt(BACKFILL), recording)?.input ?? {},
+      "Bash",
+    );
     expect(what).toBe("Command");
     expect(lines).toHaveLength(17);
     expect(lines[0]).toBe("set -euo pipefail");
@@ -311,8 +315,12 @@ describe("the evidence", () => {
     if (request === undefined) throw new Error("The request was not recorded");
     const read = reader(log);
     for (const all of [recordedEvidence(request, later), await readEvidence(request, read)]) {
-      expect(onCard(all ?? {}, "fileChange")).toEqual({ what: "Patch", lines: PATCH, folded: [] });
-      expect(unsaidOf("fileChange", all)).toBeNull();
+      expect(onCard(all?.input ?? {}, "fileChange")).toEqual({
+        what: "Patch",
+        lines: PATCH,
+        folded: [],
+      });
+      expect(unsaidOf("fileChange", all?.input)).toBeNull();
     }
     // The question's own event, and nothing else.
     expect(read.mock.calls).toEqual([[PATCH_SEQ - 1, 1]]);
@@ -334,8 +342,8 @@ describe("the evidence", () => {
         recordedEvidence(request, later),
         await readEvidence(request, reader(log)),
       ]) {
-        expect(unsaidOf("fileChange", all)).toBe("Change");
-        expect(JSON.stringify(onCard(all ?? {}, "fileChange"))).not.toContain("/w/else");
+        expect(unsaidOf("fileChange", all?.input)).toBe("Change");
+        expect(JSON.stringify(onCard(all?.input ?? {}, "fileChange"))).not.toContain("/w/else");
       }
     },
   );
@@ -345,7 +353,7 @@ describe("the evidence", () => {
     expect(recordedEvidence(listed, recording)).toBeNull();
     expect(recordedEvidence(listed, null)).toBeNull();
     const cut = { ...requestAt(BACKFILL), input: { command: "set -e" } };
-    expect(onCard(recordedEvidence(cut, recording) ?? {}, "Bash").lines).toHaveLength(17);
+    expect(onCard(recordedEvidence(cut, recording)?.input ?? {}, "Bash").lines).toHaveLength(17);
   });
 
   it.each([
@@ -366,8 +374,29 @@ describe("the evidence", () => {
       { ...requestAt(BACKFILL), input: { command: "set -e" } },
       read,
     );
-    expect(onCard(whole, "Bash").lines).toHaveLength(17);
+    expect(onCard(whole.input, "Bash").lines).toHaveLength(17);
     expect(read.mock.calls).toEqual([[BACKFILL - 1, 1]]);
+  });
+
+  it("has all of why it is asked, which the server's list may cut", async () => {
+    const { input, reason } = requestAt(BACKFILL);
+    const why = `${reason ?? "Outside"} And It Leaves The Sandbox`;
+    const log = threadEvents.map((event) =>
+      event.seq === BACKFILL
+        ? { ...event, payload: { ...fields(event.payload), message: why } }
+        : event,
+    );
+    const cut = { ...requestAt(BACKFILL), reason: why.slice(0, 7) };
+    expect(await readEvidence(cut, reader(log))).toEqual({ input, reason: why });
+    const whole = new Map([[BACKFILL, { ...cut, reason: why }]]);
+    expect(recordedEvidence(cut, { ...recording, requests: whole })).toEqual({
+      input,
+      reason: why,
+    });
+    // Codex says why in the input, and nothing beside it.
+    const asks = asksToPatch({ changes, reason: "Outside" });
+    const patch = { ...cut, seq: PATCH_SEQ, worker, requestId: "1", reason: "Out" };
+    expect((await readEvidence(patch, reader([asks]))).reason).toBe("Outside");
   });
 
   it.each([
@@ -383,14 +412,12 @@ describe("the evidence", () => {
 
 describe("what the rail says of a question", () => {
   const HOME = "/w";
-  const known = threadRecording().requests.values().next().value;
-  if (known === undefined) throw new Error("The fixture has no request");
   const inRail = (
     tool: string,
     input: Record<string, unknown>,
     reason: string | null = null,
     place: string | null = HOME,
-  ) => exactInRail(input, { ...known, tool, input, reason }, place);
+  ) => exactInRail({ input, reason }, tool, place);
   const CODEX = "commandExecution";
 
   it("is the command alone when it runs in the thread's own folder", () => {
@@ -417,17 +444,25 @@ describe("what the rail says of a question", () => {
     expect(inRail("Bash", input, why).lines).toEqual(["ls /srv", `reason: ${why}`]);
   });
 
-  it("does not take the agent's own description for a reason", () => {
-    const input = { command: "ls /srv", description: "Lists the gauges" };
-    expect(inRail("Bash", input, "Lists the gauges").lines).toEqual(["ls /srv"]);
+  it("names a reason that the agent wrote into its description too", () => {
+    // The rail does not show the description, so an agent that copied the warning would take it off the row.
+    const why = "The path is outside the allowed folders";
+    const input = { command: "ls /srv", description: why };
+    expect(inRail("Bash", input, why).lines).toEqual(["ls /srv", `reason: ${why}`]);
+    // Among the lines it stands under the agent's name for it, and not as the provider's.
     expect(inRail("Task", { description: "Lists" }, "Lists").lines).toEqual([
       "Task",
       "description: Lists",
+      "reason: Lists",
     ]);
   });
 
   it("does not say a command twice that stands in the place of a reason", () => {
     expect(inRail("Bash", { command: "ls /srv" }, "ls /srv").lines).toEqual(["ls /srv"]);
+    expect(inRail("mcp__a__b", { reason: "Outside" }, "Outside").lines).toEqual([
+      "mcp__a__b",
+      "reason: Outside",
+    ]);
     // As a line of a longer one it may be the agent's own, so the provider's is said.
     const lines = ["ls /srv", "# Outside", "reason: # Outside"];
     expect(inRail("Bash", { command: "ls /srv\n# Outside" }, "# Outside").lines).toEqual(lines);

@@ -5,10 +5,22 @@
 
 import type { LogSource } from "#lib/recorder/feed";
 import { fields, text } from "#lib/recorder/payload";
-import { CODEX_ASKS, type PermissionRequest, type Recording } from "#lib/recorder/recording";
+import {
+  CODEX_ASKS,
+  type PermissionRequest,
+  type Recording,
+  reasonOf,
+} from "#lib/recorder/recording";
 
-/** The whole input. */
-export type Evidence = Readonly<Record<string, unknown>>;
+/** What a tool is given. */
+export type Input = Readonly<Record<string, unknown>>;
+
+/** The whole of a question: the server's list may cut either. */
+export interface Evidence {
+  readonly input: Input;
+  /** Why the provider asks (`reasonOf`). */
+  readonly reason: string | null;
+}
 
 /** The tools whose `command` is a shell's. Another tool's field of that name means what that tool says. */
 export const SHELLS: ReadonlySet<string> = new Set(["Bash", "PowerShell", "commandExecution"]);
@@ -58,7 +70,7 @@ export function askedInShort({ tool, input }: PermissionRequest): string | null 
   return (command ?? tool).slice(0, 400).trim().replace(/\s+/g, " ");
 }
 
-function evidence(input: unknown): Evidence {
+function inputOf(input: unknown): Input {
   return typeof input === "object" && input !== null ? { ...input } : { input };
 }
 
@@ -67,10 +79,10 @@ export function recordedEvidence(
   request: PermissionRequest,
   recording: Recording | null,
 ): Evidence | null {
-  // A question made from the server's list may be cut at 64 KiB.
+  // A question made from the server's list may be cut: its input at 64 KiB, and why it is asked at 4.
   const known = recording?.requests.get(request.seq);
   if (known === undefined) return null;
-  return evidence(known.input);
+  return { input: inputOf(known.input), reason: known.reason };
 }
 
 /** The evidence read from the log. Rejects, in words a person can read, when it is not there. */
@@ -89,7 +101,7 @@ export async function readEvidence(
   ) {
     throw new Error("The Log Does Not Hold This Request");
   }
-  return evidence(asked.input);
+  return { input: inputOf(asked.input), reason: reasonOf(asked.input, text(asked.message)) };
 }
 
 /** Codex's fields that only say which request it is. */
@@ -167,7 +179,7 @@ const NOTHING: CardSays = new Set();
  * Everything that `tool` would run or write, in one text whose last line is the last thing to read. Without
  * `card` the lines stand alone, beside a name of the tool.
  */
-export function exactOf(all: Evidence, tool: string, card?: CardSays): Exact {
+export function exactOf(all: Input, tool: string, card?: CardSays): Exact {
   const { changes } = fields(all);
   const typed = commandOf(all);
   const patch = tool === PATCH && isPatch(changes) ? changes : null;
@@ -206,23 +218,24 @@ export interface ExactInRail extends Exact {
  * folded, whose number the rail gives, and `folderUnsaid`. Whatever else is asked for makes the text longer
  * than one line, and a text of more than one line is opened before it can be allowed.
  *
- * Why the provider asks is a line, wherever the request has it from: Claude Code says it beside the input. So is
- * the folder that Codex leaves out, which names one by rule. A line for each command of Claude Code's, which
- * never names one, would teach people to press through.
+ * Why the provider asks is a line, wherever the request has it from: Claude Code says it beside the input. It is
+ * one also where the agent's description has the same words, or an agent that copied a warning would take it off
+ * the rail. So is the folder that Codex leaves out, which names one by rule. A line for each command of Claude
+ * Code's, which never names one, would teach people to press through.
  */
 export function exactInRail(
-  all: Evidence,
-  { tool, reason }: PermissionRequest,
+  { input, reason }: Evidence,
+  tool: string,
   place: string | null,
 ): ExactInRail {
-  const { command, cwd, description, reason: sent } = fields(all);
+  const { cwd, reason: sent } = fields(input);
   const isOwn = place !== null && cwd === place;
   const says: CardSays = new Set(["description", ...(isOwn ? (["cwd"] as const) : [])]);
-  const { what, lines, folded } = exactOf(all, tool, says);
+  const { what, lines, folded } = exactOf(input, tool, says);
   const isUnsaid = SHELLS.has(tool) && text(cwd) === null;
   const asksByRule = CODEX_ASKS.has(tool);
-  // The input's own reason and its command are among the lines, and a description in its place is the agent's remark.
-  const isSaid = reason === null || [sent, command, description].includes(reason);
+  // The input's own reason and its command are among the lines.
+  const isSaid = reason === null || reason === sent || reason === commandOf(input);
   return {
     what,
     lines: [

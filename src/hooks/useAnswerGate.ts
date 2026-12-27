@@ -297,7 +297,7 @@ export function useAnswerGate(
   const beside = useBeside(isClear);
 
   const seen = evidence !== null && begun && shown;
-  const unsaid = evidence === null ? null : unsaidOf(request.tool, evidence);
+  const unsaid = evidence === null ? null : unsaidOf(request.tool, evidence.input);
   const denies = open && armed && !rest.paused;
   /** Whether all of it that a press allows by is there at this moment, and whether it was there for long enough. */
   const isThere = (): boolean => seen && readable() && isClear?.() !== false;
