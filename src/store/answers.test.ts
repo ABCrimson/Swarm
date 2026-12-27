@@ -60,7 +60,7 @@ const known = (seq = REQUEST.seq) => useAnswers.getState().answers.get(seq);
 
 describe("useAnswers", () => {
   beforeEach(() => {
-    useAnswers.setState({ answers: new Map() });
+    useAnswers.setState({ answers: new Map(), reasons: new Map() });
     useAgentSessionStore.setState({ transcripts: new Map() });
     useAgentSessionStore.getState().setSession(WORKER, {
       workerId: WORKER,
@@ -182,14 +182,33 @@ describe("useAnswers", () => {
     expect(respond.mock.lastCall).toEqual([WORKER, "0", "allow"]);
   });
 
-  it.each(["deny", "allow"] as const)(
-    "keeps what was written when no %s went out",
-    async (decision) => {
-      respond.mockRejectedValueOnce(new Error("Gone"));
-      await useAnswers.getState().answer(REQUEST, decision, "Not Today");
-      expect(known()).toEqual({ state: "failed", message: "Gone", note: "Not Today" });
-    },
-  );
+  const written = () => [...useAnswers.getState().reasons.values()];
+  it("keeps what is written until an answer went out, under whichever seq the question has", async () => {
+    const { write, answer: send } = useAnswers.getState();
+    write({ ...REQUEST, seq: 2 ** 52 }, "Not Today");
+    respond.mockRejectedValueOnce(new Error("Gone"));
+    await send(REQUEST, "deny", "Not Today");
+    expect(known()).toEqual({ state: "failed", message: "Gone" });
+    expect(written()).toEqual(["Not Today"]);
+    await send(REQUEST, "deny", "Not Today");
+    expect(written()).toEqual([]);
+  });
+
+  it("keeps what is written for each open question, and nothing of a turn before", () => {
+    const { write } = useAnswers.getState();
+    const other = { ...REQUEST, worker: "w-2" };
+    write(other, "Elsewhere");
+    write(REQUEST, "First");
+    write({ ...REQUEST, requestId: "1" }, "Second");
+    expect(written()).toEqual(["Elsewhere", "First", "Second"]);
+    write({ ...REQUEST, requestId: "1" }, null);
+    expect(written()).toEqual(["Elsewhere", "First"]);
+    write({ ...REQUEST, turn: "t-2", requestId: "2" }, "Third");
+    expect(written()).toEqual(["Elsewhere", "Third"]);
+    // An answer to one of the turn before that is slow to go out.
+    write(REQUEST, null);
+    expect(written()).toEqual(["Elsewhere", "Third"]);
+  });
 
   it("says of an answer that came too late that it counted for nothing", async () => {
     vi.useFakeTimers({ now: 1000 });

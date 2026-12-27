@@ -117,7 +117,7 @@ function needQuick(context: TestContext): void {
 describe("RequestCard in a browser", () => {
   beforeEach(async () => {
     vi.mocked(agentPermissionRespond).mockReset().mockResolvedValue({ applied: true });
-    useAnswers.setState({ answers: new Map() });
+    useAnswers.setState({ answers: new Map(), reasons: new Map() });
     log = recording;
     presses = [];
     window.addEventListener("click", note, true);

@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { Output } from "#components/thread/Output";
 import { CodeText, MAX_MARKED_RUNS } from "#components/ui/CodeText";
 import { ARMING_DELAY_MS, useArmed } from "#hooks/useArmed";
-import { focusTile, useHandOff } from "#hooks/useHandOff";
+import { focusTile, leaveBox, useHandOff } from "#hooks/useHandOff";
 import { useNow } from "#hooks/useNow";
 import { useRecorderFeed } from "#hooks/useRecorderFeed";
 import { useShownRows } from "#hooks/useShownRows";
@@ -38,7 +38,7 @@ import { isLogged } from "#lib/thread/live";
 import { isInView, readFromStart, readOn, readStart, readToEnd } from "#lib/thread/read-on";
 import type { ThreadRow } from "#lib/thread/threads";
 import { remaining } from "#lib/thread/words";
-import { useAnswers } from "#store/answers";
+import { nameOfQuestion, useAnswers } from "#store/answers";
 
 const askerOf = ({ provider }: ThreadRow): string =>
   provider === null ? "The Agent" : providerName(provider);
@@ -421,6 +421,7 @@ function PathText({ path }: { readonly path: string }): React.ReactNode {
 
 /** As many letters are at most 3,072 bytes, and `agent_permission_respond` takes 4,096. */
 const LONGEST_NOTE = 1024;
+const MOST_LETTERS = "1,024 Letters At Most";
 
 /**
  * A question of a provider, and its answer. Nothing answers it before it was on
@@ -488,16 +489,16 @@ export function RequestCard({
   } | null>(null);
   const answered = useAnswers((s) => s.answers.get(request.seq));
   const open = answered === undefined || answered.state === "failed";
-  /**
-   * Why it is denied, as far as it is written; null while nobody asked to say so.
-   * The card goes while an answer is on its way, and what did not go out is there again.
-   */
-  const [whyNot, setWhyNot] = useState(() =>
-    answered?.state === "failed" ? (answered.note ?? null) : null,
-  );
+  const question = nameOfQuestion(request);
+  /** Why it is denied, as far as it is written; null while nobody asked to say so. */
+  const whyNot = useAnswers((s) => s.reasons.get(question)) ?? null;
+  /** An allowance takes no words with it, and nobody may believe that they were read. */
+  const isWritten = whyNot !== null && whyNot.trim() !== "";
+  const isFull = whyNot !== null && whyNot.length >= LONGEST_NOTE;
+  const write = (words: string | null): void => useAnswers.getState().write(request, words);
   /** Codex takes no words with an answer. */
   const takesWords = thread.provider === "claude_code";
-  useHandOff(cardRef);
+  useHandOff(cardRef, question);
   useOpensAtTop(bodyRef);
 
   const all = evidence ?? { ...fields(request.input) };
@@ -529,7 +530,7 @@ export function RequestCard({
   const unsaid = evidence === null ? null : unsaidOf(request.tool, evidence);
   const note = (): void => {
     const deny = armedNow.current && !rest.pausedNow.current;
-    const allow = deny && !held.pausedNow.current && seen && readable();
+    const allow = deny && !held.pausedNow.current && !isWritten && seen && readable();
     beganRef.current = { deny, allow, round: round.current };
   };
   const send = (decision: PermissionDecision): void => {
@@ -538,6 +539,10 @@ export function RequestCard({
       .answer(request, decision, whyNot ?? undefined)
       .then(rest.pause);
     focusTile(cardRef.current);
+    // When the denial comes back unsent, the next letters are the reason's and no message.
+    if (whyNotRef.current && document.activeElement instanceof HTMLTextAreaElement) {
+      leaveBox(question, whyNotRef.current);
+    }
   };
   /** What a press on a held Allow does. The half second of the last line begins again. */
   const readFurther = (): void => {
@@ -595,7 +600,7 @@ export function RequestCard({
     // Every press that comes too early begins the pause again, so no run of quick presses gets through.
     const early = !fair || held.pausedNow.current;
     const read = seen && readable();
-    if (unsaid !== null) return;
+    if (unsaid !== null || isWritten) return;
     if (!early && read && allow) {
       send("allow");
       return;
@@ -609,35 +614,33 @@ export function RequestCard({
   };
 
   const openWhyNot = (): void => {
-    flushSync(() => setWhyNot(""));
+    flushSync(() => write(""));
     whyNotRef.current?.focus({ preventScroll: true });
   };
   const closeWhyNot = (): void => {
-    setWhyNot(null);
+    write(null);
     whyRef.current?.focus({ preventScroll: true });
   };
 
   /** Why the log could not give the whole request. */
   const unread = evidence === null && failure !== null ? escapeForDisplay(failure) : null;
+  /** Why Allow is held, or what it would allow unread. */
+  const holds = (): string => {
+    if (unsaid !== null) return `It Does Not Say What It Would ${unsaid}`;
+    if (unread !== null) return "";
+    if (isWritten) return "Empty The Box To Allow";
+    if (evidence === null) {
+      return isLogged(request)
+        ? "Reading The Whole Request"
+        : "Allow Waits Until The Log Holds This Request";
+    }
+    if (!known) return "";
+    if (seen) return pastOf(rows.passed);
+    if (stuck !== null) return holdOf(what, stuck, "End");
+    return shown ? holdOf(what, start.at, "Start") : holdOf(what, at, "End");
+  };
   // One short line, whose room is always kept: the buttons beside it must not move for it.
-  const hold =
-    evidence !== null
-      ? unsaid !== null
-        ? `It Does Not Say What It Would ${unsaid}`
-        : !known
-          ? ""
-          : seen
-            ? pastOf(rows.passed)
-            : stuck !== null
-              ? holdOf(what, stuck, "End")
-              : shown
-                ? holdOf(what, start.at, "Start")
-                : holdOf(what, at, "End")
-      : unread !== null
-        ? ""
-        : isLogged(request)
-          ? "Reading The Whole Request"
-          : "Allow Waits Until The Log Holds This Request";
+  const hold = isFull ? MOST_LETTERS : holds();
   const unsent = answered?.state === "failed" ? escapeForDisplay(answered.message) : null;
   const denies = open && armed && !rest.paused;
 
@@ -756,7 +759,7 @@ export function RequestCard({
             placeholder="Why Not"
             maxLength={LONGEST_NOTE}
             value={whyNot}
-            onChange={({ currentTarget }) => setWhyNot(currentTarget.value)}
+            onChange={({ currentTarget }) => write(currentTarget.value)}
             onKeyDown={(event) => {
               const { isComposing, keyCode } = event.nativeEvent;
               // As in the message box: 229 is still an input method's key.
@@ -779,13 +782,18 @@ export function RequestCard({
               Say Why
             </button>
           )}
-          <button type="button" className="button" aria-disabled={!denies} onClick={onDeny}>
+          <button
+            type="button"
+            className={isWritten ? "button main" : "button"}
+            aria-disabled={!denies}
+            onClick={onDeny}
+          >
             Deny
           </button>
           <button
             type="button"
-            className="button main"
-            aria-disabled={!denies || held.paused || !seen || unsaid !== null}
+            className={isWritten ? "button" : "button main"}
+            aria-disabled={!denies || held.paused || !seen || unsaid !== null || isWritten}
             aria-describedby={unread === null ? holdId : faultId}
             onClick={onAllow}
           >
@@ -797,7 +805,7 @@ export function RequestCard({
         </p>
       </div>
       <p role="status" className="sr-only">
-        {told && `Allow Is Held Until The Whole ${what} Was Shown`}
+        {isFull ? MOST_LETTERS : told && `Allow Is Held Until The Whole ${what} Was Shown`}
       </p>
     </section>
   );

@@ -13,6 +13,39 @@ export function focusTile(from: Element | null): void {
   focusPart(from, coarse ? null : MESSAGE);
 }
 
+/** A text box that lost the focus with its question, and what had the focus after it. */
+interface Left {
+  readonly question: string;
+  readonly selection: readonly [start: number, end: number];
+  readonly to: Element | null;
+  readonly typed: string | null;
+}
+let left: Left | null = null;
+
+const typedIn = (element: Element | null): string | null =>
+  element instanceof HTMLTextAreaElement ? element.value : null;
+
+/** Notes that the focus went from `box` to where it is now, for {@link giveBack}. */
+export function leaveBox(question: string, box: HTMLTextAreaElement): void {
+  const to = document.activeElement;
+  const selection = [box.selectionStart, box.selectionEnd] as const;
+  left = { question, selection, to, typed: typedIn(to) };
+}
+
+/**
+ * Gives `box` the focus that the last box of the same question had, where nobody
+ * has done anything with it since. The card of a question is made anew when an
+ * answer did not go out, and when the log takes the question over.
+ */
+function giveBack(question: string, box: HTMLTextAreaElement): void {
+  if (left?.question !== question) return;
+  const { to, typed, selection } = left;
+  left = null;
+  if (document.activeElement !== to || typedIn(to) !== typed) return;
+  box.focus({ preventScroll: true });
+  box.setSelectionRange(...selection);
+}
+
 function focusPart(from: Element | null, first: string | null): void {
   const tile = from?.closest("[data-tile]");
   // Two questions, not one selector: the transcript comes first in the document.
@@ -28,16 +61,21 @@ function focusPart(from: Element | null, first: string | null): void {
  * before the part leaves the document, while the focus is still in it.
  *
  * Whoever types in a text box of that part gets the transcript: the rest of the
- * sentence would stand in the message box, and its Enter would send it.
+ * sentence would stand in the message box, and its Enter would send it. The next
+ * card of the same `question` gives it back.
  */
-export function useHandOff(leavingRef: RefObject<HTMLElement | null>): void {
+export function useHandOff(leavingRef: RefObject<HTMLElement | null>, question = ""): void {
   useLayoutEffect(() => {
     const leaving = leavingRef.current;
+    const box = leaving?.querySelector("textarea");
+    if (box) giveBack(question, box);
     return () => {
       const holder = document.activeElement;
       if (leaving?.contains(holder) !== true) return;
-      if (holder instanceof HTMLTextAreaElement) focusPart(leaving, null);
-      else focusTile(leaving);
+      if (holder instanceof HTMLTextAreaElement) {
+        focusPart(leaving, null);
+        leaveBox(question, holder);
+      } else focusTile(leaving);
     };
-  }, [leavingRef]);
+  }, [leavingRef, question]);
 }

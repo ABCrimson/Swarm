@@ -1663,6 +1663,12 @@
       &:hover {
         --tint: 9%;
       }
+
+      /* What it opened stands there. */
+      &[aria-expanded="true"] {
+        --tint: 15%;
+        color: var(--color-fg-bright);
+      }
     }
 
     &.main {

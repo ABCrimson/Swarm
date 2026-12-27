@@ -108,9 +108,15 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
 - **A denial can say why, and an allowance never does.** "Say Why" opens a box over the answers, only for Claude Code:
   Codex takes no words with an answer, and Swarm refuses a note for it. No key in the box answers anything. The box
   moves the buttons, or takes its room from what is asked, so the card holds them as it does when anything else moves.
-  The card goes while the answer is on its way, so `useAnswers` keeps the words of one that failed, and they are in the
-  box again. A question that ends by itself while somebody types hands the focus to the transcript and not to the
-  message box, whose Enter would send the rest of the sentence (`useHandOff`).
+  While words stand in it, Deny is the main button and Allow is held ("Empty The Box To Allow"): whoever wrote a reason
+  must not believe that it was read.
+- **What is written of a reason is not the card's.** The card goes when another thread is opened, while an answer is on
+  its way, and when the log takes over a question that the server's list named first. So `useAnswers` holds the words by
+  the name of the question (`nameOfQuestion`), which has no seq in it, until an answer went out or the box is closed.
+- **The focus never carries a reason into a message.** A question that ends by itself while somebody types hands the
+  focus to the transcript and not to the message box, whose Enter would send the rest of the sentence (`useHandOff`).
+  The next card of the same question gives it back to the box, also after a denial that did not go out, unless somebody
+  has typed a message by then.
 - **What a request does not say cannot be allowed** (`unsaidOf`, for the card and the classic chat). Codex may leave the
   command out, or blank, which is right only where it names a host to reach instead, and a question about a patch may
   have no changes (below). Such a card asks "For Permission", Allow is held for good, and Deny works.

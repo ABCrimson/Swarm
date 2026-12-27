@@ -23,8 +23,7 @@ export type AnswerState =
   | { readonly state: "sent"; readonly decision: PermissionDecision; readonly at: number }
   /** The question was over before this answer reached it: it counted for nothing. */
   | { readonly state: "late"; readonly at: number }
-  /** `note`: what was written to go with a denial, when no answer went out. */
-  | { readonly state: "failed"; readonly message: string; readonly note?: string };
+  | { readonly state: "failed"; readonly message: string };
 
 const isQuestion = (item: AgentTranscriptItem): item is PermissionItem =>
   item.kind === "permission";
@@ -106,6 +105,13 @@ function whyOver(
     : null;
 }
 
+/**
+ * What names a question for as long as it is open. Its seq does not: the server's list can name it before the
+ * log does (`unloggedSeq`).
+ */
+export const nameOfQuestion = ({ worker, turn, requestId }: PermissionRequest): string =>
+  `${worker} ${turn} ${requestId}`;
+
 interface AnswersStore {
   /** By the seq of the request, which stays unique when Codex numbers its requests again. */
   readonly answers: ReadonlyMap<number, AnswerState>;
@@ -115,6 +121,13 @@ interface AnswersStore {
     decision: PermissionDecision,
     note?: string,
   ) => Promise<void>;
+  /**
+   * Why each question is denied, by its name, as far as it is written. It is not the card's, because the card
+   * goes when another thread is opened, while an answer is on its way, and when the log takes the question over.
+   */
+  readonly reasons: ReadonlyMap<string, string>;
+  /** Keeps what is written of `request` until an answer went out; null throws it away. */
+  readonly write: (request: PermissionRequest, words: string | null) => void;
 }
 
 export const useAnswers = create<AnswersStore>()((set, get) => {
@@ -122,6 +135,24 @@ export const useAnswers = create<AnswersStore>()((set, get) => {
     set(({ answers }) => ({ answers: new Map(answers).set(seq, answer) }));
   return {
     answers: new Map(),
+    reasons: new Map(),
+    write(request, words) {
+      const { worker, turn } = request;
+      set(({ reasons }) => {
+        const kept = new Map(reasons);
+        if (words === null) {
+          kept.delete(nameOfQuestion(request));
+          return { reasons: kept };
+        }
+        // A question can end without an answer from here. What was written for it goes when a later turn asks.
+        for (const name of reasons.keys()) {
+          if (name.startsWith(`${worker} `) && !name.startsWith(`${worker} ${turn} `)) {
+            kept.delete(name);
+          }
+        }
+        return { reasons: kept.set(nameOfQuestion(request), words) };
+      });
+    },
     async answer(request, decision, note) {
       const { seq, worker, requestId } = request;
       const known = get().answers.get(seq);
@@ -148,9 +179,10 @@ export const useAnswers = create<AnswersStore>()((set, get) => {
         const applied = reply?.applied !== false;
         const at = Date.now();
         put(seq, applied ? { state: "sent", decision, at } : { state: "late", at });
+        get().write(request, null);
         moveChatRow(request, applied ? decision : "gone");
       } catch (error) {
-        put(seq, { state: "failed", message: errorMessage(error), ...(words && { note: words }) });
+        put(seq, { state: "failed", message: errorMessage(error) });
         // Only a row that this answer holds: the chat may have sent one of its own since.
         moveChatRow(request, "pending", "answering");
       }
