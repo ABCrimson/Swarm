@@ -14,13 +14,14 @@ import { Activity } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, type TestContext, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { page, server, userEvent } from "vitest/browser";
 import { AIChat } from "#components/ai/AIChat";
 import { CommandPalette } from "#components/command/CommandPalette";
 import { hasCapability } from "#lib/tauri";
 import { getPendingToolApprovals } from "#lib/tool-approvals";
-import { executeTool, resetToolApprovals } from "#lib/tools";
+import { executeTool, resetToolApprovals, resolveToolApproval } from "#lib/tools";
 import { commandPaletteOpenAtom, currentPageAtom } from "#store/ui";
+import { withFingers } from "#test/finger.browser";
 
 vi.mock(import("#lib/tauri"), { spy: true });
 
@@ -822,4 +823,41 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
       .poll(() => bandEl.getBoundingClientRect().bottom - denyEl.getBoundingClientRect().bottom)
       .toBeGreaterThanOrEqual(9.5);
   });
+
+  it.for([
+    ["Allow Once", allowOnce],
+    ["Allow For Session", allowSession],
+    ["Deny", deny],
+  ] as const)(
+    "answers by a finger on %s the call it was put on, and not the one that took its place",
+    async ([, button], context) => {
+      if (server.browser !== "chromium") {
+        context.skip("Only Chromium can be told to feel a finger");
+      }
+      await withFingers(async (down) => {
+        // A tap in a window without the focus gives it that, and what is armed begins again.
+        window.focus();
+        const pane = mount(330);
+        void executeTool("read_file", { path: "/home/u/a.txt" }, PROV);
+        void executeTool("read_file", { path: "/home/u/b.txt" }, PROV);
+        await prompt("read_file");
+        await expect.element(button).toBeEnabled();
+        const [first] = getPendingToolApprovals();
+        const lift = await down(button.element());
+        // It ends without this press: answered elsewhere, or its turn was stopped.
+        if (first !== undefined) resolveToolApproval(first.id, "deny");
+        await expect.element(button).toBeDisabled();
+        await expect.element(button).toBeEnabled();
+        const under = button.element();
+        let hit: EventTarget | null = null;
+        pane.addEventListener("click", ({ target }) => (hit = target), true);
+        await lift();
+        // The browser does click the button of the call that is there now.
+        expect(hit).toBe(under);
+        expect(getPendingToolApprovals()).toHaveLength(1);
+        await (await down(button.element()))();
+        expect(getPendingToolApprovals()).toHaveLength(0);
+      });
+    },
+  );
 });

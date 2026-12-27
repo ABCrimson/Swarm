@@ -322,13 +322,15 @@ function AnswerButton({
         aria-disabled={answering || !armed || waits || undefined}
         className="scroll-mt-7"
         aria-describedby={describedBy}
-        onClick={() => {
+        onClick={({ detail }) => {
           const press = began.current;
           // Each press is asked once.
           began.current = null;
           // Nothing answers while unarmed, even before the render that says so.
           if (!armedNow.current || held || ready?.() === false) return;
-          if (press !== null && (!press.armed || press.round !== round.current)) return;
+          // A finger that went down elsewhere clicks what stands under it when it lifts. Only what no pointer made
+          // (its `detail` is 0) begins and ends at once.
+          if (press === null ? detail !== 0 : !press.armed || press.round !== round.current) return;
           onPress();
         }}
       >

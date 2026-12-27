@@ -80,11 +80,13 @@ function ApprovalRow({
   useEffect(() => {
     if (takeFocus) (scroller.current ?? heading.current)?.focus();
   }, [takeFocus]);
-  // How the call stood when the press under way began; null for a click that
-  // no press began (assistive technology). The engines dispatch pointerdown to
-  // a disabled button, but the click goes to the button as it is when the
-  // press ends, so a slow press aimed at what was there before the call was
-  // armed, or before it was armed again, would answer it.
+  // How the call stood when the press under way began; null for a click whose
+  // beginning this row never saw. That is assistive technology's, which no
+  // pointer made (its `detail` is 0), or a finger's that went down on the call
+  // before this one, which must answer nothing here. The engines dispatch
+  // pointerdown to a disabled button, but the click goes to the button as it is
+  // when the press ends, so a slow press aimed at what was there before the call
+  // was armed, or before it was armed again, would answer it.
   const began = useRef<{ readonly armed: boolean; readonly round: number } | null>(null);
   const note = (): void => {
     began.current = { armed: armedNow.current, round: round.current };
@@ -93,13 +95,13 @@ function ApprovalRow({
   // Where focus is decides, not the button: a mouse click focuses the button
   // in Chromium but leaves focus on <body> in WebKit. Focus outside the row
   // (the message box, another panel) stays where it is.
-  const answer = (choice: ApprovalChoice): void => {
+  const answer = (choice: ApprovalChoice, { detail }: React.MouseEvent): void => {
     const press = began.current;
     // Each press is asked once.
     began.current = null;
     // Nothing answers while unarmed, even before the render that disables the buttons.
     if (!armedNow.current) return;
-    if (press !== null && (!press.armed || press.round !== round.current)) return;
+    if (press === null ? detail !== 0 : !press.armed || press.round !== round.current) return;
     const active = document.activeElement;
     const handOff =
       active === null || active === document.body || row.current?.contains(active) === true;
@@ -162,7 +164,7 @@ function ApprovalRow({
           variant="primary"
           disabled={!armed || held}
           aria-describedby={explained ? review.reasonId : undefined}
-          onClick={() => answer("once")}
+          onClick={(click) => answer("once", click)}
         >
           Allow Once
         </Button>
@@ -172,12 +174,17 @@ function ApprovalRow({
             variant="secondary"
             disabled={!armed || held}
             aria-describedby={explained ? review.reasonId : undefined}
-            onClick={() => answer("session")}
+            onClick={(click) => answer("session", click)}
           >
             Allow For Session
           </Button>
         )}
-        <Button size="sm" variant="danger" disabled={!armed} onClick={() => answer("deny")}>
+        <Button
+          size="sm"
+          variant="danger"
+          disabled={!armed}
+          onClick={(click) => answer("deny", click)}
+        >
           Deny
         </Button>
       </div>
@@ -198,12 +205,11 @@ function ApprovalRow({
  * window comes back or a dialog or the command palette closes (see
  * `useArmed`): all three buttons are disabled, so a double click or a key
  * repeat cannot answer the next call as it takes the previous one's place,
- * and a press, by pointer or by key, that began then or before a restart
- * answers nothing when it ends. Once
- * armed, Allow Once and Allow For Session stay off until each cut value has
- * been expanded once and the arguments' end, with no value cut, has been on
- * screen (scrolled to, or fitting without scrolling), again after Show All
- * grows them; Deny is live once the call is armed. When the pane leaves the
+ * and a press, by pointer or by key, that began then, before a restart or on
+ * the call before this one answers nothing when it ends. Once armed, Allow
+ * Once and Allow For Session stay off until each cut value has been expanded
+ * once and the arguments' end, with no value cut, has been on screen
+ * (scrolled to, or fitting without scrolling), again after Show All grows them; Deny is live once the call is armed. When the pane leaves the
  * band too short to show one argument row (a short window, or a long draft in
  * the message box), the hold fails closed: Allow stays off until the pane is
  * made taller or the band is scrolled to that row. An answer hands focus on

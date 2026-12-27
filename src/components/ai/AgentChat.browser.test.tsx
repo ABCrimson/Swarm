@@ -11,11 +11,12 @@ import "#test/browser-styles";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { page, server, userEvent } from "vitest/browser";
 import { AgentChat } from "#components/ai/AgentChat";
 import { ARMING_DELAY_MS } from "#hooks/useArmed";
 import { agentPermissionRespond, listAgentSessions } from "#lib/tauri";
 import { useAgentSessionStore } from "#store/agent-sessions";
+import { withFingers } from "#test/finger.browser";
 import { isLive } from "#test/is-live";
 
 vi.mock(import("#lib/tauri"), { spy: true });
@@ -195,6 +196,45 @@ describe("an answer", () => {
     await pressAt(middleOf(allowOf(1)));
     expect(answers()).toEqual([["q2", "allow"]]);
   });
+
+  it.for([
+    ["Allow", "allow"],
+    ["Deny", "deny"],
+  ] as const)(
+    "goes by a finger on %s to the question it was put on, and not to one that came under it",
+    async ([name, decision], context) => {
+      if (server.browser !== "chromium") {
+        context.skip("Only Chromium can be told to feel a finger");
+      }
+      const buttonOf = (row: number): Element => {
+        const button = page.getByRole("button", { name }).elements()[row];
+        if (button === undefined) throw new Error(`No ${name} in row ${row}`);
+        return button;
+      };
+      await withFingers(async (down) => {
+        draw(700, 600, "make one", "make two");
+        await expect.poll(() => isLive(buttonOf(0))).toBe(true);
+        const place = middleOf(buttonOf(0));
+        const lift = await down(buttonOf(0));
+        // A third question pushes the others up, and the finger stays down until they are live again.
+        ask("q3", "make three");
+        await expect
+          .poll(() => document.elementFromPoint(place.x, place.y)?.closest("button"))
+          .toBe(buttonOf(1));
+        await read();
+        await expect.poll(() => isLive(buttonOf(1))).toBe(true);
+        const under = buttonOf(1);
+        let hit: EventTarget | null = null;
+        host?.addEventListener("click", ({ target }) => (hit = target), true);
+        await lift();
+        // The browser does click the button that came under it.
+        expect(hit).toBe(under);
+        expect(answers()).toEqual([]);
+        await (await down(buttonOf(1)))();
+        expect(answers()).toEqual([["q2", decision]]);
+      });
+    },
+  );
 
   it.each([
     [390, 420],

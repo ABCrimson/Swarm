@@ -73,12 +73,13 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
 
 - **The classic chat asks for the same, with the same hooks, and reads nothing on by itself** (`PermissionRow` in
   `AgentChat.tsx`). Its Allow and Deny start their 500 ms again when their row moves, because a question that comes
-  pushes another's Allow under the pointer. Its Allow waits until the row's head, with the whole name of the tool, was
-  on the glass for 500 ms once, and the whole last line of the arguments as well, which has to be there when the press
-  begins and when it ends. A line under the fade at the transcript's upper edge (`fades`) does not count. A held Allow
-  says what it waits for; one beside lines that somebody scrolled past is live, and says how many. It counts the lines
-  as they are drawn (`unit: "row"` of `useShownRows`), because a command of many lines is one paragraph there. The
-  number speaks of the arguments alone, not of the provider's own message above them.
+  pushes another's Allow under the pointer, and a finger that went down on one question answers no other. Its Allow
+  waits until the row's head, with the whole name of the tool, was on the glass for 500 ms once, and the whole last line
+  of the arguments as well, which has to be there when the press begins and when it ends. A line under the fade at the
+  transcript's upper edge (`fades`) does not count. A held Allow says what it waits for; one beside lines that somebody
+  scrolled past is live, and says how many. It counts the lines as they are drawn (`unit: "row"` of `useShownRows`),
+  because a command of many lines is one paragraph there. The number speaks of the arguments alone, not of the
+  provider's own message above them.
 - **Nothing in the classic chat may stand between the last line and Allow.** The transcript is 58 px high while a turn
   runs in a window of 1280 by 720, and both have to be on the glass at once: it has no fade when it is that low, the
   provider's own words stand above the arguments, the sentence beside the buttons, and "Working…" is not said under a
