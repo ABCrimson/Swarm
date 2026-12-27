@@ -30,7 +30,7 @@ const RowSchema = z.object({
   changedAt: z.number().catch(0),
 });
 
-export type FactChange = Partial<Omit<ThreadFacts, "changedAt">>;
+type FactChange = Partial<Omit<ThreadFacts, "changedAt">>;
 
 interface FactsStore {
   /** `failed`: what is changed here lasts as long as this window. */
