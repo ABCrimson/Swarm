@@ -1,6 +1,7 @@
 import { expect, SwarmApp, test } from "./fixtures.ts";
 import { allow, command, showEnd } from "./shell.ts";
 import { installSwarmd } from "./swarmd-ws.ts";
+import type { DomainEventFrame } from "./tauri-ipc.ts";
 import { AGENT_WORKER, AGENT_WORKER_NAME, EventLog } from "./transcript.ts";
 
 // Threads in the bundle that `swarmd --serve-ui` serves: a question that comes
@@ -77,4 +78,60 @@ test("a question from the daemon is read to its end, answered once, and the thre
         },
       },
     ]);
+});
+test("a message waits in the browser that wrote it, goes out once over the socket, and what is settled is written to the daemon", async ({
+  page,
+}) => {
+  const events = new EventLog();
+  const daemon = await installSwarmd(page, { token: TOKEN });
+  const app = new SwarmApp(page);
+  await page.goto(`/#t=${TOKEN}`);
+  await app.waitUntilReady();
+  const publish = (list: readonly DomainEventFrame[]): void => {
+    daemon.publish(list.map((event) => ({ ...event, ts: Date.now() })));
+  };
+  publish([...events.agentWorker(), events.text(AGENT_WORKER, "turn-1", 0, "On it.")]);
+  await app.nav.getByRole("button", { name: "Threads" }).click();
+  const rail = page.getByRole("navigation", { name: "Threads" });
+  const row = rail.getByRole("button", { name: AGENT_WORKER_NAME });
+  await row.click();
+  const tile = page.locator("[data-tile]");
+  const box = tile.getByRole("textbox", { name: "Message" });
+  await box.fill("Then the release notes");
+  await box.press("Enter");
+  const queue = tile.getByRole("region", { name: "Queued Messages" });
+  await expect(queue).toContainText("Then the release notes");
+  const sent = (cmd: string) => daemon.rpcs.filter((rpc) => rpc.cmd === cmd);
+  expect(sent("agent_send_turn")).toEqual([]);
+
+  const end = {
+    workerId: AGENT_WORKER,
+    turnId: "turn-1",
+    status: "ok",
+    durationMs: 1,
+    numTurns: 1,
+  };
+  publish([events.event("agent_turn_settled", end)]);
+  await expect.poll(() => sent("agent_send_turn")).toHaveLength(1);
+  await expect(queue).toHaveCount(0);
+  const { requestId } =
+    daemon.accepted[0]?.sent
+      .filter((frame) => "type" in frame)
+      .find(({ type }) => type === "agent_turn_requested")?.payload ?? {};
+  publish([
+    events.event("agent_turn_dispatched", {
+      workerId: AGENT_WORKER,
+      turnId: "turn-2",
+      requestId,
+    }),
+    events.text(AGENT_WORKER, "turn-2", 0, "Done."),
+    events.event("agent_turn_settled", { ...end, turnId: "turn-2" }),
+  ]);
+  await row.focus();
+  await page.keyboard.press("s");
+  await expect(rail.getByRole("button", { name: "Settled, 1" })).toBeVisible();
+  await expect
+    .poll(() => sent("write_config").map(({ args: { key } }) => key))
+    .toContain("thread_facts");
+  expect(sent("agent_send_turn")).toHaveLength(1);
 });
