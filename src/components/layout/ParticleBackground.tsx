@@ -62,19 +62,18 @@ export function ParticleBackground(): React.ReactElement {
   const theme = useAtomValue(themeAtom);
   const reducedMotion = useAtomValue(reducedMotionAtom);
 
-  const supported = isWebGPUSupported();
-  const shouldRender = supported && theme.particlesEnabled && !reducedMotion;
+  const wanted = theme.particlesEnabled && !reducedMotion;
 
   // Diagnose "enabled in Settings but can't start" at the first gate
   // (WebGPU not exposed). Later gates (no adapter, no context) are
   // diagnosed in ParticleCanvas, where they are detected.
   useEffect(() => {
-    if (supported || !theme.particlesEnabled || reducedMotion) return;
+    if (!wanted) return;
     const reason = getWebGPUUnavailableReason();
     if (reason) warnParticlesUnavailable(reason);
-  }, [supported, theme.particlesEnabled, reducedMotion]);
+  }, [wanted]);
 
-  if (!shouldRender) {
+  if (!wanted || !isWebGPUSupported()) {
     return <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-1 bg-void" />;
   }
   return <ParticleCanvas />;
@@ -118,9 +117,11 @@ function ParticleCanvas(): React.ReactElement {
   const setGpuFrameTime = useSetAtom(gpuFrameTimeAtom);
   const setParticleCount = useSetAtom(particleCountAtom);
 
-  useEffect(() => {
-    if (failureReason) warnParticlesUnavailable(failureReason);
-  }, [failureReason]);
+  // The notice goes when the canvas does, or when its frame is hidden behind the threads.
+  useEffect(
+    () => (failureReason ? warnParticlesUnavailable(failureReason) : undefined),
+    [failureReason],
+  );
 
   useParticleSync({ device, system });
 

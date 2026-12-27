@@ -958,7 +958,9 @@ whose endpoint is gone without deleting them.
 
 `ParticleBackground` (via `useWebGPU`) renders only when WebGPU exists, `particlesEnabled` is on and
 reduced motion is off; otherwise it draws the plain background colour. `lib/webgpu.ts` initialises the
-device with reason-specific failures and recovers a lost device. `lib/particles.ts` is a WGSL compute
+device with reason-specific failures and recovers a lost device. Why it cannot start is one line on the
+Logs page and one toast in the classic view, which leaves with the canvas: the threads have no such
+background, so opening them takes the toast away. `lib/particles.ts` is a WGSL compute
 shader (workgroup size 64; PCG respawn, damping, one gravity well per running worker, parameters from
 live metrics) feeding an instanced additive billboard render; `lib/postprocess.ts` runs bloom
 (threshold, dual Kawase blur) and then one final pass onto the canvas that adds the bloom and applies
