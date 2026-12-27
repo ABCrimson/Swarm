@@ -443,6 +443,13 @@ git directory.
 - **Git is not led behind a link.** It looks for the files of a directory, and for its attributes, behind a link
   that stands in the directory's place, on Windows also on another machine. So names behind a link are taken
   out of the copied index, and those of the base are kept out of every `diff`; they are listed as withheld.
+  Git's names are bytes. On Unix they are looked up as such. Windows has no name for bytes that are not UTF-8,
+  and git makes one up, so git is not given such a name there, and the answer has it under `notCompared`.
+- **Names are counted before git holds them.** Six small trees can stand for 10^12 files, by a folder of a
+  sparse index or by the base, and git runs out of memory over them. So their names are listed first in a
+  stream (`git ls-tree -r -z --name-only`), which keeps nothing, and is stopped at 512 MiB of index entries.
+  Git may allocate no more than 256 MiB in one piece, beside what the index needs (`GIT_ALLOC_LIMIT`), and on
+  Linux a git of these reads has 4 GiB of memory (`RLIMIT_DATA`), five times what it takes for a million files.
 - **The copied index goes without its list of trees.** Git takes a directory listed there for unchanged,
   whatever its entries say, and the list is the agent's to write.
 - **No other repository in the worktree is looked into.** To compare a submodule git opens the `.git` in its
@@ -452,7 +459,8 @@ git directory.
   submodule is still compared. Whether its folder is at that commit is not known, so the answer names it under
   `notCompared` unless the folder is empty. Git for Windows before 2.55 also goes where the `.git` file of an
   untracked folder leads, and has no switch against it. It is not asked for untracked files, and with it
-  every list is `truncated`.
+  every list is `truncated` and says why (`whyTruncated`). What git then calls deleted is looked for, so a file
+  that only left the index is not told as gone.
 - **The repository's commit-graph is not read.** Git believes what that file says of the tree of a commit
   without looking at the commit, so it could give the base another tree.
 - **Git never opens the worktree's file for the text that is shown.** `git/inside.rs` opens it without
@@ -464,7 +472,8 @@ git directory.
   compare them all, no added file is shown.
 - **A read that did not finish says so**: an error, or a list marked `truncated`, never an empty list. Git
   leaves out what it cannot read and succeeds, so its warnings are read, and a file that it calls deleted is
-  looked for.
+  looked for. Over a tracked file that it cannot open it gives up, so such files are taken out of the private
+  index and told as unread, and the comparison runs again.
 
 Not covered:
 
@@ -478,8 +487,8 @@ Not covered:
   unchanged, as in every sparse checkout. The mark is the agent's to set.
 - On Windows a symbolic link in the worktree can lead to a directory of another machine, if the user may make
   one. Git goes through it for an untracked folder whose `.git` is one or names a path through one.
-- A directory whose name is not UTF-8 is not found when it is looked for, so git is led behind a link that took
-  its place.
+- Git can be kept at work for the 60 s that a read may last, and only Linux bounds how much memory it takes
+  altogether.
 - A program that runs at the same time can swap a directory for a link while git runs, or put a folder with a
   `.git` in the place of a file after the private index was refreshed. Git then goes there.
 - A secret under a plain name is shown when it is a copy of or a hard link to a denied file, when it was

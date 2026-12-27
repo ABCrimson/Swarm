@@ -853,8 +853,9 @@ Nothing in the repository is obeyed or written: see [Reading A Worktree](archite
 | `baseCommit` | `string`         | The commit the worktree began at |
 | `headCommit` | `string \| null` | The commit it is at now; `null` on a branch that has none |
 | `files`      | `ChangedFile[]`  | By path, at most 2000 |
-| `notCompared` | `NotCompared[]` | What may differ and was not looked at, by path, at most 2000: `{ path, why }`. It names each submodule whose folder is not empty, with `why` `A Submodule, With A History Of Its Own` |
+| `notCompared` | `NotCompared[]` | What may differ and was not looked at, by path, at most 2000: `{ path, why }`. It names each submodule whose folder is not empty, with `why` `A Submodule, With A History Of Its Own`, and on Windows each file of the base or the index whose name Windows does not have, as one that is not UTF-8, with `why` `Its Name Is Not Possible On Windows` (in the `path` of these, `U+FFFD` stands for what is not UTF-8) |
 | `truncated`  | `boolean`        | `true` when more files differ, or may differ, than are listed: there were more than 2000 of either list, git's listing went over 4 MiB, the untracked files could not be listed in 15 s (or in half of the time that was left, when that is less), or a directory could not be read, or git is Git for Windows before 2.55, which is not asked for untracked files |
+| `whyTruncated` | `string \| null` | Words for a person, when there is something they can do about it: `New Files Are Only Listed With Git 2.55 Or Newer` with a Git for Windows before that. `null` otherwise, also when `truncated` is `true` for another reason |
 
 **`ChangedFile` object:**
 
@@ -863,7 +864,7 @@ Nothing in the repository is obeyed or written: see [Reading A Worktree](archite
 | `path`         | `string`         | Path in the worktree, with `/` between its parts |
 | `previousPath` | `string \| null` | Its path at the base, for a renamed file |
 | `status`       | `string`         | `"added"`, `"modified"`, `"deleted"` or `"renamed"` |
-| `insertions`, `deletions` | `number \| null` | Lines. `null` means **not counted**, never none: as for a binary or withheld file, for one that the base has and the index does not, and for the untracked files past the 32 MiB that are read for one list |
+| `insertions`, `deletions` | `number \| null` | Lines. `null` means **not counted**, never none: as for a binary or withheld file, for one that the base has and the index does not, for the untracked files past the 32 MiB that are read for one list, and for every file that git knows when it gave up over one that is too large for it |
 | `binary`       | `boolean`        | Whether the file is no text |
 | `untracked`    | `boolean`        | Not in the index: git does not know the file yet, or it stands in the place of a submodule |
 | `withheld`     | `string \| null` | Why its content is not shown; `null` when [`worker_file_diff`](#worker_file_diff) can be asked for it |
@@ -879,7 +880,7 @@ Nothing in the repository is obeyed or written: see [Reading A Worktree](archite
 | `A Submodule, With A History Of Its Own` | is a submodule, listed when the index has another commit for it than the base, when one of the two does not have it, when it is unmerged, or when its folder is gone (but for one that a sparse checkout leaves out). Its folder is not looked into: see `notCompared` |
 | `Kept By A Git Filter, Which Is Not Run Here` | has a `filter` attribute, as with Git LFS |
 | `Behind A Link, Which Is Not Followed` | is below a directory that is a symbolic link or a junction. A file that was moved away from there is listed as deleted and as new, not as renamed |
-| `It Could Not Be Read` | is there and could not be looked at or opened, by itself or because of its directory. Git takes a file it cannot look at for deleted, so its `status` can say that |
+| `It Could Not Be Read` | is there and could not be looked at or opened, by itself or because of its directory. Git takes a file it cannot look at for deleted, so its `status` can say that. It is never the `previousPath` of another file, because nobody can know that |
 | `Its Name Cannot Be Shown Exactly` | has a name that is not UTF-8 |
 | `Too Many Files Changed To Rule Out A Renamed Credential` | is new, and could be a renamed credential: one was deleted and git did not compare it with every new file, or git's listing was cut |
 | `Could Be A Credential From Behind A Link` | is new, and a credential of the base is behind a link now, where git does not look: this could be it |
@@ -896,9 +897,10 @@ Nothing in the repository is obeyed or written: see [Reading A Worktree](archite
 | `This Thread's Folder Is No Longer A Git Worktree, So Its Files Cannot Be Compared.` | The folder is there and git does not know it as the top of a worktree |
 | `The Commit This Thread Began At Is No Longer In The Repository, So Its Files Cannot Be Compared.` | The base commit is gone |
 | `Some Of This Thread's First Files Are Not On This Machine, So Its Files Cannot Be Compared.` | An object of the base is missing, as in a partial clone; nothing is fetched |
+| `This Thread's Repository Stands For Too Many Files, So They Cannot Be Compared.` | The names in the index or in the base, with what git keeps beside each, are over 512 MiB together (about four million files), or those of the index that differ over 64 MiB. A few small objects of a repository can stand for that many, so they are counted before git has to hold them |
 | `Too Many Reads Are Running. Try Again.` | Two comparisons were running and neither ended within 15 s |
 | ``Git Error: `git <command>` Timed Out After <n>s`` | The comparison did not end within 60 s, or git did not say within 15 s where the repository is |
-| `Git Error: ...`, `IO Error: ...` | Git or the disk failed otherwise, or the index is one that is not read: it is damaged, a link, over 512 MiB, or has paths of over 512 MiB together, or names a file outside the worktree or in a way that git does not write (`d//f`). A base commit with such a name is not compared either |
+| `Git Error: ...`, `IO Error: ...` | Git or the disk failed otherwise, or the index is one that is not read: it is damaged, a link or over 512 MiB, or names a file outside the worktree or in a way that git does not write (`d//f`). A base commit with such a name is not compared either |
 
 **Example:**
 

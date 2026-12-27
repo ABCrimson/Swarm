@@ -24,18 +24,30 @@
 //!
 //! The file may be an agent's work. Every length is checked against what is
 //! left of the file, no more of it than one path is kept in memory, and
-//! whatever does not parse is an error. The checksum at the end is not looked
-//! at, as git does not look at it when it loads an index.
+//! whatever does not parse is an error, and so is a file that is not read when
+//! the time is over. The checksum at the end is not looked at, as git does not
+//! look at it when it loads an index.
+//!
+//! A small file can stand for a long list of names: in version 4 a name starts
+//! with that of the entry before it, and an entry of a sparse index stands for a
+//! folder of the repository. Two bounds hold whatever the names come from. A
+//! [`Room`] for [`MAX_WRITTEN`] is taken up by every name that git gets, as if it
+//! were written out, because git has all of them in memory. One for
+//! [`MAX_HELD`] is taken up by every name that the reader itself keeps.
 
 use std::collections::HashSet;
 use std::io::{self, BufRead, Read, Take};
 use std::ops::Range;
 use std::path::is_separator;
+use std::time::Instant;
+
+use super::inside::in_time;
 
 /// The part of an entry before the object id: ten numbers of 32 bits.
 const STAT: usize = 40;
 
-/// The longest object id, that of SHA-256.
+/// The shortest object id, that of SHA-1, and the longest, that of SHA-256.
+const MIN_OID: usize = 20;
 const MAX_OID: usize = 32;
 
 /// The flag of an entry that says that git takes it for unchanged and does not
@@ -62,18 +74,52 @@ const KIND: u32 = 0o170_000;
 const SUBMODULE: u32 = 0o160_000;
 const SPARSE_FOLDER: u32 = 0o040_000;
 
-/// The most that the paths which [`submodules`] gives may take together. In
-/// version 4 a short entry can stand for a long path.
-const MAX_NAMED: usize = 16 * 1024 * 1024;
+/// The most that the entries which git gets may take, written out in version 2:
+/// as much as the largest index that is copied.
+pub(super) const MAX_WRITTEN: usize = 512 * 1024 * 1024;
 
-/// The most that all paths of an index may take together, as much as the largest
-/// index that is copied has room for. In version 4 a file of a few megabytes can
-/// stand for more, and git keeps each path in full.
-const MAX_PATHS: usize = 512 * 1024 * 1024;
+/// The most that the reader keeps of the names of one read.
+pub(super) const MAX_HELD: usize = 256 * 1024 * 1024;
+
+/// What a name that is kept takes beside its bytes.
+const HELD: usize = 64;
 
 /// The longest path that is taken. No system opens a longer one: the most is
 /// Windows' 32,767 UTF-16 units, each of up to three bytes here.
-const MAX_PATH: usize = 3 * 32_767;
+pub(super) const MAX_PATH: usize = 3 * 32_767;
+
+/// What is left of a bound on names.
+#[derive(Debug)]
+pub(super) struct Room(usize);
+
+impl Room {
+    pub(super) const fn new(most: usize) -> Self {
+        Self(most)
+    }
+
+    /// Takes the room of an entry for a name of `len` bytes that git gets.
+    /// `false` when there is none.
+    #[must_use = "without room the name must not be given to git"]
+    pub(super) const fn has_entry(&mut self, len: usize) -> bool {
+        // Its flags are two bytes, and a NUL ends the name.
+        self.has(STAT + MIN_OID + 2 + len + 1)
+    }
+
+    /// Takes the room of a name of `len` bytes that the reader keeps. `false`
+    /// when there is none.
+    #[must_use = "without room the name must not be kept"]
+    pub(super) const fn has_name(&mut self, len: usize) -> bool {
+        self.has(HELD + len)
+    }
+
+    const fn has(&mut self, bytes: usize) -> bool {
+        let left = self.0.checked_sub(bytes);
+        if let Some(left) = left {
+            self.0 = left;
+        }
+        left.is_some()
+    }
+}
 
 /// What an index file says beside its entries.
 #[derive(Debug, PartialEq, Eq)]
@@ -95,6 +141,13 @@ pub(super) struct Entry {
     pub(super) flags_at: u64,
 }
 
+impl Entry {
+    /// Whether it stands for a whole folder, as in a sparse index.
+    pub(super) const fn is_folder(&self) -> bool {
+        self.mode & KIND == SPARSE_FOLDER
+    }
+}
+
 /// What of an index has to be looked at apart from git.
 #[derive(Debug, Default)]
 pub(super) struct Listed {
@@ -107,36 +160,42 @@ pub(super) struct Listed {
 }
 
 /// The submodules of the index `file`, for which all is as for
-/// [`read_through`]. It is an error too when it does not hold every entry
+/// [`read_through`]. What is kept of it takes of the room `held`, and it is an
+/// error when that is too small. It is an error too when it does not hold every entry
 /// itself: when it is split, or has one entry for a whole folder. And when its
 /// entries are not in order, because git then does not find one by its path.
-pub(super) fn submodules(file: impl BufRead, bytes: u64, oid_len: usize) -> io::Result<Listed> {
+pub(super) fn submodules(
+    file: impl BufRead,
+    bytes: u64,
+    oid_len: usize,
+    until: Instant,
+    held: &mut Room,
+) -> io::Result<Listed> {
     let mut listed = Listed::default();
-    let mut room = MAX_NAMED;
     let mut before = (Vec::new(), 0);
-    let read = read_through(file, bytes, oid_len, |path, entry| {
+    let room = &mut Room::new(MAX_WRITTEN);
+    let read = read_through(file, bytes, oid_len, until, room, |path, entry, _| {
         let stage = entry.flags & STAGE;
         if (path, stage) <= (before.0.as_slice(), before.1) {
             return Err(malformed("its entries are not in order"));
         }
         path.clone_into(&mut before.0);
         before.1 = stage;
-        let kind = entry.mode & KIND;
-        if kind == SPARSE_FOLDER {
+        if entry.is_folder() {
             return Err(malformed("it has one entry for a whole folder"));
         }
-        if kind != SUBMODULE && entry.flags & ASSUME_VALID != 0 {
+        let is_submodule = entry.mode & KIND == SUBMODULE;
+        let is_assumed = !is_submodule && entry.flags & ASSUME_VALID != 0;
+        let is_named = is_submodule || path.contains(&b'\n');
+        if (is_assumed && !held.has_name(0)) || (is_named && !held.has_name(path.len())) {
+            return Err(too_many("too many of its entries have to be kept apart"));
+        }
+        if is_assumed {
             listed.assumed.push(entry);
         }
-        if kind != SUBMODULE && !path.contains(&b'\n') {
-            return Ok(());
-        }
-        room = room
-            .checked_sub(path.len())
-            .ok_or_else(|| malformed("it has too many submodules"))?;
-        if kind == SUBMODULE {
+        if is_submodule {
             listed.submodules.push((path.to_vec(), entry));
-        } else {
+        } else if is_named {
             listed.with_line_feed.push(path.to_vec());
         }
         Ok(())
@@ -153,10 +212,12 @@ pub(super) fn has_one_of(
     file: impl BufRead,
     bytes: u64,
     oid_len: usize,
+    until: Instant,
     names: &HashSet<&[u8]>,
 ) -> io::Result<bool> {
     let mut has_one = false;
-    read_through(file, bytes, oid_len, |path, _| {
+    let room = &mut Room::new(MAX_WRITTEN);
+    read_through(file, bytes, oid_len, until, room, |path, _, _| {
         has_one |= names.contains(path);
         Ok(())
     })?;
@@ -164,9 +225,11 @@ pub(super) fn has_one_of(
 }
 
 /// Reads the index `file`, which is `bytes` long, and gives every entry in it to
-/// `each`. It is an error when the file is no index, or when an entry's name is
-/// a [`wrong_name`]. In a split index an entry that replaces one of the shared
-/// part has no name of its own, and comes with an empty one.
+/// `each`, with its path and its object id. It is an error when the file is no
+/// index or when an entry's name is a [`wrong_name`]; `FileTooLarge` when its
+/// entries need more than the `room`; and `TimedOut` when it is not read by
+/// `until`. In a split index an entry that replaces one of the shared part has no
+/// name of its own, and comes with an empty one.
 ///
 /// `oid_len` is the length of an object id in the repository: 20 bytes, or 32
 /// with SHA-256.
@@ -174,7 +237,9 @@ pub(super) fn read_through(
     file: impl BufRead,
     bytes: u64,
     oid_len: usize,
-    mut each: impl FnMut(&[u8], Entry) -> io::Result<()>,
+    until: Instant,
+    room: &mut Room,
+    mut each: impl FnMut(&[u8], Entry, &[u8]) -> io::Result<()>,
 ) -> io::Result<Extensions> {
     // The checksum is as long as an object id.
     let content = bytes
@@ -189,15 +254,17 @@ pub(super) fn read_through(
         return Err(malformed("its version is not known"));
     }
     let mut path = Vec::new();
-    let mut room = MAX_PATHS;
+    let mut oid = [0; MAX_OID];
+    let oid = &mut oid[..oid_len];
     let mut is_nameless = false;
     for _ in 0..number(index)? {
-        let entry = pass_entry(index, content, version, oid_len, &mut path)?;
-        room = room
-            .checked_sub(path.len())
-            .ok_or_else(|| malformed("its paths are too long together"))?;
+        in_time(until)?;
+        let entry = pass_entry(index, content, version, oid, &mut path)?;
+        if !room.has_entry(path.len()) {
+            return Err(too_many("it stands for too many names"));
+        }
         is_nameless |= path.is_empty();
-        each(&path, entry)?;
+        each(&path, entry, oid)?;
     }
 
     let (mut shared, mut trees) = (None, None);
@@ -207,8 +274,6 @@ pub(super) fn read_through(
         let size = u64::from(number(index)?);
         match &signature {
             b"link" if shared.is_none() => {
-                let mut oid = [0; MAX_OID];
-                let oid = &mut oid[..oid_len];
                 let rest = size
                     .checked_sub(oid_len as u64)
                     .ok_or_else(|| malformed("the name of its shared part is cut short"))?;
@@ -236,23 +301,23 @@ pub(super) fn read_through(
     Ok(Extensions { shared, trees })
 }
 
-/// Passes over one entry of an index whose checksum starts at `content`. `path`
-/// is that of the entry before it, with a part of which the path starts in
-/// version 4, and becomes that of this one.
+/// Passes over one entry of an index whose checksum starts at `content`, and
+/// leaves its object id in `oid`. `path` is that of the entry before it, with a
+/// part of which the path starts in version 4, and becomes that of this one.
 fn pass_entry(
     index: &mut Take<impl BufRead>,
     content: u64,
     version: u32,
-    oid_len: usize,
+    oid: &mut [u8],
     path: &mut Vec<u8>,
 ) -> io::Result<Entry> {
-    let mut stat = [0; STAT + MAX_OID];
-    index.read_exact(&mut stat[..STAT + oid_len])?;
+    let stat: [u8; STAT] = array(index)?;
+    index.read_exact(oid)?;
     // The times are four numbers, then come the device, the inode and the mode.
     let mode = u32::from_be_bytes([stat[24], stat[25], stat[26], stat[27]]);
     let flags_at = content - index.limit();
     let flags = u16::from_be_bytes(array(index)?);
-    let mut size = STAT + oid_len + 2;
+    let mut size = STAT + oid.len() + 2;
     let mut more = 0;
     if flags & EXTENDED != 0 {
         if version == 2 {
@@ -280,9 +345,14 @@ fn pass_entry(
         return Err(malformed("a path is not as long as its entry says"));
     }
     // An entry without a name is judged in [`read_through`].
-    let is_folder = mode & KIND == SPARSE_FOLDER;
+    let entry = Entry {
+        mode,
+        flags,
+        is_skipped: more & SKIP_WORKTREE != 0,
+        flags_at,
+    };
     if !path.is_empty()
-        && let Some(why) = wrong_name(path, kept, is_folder)
+        && let Some(why) = wrong_name(path, kept, entry.is_folder())
     {
         return Err(malformed(why));
     }
@@ -292,12 +362,7 @@ fn pass_entry(
         size += path.len() + 1;
         skip(index, (size.next_multiple_of(8) - size) as u64)?;
     }
-    Ok(Entry {
-        mode,
-        flags,
-        is_skipped: more & SKIP_WORKTREE != 0,
-        flags_at,
-    })
+    Ok(entry)
 }
 
 /// Why git must not be given an entry of the name `path`, or have a commit with
@@ -390,7 +455,7 @@ fn offset(index: &mut Take<impl BufRead>) -> io::Result<u64> {
     }
 }
 
-fn hexadecimal(bytes: &[u8]) -> String {
+pub(super) fn hexadecimal(bytes: &[u8]) -> String {
     let digits: Vec<String> = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     digits.concat()
 }
@@ -399,9 +464,15 @@ fn malformed(why: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, why)
 }
 
+/// The error for a [`Room`] that is too small, which is no fault of the file.
+pub(super) fn too_many(why: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::FileTooLarge, why)
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::time::Duration;
 
     use super::*;
     use crate::git::test_support::{git_in, write_file};
@@ -410,13 +481,33 @@ mod tests {
     const SHA1: usize = 20;
     const SHA256: usize = 32;
 
+    fn soon() -> Instant {
+        Instant::now() + Duration::from_mins(1)
+    }
+
+    /// [`super::read_through`], with time and room enough.
+    fn read_through(
+        index: &[u8],
+        bytes: u64,
+        oid_len: usize,
+        mut each: impl FnMut(&[u8]) -> io::Result<()>,
+    ) -> io::Result<Extensions> {
+        let room = &mut Room::new(MAX_WRITTEN);
+        super::read_through(index, bytes, oid_len, soon(), room, |path, _, _| each(path))
+    }
+
+    /// [`super::submodules`], with time enough.
+    fn submodules(index: &[u8], bytes: u64, oid_len: usize) -> io::Result<Listed> {
+        super::submodules(index, bytes, oid_len, soon(), &mut Room::new(MAX_HELD))
+    }
+
     /// A path longer than [`PATH_LEN`] can say.
     fn long_path() -> String {
         ["d".repeat(200), "x".repeat(5000)].join("/")
     }
 
     fn read(index: &[u8], oid_len: usize) -> io::Result<Option<String>> {
-        read_through(index, index.len() as u64, oid_len, |_, _| Ok(())).map(|read| read.shared)
+        read_through(index, index.len() as u64, oid_len, |_| Ok(())).map(|read| read.shared)
     }
 
     #[track_caller]
@@ -608,47 +699,116 @@ mod tests {
             assert!(list(&entries, rest).is_err(), "{what}");
         }
 
-        // Each takes all of the long path but its last byte from the one before.
-        let long = "x".repeat(MAX_PATH - 1);
-        let many = |count: u8| {
-            let entries: Vec<Vec<u8>> = (1..=u8::MAX)
-                .filter(|last| !matches!(last, b'/' | b'\\'))
-                .take(count.into())
-                .enumerate()
-                .map(|(at, last)| {
-                    let (path, takes) = if at == 0 { (&long[..], 0) } else { ("", 1) };
-                    let mut entry = entry(SHA1, path, None, Some(&[takes]));
-                    entry.insert(entry.len() - 1, last);
+        // Each takes all of the long path but its last bytes from the one before.
+        let long = "x".repeat(MAX_PATH - 4);
+        let many = |count: usize| {
+            let entries: Vec<Vec<u8>> = (0..count)
+                .map(|at| {
+                    let (path, takes) = if at == 0 { (&long[..], 0) } else { ("", 4) };
+                    let path = format!("{path}{at:04x}");
+                    let mut entry = entry(SHA1, &path, None, Some(&[takes]));
                     entry[24..28].copy_from_slice(&SUBMODULE.to_be_bytes());
                     entry[STAT + SHA1..STAT + SHA1 + 2].copy_from_slice(&PATH_LEN.to_be_bytes());
                     entry
                 })
                 .collect();
-            let index = index(4, count.into(), SHA1, &entries);
-            submodules(&index[..], index.len() as u64, SHA1)
+            let index = index(4, u32::try_from(count).unwrap(), SHA1, &entries);
+            let held = &mut Room::new(100 * (HELD + MAX_PATH));
+            super::submodules(&index[..], index.len() as u64, SHA1, soon(), held)
         };
-        let most = u8::try_from(MAX_NAMED / MAX_PATH).unwrap();
-        assert_eq!(many(most).unwrap().submodules.len(), usize::from(most));
-        assert!(many(most + 1).is_err(), "a small file with long names");
+        assert_eq!(many(100).unwrap().submodules.len(), 100);
+        assert!(many(101).is_err(), "a small file with long names");
+    }
+
+    /// An index of `count` entries in version 4 that all have the longest path
+    /// there is, which only the first one has in full.
+    fn with_long_paths(count: usize) -> Vec<u8> {
+        let mut entries = vec![entry(SHA1, "", None, Some(&[0]))];
+        let path = "x".repeat(MAX_PATH);
+        entries[0].splice(STAT + SHA1 + 3..STAT + SHA1 + 3, path.bytes());
+        entries.resize(count, entry(SHA1, "", None, Some(&[0])));
+        for entry in &mut entries {
+            entry[STAT + SHA1..STAT + SHA1 + 2].copy_from_slice(&PATH_LEN.to_be_bytes());
+        }
+        index(4, u32::try_from(count).unwrap(), SHA1, &entries)
     }
 
     /// Git keeps the path of each entry in full, so a small index of version 4
     /// could take all memory.
     #[test]
     fn test_the_paths_of_an_index_are_bounded_together() {
-        let long = "x".repeat(MAX_PATH);
-        let many = |count: usize| {
-            let mut entries = vec![entry(SHA1, "", None, Some(&[0]))];
-            entries[0].splice(STAT + SHA1 + 3..STAT + SHA1 + 3, long.bytes());
-            entries.resize(count, entry(SHA1, "", None, Some(&[0])));
-            for entry in &mut entries {
-                entry[STAT + SHA1..STAT + SHA1 + 2].copy_from_slice(&PATH_LEN.to_be_bytes());
-            }
-            read(&index(4, count as u32, SHA1, &entries), SHA1)
-        };
-        let most = MAX_PATHS / MAX_PATH;
+        let of_one = STAT + SHA1 + 2 + MAX_PATH + 1;
+        let most = MAX_WRITTEN / of_one;
+        let many = |count| read(&with_long_paths(count), SHA1);
         assert_eq!(many(most).unwrap(), None);
         assert!(many(most + 1).is_err());
+
+        // The room is one for all that a read takes it for.
+        let index = with_long_paths(10);
+        let room = &mut Room::new(15 * of_one);
+        let mut read = || {
+            let bytes = index.len() as u64;
+            super::read_through(&index[..], bytes, SHA1, soon(), room, |_, _, _| Ok(()))
+        };
+        assert!(read().is_ok());
+        assert!(read().is_err());
+    }
+
+    /// Whatever the reader keeps of an index, it keeps no more than it has room
+    /// for: a short entry can stand for a long path, and there can be millions of
+    /// entries of a few bytes.
+    #[test]
+    fn test_what_is_kept_of_an_index_is_bounded() {
+        let mut room = Room::new(3 * HELD + 10);
+        assert!(room.has_name(10) && room.has_name(0) && room.has_name(0));
+        assert!(!room.has_name(0));
+
+        let read = |mode: u32, flags: u16, name: &str, count: u32| {
+            let entries: Vec<u8> = (0..count)
+                .flat_map(|number| {
+                    let mut entry = entry(SHA1, &format!("{name}{number:08}"), None, None);
+                    entry[24..28].copy_from_slice(&mode.to_be_bytes());
+                    entry[STAT + SHA1] |= flags.to_be_bytes()[0];
+                    entry
+                })
+                .collect();
+            let index = index(2, count, SHA1, &[entries]);
+            let held = &mut Room::new(100 * (HELD + 10));
+            super::submodules(&index[..], index.len() as u64, SHA1, soon(), held).map(drop)
+        };
+        for (what, mode, flags, name, most) in [
+            ("submodules", SUBMODULE, 0, "ab", 100),
+            ("line feeds", 0o100_644, 0, "a\n", 100),
+            (
+                "assumed",
+                0o100_644,
+                ASSUME_VALID,
+                "ab",
+                100 * (HELD as u32 + 10) / HELD as u32,
+            ),
+        ] {
+            assert!(read(mode, flags, name, most).is_ok(), "{what}");
+            assert!(read(mode, flags, name, most + 1).is_err(), "{what}");
+        }
+        assert!(
+            read(0o100_644, 0, "ab", 1000).is_ok(),
+            "nothing is kept of these"
+        );
+    }
+
+    /// The clock is asked while the entries are read.
+    #[test]
+    fn test_an_index_is_not_read_after_the_end() {
+        let index = index(2, 1, SHA1, &[entry(SHA1, "a", None, None)]);
+        let late = Instant::now();
+        let bytes = index.len() as u64;
+        let error =
+            super::submodules(&index[..], bytes, SHA1, late, &mut Room::new(0)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        let names = HashSet::from([&b"a"[..]]);
+        let error = has_one_of(&index[..], bytes, SHA1, late, &names).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(has_one_of(&index[..], bytes, SHA1, soon(), &names).unwrap());
     }
 
     /// Only the own part of a split index has entries without a name, which
@@ -687,7 +847,7 @@ mod tests {
                 let good = index(version, 3, oid_len, &parts);
                 let without_link = good.len() - link.len();
                 let mut names = Vec::new();
-                let whole = read_through(&good[..], good.len() as u64, oid_len, |path, _| {
+                let whole = read_through(&good[..], good.len() as u64, oid_len, |path| {
                     names.push(String::from_utf8(path.to_vec()).unwrap());
                     Ok(())
                 });
@@ -716,7 +876,7 @@ mod tests {
                     refuses(&lie, oid_len, &format!("{version} with {count} entries"));
                 }
                 // The file is shorter than it was when it was measured.
-                let long = read_through(&good[..], good.len() as u64 + 1, oid_len, |_, _| Ok(()));
+                let long = read_through(&good[..], good.len() as u64 + 1, oid_len, |_| Ok(()));
                 assert!(long.is_err(), "{long:?}");
             }
         }

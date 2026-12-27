@@ -38,6 +38,8 @@ export interface WorkerChanges {
   readonly notCompared: readonly NotCompared[];
   /** More files differ, or may differ, than are listed here. */
   readonly truncated: boolean;
+  /** Why, for a person to read, when they can do something about it; null otherwise. */
+  readonly whyTruncated: string | null;
 }
 
 const LinesSchema = z.int().nonnegative().nullable();
@@ -59,6 +61,7 @@ const WorkerChangesSchema = z.object({
   files: z.array(ChangedFileSchema),
   notCompared: z.array(z.object({ path: z.string(), why: z.string() })),
   truncated: z.boolean(),
+  whyTruncated: z.string().nullable(),
 });
 
 const FileDiffSchema = z.object({ patch: z.string(), truncated: z.boolean() });

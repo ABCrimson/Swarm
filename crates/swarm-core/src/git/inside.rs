@@ -26,11 +26,25 @@
 //! file by it. A repository can hold a file whose own name is `ENV~1`, and git
 //! then reads `.env` in its place. So a part with a `~` counts only when its
 //! directory lists it under that name; otherwise nothing of that name is there.
+//!
+//! **A name of git's is bytes.** On Unix so is a name of the file system, and
+//! each is looked at by its bytes. Windows has no name for bytes that are not
+//! UTF-8; git makes one up there, so nothing of such a name is looked at.
+//!
+//! A path can have thousands of parts, each of them a directory that is there.
+//! So whatever walks one is told when the read ends, and stops then.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+/// The most that [`Known`] keeps from one name to the next, in bytes.
+const MAX_KNOWN: usize = 64 * 1024 * 1024;
+
+/// What a directory takes in [`Known`], beside its name.
+const KNOWN_DIR: usize = 256;
 
 /// What stands at a path of the worktree. Nothing here was reached through a link.
 #[derive(Debug)]
@@ -54,6 +68,8 @@ pub(super) enum Blocked {
     BehindLink { at: String },
     /// A device, a pipe or a socket.
     NotAFile,
+    /// The time of the read was over first.
+    Late,
     /// It could not be looked at or opened.
     Io(io::Error),
 }
@@ -65,122 +81,296 @@ impl From<io::Error> for Blocked {
 }
 
 /// Looks at `rel`, a path with `/` between its parts, below `root` and opens it
-/// when it is a regular file.
+/// when it is a regular file. After `until` it looks no further.
 ///
 /// `root` must be canonical ([`Path::canonicalize`]): on Windows that makes it
 /// verbatim (`\\?\C:\…`), and only a verbatim path has no device names (`NUL`,
 /// `CON.txt`).
-pub(super) fn find(root: &Path, rel: &str) -> Result<Found, Blocked> {
-    find_after(root, rel, &|| {})
+///
+/// U+FFFD in `rel` stands for bytes that were lost when a name was decoded, so
+/// the name could open another file, and is refused.
+pub(super) fn find(root: &Path, rel: &str, until: Instant) -> Result<Found, Blocked> {
+    if rel.contains(char::REPLACEMENT_CHARACTER) {
+        return Err(Blocked::Name);
+    }
+    find_bytes(root, rel.as_bytes(), until)
 }
 
-/// What was seen of the directories of one worktree, by their path in it.
-#[derive(Default)]
+/// [`find`], by the bytes that git has for the name.
+pub(super) fn find_bytes(root: &Path, rel: &[u8], until: Instant) -> Result<Found, Blocked> {
+    find_after(root, rel, until, &|| {})
+}
+
+/// What was seen of the directories of one worktree, each looked at once.
+///
+/// It is kept as a tree, so that thousands of directories in one another take no
+/// more than their own names do, and it is forgotten when it takes too much.
+#[derive(Debug)]
 pub(super) struct Known {
-    /// Whether one is a link; `None` when nothing is there.
-    links: HashMap<String, Option<bool>>,
-    /// [`folded`] names; `None` for a directory that could not be listed.
-    names: HashMap<String, Option<HashSet<String>>>,
+    /// The worktree's canonical root.
+    root: PathBuf,
+    until: Instant,
+    /// The first one is the worktree itself.
+    dirs: Vec<Dir>,
+    /// How much `dirs` takes, in bytes.
+    held: usize,
+    /// The way that the last name took, up to its last directory, and what was
+    /// passed on it. The names of an index are in order, and the next one mostly
+    /// goes the same way.
+    last: Vec<u8>,
+    passed: Vec<Step>,
+}
+
+/// A path that a name of git's goes through.
+#[derive(Debug, Default)]
+struct Dir {
+    stands: Stands,
+    /// By their names, the places in [`Known::dirs`] of those in it.
+    below: HashMap<Box<[u8]>, usize>,
+    /// Its [`folded`] names that have a `~`, once they were asked for; `None` in
+    /// it for a directory that could not be listed.
+    tildes: Option<Option<HashSet<String>>>,
+}
+
+/// What stands at a path, as far as the way through it goes.
+#[derive(Debug, Default, Clone, Copy)]
+enum Stands {
+    #[default]
+    Directory,
+    Link,
+    /// Nothing, or what nothing can be below.
+    Nothing,
+}
+
+/// A directory on the way of a name.
+#[derive(Debug, Clone, Copy)]
+struct Step {
+    /// How much of the name leads to it.
+    end: usize,
+    /// Its place in [`Known::dirs`].
+    dir: usize,
+    /// Whether it, or one above it, was reached by a short name.
+    is_short: bool,
 }
 
 /// How a name leads through the worktree: where git, or any other program that
 /// follows links, comes to by it.
+#[derive(Debug)]
 pub(super) enum Way<'rel> {
     /// To what has that name.
     Open,
     /// Through this directory, which is a link.
-    BehindLink(&'rel str),
+    BehindLink(&'rel [u8]),
     /// To a file of another name, whose short name a part of it is, and perhaps
     /// through this link.
-    ShortName { link: Option<&'rel str> },
-    /// Nobody knows where: a directory on the way has no name of this system.
-    NoName,
+    ShortName { link: Option<&'rel [u8]> },
+    /// Nobody knows where: this system has no such name as the last part of this
+    /// path, which the name begins with.
+    NoName(&'rel [u8]),
 }
 
 impl Known {
-    /// The way to `rel`, found without following a link.
-    pub(super) fn way<'rel>(&mut self, root: &Path, rel: &'rel str) -> Way<'rel> {
-        let mut is_short = false;
-        let mut start = 0;
-        let ends = rel.match_indices('/').map(|(end, _)| end);
-        for end in ends.chain([rel.len()]) {
-            let (path, part) = (&rel[..end], &rel[start..end]);
-            let is_directory = end < rel.len();
-            start = end + 1;
-            // `root.join` of a name that is a path of its own (`\\host\share`)
-            // would leave the worktree, and on Windows reach the network.
-            if matches!(part, "" | "." | "..") || (cfg!(windows) && !is_windows_name(part)) {
-                if is_directory {
-                    return Way::NoName;
-                }
-                break;
+    /// Nothing is known yet of the worktree at the canonical `root`, and after
+    /// `until` nothing more is looked at.
+    pub(super) fn of(root: PathBuf, until: Instant) -> Self {
+        Self {
+            root,
+            until,
+            dirs: vec![Dir::default()],
+            held: 0,
+            last: Vec::new(),
+            passed: Vec::new(),
+        }
+    }
+
+    /// The way to `rel`, found without following a link. It ends at the first
+    /// part that is no directory, because nothing is below that.
+    ///
+    /// Fails only when the time of the read is over: `TimedOut`.
+    pub(super) fn way<'rel>(&mut self, rel: &'rel [u8]) -> io::Result<Way<'rel>> {
+        if self.held > MAX_KNOWN {
+            *self = Self::of(std::mem::take(&mut self.root), self.until);
+        }
+        let shared = rel.iter().zip(&self.last).take_while(|(a, b)| a == b);
+        let shared = shared.count();
+        while let Some(step) = self.passed.last()
+            && (step.end > shared || rel.get(step.end) != Some(&b'/'))
+        {
+            self.passed.pop();
+        }
+        let (mut start, mut above, mut is_short) =
+            self.passed.last().map_or((0, 0, false), |step| {
+                (step.end + 1, step.dir, step.is_short)
+            });
+        self.last.truncate(start);
+        loop {
+            let len = rel[start..].iter().position(|&byte| byte == b'/');
+            let end = len.map_or(rel.len(), |len| start + len);
+            let part = &rel[start..end];
+            let is_directory = len.is_some();
+            if has_no_name(part, is_directory) {
+                return Ok(Way::NoName(&rel[..end]));
             }
-            is_short |= self.is_short_name(root, path);
+            is_short |= self.is_short_name(above, &rel[..start], part)?;
             if !is_directory {
                 break;
             }
-            match self.is_link(root, path) {
-                Some(false) => {}
-                Some(true) if is_short => return Way::ShortName { link: Some(path) },
-                Some(true) => return Way::BehindLink(path),
-                // Nor is anything below it. A name can have thousands of parts,
-                // and each that is looked at is kept with all before it.
-                None => break,
+            let dir = self.look_at(above, &rel[..end], part)?;
+            match self.dirs[dir].stands {
+                Stands::Directory => {}
+                Stands::Link if is_short => {
+                    return Ok(Way::ShortName {
+                        link: Some(&rel[..end]),
+                    });
+                }
+                Stands::Link => return Ok(Way::BehindLink(&rel[..end])),
+                Stands::Nothing => match first_no_text(rel) {
+                    Some(at) => return Ok(Way::NoName(at)),
+                    None => break,
+                },
             }
+            self.last.extend_from_slice(&rel[start..=end]);
+            self.passed.push(Step { end, dir, is_short });
+            (start, above) = (end + 1, dir);
         }
-        if is_short {
+        Ok(if is_short {
             Way::ShortName { link: None }
         } else {
             Way::Open
-        }
-    }
-
-    fn is_link(&mut self, root: &Path, path: &str) -> Option<bool> {
-        self.links.get(path).copied().unwrap_or_else(|| {
-            let meta = fs::symlink_metadata(root.join(path)).ok();
-            let is_link = meta.map(|meta| meta.is_symlink());
-            self.links.insert(path.to_owned(), is_link);
-            is_link
         })
     }
 
-    fn is_short_name(&mut self, root: &Path, path: &str) -> bool {
-        let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
-        if !may_be_short_name(name) {
-            return false;
+    /// The place in `dirs` of `path`, whose last part `part` is in the directory
+    /// at `above`.
+    fn look_at(&mut self, above: usize, path: &[u8], part: &[u8]) -> io::Result<usize> {
+        if let Some(&dir) = self.dirs[above].below.get(part) {
+            return Ok(dir);
         }
-        self.names
-            .entry(dir.to_owned())
-            .or_insert_with(|| names_in(&root.join(dir)).ok())
-            .as_ref()
-            .is_some_and(|names| !names.contains(&folded(name)))
+        in_time(self.until)?;
+        let stands = match fs::symlink_metadata(below(&self.root, path)) {
+            Ok(meta) if meta.is_symlink() => Stands::Link,
+            Ok(meta) if meta.is_dir() => Stands::Directory,
+            _ => Stands::Nothing,
+        };
+        let dir = self.dirs.len();
+        self.dirs.push(Dir {
+            stands,
+            ..Dir::default()
+        });
+        self.dirs[above].below.insert(part.into(), dir);
+        self.held += KNOWN_DIR + part.len();
+        Ok(dir)
+    }
+
+    /// Whether `part` is only the short name of a file in the directory at
+    /// `above`, whose path with a `/` behind it is `dir`.
+    fn is_short_name(&mut self, above: usize, dir: &[u8], part: &[u8]) -> io::Result<bool> {
+        let Some(part) = may_be_short_name(part) else {
+            return Ok(false);
+        };
+        if self.dirs[above].tildes.is_none() {
+            let dir = dir.strip_suffix(b"/").unwrap_or(dir);
+            let listed = tildes_in(&below(&self.root, dir), self.until);
+            let listed = match listed {
+                Err(error) if error.kind() == io::ErrorKind::TimedOut => return Err(error),
+                listed => listed.ok(),
+            };
+            let names = listed.iter().flatten();
+            self.held += names
+                .map(|name| name.len() + size_of::<String>())
+                .sum::<usize>();
+            self.dirs[above].tildes = Some(listed);
+        }
+        let listed = self.dirs[above].tildes.iter().flatten();
+        Ok(listed
+            .into_iter()
+            .any(|names| !names.contains(&folded(part))))
+    }
+
+    /// How many paths are kept, beside the worktree itself.
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.dirs.len() - 1
     }
 }
 
 /// The first directory above `rel` that is a link; `known` keeps what was
 /// looked at. A name that [`find`] refuses is not looked at, and has none; nor
-/// has one that only a short name leads to.
-pub(super) fn link_above(root: &Path, rel: &str, known: &mut Known) -> Option<String> {
-    match known.way(root, rel) {
-        Way::BehindLink(at) => Some(at.to_owned()),
-        Way::Open | Way::ShortName { .. } | Way::NoName => None,
+/// has one that only a short name leads to. Fails as [`Known::way`] does.
+pub(super) fn link_above<'rel>(
+    rel: &'rel [u8],
+    known: &mut Known,
+) -> io::Result<Option<&'rel [u8]>> {
+    Ok(match known.way(rel)? {
+        Way::BehindLink(at) => Some(at),
+        Way::Open | Way::ShortName { .. } | Way::NoName(_) => None,
+    })
+}
+
+/// `TimedOut` once `until` is past.
+pub(super) fn in_time(until: Instant) -> io::Result<()> {
+    if Instant::now() >= until {
+        return Err(io::ErrorKind::TimedOut.into());
+    }
+    Ok(())
+}
+
+/// The path of `rel` below the canonical `root`. By joining one text to the
+/// other: on Windows a verbatim path that is joined with another path is taken
+/// apart again for each part of that.
+fn below(root: &Path, rel: &[u8]) -> PathBuf {
+    let mut path = root.as_os_str().to_owned();
+    system::push(&mut path, rel);
+    path.into()
+}
+
+/// Whether this system has no name `part`, or it is none of a single file.
+/// `root` joined with a name that is a path of its own (`\\host\share`) would
+/// leave the worktree, and on Windows reach the network. The last part need only
+/// be text there: git looks at no more than the file itself.
+fn has_no_name(part: &[u8], is_directory: bool) -> bool {
+    #[cfg(windows)]
+    match str::from_utf8(part) {
+        Err(_) => return true,
+        Ok(part) if is_directory && !is_windows_name(part) => return true,
+        Ok(_) => {}
+    }
+    is_directory && matches!(part, b"" | b"." | b"..")
+}
+
+/// The path to the first part of `rel` that is no text, where names are text.
+fn first_no_text(rel: &[u8]) -> Option<&[u8]> {
+    let error = cfg!(windows).then(|| str::from_utf8(rel).err()).flatten()?;
+    let at = error.valid_up_to();
+    let len = rel[at..].iter().position(|&byte| byte == b'/');
+    Some(len.map_or(rel, |len| &rel[..at + len]))
+}
+
+/// `name` as text, when it could be the short name of a file with another one.
+fn may_be_short_name(name: &[u8]) -> Option<&str> {
+    if cfg!(windows) && name.contains(&b'~') {
+        str::from_utf8(name).ok()
+    } else {
+        None
     }
 }
 
-/// Whether `name` could be the short name of a file with another one.
-fn may_be_short_name(name: &str) -> bool {
-    cfg!(windows) && name.contains('~')
-}
-
-/// The [`folded`] names in `dir`.
-fn names_in(dir: &Path) -> io::Result<HashSet<String>> {
-    fs::read_dir(dir)?
-        .map(|entry| Ok(folded(&entry?.file_name().to_string_lossy())))
-        .collect()
+/// The [`folded`] names in `dir` that have a `~`.
+fn tildes_in(dir: &Path, until: Instant) -> io::Result<HashSet<String>> {
+    let mut names = HashSet::new();
+    for entry in fs::read_dir(dir)? {
+        in_time(until)?;
+        let name = entry?.file_name();
+        let name = name.to_string_lossy();
+        if name.contains('~') {
+            names.insert(folded(&name));
+        }
+    }
+    Ok(names)
 }
 
 /// `name` as Windows compares it: without case, one character for one.
-fn folded(name: &str) -> String {
+pub(super) fn folded(name: &str) -> String {
     let upper = |c: char| {
         let mut upper = c.to_uppercase();
         upper.next().filter(|_| upper.next().is_none()).unwrap_or(c)
@@ -210,15 +400,24 @@ pub(super) fn open_regular(path: &Path) -> io::Result<(File, u64)> {
     }
 }
 
-/// Whether `part` can be one part of a file's path in a worktree.
-///
-/// U+FFFD stands for bytes that were lost when the name was decoded, so the
-/// name could open another file.
-fn is_name(part: &str) -> bool {
-    !matches!(part, "" | "." | "..")
-        && !part.eq_ignore_ascii_case(".git")
-        && !part.contains(['\0', char::REPLACEMENT_CHARACTER])
-        && (cfg!(unix) || is_windows_name(part))
+/// One part of a path as this system has it.
+#[cfg(unix)]
+type Part<'a> = &'a [u8];
+#[cfg(windows)]
+type Part<'a> = &'a str;
+
+/// `part` as one part of a file's path in a worktree, if it can be one.
+fn as_name(part: &[u8]) -> Option<Part<'_>> {
+    if matches!(part, b"" | b"." | b"..") || part.eq_ignore_ascii_case(b".git") || part.contains(&0)
+    {
+        return None;
+    }
+    #[cfg(unix)]
+    return Some(part);
+    #[cfg(windows)]
+    str::from_utf8(part)
+        .ok()
+        .filter(|part| is_windows_name(part))
 }
 
 /// Whether `part` can be a file's own name on Windows: `a.txt:s` is another
@@ -226,41 +425,54 @@ fn is_name(part: &str) -> bool {
 /// `git~1`, which is mostly the short name of `.git`, git refuses as well.
 /// Whether another part with a `~` is a file's own name, only the listing of
 /// its directory says ([`may_be_short_name`]).
+#[cfg(windows)]
 fn is_windows_name(part: &str) -> bool {
     !part.contains(|c: char| c.is_control() || r#"\:*?"<>|"#.contains(c))
         && !part.ends_with(['.', ' '])
         && !part.eq_ignore_ascii_case("git~1")
 }
 
-/// [`find`], with `between` called once at the moment at which a swapped
+/// [`find_bytes`], with `between` called once at the moment at which a swapped
 /// directory would matter most: see the two ways in the module's doc.
-fn find_after(root: &Path, rel: &str, between: &dyn Fn()) -> Result<Found, Blocked> {
-    let mut above: Vec<&str> = rel.split('/').collect();
-    match above.pop() {
-        Some(last) if is_name(last) && above.iter().all(|part| is_name(part)) => {
-            system::find(root, &above, last, between)
-        }
-        _ => Err(Blocked::Name),
-    }
+fn find_after(
+    root: &Path,
+    rel: &[u8],
+    until: Instant,
+    between: &dyn Fn(),
+) -> Result<Found, Blocked> {
+    let parts = rel.split(|&byte| byte == b'/').map(as_name);
+    let mut above: Vec<Part<'_>> = parts.collect::<Option<_>>().ok_or(Blocked::Name)?;
+    let last = above.pop().ok_or(Blocked::Name)?;
+    system::find(root, &above, last, until, between)
 }
 
 /// The path of the first `parts` for a message: `.` for the worktree itself.
-fn at(parts: &[&str]) -> String {
+fn at(parts: &[Part<'_>]) -> String {
     if parts.is_empty() {
-        ".".to_owned()
-    } else {
-        parts.join("/")
+        return ".".to_owned();
     }
+    #[cfg(unix)]
+    let parts = parts.iter().map(|part| String::from_utf8_lossy(part));
+    #[cfg(windows)]
+    let parts = parts.iter().copied();
+    parts.collect::<Vec<_>>().join("/")
+}
+
+/// Whether the time of the read is over, for a walk.
+fn walks_on(until: Instant) -> Result<(), Blocked> {
+    in_time(until).map_err(|_| Blocked::Late)
 }
 
 #[cfg(unix)]
 mod system {
+    use std::ffi::{OsStr, OsString};
     use std::os::fd::{AsFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
 
     use rustix::fs::{CWD, Dir, Mode, OFlags, openat, readlinkat};
     use rustix::io::Errno;
 
-    use super::{Blocked, File, Found, Path, at, io};
+    use super::{Blocked, File, Found, Instant, Part, Path, at, io, walks_on};
 
     const DIRECTORY: OFlags = OFlags::RDONLY
         .union(OFlags::DIRECTORY)
@@ -276,10 +488,17 @@ mod system {
         Ok(openat(CWD, path, ITSELF, Mode::empty())?.into())
     }
 
+    /// Puts `rel` behind the path `to`.
+    pub(super) fn push(to: &mut OsString, rel: &[u8]) {
+        to.push("/");
+        to.push(OsStr::from_bytes(rel));
+    }
+
     pub(super) fn find(
         root: &Path,
-        above: &[&str],
-        last: &str,
+        above: &[Part<'_>],
+        last: Part<'_>,
+        until: Instant,
         between: &dyn Fn(),
     ) -> Result<Found, Blocked> {
         let mut dir = match openat(CWD, root, DIRECTORY, Mode::empty()) {
@@ -291,6 +510,7 @@ mod system {
             Err(errno) => return Err(Blocked::Io(errno.into())),
         };
         for (depth, &part) in above.iter().enumerate() {
+            walks_on(until)?;
             dir = match openat(&dir, part, DIRECTORY, Mode::empty()) {
                 Ok(below) => below,
                 Err(_) if target(&dir, part).is_some() => {
@@ -306,7 +526,7 @@ mod system {
         last_part(&dir, last)
     }
 
-    fn last_part(dir: &OwnedFd, last: &str) -> Result<Found, Blocked> {
+    fn last_part(dir: &OwnedFd, last: Part<'_>) -> Result<Found, Blocked> {
         let file: File = match openat(dir, last, ITSELF, Mode::empty()) {
             Ok(file) => file.into(),
             Err(errno) => {
@@ -350,10 +570,14 @@ mod system {
 
 #[cfg(windows)]
 mod system {
+    use std::ffi::OsString;
     use std::os::windows::fs::OpenOptionsExt;
     use std::path::PathBuf;
 
-    use super::{Blocked, File, Found, Path, at, folded, fs, io, may_be_short_name, names_in};
+    use super::{
+        Blocked, File, Found, Instant, Part, Path, at, folded, fs, io, may_be_short_name,
+        tildes_in, walks_on,
+    };
 
     /// Windows `FILE_FLAG_OPEN_REPARSE_POINT`: a link is opened as itself.
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
@@ -365,18 +589,28 @@ mod system {
             .open(path)
     }
 
+    /// Puts `rel` behind the verbatim path `to`, in which only a `\` separates.
+    pub(super) fn push(to: &mut OsString, rel: &[u8]) {
+        // The root of a drive ends with one.
+        if !to.as_encoded_bytes().ends_with(b"\\") {
+            to.push("\\");
+        }
+        // A name that is not text was refused before.
+        to.push(String::from_utf8_lossy(rel).replace('/', "\\"));
+    }
+
     pub(super) fn find(
         root: &Path,
-        above: &[&str],
-        last: &str,
+        above: &[Part<'_>],
+        last: Part<'_>,
+        until: Instant,
         between: &dyn Fn(),
     ) -> Result<Found, Blocked> {
         // A worktree that is gone does not make its files deleted ones.
         fs::symlink_metadata(root)?;
-        if !leads_to(root, above, last)? {
+        let Some(path) = leads_to(root, above, last, until)? else {
             return Ok(Found::Gone);
-        }
-        let path = below(root, above).join(last);
+        };
         let looked_at = fs::symlink_metadata(&path);
         between();
         let found = match looked_at {
@@ -401,20 +635,24 @@ mod system {
             },
             Err(error) => gone(error)?,
         };
-        Ok(if leads_to(root, above, last)? {
-            found
-        } else {
-            Found::Gone
-        })
+        let still_there = leads_to(root, above, last, until)?;
+        Ok(still_there.map_or(Found::Gone, |_| found))
     }
 
-    /// Whether `last`, below the directories `above`, can be there under its own
-    /// name: no part is another file's short name. Fails with the first of the
-    /// root and the directories that is a link.
-    fn leads_to(root: &Path, above: &[&str], last: &str) -> Result<bool, Blocked> {
+    /// The path of `last`, below the directories `above`, if it can be there
+    /// under its own name: no part is another file's short name. Fails with the
+    /// first of the root and the directories that is a link.
+    fn leads_to(
+        root: &Path,
+        above: &[Part<'_>],
+        last: Part<'_>,
+        until: Instant,
+    ) -> Result<Option<PathBuf>, Blocked> {
+        let mut path = root.as_os_str().to_owned();
         for (depth, part) in above.iter().copied().chain([last]).enumerate() {
-            let dir = below(root, &above[..depth]);
-            match fs::symlink_metadata(&dir) {
+            walks_on(until)?;
+            let dir = Path::new(&path);
+            match fs::symlink_metadata(dir) {
                 Ok(meta) if meta.is_symlink() => {
                     return Err(Blocked::BehindLink {
                         at: at(&above[..depth]),
@@ -422,23 +660,21 @@ mod system {
                 }
                 Ok(_) => {}
                 // Nothing is below it, however many parts follow.
-                Err(error) => return gone(error).map(|_| false),
+                Err(error) => return gone(error).map(|_| None),
             }
-            if may_be_short_name(part) {
-                match names_in(&dir) {
+            if may_be_short_name(part.as_bytes()).is_some() {
+                match tildes_in(dir, until) {
                     Ok(names) if names.contains(&folded(part)) => {}
-                    Ok(_) => return Ok(false),
-                    Err(error) => return gone(error).map(|_| false),
+                    Ok(_) => return Ok(None),
+                    Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                        return Err(Blocked::Late);
+                    }
+                    Err(error) => return gone(error).map(|_| None),
                 }
             }
+            push(&mut path, part.as_bytes());
         }
-        Ok(true)
-    }
-
-    fn below(root: &Path, parts: &[&str]) -> PathBuf {
-        let mut path = root.to_path_buf();
-        path.extend(parts);
-        path
+        Ok(Some(path.into()))
     }
 
     /// `NotADirectory`: a file stands where a directory was looked for.
@@ -454,6 +690,7 @@ mod system {
 mod tests {
     use std::mem::DropGuard;
     use std::path::PathBuf;
+    use std::time::Duration;
 
     use super::*;
     use crate::git::test_support::{link_dir, write_file};
@@ -466,6 +703,21 @@ mod tests {
         write_file(&base, "tree/--output=x", "dash\n");
         write_file(&base, "out/secret.txt", "outside\n");
         (base.join("tree").canonicalize().unwrap(), guard)
+    }
+
+    fn soon() -> Instant {
+        Instant::now() + Duration::from_mins(1)
+    }
+
+    /// [`find`], with time enough.
+    fn seen(root: &Path, rel: &str) -> Result<Found, Blocked> {
+        find(root, rel, soon())
+    }
+
+    /// [`super::link_above`], as text.
+    fn link_above(rel: &str, known: &mut Known) -> Option<String> {
+        let at = super::link_above(rel.as_bytes(), known).unwrap();
+        at.map(|at| String::from_utf8(at.to_vec()).unwrap())
     }
 
     fn text(found: Result<Found, Blocked>) -> String {
@@ -485,17 +737,17 @@ mod tests {
     #[test]
     fn test_find_opens_what_is_inside_and_says_what_else_is_there() {
         let (root, _guard) = tree("inside-find");
-        assert_eq!(text(find(&root, "dir/a.txt")), "inside\n");
-        assert_eq!(text(find(&root, "--output=x")), "dash\n");
-        assert_eq!(text(find(&root, "dir")), "directory");
+        assert_eq!(text(seen(&root, "dir/a.txt")), "inside\n");
+        assert_eq!(text(seen(&root, "--output=x")), "dash\n");
+        assert_eq!(text(seen(&root, "dir")), "directory");
         std::fs::create_dir(root.join("empty")).unwrap();
-        assert_eq!(text(find(&root, "empty")), "empty directory");
-        assert_eq!(text(find(&root, "dir/none.txt")), "gone");
-        assert_eq!(text(find(&root, "none/a.txt")), "gone");
-        assert_eq!(text(find(&root, "dir/a.txt/below")), "gone");
+        assert_eq!(text(seen(&root, "empty")), "empty directory");
+        assert_eq!(text(seen(&root, "dir/none.txt")), "gone");
+        assert_eq!(text(seen(&root, "none/a.txt")), "gone");
+        assert_eq!(text(seen(&root, "dir/a.txt/below")), "gone");
         std::fs::rename(&root, root.with_file_name("moved")).unwrap();
         assert!(
-            matches!(find(&root, "dir/a.txt"), Err(Blocked::Io(_))),
+            matches!(seen(&root, "dir/a.txt"), Err(Blocked::Io(_))),
             "a worktree that is gone does not make its files deleted ones"
         );
     }
@@ -519,7 +771,7 @@ mod tests {
             "a\u{FFFD}b",
             absolute.as_str(),
         ] {
-            assert!(matches!(find(&root, name), Err(Blocked::Name)), "{name:?}");
+            assert!(matches!(seen(&root, name), Err(Blocked::Name)), "{name:?}");
         }
         #[cfg(windows)]
         for name in [
@@ -531,11 +783,11 @@ mod tests {
             "a*",
             "GIT~1/config",
         ] {
-            assert!(matches!(find(&root, name), Err(Blocked::Name)), "{name:?}");
+            assert!(matches!(seen(&root, name), Err(Blocked::Name)), "{name:?}");
         }
         #[cfg(windows)]
         for name in ["NUL", "dir/CON.txt", "com1"] {
-            assert_eq!(text(find(&root, name)), "gone", "{name}: no device answers");
+            assert_eq!(text(seen(&root, name)), "gone", "{name}: no device answers");
         }
     }
 
@@ -549,33 +801,38 @@ mod tests {
             "outside\n",
             "the control: the link does lead out"
         );
-        assert_eq!(text(find(&root, "away/secret.txt")), "behind away");
-        assert!(text(find(&root, "away")).starts_with("link to "));
-        let mut known = Known::default();
+        assert_eq!(text(seen(&root, "away/secret.txt")), "behind away");
+        assert!(text(seen(&root, "away")).starts_with("link to "));
+        let mut known = Known::of(root.clone(), soon());
         assert_eq!(
-            link_above(&root, "away/secret.txt", &mut known).as_deref(),
+            link_above("away/secret.txt", &mut known).as_deref(),
             Some("away")
         );
-        assert_eq!(link_above(&root, "dir/a.txt", &mut known), None);
+        assert_eq!(link_above("dir/a.txt", &mut known), None);
         assert_eq!(
-            link_above(&root, "away", &mut known),
+            link_above("away", &mut known),
             None,
             "the link itself is not behind one"
         );
         assert_eq!(
-            link_above(&root, "away/nested/", &mut known).as_deref(),
+            link_above("away/nested/", &mut known).as_deref(),
             Some("away"),
             "a directory, as git names a repository in the worktree"
         );
-        assert!(matches!(known.way(&root, "../out/a"), Way::NoName));
+        assert!(matches!(
+            known.way(b"../out/a").unwrap(),
+            Way::NoName(b"..")
+        ));
         #[cfg(windows)]
         for name in [r"\\host\share/x", "c:/x", "dir./x", r"away\x/y"] {
-            assert!(matches!(known.way(&root, name), Way::NoName), "{name}");
+            assert!(
+                matches!(known.way(name.as_bytes()).unwrap(), Way::NoName(_)),
+                "{name}"
+            );
         }
         #[cfg(windows)]
         assert_eq!(
             link_above(
-                &root,
                 &format!("{}/secret.txt", root.join("away").display()),
                 &mut known
             ),
@@ -586,13 +843,13 @@ mod tests {
         {
             std::os::unix::fs::symlink(out.join("secret.txt"), root.join("dir/one")).unwrap();
             assert_eq!(
-                text(find(&root, "dir/one")),
+                text(seen(&root, "dir/one")),
                 format!("link to {}", out.join("secret.txt").display())
             );
         }
         let linked = root.with_file_name("linked");
         link_dir(&out, &linked);
-        assert_eq!(text(find(&linked, "secret.txt")), "behind .");
+        assert_eq!(text(seen(&linked, "secret.txt")), "behind .");
         assert!(open_regular(&linked).is_err());
     }
 
@@ -619,10 +876,13 @@ mod tests {
         write_file(&root, "dir/b~1/c.txt", "below a tilde\n");
         link_dir(&root.join("dir"), &root.join("linked-directory"));
 
-        let mut known = Known::default();
+        let mut known = Known::of(root.clone(), soon());
         for name in ["a~1.txt", "A~1.TXT", "dir/B~1/c.txt"] {
-            assert!(text(find(&root, name)).contains("tilde\n"), "{name}");
-            assert!(matches!(known.way(&root, name), Way::Open), "{name}");
+            assert!(text(seen(&root, name)).contains("tilde\n"), "{name}");
+            assert!(
+                matches!(known.way(name.as_bytes()).unwrap(), Way::Open),
+                "{name}"
+            );
         }
         for (long, name, behind) in [
             (".env", "ENV~1", None),
@@ -633,32 +893,137 @@ mod tests {
             if has_short_name(&root, long, name).is_none() {
                 continue;
             }
-            assert_eq!(text(find(&root, name)), "gone", "{name}");
+            assert_eq!(text(seen(&root, name)), "gone", "{name}");
             assert!(
-                matches!(known.way(&root, name), Way::ShortName { link } if link == behind),
+                matches!(
+                    known.way(name.as_bytes()).unwrap(),
+                    Way::ShortName { link } if link == behind.map(str::as_bytes)
+                ),
                 "{name}"
             );
-            assert_eq!(link_above(&root, name, &mut known), None, "{name}");
+            assert_eq!(link_above(name, &mut known), None, "{name}");
         }
     }
 
-    /// Each part that is looked at is kept with all before it, so a small index
-    /// with one such name could take all memory.
+    /// A small index can have names with thousands of parts, so no more is looked
+    /// at and kept than is there.
     #[test]
     fn test_a_name_with_many_parts_costs_no_more_than_what_is_there() {
         let (root, _guard) = tree("inside-deep");
         let name = format!("dir/{}f", "a/".repeat(49_000));
-        let mut known = Known::default();
-        assert_eq!(link_above(&root, &name, &mut known), None);
-        assert_eq!(
-            known.links.len(),
-            2,
-            "`dir`, and the first that is not there"
-        );
-        assert_eq!(text(find(&root, &name)), "gone");
+        let mut known = Known::of(root.clone(), soon());
+        assert_eq!(link_above(&name, &mut known), None);
+        assert_eq!(known.len(), 2, "`dir`, and the first that is not there");
+        assert_eq!(text(seen(&root, &name)), "gone");
         let below_a_file = format!("dir/a.txt/{name}");
-        assert_eq!(link_above(&root, &below_a_file, &mut known), None);
-        assert_eq!(known.links.len(), 4);
+        assert_eq!(link_above(&below_a_file, &mut known), None);
+        assert_eq!(known.len(), 3, "and the first that is no directory");
+        // What was seen is not looked at again, wherever a name leaves the last.
+        for name in ["dir/a.txt", "dir/a/b", "dirt", "dir", "dir/a.txt/b"] {
+            assert_eq!(link_above(name, &mut known), None);
+        }
+        assert_eq!(known.len(), 3);
+    }
+
+    /// The folders of a repository can be thousands deep, and ten thousand names
+    /// of an index can lead through all of them.
+    #[test]
+    fn test_ten_thousand_names_in_the_deepest_folder_are_soon_looked_at() {
+        let (root, _guard) = tree("inside-deeper");
+        // Linux takes no path of more than 4,096 bytes, and Windows takes long to
+        // make one as deep.
+        let depth = match std::env::consts::OS {
+            "linux" => 1900,
+            "windows" => 1000,
+            _ => 400,
+        };
+        let deep = "a/".repeat(depth);
+        std::fs::create_dir_all(below(&root, deep.as_bytes())).unwrap();
+        let start = Instant::now();
+        let mut known = Known::of(root.clone(), soon());
+        for name in 0..10_000 {
+            // Every other one takes a way of its own.
+            let name = format!("{}{name}", &deep[..deep.len() - 2 * (name % 2)]);
+            assert_eq!(link_above(&name, &mut known), None);
+        }
+        assert_eq!(known.len(), depth);
+        assert!(known.held < 1024 * 1024, "{}", known.held);
+        println!("10,000 names of {depth} parts: {:?}", start.elapsed());
+        assert!(start.elapsed() < Duration::from_secs(10));
+
+        let start = Instant::now();
+        assert_eq!(text(seen(&root, &format!("{deep}none"))), "gone");
+        println!("one find: {:?}", start.elapsed());
+        assert!(start.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn test_what_is_known_is_forgotten_when_it_is_too_much() {
+        let (root, _guard) = tree("inside-forget");
+        let mut known = Known::of(root, soon());
+        for name in 0..100 {
+            assert_eq!(link_above(&format!("{name}/a"), &mut known), None);
+        }
+        assert_eq!(known.len(), 100);
+        assert!(known.held > 100 * KNOWN_DIR);
+        known.held = MAX_KNOWN + 1;
+        assert_eq!(link_above("dir/a.txt", &mut known), None);
+        assert_eq!(known.len(), 1);
+    }
+
+    /// A walk stops when the read ends, and what it says then is no answer.
+    #[test]
+    fn test_nothing_is_looked_at_after_the_end() {
+        let (root, _guard) = tree("inside-late");
+        let late = |rel| find(&root, rel, Instant::now());
+        assert!(matches!(late("dir/a.txt"), Err(Blocked::Late)));
+        assert!(matches!(late("none/a.txt"), Err(Blocked::Late)));
+        let mut known = Known::of(root.clone(), Instant::now());
+        let error = known.way(b"dir/a.txt").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
+
+    /// Git's names are bytes, and so are those of the file system.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_a_name_that_is_not_utf8_is_looked_at_by_its_bytes() {
+        use std::os::unix::ffi::OsStrExt;
+        let (root, _guard) = tree("inside-bytes");
+        let at = |rel: &[u8]| root.join(std::ffi::OsStr::from_bytes(rel));
+        std::fs::create_dir(at(b"d\xff")).unwrap();
+        std::fs::write(at(b"d\xff/f"), "bytes\n").unwrap();
+        link_dir(&root.join("dir"), &at(b"l\xff"));
+        let see = |rel| text(find_bytes(&root, rel, soon()));
+        assert_eq!(see(b"d\xff/f"), "bytes\n");
+        assert_eq!(see(b"d\xfe/f"), "gone");
+        assert_eq!(see(b"l\xff/a.txt"), "behind l\u{FFFD}");
+        let mut known = Known::of(root.clone(), soon());
+        assert!(matches!(known.way(b"d\xff/f").unwrap(), Way::Open));
+        assert!(matches!(
+            known.way(b"l\xff/a.txt").unwrap(),
+            Way::BehindLink(b"l\xff")
+        ));
+    }
+
+    /// Windows has no name for them, and is not asked for one.
+    #[cfg(windows)]
+    #[test]
+    fn test_a_name_that_is_not_utf8_is_not_looked_at() {
+        let (root, _guard) = tree("inside-bytes");
+        write_file(&root, "d\u{ff}/f", "another\n");
+        let mut known = Known::of(root.clone(), soon());
+        for (name, at) in [
+            (&b"d\xff/f"[..], &b"d\xff"[..]),
+            (b"dir/k\xff", b"dir/k\xff"),
+            (b"none/d/k\xff/f", b"none/d/k\xff"),
+        ] {
+            assert!(matches!(known.way(name).unwrap(), Way::NoName(no) if no == at));
+            assert!(matches!(
+                find_bytes(&root, name, soon()),
+                Err(Blocked::Name)
+            ));
+        }
+        assert_eq!(known.len(), 2, "`dir` and `none`");
     }
 
     /// The file is looked at, then its directory becomes a link to outside.
@@ -671,7 +1036,7 @@ mod tests {
             std::fs::rename(root.join("dir"), root.join("was")).unwrap();
             link_dir(&out, &root.join("dir"));
         };
-        let seen = text(find_after(&root, "dir/a.txt", &swap));
+        let seen = text(find_after(&root, b"dir/a.txt", soon(), &swap));
         assert!(
             ["inside\n", "behind dir"].contains(&seen.as_str()),
             "{seen}"
@@ -692,20 +1057,20 @@ mod tests {
             .status()
             .unwrap();
         assert!(made.success());
-        assert!(matches!(find(&root, "pipe"), Err(Blocked::NotAFile)));
+        assert!(matches!(seen(&root, "pipe"), Err(Blocked::NotAFile)));
         assert!(open_regular(&root.join("pipe")).is_err());
         // Elsewhere the temp directory's path may be too long for a socket.
         #[cfg(target_os = "linux")]
         {
             let _socket = std::os::unix::net::UnixListener::bind(root.join("socket")).unwrap();
-            assert!(matches!(find(&root, "socket"), Err(Blocked::NotAFile)));
+            assert!(matches!(seen(&root, "socket"), Err(Blocked::NotAFile)));
         }
     }
 
     #[test]
     fn test_read_at_most_reads_all_or_says_no() {
         let (root, _guard) = tree("inside-size");
-        let open = || match find(&root, "dir/a.txt") {
+        let open = || match seen(&root, "dir/a.txt") {
             Ok(Found::File { file, bytes }) => (file, bytes),
             _ => panic!("a file"),
         };

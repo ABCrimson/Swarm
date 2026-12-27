@@ -56,8 +56,22 @@
 //! ([`Sealed::leave_out`]), and what the commit has there is kept out of every
 //! `diff` ([`Sealed::keep_away`]).
 //!
+//! Windows has no name for bytes that are not UTF-8, and git makes one up and
+//! follows that. So there an entry with such a name is taken out of the copy
+//! too, and [`Sealed::nameless`] says which.
+//!
 //! The copy goes without the index's list of trees. Git takes a directory that
 //! it lists for unchanged, whatever its entries say.
+//!
+//! A few small objects can stand for more than git has memory for, and it holds
+//! what it reads whole. A tree can hold another one a hundred times, and that one
+//! the next: six of them make a folder of 10^12 files. So before git gets a tree
+//! to write out, it lists the names below it ([`Sealed::names_below`]), which
+//! takes it almost no memory, and is stopped when they are too many. That is so
+//! for the folders of a sparse index ([`Sealed::unfold`]) and for the base
+//! ([`super::changes`]). An object can be a short description of a very large
+//! one, so git may allocate only so much in one piece (`GIT_ALLOC_LIMIT`), and on
+//! Linux only so much altogether ([`super::cli`]).
 //!
 //! What this does not cover:
 //!
@@ -77,9 +91,10 @@
 //!   Windows lets not everybody make one. Git goes through it for the repository
 //!   of a folder that it does not know, when the `.git` there is one or names a
 //!   path through one.
-//! - A directory whose name is not UTF-8 is looked for by what is left of the name
-//!   once it is decoded. So a link that took its place is not seen, and git
-//!   follows it.
+//! - Git can be kept at work for as long as a read may last: by thousands of
+//!   files that it compares to find a renamed one, or by folders without a file
+//!   that hold one another. How much memory it takes altogether is bounded on
+//!   Linux only.
 //! - Something that runs at the same time can swap a directory for a link while
 //!   git runs, or put a folder with a `.git` in the place of a file between the
 //!   refresh and a later run, which then goes there.
@@ -91,7 +106,7 @@
 //!   crash is the git process's and not this one's.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt::Display;
 use std::fs::{self, DirBuilder, File, FileType};
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
@@ -102,9 +117,11 @@ use std::time::{Duration, Instant, SystemTime};
 use uuid::Uuid;
 
 use super::cli::{
-    self, Bounded, Bounds, Env, GitCapability, GitOutput, READ_TIMEOUT, SCAN_TIMEOUT, args_in,
+    self, Bounded, Bounds, Each, Env, GitCapability, GitOutput, READ_TIMEOUT, SCAN_TIMEOUT, args_in,
 };
-use super::index_file::{self, ASSUME_VALID};
+use super::index_file::{
+    self, ASSUME_VALID, Entry, MAX_HELD, MAX_PATH, MAX_WRITTEN, Room, hexadecimal, wrong_name,
+};
 use super::inside::{self, Blocked, Found, Known, Way, open_regular, read_at_most};
 use super::repo::{self, Location};
 use crate::error::AppError;
@@ -113,14 +130,25 @@ use crate::error::AppError;
 pub(super) const NOT_A_WORKTREE: &str =
     "This Thread's Folder Is No Longer A Git Worktree, So Its Files Cannot Be Compared.";
 
+/// What a person reads when git would have to hold more names than it may.
+pub(super) const TOO_MANY: &str =
+    "This Thread's Repository Stands For Too Many Files, So They Cannot Be Compared.";
+
 /// The largest index that is copied, and the largest shared part of one.
 const MAX_INDEX: u64 = 512 * 1024 * 1024;
 
-/// The most that the names of an index may take: no more than it does itself.
-const MAX_NAMES: usize = 512 * 1024 * 1024;
-
 /// How much of an index is copied between two looks at the clock.
 const COPY_PIECE: u64 = 1024 * 1024;
+
+/// The most that git may allocate in one piece, beside what it needs for the
+/// index: an object of the repository, or a file of the worktree. A few
+/// kilobytes can stand for an object of any size.
+const MAX_PIECE: u64 = 256 * 1024 * 1024;
+
+/// How many times its own size git may allocate for the index in one piece. It
+/// takes a third more than the size of one in version 2, and in version 4 an
+/// entry is shorter.
+const INDEX_IN_MEMORY: u64 = 4;
 
 /// The largest `info/exclude` and `info/attributes` that are copied.
 const MAX_INFO: u64 = 1024 * 1024;
@@ -224,52 +252,83 @@ pub(super) struct Sealed {
     sha256: bool,
     submodules: Vec<Submodule>,
     replaced: Vec<String>,
+    nameless: Vec<String>,
     /// The environment of every run, but for the repository's objects.
     env: Vec<(&'static str, OsString)>,
     /// The repository's objects, as `GIT_ALTERNATE_OBJECT_DIRECTORIES` takes them.
     objects: OsString,
     /// Pathspecs for what no `diff` is to look at.
-    kept_away: Vec<String>,
+    kept_away: Vec<Vec<u8>>,
     until: Instant,
 }
 
 /// The names of an index that git must not follow.
 struct Astray {
-    /// The worktree's canonical root.
-    root: PathBuf,
     known: Known,
     /// Each with a NUL after it.
     names: Vec<u8>,
-    /// Whether a directory is on the disk that the index has as one entry. Git
-    /// then puts all names below it in the entry's place.
-    is_hiding_more: bool,
-    until: Instant,
+    /// Those of them that this system does not have; lossy UTF-8.
+    nameless: Vec<String>,
+    /// The entries that stand for a whole folder: its path with a `/` behind it,
+    /// and the name of its tree.
+    folders: Vec<(Vec<u8>, String)>,
+    /// For all that git makes of the index, its shared part and its folders.
+    written: Room,
+    /// For all that is kept here.
+    held: Room,
 }
 
 impl Astray {
     fn of(root: PathBuf, until: Instant) -> Self {
         Self {
-            root,
-            known: Known::default(),
+            known: Known::of(root, until),
             names: Vec::new(),
-            is_hiding_more: false,
-            until,
+            nameless: Vec::new(),
+            folders: Vec::new(),
+            written: Room::new(MAX_WRITTEN),
+            held: Room::new(MAX_HELD),
         }
     }
 
-    /// Fails only when the time of the read is over: `TimedOut`.
-    fn look_at(&mut self, name: &[u8]) -> io::Result<()> {
-        if Instant::now() >= self.until {
-            return Err(io::ErrorKind::TimedOut.into());
+    /// Looks at an entry of an index.
+    fn read(&mut self, path: &[u8], entry: Entry, oid: &[u8]) -> io::Result<()> {
+        if path.is_empty() {
+            // It has its name in the shared part.
+            return Ok(());
         }
-        let text = String::from_utf8_lossy(name);
-        if !matches!(self.known.way(&self.root, &text), Way::Open) {
-            self.names.extend_from_slice(name);
-            self.names.push(0);
-        } else if text.ends_with('/') && fs::symlink_metadata(self.root.join(&*text)).is_ok() {
-            self.is_hiding_more = true;
+        if !entry.is_folder() {
+            return self.look_at(path);
+        }
+        self.keep(path.len() + 2 * oid.len())?;
+        self.folders.push((path.to_owned(), hexadecimal(oid)));
+        Ok(())
+    }
+
+    /// Fails when the time of the read is over (`TimedOut`), or when there are
+    /// too many names that lead away.
+    fn look_at(&mut self, name: &[u8]) -> io::Result<()> {
+        let is_nameless = match self.known.way(name)? {
+            Way::Open => return Ok(()),
+            Way::NoName(_) => true,
+            Way::BehindLink(_) | Way::ShortName { .. } => false,
+        };
+        self.keep(name.len() * (1 + usize::from(is_nameless)))?;
+        self.names.extend_from_slice(name);
+        self.names.push(0);
+        if is_nameless {
+            self.nameless
+                .push(String::from_utf8_lossy(name).into_owned());
         }
         Ok(())
+    }
+
+    fn keep(&mut self, len: usize) -> io::Result<()> {
+        if self.held.has_name(len) {
+            return Ok(());
+        }
+        Err(index_file::too_many(
+            "too many of its names lead away from the worktree",
+        ))
     }
 }
 
@@ -290,7 +349,8 @@ impl Sealed {
     /// # Errors
     ///
     /// * [`AppError::ThreadRead`] with [`NOT_A_WORKTREE`]: `worktree` is not the
-    ///   root of a worktree.
+    ///   root of a worktree; with [`TOO_MANY`]: its index stands for more files
+    ///   than git may be given.
     /// * [`AppError::GitTimeout`]: `until` came first.
     /// * [`AppError::Git`]: git could not read the repository, or the private
     ///   directory could not be made.
@@ -303,27 +363,123 @@ impl Sealed {
 
     /// Takes the names of `astray` out of the copied index, before git looks for
     /// any file of it.
-    fn leave_out(&self, mut astray: Astray) -> Result<(), AppError> {
-        if astray.is_hiding_more {
-            let listed = self.run(
-                &[&UNSEEN[..], &["ls-files", "-z"]].concat(),
-                None,
-                MAX_NAMES,
-            )?;
-            if listed.cut || !listed.output.success() {
-                return Err(refused("ls-files", &listed.output));
-            }
-            astray.names.clear();
-            for name in listed.output.stdout.split(|&byte| byte == 0) {
-                astray
-                    .look_at(name)
-                    .map_err(|_| late("ls-files".to_owned()))?;
-            }
-        }
+    fn leave_out(&mut self, mut astray: Astray) -> Result<(), AppError> {
+        self.unfold(&mut astray)?;
+        self.nameless = astray.nameless;
         if astray.names.is_empty() {
             return Ok(());
         }
         self.take_out(&astray.names)
+    }
+
+    /// Looks at every name that the folders of a sparse index stand for. Git puts
+    /// all of them in the place of each folder when it loads such an index, and a
+    /// few small trees can stand for more than it has memory for. So they are
+    /// counted before it loads the copy.
+    fn unfold(&self, astray: &mut Astray) -> Result<(), AppError> {
+        let folders = std::mem::take(&mut astray.folders);
+        if folders.is_empty() {
+            return Ok(());
+        }
+        // A folder whose tree is not there stands for nothing, for git too.
+        let oids: String = folders.iter().flat_map(|(_, oid)| [oid, "\n"]).collect();
+        let ask = ["cat-file", "--batch-check=%(objecttype)"];
+        let most = folders.len().saturating_mul(MAX_OBJECT_NAME);
+        let kinds = self.run(&ask, Some(oids.as_bytes()), most)?;
+        if kinds.cut || !kinds.output.success() {
+            return Err(unfinished("cat-file", &kinds));
+        }
+        // One tree of all the folders, each with its number for a name.
+        let kinds = kinds.output.stdout.split(|&byte| byte == b'\n');
+        let list: Vec<String> = folders
+            .iter()
+            .zip(kinds)
+            .enumerate()
+            .filter(|(_, (_, kind))| *kind == b"tree")
+            .map(|(at, ((_, oid), _))| format!("040000 tree {oid}\t{at}\0"))
+            .collect();
+        let make = ["mktree", "-z", "--missing"];
+        let made = self.run(&make, Some(list.concat().as_bytes()), MAX_OBJECT_NAME)?;
+        if made.cut || !made.output.success() {
+            return Err(unfinished("mktree", &made));
+        }
+        let mut path = Vec::new();
+        let listed = self.names_below(&made.output.stdout_trimmed(), &mut |name| {
+            let mut parts = name.splitn(2, |&byte| byte == b'/');
+            let folder = parts
+                .next()
+                .and_then(|at| str::from_utf8(at).ok()?.parse().ok());
+            let folder = folder.and_then(|at: usize| folders.get(at));
+            let (Some((folder, _)), Some(rest)) = (folder, parts.next()) else {
+                return Err(AppError::Git("unexpected `git ls-tree` record".to_owned()));
+            };
+            if !astray.written.has_entry(folder.len() + rest.len()) {
+                return Err(too_many());
+            }
+            path.clear();
+            path.extend_from_slice(folder);
+            path.extend_from_slice(rest);
+            if let Some(why) = wrong_name(&path, folder.len(), false) {
+                return Err(incomparable(&why));
+            }
+            astray.look_at(&path).map_err(|why| not_read(&why))
+        })?;
+        if listed.output.success() {
+            Ok(())
+        } else {
+            Err(refused("ls-tree", &listed.output))
+        }
+    }
+
+    /// Gives `each` the path of every file below `tree`, without looking at any.
+    /// Git writes them as it comes to them, and holds only the trees above one. A
+    /// failure of git is in the answer, and one of `each` is the error.
+    pub(super) fn names_below(
+        &self,
+        tree: &str,
+        each: &mut dyn FnMut(&[u8]) -> Result<(), AppError>,
+    ) -> Result<Bounded, AppError> {
+        self.stream(&["ls-tree", "-r", "-z", "--name-only", tree], each)
+    }
+
+    /// Runs git as [`Self::run`] does, and gives `each` every part of its output
+    /// that a NUL ends, as it comes. None of it is kept. An output that did not
+    /// come to its end is an error.
+    pub(super) fn stream(
+        &self,
+        args: &[&str],
+        each: &mut dyn FnMut(&[u8]) -> Result<(), AppError>,
+    ) -> Result<Bounded, AppError> {
+        let mut part = Vec::new();
+        let mut failed = None;
+        let mut take = |piece: &[u8]| {
+            for bytes in piece.split_inclusive(|&byte| byte == 0) {
+                part.extend_from_slice(bytes);
+                let taken = if part.pop_if(|last| *last == 0).is_some() {
+                    let taken = each(&part);
+                    part.clear();
+                    taken
+                } else if part.len() > MAX_PATH {
+                    Err(incomparable(&"a name in the repository is too long"))
+                } else {
+                    Ok(())
+                };
+                if let Err(error) = taken {
+                    failed = Some(error);
+                    return false;
+                }
+            }
+            true
+        };
+        let ran = self.start(args, None, usize::MAX, SCAN_TIMEOUT, Some(&mut take))?;
+        if let Some(error) = failed {
+            return Err(error);
+        }
+        match (ran.cut, self.time_left().is_zero()) {
+            (false, _) => Ok(ran),
+            (true, true) => Err(late(cli::subcommand(args))),
+            (true, false) => Err(unfinished(&cli::subcommand(args), &ran)),
+        }
     }
 
     /// Refreshes the copied index, and makes it one with which git looks for no
@@ -341,7 +497,10 @@ impl Sealed {
             "--really-refresh",
         ];
         let refreshed = self.run(&refresh, None, max_refresh)?;
-        if refreshed.cut || !matches!(refreshed.output.status.code(), Some(0 | 1)) {
+        if refreshed.cut {
+            return Err(too_many());
+        }
+        if !matches!(refreshed.output.status.code(), Some(0 | 1)) {
             return Err(refused("update-index", &refreshed.output));
         }
         let listed = self.set_marks()?;
@@ -354,16 +513,15 @@ impl Sealed {
                 continue;
             };
             self.in_time()?;
-            let is_empty = match str::from_utf8(path).map(|path| inside::find(&self.root, path)) {
-                Ok(Ok(Found::Directory { is_empty })) => is_empty,
+            let is_empty = match inside::find_bytes(&self.root, path, self.until) {
+                Ok(Found::Directory { is_empty }) => is_empty,
                 // Nobody knows what is there.
-                Err(_) | Ok(Err(Blocked::Name | Blocked::Io(_))) => false,
+                Err(Blocked::Name | Blocked::Io(_)) => false,
+                Err(Blocked::Late) => return Err(late("update-index".to_owned())),
                 // A sparse checkout leaves it out.
-                Ok(Ok(Found::Gone)) if sides.iter().all(|(_, side)| side.is_skipped) => continue,
-                Ok(
-                    found @ (Ok(Found::File { .. } | Found::Link { .. } | Found::Gone)
-                    | Err(Blocked::BehindLink { .. } | Blocked::NotAFile)),
-                ) => {
+                Ok(Found::Gone) if sides.iter().all(|(_, side)| side.is_skipped) => continue,
+                found @ (Ok(Found::File { .. } | Found::Link { .. } | Found::Gone)
+                | Err(Blocked::BehindLink { .. } | Blocked::NotAFile)) => {
                     if matches!(found, Ok(Found::File { .. } | Found::Link { .. })) {
                         self.replaced
                             .push(String::from_utf8_lossy(path).into_owned());
@@ -383,10 +541,13 @@ impl Sealed {
                     .find_map(|says| line.strip_suffix(*says))
             })
             .chain(listed.with_line_feed.iter().map(Vec::as_slice));
-        let mut folders = Folders::of(&self.toplevel);
+        let mut folders = Folders::of(&self.toplevel, self.root.clone(), self.until);
         for path in differing {
             self.in_time()?;
-            if folders.has_one_or_a_link_above(path) {
+            if folders
+                .has_one_or_a_link_above(path)
+                .map_err(|why| not_read(&why))?
+            {
                 gone.push(path);
             }
         }
@@ -418,8 +579,10 @@ impl Sealed {
             .open(self.private.0.join("index"))?;
         let meta = index.metadata()?;
         let oid_len = oid_len(self.sha256);
-        let listed = index_file::submodules(BufReader::new(&index), meta.len(), oid_len)
-            .map_err(|why| incomparable(&why))?;
+        let held = &mut Room::new(MAX_HELD);
+        let file = BufReader::new(&index);
+        let listed = index_file::submodules(file, meta.len(), oid_len, self.until, held)
+            .map_err(|why| not_read(&why))?;
         let submodules = listed.submodules.iter().map(|(_, entry)| entry);
         for entry in submodules.filter(|entry| entry.flags & ASSUME_VALID == 0) {
             index.seek(SeekFrom::Start(entry.flags_at))?;
@@ -443,16 +606,16 @@ impl Sealed {
         let take_out = [&UNSEEN[..], &take_out, &["--force-remove", "--stdin"]].concat();
         let ran = self.run(&take_out, Some(paths), MAX_SILENCE)?;
         if ran.cut || !ran.output.success() || is_ignored(&ran.output) {
-            return Err(refused("update-index", &ran.output));
+            return Err(unfinished("update-index", &ran));
         }
         let index = File::open(self.private.0.join("index"))?;
         let bytes = index.metadata()?.len();
         let names: HashSet<&[u8]> = paths.split(|&byte| byte == 0).collect();
         let index = BufReader::new(index);
-        match index_file::has_one_of(index, bytes, oid_len(self.sha256), &names) {
+        match index_file::has_one_of(index, bytes, oid_len(self.sha256), self.until, &names) {
             Ok(false) => Ok(()),
             Ok(true) => Err(incomparable(&"git did not take a name out of it")),
-            Err(why) => Err(incomparable(&why)),
+            Err(why) => Err(not_read(&why)),
         }
     }
 
@@ -467,6 +630,12 @@ impl Sealed {
     /// does not know, unless an ignore file names them.
     pub(super) fn replaced(&self) -> &[String] {
         &self.replaced
+    }
+
+    /// The names of the index that this system does not have, lossy UTF-8. Git
+    /// would make up another one and look for that, so it was not given them.
+    pub(super) fn nameless(&self) -> &[String] {
+        &self.nameless
     }
 
     /// Everything of [`Self::open`] but what git does to the copied index, and
@@ -493,7 +662,8 @@ impl Sealed {
         for name in ["exclude", "attributes"] {
             copy_info(&location.common_dir, dir, name)?;
         }
-        copy_index(&location.git_dir, dir, sha256, &mut astray)?;
+        let index_bytes = copy_index(&location.git_dir, dir, sha256, until, &mut astray)?;
+        let most = MAX_PIECE + INDEX_IN_MEMORY * index_bytes;
 
         let mut env = vec![
             ("GIT_DIR", dir.into()),
@@ -505,6 +675,7 @@ impl Sealed {
             ("GIT_LITERAL_PATHSPECS", "1".into()),
             ("GIT_NO_REPLACE_OBJECTS", "1".into()),
             ("GIT_PAGER", "cat".into()),
+            ("GIT_ALLOC_LIMIT", most.to_string().into()),
         ];
         env.extend(no_fetch());
         let sealed = Self {
@@ -516,6 +687,7 @@ impl Sealed {
             sha256,
             submodules: Vec::new(),
             replaced: Vec::new(),
+            nameless: Vec::new(),
             env,
             kept_away: Vec::new(),
             until,
@@ -539,19 +711,19 @@ impl Sealed {
         if args.first() == Some(&"hash-object") && args.contains(&"-w") {
             // What is there already is not written, and would get a new time.
             let name_only: Vec<&str> = args.iter().copied().filter(|&arg| arg != "-w").collect();
-            let named = self.start(&name_only, stdin, max_stdout, SCAN_TIMEOUT)?;
+            let named = self.start(&name_only, stdin, max_stdout, SCAN_TIMEOUT, None)?;
             let is_there = ["cat-file", "-e", &named.output.stdout_trimmed()];
             if named.cut
                 || !named.output.success()
                 || self
-                    .start(&is_there, None, MAX_OBJECT_NAME, SCAN_TIMEOUT)?
+                    .start(&is_there, None, MAX_OBJECT_NAME, SCAN_TIMEOUT, None)?
                     .output
                     .success()
             {
                 return Ok(named);
             }
         }
-        self.start(args, stdin, max_stdout, SCAN_TIMEOUT)
+        self.start(args, stdin, max_stdout, SCAN_TIMEOUT, None)
     }
 
     /// [`Self::run`] without standard input, stopped after `limit` if that
@@ -562,7 +734,7 @@ impl Sealed {
         args: &[&str],
         max_stdout: usize,
     ) -> Result<Bounded, AppError> {
-        self.start(args, None, max_stdout, limit)
+        self.start(args, None, max_stdout, limit, None)
     }
 
     fn start(
@@ -571,41 +743,93 @@ impl Sealed {
         stdin: Option<&[u8]>,
         max_stdout: usize,
         limit: Duration,
+        each: Option<Each<'_>>,
     ) -> Result<Bounded, AppError> {
         let command = cli::subcommand(args);
         let mut args = args.to_vec();
         let mut env = self.env.clone();
+        let is_kept_away = command == "diff" && !self.kept_away.is_empty();
         if command == "diff" {
             args.insert(1, "--ignore-submodules=dirty");
-            if !self.kept_away.is_empty() {
-                args.extend(self.kept_away.iter().map(String::as_str));
-                env.push(("GIT_LITERAL_PATHSPECS", "0".into()));
+        }
+        if is_kept_away {
+            env.push(("GIT_LITERAL_PATHSPECS", "0".into()));
+            if cfg!(windows) {
+                args.insert(1, "--stdin");
             }
         }
-        if command != "write-tree" {
+        if command == "check-ignore" {
+            // It knows no literal pathspecs, and takes no pattern for one anyway.
+            env.push(("GIT_LITERAL_PATHSPECS", "0".into()));
+        }
+        // These write objects, and see none of the repository's.
+        if !matches!(command.as_str(), "write-tree" | "mktree") {
             env.push(("GIT_ALTERNATE_OBJECT_DIRECTORIES", self.objects.clone()));
         }
+        let args = args_in(&self.toplevel, &args);
+        #[cfg_attr(windows, expect(unused_mut, reason = "the unix arm adds to it"))]
+        let mut args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
+        #[cfg_attr(unix, expect(unused_mut, reason = "the windows arm sets it"))]
+        let mut stdin = stdin;
+        #[cfg(unix)]
+        if is_kept_away {
+            use std::os::unix::ffi::OsStringExt;
+            args.extend(self.kept_away.iter().cloned().map(OsString::from_vec));
+        }
+        #[cfg(windows)]
+        let lines =
+            is_kept_away.then(|| [b"--".as_slice(), &self.kept_away.join(&b'\n')].join(&b'\n'));
+        #[cfg(windows)]
+        if let Some(lines) = &lines {
+            stdin = Some(lines);
+        }
         bounded(
-            &args_in(&self.toplevel, &args),
+            &args,
             &Bounds {
                 env: Env::Own(&env),
                 stdin,
                 max_stdout,
                 timeout: limit.min(self.time_left()),
             },
+            each,
         )
     }
 
-    /// From here on no `diff`, whose arguments must end with `--`, looks at what
-    /// is below `directories`, neither for a file nor for an attribute.
-    pub(super) fn keep_away<'dir>(&mut self, directories: impl IntoIterator<Item = &'dir String>) {
-        let but = |directory| format!(":(top,exclude,literal){directory}/");
-        self.kept_away = directories.into_iter().map(but).collect();
+    /// From here on no `diff`, whose arguments must end with `--`, looks at any of
+    /// `paths` or what is below them, neither for a file nor for an attribute. A
+    /// path that ends in `/` is only what is below it.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::Git`]: git cannot be told one of them on this system.
+    pub(super) fn keep_away(
+        &mut self,
+        paths: impl IntoIterator<Item = Vec<u8>>,
+    ) -> Result<(), AppError> {
+        self.kept_away.clear();
+        for path in paths {
+            // On Windows an argument is text, and these need not be. So git gets
+            // them as lines there, and strips a CR before the line feed too.
+            if cfg!(windows) && path.iter().any(|byte| matches!(byte, b'\n' | b'\r')) {
+                let path = String::from_utf8_lossy(&path);
+                return Err(AppError::Git(format!(
+                    "{path:?} of the first commit cannot be left out here"
+                )));
+            }
+            let but = b":(top,exclude,literal)".as_slice();
+            self.kept_away.push([but, &path].concat());
+        }
+        Ok(())
     }
 
     /// What is left until the end of the read; zero once it is over.
     pub(super) fn time_left(&self) -> Duration {
         self.until.saturating_duration_since(Instant::now())
+    }
+
+    /// The end of the read.
+    pub(super) const fn until(&self) -> Instant {
+        self.until
     }
 
     /// Forgets the copied index: the next `update-index --add` makes one of its
@@ -703,11 +927,15 @@ fn sweep(temp: &Path, now: SystemTime) {
 
 /// [`cli::run_bounded`], whose timeout is reported as that of the whole read,
 /// not as the rest of the time that happened to be left.
-fn bounded(args: &[String], bounds: &Bounds<'_>) -> Result<Bounded, AppError> {
-    let ran = if bounds.timeout.is_zero() {
-        Err(late(cli::subcommand(args)))
-    } else {
-        cli::run_bounded(args, bounds)
+fn bounded(
+    args: &[impl AsRef<OsStr>],
+    bounds: &Bounds<'_>,
+    each: Option<Each<'_>>,
+) -> Result<Bounded, AppError> {
+    let ran = match each {
+        _ if bounds.timeout.is_zero() => Err(late(cli::subcommand(args))),
+        Some(each) => cli::run_streamed(args, bounds, each),
+        None => cli::run_bounded(args, bounds),
     };
     ran.map_err(|error| match error {
         AppError::GitTimeout { command, .. } => late(command),
@@ -715,7 +943,7 @@ fn bounded(args: &[String], bounds: &Bounds<'_>) -> Result<Bounded, AppError> {
     })
 }
 
-fn late(command: String) -> AppError {
+pub(super) fn late(command: String) -> AppError {
     AppError::GitTimeout {
         command,
         timeout: SCAN_TIMEOUT,
@@ -724,6 +952,29 @@ fn late(command: String) -> AppError {
 
 pub(super) fn refused(command: &str, output: &GitOutput) -> AppError {
     AppError::Git(format!("`git {command}` failed: {}", output.stderr.trim()))
+}
+
+/// The error of a git that failed, or whose output was not read to its end.
+pub(super) fn unfinished(command: &str, ran: &Bounded) -> AppError {
+    if ran.cut {
+        return AppError::Git(format!("`git {command}` wrote more than is read of it"));
+    }
+    refused(command, &ran.output)
+}
+
+/// The error of a read that would make git hold too many names.
+pub(super) fn too_many() -> AppError {
+    AppError::ThreadRead(TOO_MANY.to_owned())
+}
+
+/// Why the copied index was not read to its end, or its names not looked at.
+fn not_read(why: &io::Error) -> AppError {
+    match why.kind() {
+        // The run that the copy is for.
+        io::ErrorKind::TimedOut => late("update-index".to_owned()),
+        io::ErrorKind::FileTooLarge => too_many(),
+        _ => incomparable(why),
+    }
 }
 
 /// Why no worktree can be compared by the copied index.
@@ -751,57 +1002,39 @@ pub(super) fn is_ignored(output: &GitOutput) -> bool {
 /// paths: on Windows `a.` is `a` then, and a junction is a folder.
 struct Folders<'a> {
     toplevel: &'a Path,
-    /// Whether a directory is a link; `None` when nothing is there.
-    links: HashMap<PathBuf, Option<bool>>,
+    known: Known,
     /// Whether a directory has a folder in it, or may have one.
     with_folders: HashMap<PathBuf, bool>,
 }
 
 impl<'a> Folders<'a> {
-    fn of(toplevel: &'a Path) -> Self {
+    fn of(toplevel: &'a Path, root: PathBuf, until: Instant) -> Self {
         Self {
             toplevel,
-            links: HashMap::new(),
+            known: Known::of(root, until),
             with_folders: HashMap::new(),
         }
     }
 
     /// Whether at `path`, that of an entry of the index that is no submodule,
     /// git would look for a repository, because a folder is there, or would go
-    /// through a link.
-    fn has_one_or_a_link_above(&mut self, path: &[u8]) -> bool {
+    /// through a link. Fails only when the time of the read is over.
+    fn has_one_or_a_link_above(&mut self, path: &[u8]) -> io::Result<bool> {
+        if !matches!(self.known.way(path)?, Way::Open) {
+            return Ok(true);
+        }
         #[cfg(unix)]
-        let path: &Path =
-            <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(path).as_ref();
+        let path: &Path = <OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(path).as_ref();
         // What git makes of other bytes there is not known here.
         #[cfg(windows)]
         let Ok(path) = str::from_utf8(path).map(Path::new) else {
-            return true;
+            return Ok(true);
         };
-        let mut above: Vec<&Path> = path.ancestors().skip(1).collect();
-        // The last one is the worktree itself.
-        above.pop();
-        while let Some(dir) = above.pop() {
-            match self.is_link(dir) {
-                Some(false) => {}
-                Some(true) => return true,
-                None => return false,
-            }
-        }
         // Thousands of files may be gone, and one look at their directory is
         // enough for them.
-        path.parent().is_none_or(|dir| self.has_folders(dir))
+        Ok(path.parent().is_none_or(|dir| self.has_folders(dir))
             && fs::symlink_metadata(self.toplevel.join(path))
-                .is_ok_and(|meta| is_folder(meta.file_type()))
-    }
-
-    fn is_link(&mut self, dir: &Path) -> Option<bool> {
-        self.links.get(dir).copied().unwrap_or_else(|| {
-            let meta = fs::symlink_metadata(self.toplevel.join(dir)).ok();
-            let is_link = meta.map(|meta| meta.is_symlink());
-            self.links.insert(dir.to_owned(), is_link);
-            is_link
-        })
+                .is_ok_and(|meta| is_folder(meta.file_type())))
     }
 
     fn has_folders(&mut self, dir: &Path) -> bool {
@@ -873,6 +1106,7 @@ fn ask(toplevel: &Path, until: Instant, args: &[&str]) -> Result<GitOutput, AppE
             max_stdout: MAX_ANSWER,
             timeout: time_left.min(READ_TIMEOUT),
         },
+        None,
     )?;
     if asked.cut {
         return Err(AppError::Git(format!(
@@ -1028,31 +1262,33 @@ fn copy_info(common_dir: &Path, dir: &Path, name: &str) -> Result<(), AppError> 
 
 /// Copies the index in `git_dir`, if there is one, and the shared part of a split
 /// one, without their lists of trees, and shows `astray` every name in them.
+/// Returns how large the copies are together.
 fn copy_index(
     git_dir: &Path,
     dir: &Path,
     sha256: bool,
+    until: Instant,
     astray: &mut Astray,
-) -> Result<(), AppError> {
+) -> Result<u64, AppError> {
     let index = git_dir.join("index");
     let copy = dir.join("index");
-    if !copy_aged(&index, &copy, astray.until)? {
-        return Ok(());
-    }
-    let Some(shared) = read_copy(&copy, &index, sha256, astray)? else {
-        return Ok(());
+    let Some(bytes) = copy_aged(&index, &copy, until)? else {
+        return Ok(0);
+    };
+    let Some(shared) = read_copy(&copy, &index, sha256, until, astray)? else {
+        return Ok(bytes);
     };
     let name = format!("sharedindex.{shared}");
     let from = git_dir.join(&name);
     let copy = dir.join(name);
-    if !copy_aged(&from, &copy, astray.until)? {
+    let Some(shared_bytes) = copy_aged(&from, &copy, until)? else {
         return Err(AppError::Git(format!(
             "{} is missing, which the index is a part of",
             from.display()
         )));
-    }
-    match read_copy(&copy, &from, sha256, astray)? {
-        None => Ok(()),
+    };
+    match read_copy(&copy, &from, sha256, until, astray)? {
+        None => Ok(bytes + shared_bytes),
         Some(_) => Err(AppError::Git(format!(
             "{} is no shared part: it is split itself",
             from.display()
@@ -1071,19 +1307,19 @@ fn read_copy(
     copy: &Path,
     original: &Path,
     sha256: bool,
+    until: Instant,
     astray: &mut Astray,
 ) -> Result<Option<String>, AppError> {
     let mut file = File::options().read(true).write(true).open(copy)?;
     let bytes = file.metadata()?.len();
-    let look_at = |name: &[u8], _| match name {
-        // It has its name in the shared part.
-        [] => Ok(()),
-        name => astray.look_at(name),
-    };
-    let read = index_file::read_through(BufReader::new(&file), bytes, oid_len(sha256), look_at);
+    let mut written = std::mem::replace(&mut astray.written, Room::new(0));
+    let index = BufReader::new(&file);
+    let look_at = |path: &[u8], entry, oid: &[u8]| astray.read(path, entry, oid);
+    let oid_len = oid_len(sha256);
+    let read = index_file::read_through(index, bytes, oid_len, until, &mut written, look_at);
+    astray.written = written;
     let read = read.map_err(|why| match why.kind() {
-        // The run that this copy is for.
-        io::ErrorKind::TimedOut => late("update-index".to_owned()),
+        io::ErrorKind::TimedOut | io::ErrorKind::FileTooLarge => not_read(&why),
         _ => AppError::Git(format!(
             "{} is not a git index that can be read: {why}",
             original.display()
@@ -1097,25 +1333,35 @@ fn read_copy(
     Ok(read.shared)
 }
 
-/// Takes the bytes `cut` out of `file`.
+/// Takes the bytes `cut` out of `file`, and holds no more than a piece of it.
 fn cut_out(file: &mut File, cut: Range<u64>) -> io::Result<()> {
-    let mut rest = Vec::new();
-    file.seek(SeekFrom::Start(cut.end))?;
-    file.read_to_end(&mut rest)?;
-    file.seek(SeekFrom::Start(cut.start))?;
-    file.write_all(&rest)?;
-    file.set_len(cut.start + rest.len() as u64)
+    let (mut from, mut to) = (cut.end, cut.start);
+    let mut piece = Vec::new();
+    loop {
+        piece.clear();
+        file.seek(SeekFrom::Start(from))?;
+        let read = Read::by_ref(file)
+            .take(COPY_PIECE)
+            .read_to_end(&mut piece)?;
+        if read == 0 {
+            return file.set_len(to);
+        }
+        file.seek(SeekFrom::Start(to))?;
+        file.write_all(&piece)?;
+        from += read as u64;
+        to += read as u64;
+    }
 }
 
 /// Copies the index file `from` to `to` and gives the copy the age of the
-/// original; `false` when there is none.
+/// original. Returns how large it is; `None` when there is none.
 ///
 /// Git calls an entry clean without reading the file when the file is older
 /// than the index. A copy with today's time would hide a file that was changed
 /// in the second in which the index was written.
-fn copy_aged(from: &Path, to: &Path, until: Instant) -> Result<bool, AppError> {
+fn copy_aged(from: &Path, to: &Path, until: Instant) -> Result<Option<u64>, AppError> {
     let Some((mut file, bytes)) = open_unfollowed(from)? else {
-        return Ok(false);
+        return Ok(None);
     };
     let too_large = || AppError::Git(format!("{} is too large to be copied", from.display()));
     if bytes > MAX_INDEX {
@@ -1139,7 +1385,7 @@ fn copy_aged(from: &Path, to: &Path, until: Instant) -> Result<bool, AppError> {
         }
     }
     copy.set_modified(written_at)?;
-    Ok(true)
+    Ok(Some(copied))
 }
 
 #[cfg(test)]
@@ -1697,19 +1943,20 @@ mod tests {
     fn test_no_more_directories_are_kept_than_are_there() {
         let repo = TempRepo::new("folders-deep");
         repo.write("d/a.txt", "one\n");
-        let mut folders = Folders::of(repo.root());
+        let root = repo.root().canonicalize().unwrap();
+        let mut folders = Folders::of(repo.root(), root, soon());
         let name = format!("d/{}f", "a/".repeat(2000));
-        assert!(!folders.has_one_or_a_link_above(name.as_bytes()));
+        assert!(!folders.has_one_or_a_link_above(name.as_bytes()).unwrap());
         assert_eq!(
-            folders.links.len(),
+            folders.known.len(),
             2,
             "`d`, and the first that is not there"
         );
 
         // The end of a name that is behind a link is not looked for.
         link_dir(&repo.root().join("d"), &repo.root().join("link"));
-        assert!(folders.has_one_or_a_link_above(b"link/a.txt"));
-        assert!(!folders.has_one_or_a_link_above(b"d/a.txt"));
+        assert!(folders.has_one_or_a_link_above(b"link/a.txt").unwrap());
+        assert!(!folders.has_one_or_a_link_above(b"d/a.txt").unwrap());
     }
 
     /// Nor is one that git finds by a name that it writes another way: it cannot
@@ -1781,6 +2028,26 @@ mod tests {
         );
     }
 
+    /// A small index can have many long names that lead away.
+    #[test]
+    fn test_the_names_that_lead_away_are_bounded_together() {
+        let repo = TempRepo::new("names-held");
+        let out = repo.base().join("out");
+        fs::create_dir(&out).unwrap();
+        link_dir(&out, &repo.root().join("d"));
+        let mut astray = Astray::of(repo.root().to_owned(), soon());
+        astray.held = Room::new(1000);
+        let name = format!("d/{}", "a".repeat(400));
+        astray.look_at(name.as_bytes()).unwrap();
+        astray.look_at(name.as_bytes()).unwrap();
+        let error = astray.look_at(name.as_bytes()).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::FileTooLarge);
+        assert!(
+            astray.look_at(b"README.md").is_ok(),
+            "nothing is kept of it"
+        );
+    }
+
     /// The names of a large index are looked for only as long as the read lasts.
     #[test]
     fn test_the_names_of_an_index_are_not_looked_for_after_the_end() {
@@ -1789,8 +2056,8 @@ mod tests {
         let copy = repo.base().join("copy");
         fs::copy(&index, &copy).unwrap();
         let read = |until| {
-            let mut astray = Astray::of(repo.root().to_owned(), until);
-            read_copy(&copy, &index, false, &mut astray)
+            let mut astray = Astray::of(repo.root().to_owned(), soon());
+            read_copy(&copy, &index, false, until, &mut astray)
         };
         assert_matches!(read(soon()), Ok(None));
         assert_matches!(read(Instant::now()), Err(AppError::GitTimeout { .. }));
@@ -1824,7 +2091,7 @@ mod tests {
         repo.write("README.md", "changed\n");
         let sealed = || Sealed::assemble(repo.root(), soon()).unwrap().0;
         assert!(sealed().settle(MAX_REFRESH).is_ok());
-        assert_matches!(sealed().settle(5), Err(AppError::Git(_)));
+        assert_matches!(sealed().settle(5), Err(AppError::ThreadRead(why)) if why == TOO_MANY);
         let mut locked = sealed();
         fs::write(locked.dir().join("index.lock"), "").unwrap();
         assert_matches!(
@@ -2192,7 +2459,7 @@ mod tests {
         };
         replace("d/e");
         let names = || {
-            let (before, astray) = Sealed::assemble(repo.root(), soon()).unwrap();
+            let (mut before, astray) = Sealed::assemble(repo.root(), soon()).unwrap();
             before.leave_out(astray).unwrap();
             let before = says(&before, &["ls-files"]);
             let sealed = Sealed::open(repo.root(), soon()).unwrap();

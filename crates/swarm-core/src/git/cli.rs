@@ -56,7 +56,10 @@
 //! - Reads what git writes as it comes: at most `WAITING_CHUNKS` pieces wait
 //!   between a fast git and the reader. A bounded run (`run_bounded`, for
 //!   output nobody trusts to end) stops git once it wrote more than its cap,
-//!   and says so.
+//!   and says so. A streamed one (`run_streamed`) keeps nothing of the output
+//!   and gives each piece to its caller, who can stop git too.
+//! - Bounds the memory of a bounded or streamed run, as far as the system lets
+//!   it: see `limit_memory`.
 //!
 //! Every function here blocks the calling thread; async callers run
 //! them inside `tokio::task::spawn_blocking`.
@@ -139,6 +142,12 @@ const WAITING_CHUNKS: usize = 64;
 
 /// How much of its standard error a bounded run keeps: the end of it.
 const MAX_STDERR: usize = 1024 * 1024;
+
+/// The most memory that git gets in a bounded run, and each program that it
+/// starts by itself; only on Linux. Git 2.55 takes 0.8 GB at most to find a million
+/// files gone, and 2.4 GB for four million, which make the largest index that is
+/// compared.
+const MAX_GIT_MEMORY: u64 = 4 * 1024 * 1024 * 1024;
 
 /// Windows `CREATE_NO_WINDOW` process-creation flag: a console
 /// subprocess spawned by the GUI must not flash a console window.
@@ -328,6 +337,9 @@ pub(super) enum Env<'a> {
     Own(&'a [(&'static str, OsString)]),
 }
 
+/// Takes a piece of git's output, and says whether to go on.
+pub(super) type Each<'a> = &'a mut dyn FnMut(&[u8]) -> bool;
+
 /// Limits of a run whose output nobody trusts to end.
 pub(super) struct Bounds<'a> {
     pub(super) env: Env<'a>,
@@ -357,9 +369,34 @@ pub(super) fn run_bounded(
     args: &[impl AsRef<OsStr>],
     bounds: &Bounds<'_>,
 ) -> Result<Bounded, AppError> {
+    execute_bounded(args, bounds, None)
+}
+
+/// [`run_bounded`], with every piece of standard output given to `each` as it
+/// comes, and none of it kept. Git is stopped when `each` answers `false`, which
+/// is [`Bounded::cut`] too, and so is an output whose end did not come.
+///
+/// # Errors
+///
+/// Same as [`run_bounded`].
+pub(super) fn run_streamed(
+    args: &[impl AsRef<OsStr>],
+    bounds: &Bounds<'_>,
+    each: Each<'_>,
+) -> Result<Bounded, AppError> {
+    execute_bounded(args, bounds, Some(each))
+}
+
+fn execute_bounded(
+    args: &[impl AsRef<OsStr>],
+    bounds: &Bounds<'_>,
+    each: Option<Each<'_>>,
+) -> Result<Bounded, AppError> {
     let collected = Collected {
         max_stdout: Some(bounds.max_stdout),
         max_stderr: Some(MAX_STDERR),
+        max_memory: Some(MAX_GIT_MEMORY),
+        each,
         ..Collected::default()
     };
     let stdin = bounds.stdin.map(<[u8]>::to_vec);
@@ -454,30 +491,40 @@ enum Chunk {
 
 /// Output collected so far from both pipes.
 #[derive(Default)]
-struct Collected {
+struct Collected<'each> {
     stdout: Vec<u8>,
+    /// Takes standard output instead of `stdout`, and says whether to go on.
+    each: Option<Each<'each>>,
+    /// How much of standard output was kept or given on.
+    taken: usize,
     stderr: Vec<u8>,
     open_pipes: u8,
     /// The most of standard output that is kept; `None` keeps all of it.
     max_stdout: Option<usize>,
     /// The most of standard error that is kept, its end; `None` keeps all of it.
     max_stderr: Option<usize>,
-    /// Git wrote more than `max_stdout`.
+    /// The most memory that git gets, where the system bounds it.
+    max_memory: Option<u64>,
+    /// Git wrote more than `max_stdout`, or `each` wants no more.
     cut: bool,
     /// The start of standard error went.
     stderr_cut: bool,
 }
 
-impl Collected {
+impl Collected<'_> {
     fn accept(&mut self, chunk: Chunk) {
         match chunk {
             Chunk::Data(Stream::Stdout, bytes) => {
                 let room = self
                     .max_stdout
-                    .map_or(bytes.len(), |max| max.saturating_sub(self.stdout.len()));
+                    .map_or(bytes.len(), |max| max.saturating_sub(self.taken));
                 self.cut |= bytes.len() > room;
-                self.stdout
-                    .extend_from_slice(&bytes[..bytes.len().min(room)]);
+                let bytes = &bytes[..bytes.len().min(room)];
+                self.taken += bytes.len();
+                match &mut self.each {
+                    Some(each) => self.cut |= !each(bytes),
+                    None => self.stdout.extend_from_slice(bytes),
+                }
             }
             Chunk::Data(Stream::Stderr, bytes) => {
                 self.stderr.extend_from_slice(&bytes);
@@ -512,7 +559,7 @@ fn execute(
     stdin: Option<Vec<u8>>,
     timeout: Duration,
     env: Env<'_>,
-    mut collected: Collected,
+    mut collected: Collected<'_>,
 ) -> Result<Bounded, AppError> {
     let name = subcommand(args);
     let mut command = command(args);
@@ -532,6 +579,9 @@ fn execute(
     let mut child = command
         .spawn()
         .map_err(|e| AppError::Git(format!("failed to spawn `git {name}`: {e}")))?;
+    if let Some(most) = collected.max_memory {
+        limit_memory(&child, most);
+    }
 
     let (tx, rx) = mpsc::sync_channel(WAITING_CHUNKS);
     if let Err(e) = start_pipe_threads(&mut child, stdin, tx, &mut collected) {
@@ -590,13 +640,21 @@ fn execute(
         }
     };
 
-    let drain_deadline = Instant::now() + DRAIN_GRACE;
+    let mut drain_deadline = Instant::now() + DRAIN_GRACE;
     while collected.open_pipes > 0 && !collected.cut {
         let remaining = drain_deadline.saturating_duration_since(Instant::now());
         match rx.recv_timeout(remaining) {
-            Ok(chunk) => collected.accept(chunk),
+            Ok(chunk) => {
+                collected.accept(chunk);
+                if collected.each.is_some() {
+                    // Who takes the pieces may be slow, and these are git's own.
+                    drain_deadline = deadline.min(Instant::now() + DRAIN_GRACE);
+                }
+            }
             Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {
+                // What was given on is of no use without its end.
+                collected.cut |= collected.each.is_some();
                 tracing::debug!(
                     command = %name,
                     "git exited but a descendant still holds its output pipes; abandoning the rest of the output"
@@ -611,6 +669,49 @@ fn execute(
         output: GitOutput::new(status, collected.stdout, stderr),
         cut: collected.cut,
     })
+}
+
+/// Bounds the memory that `git` can take, for a repository that nobody trusts.
+///
+/// This is a second lock: what makes git large is counted before git is asked.
+/// Only Linux lets another process set it, and std starts none with a limit
+/// without `unsafe`. So git runs for a moment without it, in which it has not
+/// come to the repository. `RLIMIT_DATA` counts what git allocates, and not the
+/// packs that it maps, which may be many times larger.
+#[cfg_attr(
+    not(target_os = "linux"),
+    expect(
+        clippy::missing_const_for_fn,
+        reason = "the Linux arm makes a system call"
+    )
+)]
+fn limit_memory(
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(unused_variables, reason = "only Linux limits another process")
+    )]
+    git: &Child,
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(unused_variables, reason = "only Linux limits another process")
+    )]
+    most: u64,
+) {
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::process::{Pid, Resource, Rlimit, getrlimit, prlimit};
+        // Git has ours, and a lower one stays.
+        let ours = getrlimit(Resource::Data);
+        let lower = |limit: Option<u64>| Some(limit.map_or(most, |limit| limit.min(most)));
+        let limit = Rlimit {
+            current: lower(ours.current),
+            maximum: lower(ours.maximum),
+        };
+        let set = prlimit(Some(Pid::from_child(git)), Resource::Data, limit);
+        if let Err(error) = set {
+            tracing::debug!(%error, "the memory of a git was not limited");
+        }
+    }
 }
 
 /// Starts the threads that feed `child`'s stdin (when `stdin` carries a
@@ -1149,6 +1250,57 @@ mod tests {
         }
     }
 
+    /// A streamed output may be of any length: none of it is kept, and its reader
+    /// says when it has enough.
+    #[test]
+    fn test_a_streamed_output_goes_to_its_reader_and_is_not_kept() {
+        let repo = TempRepo::new("streamed");
+        repo.write("big.txt", &"0123456789\n".repeat(400_000));
+        repo.git(&["add", "big.txt"]);
+        let args = args_in(repo.root(), &["cat-file", "blob", ":big.txt"]);
+        let bounds = Bounds {
+            env: Env::Also(&[]),
+            stdin: None,
+            max_stdout: usize::MAX,
+            timeout: SCAN_TIMEOUT,
+        };
+        for (enough, is_cut) in [(usize::MAX, false), (1_000_000, true)] {
+            let mut seen = 0;
+            let ran = run_streamed(&args, &bounds, &mut |piece| {
+                assert!(seen < enough, "nothing more comes after that");
+                seen += piece.len();
+                seen < enough
+            });
+            let ran = ran.unwrap();
+            assert_eq!(ran.cut, is_cut);
+            assert_eq!(ran.output.stdout, b"");
+            assert_eq!(seen == 4_400_000, !is_cut, "{seen}");
+        }
+    }
+
+    /// It holds for git and for what git starts.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_a_bounded_git_gets_no_more_memory_than_that() {
+        let repo = TempRepo::new("memory");
+        let print = "alias.limits=!sleep 0.5; cat /proc/$PPID/limits";
+        let args = args_in(repo.root(), &["-c", print, "limits"]);
+        let bounds = Bounds {
+            env: Env::Also(&[]),
+            stdin: None,
+            max_stdout: 100_000,
+            timeout: READ_TIMEOUT,
+        };
+        let limits = run_bounded(&args, &bounds).unwrap().output;
+        let limits = String::from_utf8(limits.stdout).unwrap();
+        let data = limits.lines().find(|line| line.starts_with("Max data"));
+        let words: Vec<&str> = data.unwrap().split_whitespace().collect();
+        let most = MAX_GIT_MEMORY.to_string();
+        assert_eq!(words, ["Max", "data", "size", &most, &most, "bytes"]);
+        let plain = run(&args, READ_TIMEOUT).unwrap().stdout;
+        assert_ne!(plain, limits.as_bytes(), "only a bounded one");
+    }
+
     /// What stopped git comes after its warnings, however many there are.
     #[test]
     fn test_a_bounded_run_keeps_the_end_of_standard_error_and_ships_runs_all_of_it() {
@@ -1339,5 +1491,30 @@ mod tests {
             elapsed < Duration::from_secs(5),
             "the drain must be bounded, not wait for the 10 s sleep: {elapsed:?}"
         );
+    }
+
+    /// Nobody knows whether all of a streamed output came when its end did not.
+    #[test]
+    fn test_a_streamed_output_without_its_end_is_cut() {
+        let repo = TempRepo::new("cli-stream-end");
+        let started = Instant::now();
+        let print = "alias.bg=!sleep 10 & echo started";
+        let mut seen = Vec::new();
+        let ran = run_streamed(
+            &args_in(repo.root(), &["-c", print, "bg"]),
+            &Bounds {
+                env: Env::Also(&[]),
+                stdin: None,
+                max_stdout: usize::MAX,
+                timeout: READ_TIMEOUT,
+            },
+            &mut |piece| {
+                seen.extend_from_slice(piece);
+                true
+            },
+        );
+        assert!(ran.unwrap().cut);
+        assert_eq!(seen, b"started\n");
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 }

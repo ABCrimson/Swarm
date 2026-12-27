@@ -37,6 +37,7 @@ describe("workerChanges and workerFileDiff", () => {
     files: [FILE],
     notCompared: [{ path: "vendor/lib", why: "A Submodule, With A History Of Its Own" }],
     truncated: true,
+    whyTruncated: "New Files Are Only Listed With Git 2.55 Or Newer",
   };
 
   it("hands on what the server says, and what it did not count as null", async () => {
