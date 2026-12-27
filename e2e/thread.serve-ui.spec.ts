@@ -127,6 +127,8 @@ test("a message waits in the browser that wrote it, goes out once over the socke
     events.text(AGENT_WORKER, "turn-2", 0, "Done."),
     events.event("agent_turn_settled", { ...end, turnId: "turn-2" }),
   ]);
+  // A thread that works cannot be settled, so the key waits until the page has heard the end.
+  await expect(tile.locator(".turn", { hasText: "Done." })).toContainText("Answered");
   await row.focus();
   await page.keyboard.press("s");
   await expect(rail.getByRole("button", { name: "Settled, 1" })).toBeVisible();
