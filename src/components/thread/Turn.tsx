@@ -8,15 +8,16 @@ import { TurnMargin } from "#components/thread/TurnMargin";
 import { CodeText } from "#components/ui/CodeText";
 import { focusTile } from "#hooks/useHandOff";
 import { useNow } from "#hooks/useNow";
-import { escapeForDisplay, settledStreamText, spellInvisibleInCode } from "#lib/display-escape";
+import { settledStreamText, spellInvisibleInCode } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
 import { clock, clockSeconds, elapsed } from "#lib/recorder/clock";
 import { askedOf } from "#lib/recorder/evidence";
 import { isRetry } from "#lib/recorder/payload";
-import { isBeforeWriting, isUnacknowledged, mayHaveRun, neverRan } from "#lib/recorder/recording";
+import { isBeforeWriting, mayHaveRun } from "#lib/recorder/recording";
 import { cutWords, dollars } from "#lib/recorder/words";
 import { holdLine } from "#lib/thread/hold";
-import { isLimit, type ThreadStatus } from "#lib/thread/status";
+import type { ThreadStatus } from "#lib/thread/status";
+import { endingOf, type TurnEnd } from "#lib/thread/step-words";
 import {
   receiptLine,
   receiptOf,
@@ -208,48 +209,6 @@ function filesLine(
     : "Nothing Was Changed.";
 }
 
-/** Who or what stopped a turn that was stopped. "You" is whoever uses this Swarm, in any window. */
-function stoppedWords({ end, outcome, cancelled }: ThreadTurn["turn"], foreign: boolean): string {
-  const who = cancelled && !foreign ? "Stopped By You" : "Stopped";
-  const words = end === null ? `${who}.` : `${who} At ${clock(end)}.`;
-  return outcome === "cut" && cancelled ? `${words} The Agent's Process Was Ended.` : words;
-}
-
-/** Swarm's own whole sentences for a message that was not sent. Any other reason stands behind the line. */
-const NOT_SENT = /(?:Before This Message Was Sent|This Message Was Not (?:Taken|Sent))$/;
-
-/** Of a message that nothing proves unsent. */
-const MAY_BE_TAKEN = "Swarm Does Not Know Whether The Agent Received This Message.";
-
-/** What became of a message that no turn answers; null while it waits. */
-function messageEnding(
-  { unstarted, turn: { error } }: ThreadTurn,
-  ended: boolean,
-): { readonly words: string; readonly error: string | null } | null {
-  if (unstarted === "waiting" && !ended) return null;
-  // Sent again without a look, it may be done twice.
-  const words = `${MAY_BE_TAKEN} Look For Its Work Before You Send It Again.`;
-  if (unstarted !== "unsent") return { words, error: null };
-  if (isUnacknowledged(error)) return { words, error };
-  return error !== null && NOT_SENT.test(error)
-    ? { words: `${escapeForDisplay(error)}.`, error: null }
-    : { words: "This Message Was Not Sent.", error };
-}
-
-/** How a turn ended that did not finish and that nobody stopped. */
-function endingOf(outcome: ThreadTurn["turn"]["outcome"], limited: boolean): string | null {
-  switch (outcome) {
-    case "cut":
-      return "The Agent's Process Ended In The Middle Of This Turn.";
-    case "lost":
-      return "No End Was Recorded.";
-    case "failed":
-      return limited ? "A Provider's Limit Ended This Turn." : "The Turn Ended With An Error.";
-    default:
-      return null;
-  }
-}
-
 /** Over an hour the seconds say nothing. */
 const counted = (ms: number): string => (ms < 3_600_000 ? remaining(ms) : elapsed(ms));
 
@@ -366,20 +325,16 @@ const SAID_NOTHING = " (No Stderr Output)";
 
 function Ending({
   words,
-  limited,
+  tone,
   error,
   files,
-}: {
-  readonly words: string;
-  /** Of a failure: whether it is only a provider's limit, which waits and is not broken. */
-  readonly limited: boolean | null;
-  readonly error: string | null;
+}: Omit<TurnEnd, "ran"> & {
   /** What is left of what the turn wrote; may be empty. */
   readonly files: string;
 }): React.ReactElement {
   const silent = error?.endsWith(SAID_NOTHING) === true;
   return (
-    <div className="ending" data-tone={limited === null ? undefined : limited ? "wait" : "fail"}>
+    <div className="ending" data-tone={tone === "stop" ? undefined : tone}>
       <p>
         <strong>{words}</strong> {files}
         {silent && " The Agent Left No Message."}
@@ -532,7 +487,7 @@ export function Turn({
   /** The standing step that has the focus. */
   const [touched, setTouched] = useState<number | null>(null);
 
-  const { outcome, start, error, cancelled } = turn.turn;
+  const { outcome, start } = turn.turn;
   const isTurn = turn.unstarted === null;
   const live = isTurn && outcome === "open";
   const entries = entriesOf(turn, status);
@@ -581,25 +536,17 @@ export function Turn({
     ));
 
   const early = pluralize("Earlier Step", folded.length);
-  const never = neverRan(turn.turn);
+  const ending = endingOf(turn, { killed, foreign, ended });
   const did = live ? receiptLine(receiptOf(turn.turn, itemsOf(folded))) : (didLine(turn) ?? "");
-  const facts = live ? (did === "" ? [] : [early]) : never || !isTurn ? [] : costOf(turn.receipt);
+  // A message that was not sent took no time and cost nothing.
+  const facts = live
+    ? did === ""
+      ? []
+      : [early]
+    : !isTurn || ending?.ran === false
+      ? []
+      : costOf(turn.receipt);
   const words = did === "" ? (live ? early : "No Step Recorded") : did;
-  // A person ends a turn by a cancel or by a kill, and neither is a fault.
-  const limited = isLimit(error);
-  const cut = outcome === "cut" && (killed || cancelled);
-  const stopped = cut || outcome === "interrupted" || (killed && never);
-  const message = isTurn ? null : messageEnding(turn, ended);
-  const ending = !isTurn
-    ? (message?.words ?? null)
-    : never
-      ? "This Message Was Not Sent."
-      : mayHaveRun(turn.turn)
-        ? MAY_BE_TAKEN
-        : stopped
-          ? stoppedWords(turn.turn, killed && foreign)
-          : endingOf(outcome, limited);
-  const failed = outcome === "failed" || outcome === "cut";
 
   return (
     <article ref={articleRef} className="turn" data-turn={turn.id}>
@@ -648,14 +595,7 @@ export function Turn({
       )}
       {turn.unstarted === "waiting" && !ended && QUEUED}
       {live && status !== null && <Now status={status} />}
-      {ending !== null && (
-        <Ending
-          words={ending}
-          limited={failed && !stopped ? limited : null}
-          error={message !== null ? message.error : failed ? error : null}
-          files={message !== null || never ? "" : filesLine(turn, partial)}
-        />
-      )}
+      {ending !== null && <Ending {...ending} files={ending.ran ? filesLine(turn, partial) : ""} />}
       {turn.later.some(({ seq }) => seq !== asked) && (
         <div className="later">
           <p className="said">Asked After This Turn</p>
