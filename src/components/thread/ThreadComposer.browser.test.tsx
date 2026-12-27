@@ -169,11 +169,10 @@ it.each([
     expect(buttons.map(({ textContent }) => textContent)).toHaveLength(2 + 11 * 3);
     for (const button of buttons) {
       button.focus();
-      // WebKit scrolls to it with the next frame.
-      await new Promise(requestAnimationFrame);
+      // WebKit scrolls to it with one of the next frames.
+      await expect.poll(() => inside(button, list?.getBoundingClientRect() ?? whole)).toBe(true);
       const { height: tall, width: wide } = button.getBoundingClientRect();
       expect(Math.min(tall, wide)).toBeGreaterThanOrEqual(least);
-      expect(inside(button, list?.getBoundingClientRect() ?? whole)).toBe(true);
     }
     // The text is cut after two lines, and its row is no higher.
     const words = region.querySelector(".queued-text")?.getBoundingClientRect().height;
