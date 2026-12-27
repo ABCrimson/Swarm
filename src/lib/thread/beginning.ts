@@ -13,7 +13,8 @@ export interface Beginning extends Pick<Lane, Told | "repoRoot" | "baseCommit"> 
   readonly turn: string | null;
 }
 
-const NOTHING: Beginning = {
+/** Of a thread that nothing is known of. */
+export const NOTHING: Beginning = {
   name: null,
   kind: "unknown",
   provider: null,

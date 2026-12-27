@@ -93,7 +93,7 @@ export interface ThreadSources {
   /** Whether a list of the server's sessions has answered. */
   readonly sessionsListed: boolean;
   readonly facts: ReadonlyMap<string, ThreadFacts>;
-  /** What the threads' own reads told of their beginnings, which `recording` may lack. */
+  /** What is known of threads that `recording` may lack: by their own reads, and of workers that left the list. */
   readonly begun: ReadonlyMap<string, Beginning>;
   readonly queued: ReadonlyMap<string, NonNullable<StatusInput["queued"]>>;
   readonly running: ReadonlyMap<string, NonNullable<StatusInput["running"]>>;
@@ -244,7 +244,8 @@ function rowOf(
     // A server that died says no end of a session, but its list of workers has none of it.
     open: alive !== false && session !== undefined ? true : gone ? false : null,
     lastSeq: Math.max(lane?.heard.at(-1) ?? 0, lane?.spawn ?? 0),
-    lastAt: lane?.last ?? sources.now,
+    // One that is over, and that the loaded log says nothing of, is older than all that it holds.
+    lastAt: lane?.last ?? (alive === false ? 0 : sources.now),
     facts,
   };
 }
@@ -287,7 +288,12 @@ export function threadsOf(
   sources: ThreadSources,
   previous?: ReadonlyMap<string, ThreadRow>,
 ): ReadonlyMap<string, ThreadRow> {
-  const ids = new Set([...(sources.recording?.lanes.keys() ?? []), ...sources.workers.keys()]);
+  // One that was open, or had a worker, stays also when the loaded log has nothing of it.
+  const ids = new Set([
+    ...(sources.recording?.lanes.keys() ?? []),
+    ...sources.workers.keys(),
+    ...sources.begun.keys(),
+  ]);
   const parents = startedBy(ids, sources);
   const childrenOf = Map.groupBy(parents.keys(), (id) => parents.get(id));
   const own = new Map<string, ThreadRow>();

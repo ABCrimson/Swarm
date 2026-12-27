@@ -3,6 +3,7 @@
 
 import { onAttached } from "#lib/event-bus";
 import { announcePage } from "#lib/page-lock";
+import { keepLeavers } from "#store/beginnings";
 import { runQueues } from "#store/compose";
 import { watchLink } from "#store/link";
 import { recallStarts } from "#store/starts";
@@ -16,6 +17,7 @@ export function startThreads(): void {
   started = true;
   announcePage();
   watchLink();
+  keepLeavers();
   runQueues();
   void recallStarts();
   void loadThreadFacts();

@@ -1,7 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { DomainEvent } from "#lib/event-bus";
 import { foldLog } from "#lib/recorder/recording";
-import { noteBeginning, useBeginnings } from "#store/beginnings";
+import { keepLeavers, noteBeginning, useBeginnings } from "#store/beginnings";
+import type { Worker } from "#store/types";
+import { useWorkerStore } from "#store/workers";
 
 /** Opens `thread`, whose own read tells that it is called `name`. */
 function open(thread: string, name = thread): void {
@@ -56,5 +58,44 @@ describe("noteBeginning", () => {
     expect([...kept()]).toEqual([["t0", expect.objectContaining({ name: "t0" })]]);
     open("t1", "x".repeat(15_000));
     expect(kept().has("t1")).toBe(true);
+  });
+});
+
+describe("keepLeavers", () => {
+  const worker = (id: string, more: Partial<Worker> = {}): Worker => ({
+    id,
+    state: "running",
+    startedAt: "2026-12-24T12:00:00Z",
+    ...more,
+  });
+  beforeEach(() => {
+    useBeginnings.setState({ threads: new Map() });
+    useWorkerStore.setState({ workers: new Map() });
+    onTestFinished(keepLeavers());
+  });
+
+  it("keeps what the list said of a worker that leaves it, and nothing of one that stays", () => {
+    const place = {
+      worktreePath: "/trees/a",
+      branch: "swarm/a",
+      repoRoot: "/src/tides",
+      baseCommit: "31aec66",
+    };
+    const { addWorker, removeWorker } = useWorkerStore.getState();
+    addWorker(worker("a", { name: "Tides", ...place }));
+    addWorker(worker("b", { name: "Buoys" }));
+    expect(kept().size).toBe(0);
+    removeWorker("a");
+    expect([...kept().keys()]).toEqual(["a"]);
+    const { worktreePath, ...rest } = place;
+    expect(kept().get("a")).toMatchObject({ name: "Tides", root: worktreePath, ...rest });
+  });
+
+  it("takes nothing from what the thread's own read told", () => {
+    open("a", "Tides");
+    const { addWorker, removeWorker } = useWorkerStore.getState();
+    addWorker(worker("a", { branch: "swarm/a" }));
+    removeWorker("a");
+    expect(kept().get("a")).toMatchObject({ name: "Tides", branch: "swarm/a", kind: "terminal" });
   });
 });

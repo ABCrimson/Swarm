@@ -142,7 +142,7 @@ describe("a thread whose beginning only its own read has", () => {
     });
   });
 
-  it("stands under the thread that started it, and is no thread by itself", () => {
+  it("stands under the thread that started it, also when the loaded log and the list have nothing of it", () => {
     const recording = { ...foldLog([other, killed]), earlier: true };
     const all: ThreadSources = {
       recording,
@@ -161,8 +161,8 @@ describe("a thread whose beginning only its own read has", () => {
     };
     expect(threadsOf(all).get(PARENT)?.children).toEqual([ME]);
     const without = threadsOf({ ...all, recording: { ...foldLog([other]), earlier: true } });
-    expect([...without.keys()]).toEqual([PARENT]);
-    expect(without.get(PARENT)?.children).toEqual([]);
+    expect([...without.keys()]).toEqual([PARENT, ME]);
+    expect(without.get(PARENT)?.children).toEqual([ME]);
   });
 
   it("says of its state only what the shared log says", () => {

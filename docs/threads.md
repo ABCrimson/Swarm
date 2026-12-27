@@ -96,6 +96,11 @@ which Tauri never serves, so the desktop app draws none of this. `src/store/link
 - **What an agent was writing when its server died is in no log.** The window that heard those words keeps them, and the
   turn says there and in every other window that they were not saved. After any other ending, a stop, a crash of the
   agent or an orderly end of the server, they are saved as a partial block.
+- **A thread stays in the list and on the screen when the server that is back has nothing of it** (`keepLeavers` in
+  `beginnings.ts`). A server that was started again runs none of its workers, and what the loaded log holds can begin
+  after the thread's last event. Its row says that it ended, and no time, because nobody can say when. Its tile keeps
+  its turns and its place, what was typed is there under "Not Sent", and the message box hands its focus to the transcript
+  before it leaves (`useLeaveToTranscript`), or the rail would take it.
 - **What could not be read meanwhile is read once more** when the stream attaches (`onAttached`): the list of the
   sessions, what a person did to the threads, the part of the shared log that a read failed for
   ([Reading The Log](recorder.md#reading-the-log)), and on New Thread the agent's program and the folder.
@@ -439,8 +444,8 @@ own (`ThreadHistory` in `history.ts`), which pages back through `worker_events` 
   the few events that say it asked for by their types, once, and again at the next visit or the next page when that read
   failed. Without them the thread would turn into its id when its worker is killed. They fill no gap and show no turn.
 - **What was learned is kept for as long as the window lives** (`beginnings.ts`), also when the pages of the thread were
-  let go, for the 1,000 threads that were open last. A thread that was never open since the window began, or whose
-  beginning could not be read, has it only from the shared log, its worker and the live session.
+  let go, for the 1,000 threads that were open last or whose worker left the list last. A thread whose beginning could
+  not be read has it only from the shared log, its worker and the live session.
 
 ## Who Sends What Waits
 

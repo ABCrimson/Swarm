@@ -36,6 +36,8 @@ export function ageOf(row: ThreadRow, now: number, heardAt: number | null, unrea
   if (row.unheard) return "Not Read";
   const status = lastHeard(row.status, heardAt);
   const { kind, since } = status;
+  // It ended before what is loaded.
+  if (since === 0) return "";
   // A length would read as work.
   if (kind === "silent" || (heardAt !== null && GOES_ON.has(kind))) return `Since ${clock(since)}`;
   return status.kind === "working" && !status.sinceKnown ? "" : elapsed(now - since);
