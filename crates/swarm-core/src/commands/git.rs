@@ -1,13 +1,16 @@
-//! Registry handlers for repo-root validation and the ship chain:
+//! Registry handlers for repo-root validation, the ship chain:
 //! `git_ship_preflight`, `git_stage_commit`, `git_push`,
-//! `ship_compare_url`, and the read-only causal record `ship_context`.
+//! `ship_compare_url`, and the read-only causal record `ship_context`; and
+//! for what a thread changed in its worktree: `worker_changes` and
+//! `worker_file_diff`.
 //!
 //! The git layer blocks, so every git call runs inside
 //! `tokio::task::spawn_blocking`; the handlers themselves only do
 //! registry reads and event emission on the async thread. Ship errors
 //! are [`ShipError`] objects (see its doc), except that a command whose
 //! arguments do not deserialize, or whose blocking task panics, rejects
-//! with a plain string.
+//! with a plain string. The errors of `worker_changes` and
+//! `worker_file_diff` are strings.
 //!
 //! # Receipts
 //!
@@ -36,14 +39,16 @@ use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::{Ctx, err_value, ok_value, parse_args};
+use super::{Ctx, GIT_READS, err_value, ok_value, parse_args, parse_uuid, read_place};
 use crate::error::AppError;
 use crate::events::emitter::ShipStepStatus;
 use crate::events::{
     CommitCreatedPayload, EventSink, ShipProgressPayload, ShipSettledPayload, SwarmEvent,
 };
+use crate::git::cli::READ_TIMEOUT;
 use crate::git::{self, CommitRequest, ShipContext, ShipError, ShipErrorKind, StagingMode};
 use crate::orchestration::{EventLog, OrchestrationEngine};
+use crate::worker::registry::WorkerRegistry;
 
 /// Cap on rows fetched per `ship_context` call — deliberately generous
 /// (well above `commands::orchestration::events_since`'s IPC-facing
@@ -60,6 +65,10 @@ const SHIP_CONTEXT_EVENT_LIMIT: u32 = 50_000;
 /// The config key holding the `Co-Authored-By` identity for ship
 /// commits (see `docs/api.md`).
 const CO_AUTHOR_CONFIG_KEY: &str = "shipCoAuthoredBy";
+
+/// What the reads of a thread's changes answer when it works in the
+/// repository itself, or in none.
+const NO_WORKTREE: &str = "This Thread Has No Worktree Of Its Own, So There Is Nothing To Compare.";
 
 /// The configured `Co-Authored-By` identity (`null` counts as unset). A
 /// value `stage_and_commit` drops (not a string, or multi-line) is
@@ -586,13 +595,104 @@ pub async fn ship_context(ctx: Ctx, args: Value) -> Result<Value, Value> {
     ok_value(&context)
 }
 
+/// Where a worker's worktree is, and the commit it began at.
+///
+/// The registry knows it while the worker lives. After that, also after a
+/// restart, its `worktree_created` row in the log at `db_path` does.
+fn worktree_of(
+    registry: &WorkerRegistry,
+    db_path: Option<&Path>,
+    id: Uuid,
+) -> Result<(PathBuf, String), AppError> {
+    let none = || AppError::ThreadRead(NO_WORKTREE.to_owned());
+    if let Ok(worker) = registry.get_worker(&id) {
+        let worktree = worker.worktree_path.zip(worker.base_commit);
+        return worktree
+            .map(|(path, base)| (path.into(), base))
+            .ok_or_else(none);
+    }
+    let unknown = || AppError::WorkerNotFound { id: id.to_string() };
+    let log = EventLog::open_readonly(db_path.ok_or_else(unknown)?)?;
+    let worker = id.to_string();
+    let Some(seq) = log.find_first_for_worker("worktree_created", &worker)? else {
+        let has_lived = log.find_first_for_worker("worker_spawned", &worker)?;
+        return Err(has_lived.map_or_else(unknown, |_| none()));
+    };
+    let row = log.events_since(seq.saturating_sub(1), 1)?;
+    let text = |key: &str| row.first()?.payload.get(key)?.as_str().map(str::to_owned);
+    match (text("worktreePath"), text("baseCommit")) {
+        (Some(path), Some(base)) => Ok((path.into(), base)),
+        _ => Err(AppError::EventLog(format!(
+            "the worktree_created row {seq} names no worktree"
+        ))),
+    }
+}
+
+/// Finds the worktree of `worker_id` and gives it to `read`, with the commit it
+/// began at, on a blocking thread.
+async fn compare<T: serde::Serialize + Send + 'static>(
+    ctx: &Ctx,
+    worker_id: &str,
+    read: impl FnOnce(&Path, &str) -> Result<T, AppError> + Send + 'static,
+) -> Result<Value, Value> {
+    let id = parse_uuid(worker_id).map_err(Value::String)?;
+    let place = read_place(&GIT_READS, READ_TIMEOUT).await?;
+    let registry = ctx.registry.clone();
+    let db_path = ctx.engine.db_path().map(Path::to_path_buf);
+    let answer = tokio::task::spawn_blocking(move || {
+        let _place = place;
+        let (worktree, base) = worktree_of(&registry, db_path.as_deref(), id)?;
+        read(&worktree, &base)
+    })
+    .await
+    .map_err(|e| task_panicked("compare", &e))?
+    .map_err(|e| err_value(&e))?;
+    ok_value(&answer)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkerChangesArgs {
+    worker_id: String,
+}
+
+/// `worker_changes { workerId }` → the files that differ between the worker's
+/// worktree and the commit it began at ([`git::changes::WorkerChanges`]), also
+/// after the worker has ended. Read-only; emits no events. What Ship would
+/// refuse to commit is named with its reason and without counts.
+pub async fn worker_changes(ctx: Ctx, args: Value) -> Result<Value, Value> {
+    let WorkerChangesArgs { worker_id } = parse_args(args)?;
+    compare(&ctx, &worker_id, git::changes::changes).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkerFileDiffArgs {
+    worker_id: String,
+    path: String,
+}
+
+/// `worker_file_diff { workerId, path }` → the patch of one file that
+/// `worker_changes` lists ([`git::changes::FileDiff`]). `path` is the listed
+/// one, inside the worktree; any other finds nothing.
+pub async fn worker_file_diff(ctx: Ctx, args: Value) -> Result<Value, Value> {
+    let WorkerFileDiffArgs { worker_id, path } = parse_args(args)?;
+    compare(&ctx, &worker_id, move |worktree, base| {
+        git::changes::file_diff(worktree, base, Path::new(&path))
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc::Receiver;
 
+    use serde_json::json;
+
     use super::*;
-    use crate::commands::test_support::test_ctx;
-    use crate::events::Provenance;
+    use crate::commands::Registry;
+    use crate::commands::test_support::{runtime, test_ctx};
+    use crate::events::{Provenance, WorkerSpawnedPayload, WorktreeCreatedPayload};
     use crate::git::test_support::{TempRepo, git_in, install_hook, write_file};
     use crate::orchestration::DomainEvent;
     use crate::worker::handle::{WorkerHandle, WorkerState};
@@ -762,25 +862,35 @@ mod tests {
 
     // ── Ship handlers: receipts and last_shipped ─────────────────────────
 
+    /// A running worker; `isolated` is its worktree, the repository of that, and
+    /// the commit it began at.
+    fn handle(id: Uuid, isolated: Option<(&Path, &TempRepo, &str)>) -> WorkerHandle {
+        WorkerHandle {
+            id,
+            state: WorkerState::Running,
+            name: "ship".to_owned(),
+            pid: None,
+            started_at: 0,
+            pty_writer: None,
+            child: None,
+            worktree_path: isolated.map(|(worktree, ..)| worktree.display().to_string()),
+            repo_root: isolated.map(|(_, repo, _)| repo.root().display().to_string()),
+            branch: None,
+            base_commit: isolated.map(|(.., base)| base.to_owned()),
+            last_shipped_seq: None,
+            last_shipped_commit: None,
+        }
+    }
+
     /// Registers a worker on `worktree` (a linked worktree of `repo` on
     /// `branch`), forked from `repo`'s current `HEAD`.
     fn register_worker(ctx: &Ctx, repo: &TempRepo, worktree: &Path, branch: &str) -> Uuid {
         let id = Uuid::new_v4();
+        let base = git::repo::head_sha(repo.root()).unwrap();
         ctx.registry
             .register(WorkerHandle {
-                id,
-                state: WorkerState::Running,
-                name: "ship".to_owned(),
-                pid: None,
-                started_at: 0,
-                pty_writer: None,
-                child: None,
-                worktree_path: Some(worktree.display().to_string()),
-                repo_root: Some(repo.root().display().to_string()),
                 branch: Some(branch.to_owned()),
-                base_commit: Some(git::repo::head_sha(repo.root()).unwrap()),
-                last_shipped_seq: None,
-                last_shipped_commit: None,
+                ..handle(id, Some((worktree, repo, &base)))
             })
             .unwrap();
         id
@@ -1193,5 +1303,110 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(err["kind"], "workerNotFound");
+    }
+
+    // ── What a thread changed ────────────────────────────────────────────
+
+    /// The registry's worker first; after it is gone, the log's `worktree_created`.
+    #[tokio::test]
+    async fn test_a_thread_is_compared_while_its_worker_lives_and_after() {
+        let repo = TempRepo::new("cmd-changes");
+        let wt = repo.add_worktree("wt", "swarm/a");
+        let base = git_in(&wt, &["rev-parse", "HEAD"]).stdout_trimmed();
+        write_file(&wt, "a.txt", "new\n");
+        let (rt, _cleanup) = runtime("cmd-changes");
+        let id = Uuid::new_v4();
+        let registry = Registry::new();
+        let ask = |cmd: &'static str, args: Value| {
+            registry.dispatch_remote(cmd, Ctx::from_runtime(&rt), args)
+        };
+        assert_eq!(
+            ask("worker_changes", json!({ "workerId": id })).await,
+            Err(json!(format!("Worker `{id}` Not Found")))
+        );
+
+        rt.sink
+            .emit_awaiting_seq(
+                SwarmEvent::WorktreeCreated(WorktreeCreatedPayload {
+                    worker_id: id,
+                    session_id: None,
+                    repo_root: repo.root().display().to_string(),
+                    worktree_path: wt.display().to_string(),
+                    branch: "swarm/a".to_owned(),
+                    base_commit: base.clone(),
+                }),
+                Provenance::default(),
+            )
+            .await
+            .unwrap();
+        rt.engine.flush().await.unwrap();
+        let after = ask("worker_changes", json!({ "workerId": id }))
+            .await
+            .unwrap();
+        assert_eq!(after["baseCommit"], base);
+        assert_eq!(
+            after["files"],
+            json!([{
+                "path": "a.txt", "previousPath": null, "status": "added", "insertions": 1, "deletions": 0,
+                "binary": false, "untracked": true, "withheld": null,
+            }])
+        );
+        assert_eq!(after["truncated"], false);
+
+        rt.registry
+            .register(handle(id, Some((wt.as_path(), &repo, base.as_str()))))
+            .unwrap();
+        assert_eq!(
+            ask("worker_changes", json!({ "workerId": id }))
+                .await
+                .unwrap(),
+            after
+        );
+        let patch = ask(
+            "worker_file_diff",
+            json!({ "workerId": id, "path": "a.txt" }),
+        )
+        .await
+        .unwrap();
+        assert!(patch["patch"].as_str().unwrap().ends_with("+new\n"));
+        assert_eq!(patch["truncated"], false);
+
+        let plain = Uuid::new_v4();
+        rt.registry.register(handle(plain, None)).unwrap();
+        assert_eq!(
+            ask("worker_changes", json!({ "workerId": plain })).await,
+            Err(json!(NO_WORKTREE))
+        );
+    }
+
+    /// The log knows it, and that is all there is: it never had a worktree.
+    #[tokio::test]
+    async fn test_a_thread_that_ended_without_a_worktree_says_so() {
+        let (rt, _cleanup) = runtime("cmd-changes-none");
+        let id = Uuid::new_v4();
+        let spawned = SwarmEvent::WorkerSpawned(WorkerSpawnedPayload {
+            worker_id: id,
+            name: "plain".to_owned(),
+            pid: None,
+            isolation: Some("none".to_owned()),
+            windows_build: None,
+        });
+        rt.sink
+            .emit_awaiting_seq(spawned, Provenance::default())
+            .await
+            .unwrap();
+        rt.engine.flush().await.unwrap();
+        for (cmd, args) in [
+            ("worker_changes", json!({ "workerId": id })),
+            (
+                "worker_file_diff",
+                json!({ "workerId": id, "path": "a.txt" }),
+            ),
+        ] {
+            let answer = Registry::new()
+                .dispatch_remote(cmd, Ctx::from_runtime(&rt), args)
+                .await;
+            assert_eq!(answer, Err(json!(NO_WORKTREE)), "{cmd}");
+        }
     }
 }

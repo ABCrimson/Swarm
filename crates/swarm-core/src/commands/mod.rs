@@ -184,7 +184,10 @@ pub enum RemotePolicy {
     /// `docs/architecture.md`'s Runtime Modes section).
     Allowed,
     /// Never reachable remotely, whatever the arguments: a remote client
-    /// gets no file access at all. `read_file`/`write_file` reach the
+    /// names no file of the host to read or to write. What it can see of
+    /// files is what `worker_changes` and `worker_file_diff` show: the
+    /// changed files of a thread's own worktree, by a path inside it,
+    /// without what Ship would refuse. `read_file`/`write_file` reach the
     /// daemon host's filesystem (the data directory and all of `$HOME` for
     /// reads, the data directory and `~/.swarm` for writes); their deny list
     /// keeps out the daemon token, both API key files (`swarm-secrets.json`
@@ -272,6 +275,8 @@ impl Registry {
             entry("git_push", git::git_push, Allowed),
             entry("ship_compare_url", git::ship_compare_url, Allowed),
             entry("ship_context", git::ship_context, Allowed),
+            entry("worker_changes", git::worker_changes, Allowed),
+            entry("worker_file_diff", git::worker_file_diff, Allowed),
             // Sessions
             entry("create_session", session::create_session, Allowed),
             entry("delete_session", session::delete_session, Allowed),
@@ -432,6 +437,10 @@ pub(crate) fn parse_uuid(raw: &str) -> Result<Uuid, String> {
 /// the blocking pool and a connection to the log for a second or two at most.
 pub(crate) static LOG_READS: Semaphore = Semaphore::const_new(4);
 
+/// Comparisons of a worktree with its base at the same time. Each runs git
+/// several times and lasts a minute at most.
+pub(crate) static GIT_READS: Semaphore = Semaphore::const_new(2);
+
 /// How long a log read waits for its place: with the read itself, less than
 /// the 30 s after which a browser gives up (`DEFAULT_RPC_DEADLINE_MS`).
 pub(crate) const LOG_PATIENCE: Duration = Duration::from_secs(10);
@@ -474,10 +483,10 @@ mod tests {
         assert!(keys.is_sorted());
     }
 
-    /// 47 desktop commands minus the 8 [`NATIVE_ONLY`] ones.
+    /// 49 desktop commands minus the 8 [`NATIVE_ONLY`] ones.
     #[test]
-    fn test_registry_has_39_entries() {
-        assert_eq!(Registry::new().keys().len(), 39);
+    fn test_registry_has_41_entries() {
+        assert_eq!(Registry::new().keys().len(), 41);
     }
 
     /// The reads that found no place say so instead of waiting for ever, and a
@@ -586,6 +595,18 @@ mod tests {
             keys_with(RemotePolicy::Denied),
             BTreeSet::from(["read_file", "write_file"])
         );
+    }
+
+    /// What a thread did can be read from a browser elsewhere.
+    #[test]
+    fn test_the_reads_of_one_thread_are_open_to_a_remote_client() {
+        for cmd in ["worker_events", "worker_changes", "worker_file_diff"] {
+            assert_eq!(
+                Registry::new().policy(cmd),
+                Some(RemotePolicy::Allowed),
+                "{cmd}"
+            );
+        }
     }
 
     #[test]

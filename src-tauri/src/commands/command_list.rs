@@ -28,6 +28,8 @@ macro_rules! command_list {
                 git_push,
                 ship_context,
                 ship_compare_url,
+                worker_changes,
+                worker_file_diff,
                 // Sessions
                 create_session,
                 delete_session,
