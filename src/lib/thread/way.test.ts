@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DomainEvent } from "#lib/event-bus";
 import { foldLog, LogFold } from "#lib/recorder/recording";
-import { placeOf, type WayEntry, wayOf } from "#lib/thread/way";
+import { lacksAfter, placeOf, type WayEntry, wayOf } from "#lib/thread/way";
 import { threadRecording } from "#test/threads-fixture";
 
 const names = (entries: readonly WayEntry[] | undefined) =>
@@ -112,6 +112,65 @@ describe("wayOf in a log that names its causes", () => {
   });
 });
 
+it("says that a message is the recorded cause only of what names it", () => {
+  const payload = { workerId: "w", turnId: "t", requestId: "r" };
+  const call = { ...payload, toolUseId: "c", name: "Bash", input: { command: "ls" } };
+  const of = (causeSeq?: number) =>
+    foldLog(
+      [
+        { seq: 1, ts: 1, type: "agent_turn_requested", payload: { ...payload, prompt: "Go" } },
+        { seq: 2, ts: 2, type: "agent_turn_dispatched", payload, causeSeq: 1 },
+        { seq: 3, ts: 3, type: "agent_tool_call", payload: call, ...(causeSeq && { causeSeq }) },
+      ],
+      10,
+    );
+  expect(names(wayOf(of(1), 3)?.before)).toEqual(["Request recordedCause"]);
+  expect(names(wayOf(of(), 3)?.before)).toEqual(["Request sameTurn"]);
+});
+
+describe("what other threads did because of an event", () => {
+  const event = (seq: number, workerId: string, type: string, more: object = {}): DomainEvent => ({
+    seq,
+    ts: seq * 1000,
+    type,
+    payload: { workerId, turnId: "t", ...more },
+  });
+  const call = event(5, "w", "agent_tool_call", {
+    toolUseId: "c",
+    name: "mcp__swarm__spawn_worker",
+  });
+  const result = event(9, "w", "agent_tool_result", { toolUseId: "c", isError: false });
+  const child = {
+    ...event(7, "x", "worker_spawned", { turnId: undefined, name: "X" }),
+    causeSeq: 5,
+  };
+  const own = foldLog([call, result], 20_000);
+
+  it("is taken from the log of all threads, where a thread's own read has not got it", () => {
+    expect(names(wayOf(own, 5)?.after)).toEqual(["Result sameCall"]);
+    const shared = { ...foldLog([child, result], 20_000), earlier: true };
+    expect(names(wayOf(own, 5, shared)?.after)).toEqual(["Start recordedCause", "Result sameCall"]);
+    const whole = foldLog([call, child, result], 20_000);
+    expect(wayOf(whole, 5, whole)?.after).toHaveLength(2);
+    // The same thread's own events are told once.
+    expect(wayOf(whole, 5, foldLog([call, child, result], 20_000))?.after).toHaveLength(2);
+  });
+
+  it("may be in what of that log is not here, if that lies after the event", () => {
+    const part = { ...foldLog([child, result], 20_000), earlier: true };
+    expect(lacksAfter(part, 5)).toBe(true);
+    expect(lacksAfter(part, 6)).toBe(false);
+    expect(lacksAfter({ ...part, earlier: false }, 5)).toBe(false);
+    expect(lacksAfter(null, 5)).toBe(true);
+    const log = new LogFold();
+    log.append([call]);
+    log.append([result], true);
+    const torn = log.snapshot(20_000);
+    expect(lacksAfter(torn, 5)).toBe(true);
+    expect(lacksAfter(torn, 9)).toBe(false);
+  });
+});
+
 describe("wayOf in a log that is loaded in part", () => {
   const event = (seq: number, type: string, payload: object, causeSeq?: number): DomainEvent => ({
     seq,
@@ -143,6 +202,40 @@ describe("wayOf in a log that is loaded in part", () => {
       unloaded: null,
       missing: 7,
     });
+  });
+
+  it.each([
+    ["the exit of its agent", "agent_session_exited", {}],
+    ["the start of its agent", "agent_session_started", { sessionKey: "k" }],
+    ["the end of its shell", "worker_state", { state: "error" }],
+    ["a result without its call", "agent_tool_result", { turnId: "t", toolUseId: "c" }],
+    ["the end of a ship", "ship_settled", { shipId: "s", ok: true }],
+    ["a commit of a ship", "commit_created", { shipId: "s", sha: "a" }],
+  ])("knows of %s that what led to it may lie in what is not loaded", (_, type, payload) => {
+    const alone = event(20, type, { turnId: undefined, ...payload });
+    expect(wayOf(fold([alone], true), 20)).toMatchObject({ before: [], unloaded: "before" });
+    expect(wayOf(fold([alone], false), 20)).toMatchObject({ before: [], unloaded: null });
+    const other = { ...event(10, "worker_spawned", {}), payload: { workerId: "x" } };
+    expect(wayOf(fold([other, alone], false, 20), 20)?.unloaded).toBe("between");
+  });
+
+  it("looks for no cause in what is not loaded where the event itself would name it", () => {
+    for (const type of ["worker_killed", "worker_spawned"]) {
+      const alone = event(20, type, { turnId: undefined });
+      expect(wayOf(fold([alone], true), 20)).toMatchObject({ unloaded: null, begins: false });
+    }
+  });
+
+  it("asks only for what lies between the turn before and the first event of the turn", () => {
+    const before = event(12, "agent_tool_call", { turnId: "s", toolUseId: "b", name: "Bash" });
+    const done = event(13, "agent_turn_settled", { turnId: "s", status: "ok" });
+    const next = event(30, "agent_tool_result", { toolUseId: "c", isError: false });
+    // A tear before the turn before it, and one after its first event, are no loss of its beginning.
+    expect(wayOf(fold([spawned, before, done, step], false, 12), 20)?.unloaded).toBeNull();
+    expect(wayOf(fold([spawned, before, done, step, next], false, 30), 20)?.unloaded).toBeNull();
+    expect(wayOf(fold([spawned, before, done, step], false, 20), 20)?.unloaded).toBe("between");
+    // The turn before it is here, whatever lies before that one.
+    expect(wayOf(fold([before, done, step], true), 20)?.unloaded).toBeNull();
   });
 
   it("says where an event lies that is not here, and that nothing is missing where nothing is", () => {

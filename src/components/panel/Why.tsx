@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Lack, type LackProps } from "#components/panel/Lack";
+import { Lack, type LackProps, type Swarm, swarmLack } from "#components/panel/Lack";
 import { Markdown } from "#components/thread/Markdown";
 import { Output } from "#components/thread/Output";
 import { useCauses } from "#hooks/useCauses";
@@ -8,13 +8,14 @@ import type { CausalityWalkResult } from "#lib/causality-walk";
 import { escapeForDisplay } from "#lib/display-escape";
 import { clockSeconds, day } from "#lib/recorder/clock";
 import { appLog } from "#lib/recorder/feed";
-import { type Moment, type Recording, subjectOf } from "#lib/recorder/recording";
+import { callAt, type Moment, type Recording, subjectOf } from "#lib/recorder/recording";
 import { spoken, tell, workerName } from "#lib/recorder/words";
 import { rowAt } from "#lib/thread/spine";
-import { eventWords, type Over, overIn } from "#lib/thread/step-words";
+import { briefWords, eventWords, type Over, overIn } from "#lib/thread/step-words";
 import type { ThreadRow } from "#lib/thread/threads";
-import type { ThreadTurn } from "#lib/thread/turns";
-import { type Place, placeOf, type WayEntry, wayOf } from "#lib/thread/way";
+import { type ThreadTurn, turnAlone } from "#lib/thread/turns";
+import { lacksAfter, type Place, placeOf, type WayEntry, wayOf } from "#lib/thread/way";
+import { took } from "#lib/thread/words";
 import { useLostAt } from "#store/link";
 
 /** What joins two entries where the log names no cause. */
@@ -68,7 +69,7 @@ const BEGINNING: Words = {
 function lackAt(words: Words, place: Place, log: Reading): LackProps {
   if (place === "between") {
     // It is read by itself until that fails.
-    if (log.closing) return { words: words.reading };
+    if (log.closing) return { words: words.reading, reading: true };
     const press = { label: "Read It Again", onPress: log.retry };
     return { words: words.failed, failed: true, press };
   }
@@ -87,7 +88,7 @@ function eventLack(
 ): LackProps {
   if (isAway) return { words: HERE.away };
   if (recording === null) {
-    if (log.error === null) return { words: HERE.reading };
+    if (log.error === null) return { words: HERE.reading, reading: true };
     const press = { label: "Read It Again", onPress: log.retry };
     return { words: HERE.failed, failed: true, press };
   }
@@ -102,7 +103,7 @@ function causeLack(
   causes: CausalityWalkResult | null,
   { thread, recording, log, onGo }: WhyProps & { readonly recording: Recording },
 ): LackProps | null {
-  if (causes === null) return { words: CAUSE.reading };
+  if (causes === null) return { words: CAUSE.reading, reading: true };
   const cause = causes.rows.at(-1);
   if (cause === undefined && causes.failure !== null) return null;
   if (cause === undefined && causes.incomplete) {
@@ -132,15 +133,9 @@ function Cause({
   const [attempt, setAttempt] = useState(0);
   const causes = useCauses(appLog, isAway ? null : missing, attempt);
   if (isAway) return <Lack words={CAUSE.away} />;
-  const again = {
-    label: "Read It Again",
-    busy: causes === null,
-    onPress: () => setAttempt((n) => n + 1),
-  };
+  const again = { label: "Read It Again", onPress: () => setAttempt((n) => n + 1) };
   const lack = causeLack(missing, causes, props);
-  if (lack === null) return <Lack words={CAUSE.failed} failed press={again} />;
-  // The button stays under the finger while it reads.
-  return <Lack {...lack} press={causes === null && attempt > 0 ? again : (lack.press ?? null)} />;
+  return <Lack {...(lack ?? { words: CAUSE.failed, failed: true, press: again })} />;
 }
 
 interface WhyProps {
@@ -150,17 +145,22 @@ interface WhyProps {
   readonly recording: Recording | null;
   readonly turns: readonly ThreadTurn[];
   readonly log: Reading;
+  /** All threads, and their log: what one did because of another stands in no thread's own read. */
+  readonly rows: ReadonlyMap<string, ThreadRow>;
+  readonly swarm: Swarm;
   readonly onGo: (thread: string, seq: number | null) => void;
 }
 
 interface Known {
   readonly thread: ThreadRow;
-  readonly recording: Recording;
   readonly turns: readonly ThreadTurn[];
-  readonly root: string | null;
+  /** The log that holds an event: this thread's, or for one that it lacks that of all threads. */
+  readonly logOf: (seq: number) => Recording;
   readonly overOf: (turn: ThreadTurn) => Over;
   /** Whether the beginning of the turn that the way starts with is not loaded. */
   readonly partial: boolean;
+  /** The row of the step that is selected: what came of it says no more than that. */
+  readonly step: number | null;
 }
 
 /** The start of a turn of this thread whose message was not recorded: it has no row and no mark. */
@@ -180,17 +180,55 @@ function bareWords({ seq }: Moment, { turns, partial }: Known): string {
   return partial || one?.wordless === "unloaded" ? "Message Not Loaded" : "Message Not Recorded";
 }
 
+/** What came of the step at `seq`, whose own words stand above; null where only they can say it. */
+function outcomeOf(turn: ThreadTurn, seq: number): string | null {
+  const item = turn.items.find((one) => one.seq === seq);
+  if (item?.kind !== "step" || item.ran === null) return null;
+  if (!item.ran) return "Not Run";
+  const { at, end } = item.call;
+  const lasted = end === null ? 0 : end - at;
+  return briefWords(turn, seq) ?? (lasted < 1000 ? "Done" : `Done In ${took(lasted)}`);
+}
+
 function wordsAt({ moment }: Pick<WayEntry, "moment">, known: Known): string {
-  const { recording, turns, root, overOf } = known;
-  if (moment.kind === "sent") {
-    const said = recording.prompts.get(moment.seq)?.text ?? null;
+  const { thread, turns, logOf, overOf, step } = known;
+  const { kind, seq, worker } = moment;
+  const recording = logOf(seq);
+  if (kind === "sent") {
+    const said = recording.prompts.get(seq)?.text ?? null;
     if (said !== null) return escapeForDisplay(cut(said));
   }
   if (isBare({ moment }, known)) return bareWords(moment, known);
-  const at = rowAt(turns, moment.seq);
-  const turn = turns.find(({ id }) => id === at?.turn);
-  const words = turn === undefined ? null : eventWords(turn, moment.seq, root, overOf(turn));
+  // Another thread's event is worded as it is there.
+  const other = worker !== null && worker !== thread.id;
+  const alone = other && "turn" in moment ? turnAlone(recording, moment.turn ?? "") : null;
+  const from = other ? (alone === null ? [] : [alone]) : turns;
+  const at = rowAt(from, seq);
+  const turn = from.find(({ id }) => id === at?.turn);
+  // An answer ends its turn, and has no words for that.
+  if (turn === undefined || at === null || kind === "finished") {
+    return spoken(tell(recording, moment));
+  }
+  const root = recording.lanes.get(worker ?? thread.id)?.root ?? null;
+  const isResult = kind === "result";
+  const words =
+    (isResult && at.seq === step ? outcomeOf(turn, at.seq) : null) ??
+    eventWords(turn, isResult ? at.seq : seq, root, overOf(turn));
   return words ?? spoken(tell(recording, moment));
+}
+
+/** Whether `moment` is only the first thing that is here of a turn whose start is not: its time is no start's. */
+const isInferred = (moment: Moment, recording: Recording): boolean =>
+  moment.kind === "running" && recording.turns.get(moment.turn)?.startKnown === false;
+
+/** Tools with which one thread does something to another: Swarm's own. */
+const REACHES_OTHERS = /(?:^|__)swarm__|spawn_worker$/;
+
+/** Whether other threads can have done something because of `moment`: a chat of Swarm's calls its tools by itself. */
+function reachesOthers(moment: Moment, recording: Recording): boolean {
+  if (moment.kind === "chat") return true;
+  const call = moment.kind === "called" ? callAt(recording, moment) : undefined;
+  return call !== undefined && REACHES_OTHERS.test(call.name);
 }
 
 function Entry({
@@ -207,18 +245,21 @@ function Entry({
   readonly here?: boolean;
   readonly onGo: (thread: string, seq: number | null) => void;
 }): React.ReactElement {
-  const { thread, recording } = known;
+  const { thread, logOf } = known;
   const { moment, name } = entry;
   const { worker, at, seq } = moment;
+  const recording = logOf(seq);
   const of = day(at);
   const other = worker !== null && worker !== thread.id;
   const inside = (
     <>
       <span className="chain-head">
         <span dir="auto">{other ? `${workerName(recording, worker)}, ${name}` : name}</span>
-        <time dateTime={new Date(at).toISOString()}>
-          {of === on ? clockSeconds(at) : `${of}, ${clockSeconds(at)}`}
-        </time>
+        {!isInferred(moment, recording) && (
+          <time dateTime={new Date(at).toISOString()}>
+            {of === on ? clockSeconds(at) : `${of}, ${clockSeconds(at)}`}
+          </time>
+        )}
       </span>
       <span className="chain-text" dir="auto">
         {wordsAt(entry, known)}
@@ -251,7 +292,7 @@ function saidBefore(turns: readonly ThreadTurn[], seq: number): string | null {
 
 /** What led to the selected event, what followed, and the row of the log. */
 export function Why(props: WhyProps): React.ReactElement {
-  const { thread, seq, recording, turns, log, onGo } = props;
+  const { thread, seq, recording, turns, log, rows, swarm, onGo } = props;
   const isAway = useLostAt() !== null;
   if (seq === null) {
     return (
@@ -260,22 +301,35 @@ export function Why(props: WhyProps): React.ReactElement {
       </p>
     );
   }
-  const way = recording === null ? null : wayOf(recording, seq);
+  const shared = swarm.state.recording;
+  const way = recording === null ? null : wayOf(recording, seq, shared);
   if (recording === null || way === null) {
     return <Lack {...eventLack(seq, recording, log, isAway)} />;
   }
   const { before, here, after, missing, begins, unloaded } = way;
+  const logOf = (of: number): Recording =>
+    recording.log.find(of) === undefined ? (shared ?? recording) : recording;
   const known: Known = {
     thread,
-    recording,
     turns,
-    root: recording.lanes.get(thread.id)?.root ?? null,
-    overOf: overIn(recording, thread.id, thread.open === false, isAway),
+    logOf,
+    overOf: (turn) => {
+      const { worker, seq: of } = turn.turn;
+      const isOwn = worker === thread.id;
+      const ended = (isOwn ? thread : rows.get(worker))?.open === false;
+      return overIn(isOwn ? recording : logOf(of), worker, ended, isAway)(turn);
+    },
     partial: unloaded !== null,
+    step: here.moment.kind === "result" ? null : seq,
   };
+  const [first] = before;
   const on = day(here.moment.at);
   const said = saidBefore(turns, seq);
   const rest = after.length - FOLLOWED;
+  const lack =
+    reachesOthers(here.moment, recording) && lacksAfter(shared, seq)
+      ? swarmLack(swarm, isAway, "What Other Threads Did Because Of It")
+      : null;
   const row = JSON.stringify(recording.log.find(seq), null, 2) ?? "";
   return (
     <>
@@ -285,7 +339,10 @@ export function Why(props: WhyProps): React.ReactElement {
       ) : unloaded !== null ? (
         <Lack {...(isAway ? { words: BEGINNING.away } : lackAt(BEGINNING, unloaded, log))} />
       ) : (
-        !begins && <p className="said">Cause Not Recorded. The Chain Starts Here.</p>
+        // The start of a turn without its message says itself what is missing.
+        !(begins || (first !== undefined && isBare(first, known))) && (
+          <p className="said">Cause Not Recorded. The Chain Starts Here.</p>
+        )
       )}
       <ol>
         {before.map((entry) => (
@@ -293,7 +350,9 @@ export function Why(props: WhyProps): React.ReactElement {
             <Entry {...{ entry, known, on, onGo }} />
             {entry.link !== "recordedCause" && (
               <p className="said">
-                {entry.cited ? JOINED[entry.link] : `Cause Not Recorded, ${JOINED[entry.link]}`}
+                {entry.cited || isBare(entry, known)
+                  ? JOINED[entry.link]
+                  : `Cause Not Recorded, ${JOINED[entry.link]}`}
               </p>
             )}
           </li>
@@ -310,7 +369,7 @@ export function Why(props: WhyProps): React.ReactElement {
           </div>
         </>
       )}
-      {after.length > 0 && (
+      {(after.length > 0 || lack !== null) && (
         <>
           <h3>What Followed</h3>
           <ol>
@@ -321,6 +380,7 @@ export function Why(props: WhyProps): React.ReactElement {
             ))}
           </ol>
           {rest > 0 && <p className="said">{`And ${NUMBER.format(rest)} More`}</p>}
+          {lack !== null && <Lack {...lack} />}
         </>
       )}
       <details key={seq}>

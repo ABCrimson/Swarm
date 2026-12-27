@@ -1,7 +1,6 @@
-import { Lack, type LackProps } from "#components/panel/Lack";
+import { Lack, type Swarm, swarmLack } from "#components/panel/Lack";
 import { StatusMark, WORDS } from "#components/thread/StatusMark";
 import { useNow } from "#hooks/useNow";
-import type { useRecorderFeed } from "#hooks/useRecorderFeed";
 import { escapeForDisplay } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
 import { elapsed } from "#lib/recorder/clock";
@@ -10,9 +9,6 @@ import { familyOf, type Kin } from "#lib/thread/family";
 import { heardKind, lastHeard } from "#lib/thread/status";
 import type { ThreadRow } from "#lib/thread/threads";
 import { useLostAt } from "#store/link";
-
-/** The log of all threads, as the list reads it: no thread's own read tells what else was started. */
-type Swarm = ReturnType<typeof useRecorderFeed>;
 
 /** What a thread is doing and since when. `heardAt`: when the server was heard last, while it is away. */
 function doing(row: ThreadRow, now: number, heardAt: number | null): string {
@@ -40,6 +36,10 @@ function doing(row: ThreadRow, now: number, heardAt: number | null): string {
       return `Finished ${when(since, now)}`;
     case "silent":
       return `Last Heard ${when(since, now)}`;
+    // Of what is over a length would say how long it lasted.
+    case "ended":
+    case "stopped":
+      return `${WORDS[kind]} ${when(since, now)}`;
     default:
       return `${WORDS[kind]} ${age}`;
   }
@@ -95,28 +95,6 @@ function KinList({
   );
 }
 
-/** What of the log is not here, in which `more` may be; null when all of it is. */
-function lackOf(
-  { state, retry, loadEarlier }: Swarm,
-  isAway: boolean,
-  more: string,
-): LackProps | null {
-  const { recording, status, earlier, earlierError, loadingEarlier: busy } = state;
-  const isWhole =
-    status === "ready" && recording !== null && !recording.earlier && recording.tears.length === 0;
-  if (isWhole) return null;
-  if (isAway) return { words: "Part Of The Log Is Not Loaded, And The Server Is Away." };
-  if (status === "loading") return { words: "The Log Is Being Read." };
-  const lost = `Part Of The Log Could Not Be Read, And ${more} May Be In It.`;
-  if (status === "ready" && earlier !== null) {
-    const press = { label: "Load Earlier Events", busy, onPress: loadEarlier };
-    return earlierError === null
-      ? { words: `Part Of The Log Is Not Loaded, And ${more} May Be In It.`, press }
-      : { words: lost, failed: true, press };
-  }
-  return { words: lost, failed: true, press: { label: "Read It Again", onPress: retry } };
-}
-
 /** Who started whom, as far as the log says it. */
 export function Family({
   thread,
@@ -134,7 +112,7 @@ export function Family({
   const { parent } = family?.row ?? thread;
   const isOrphan = parent !== null && !rows.has(parent);
   const more = family === null ? "What Started This Thread, Or What It Started," : "More Of It";
-  const lack = lackOf(swarm, isAway, more);
+  const lack = swarmLack(swarm, isAway, more);
   if (family === null) {
     return lack === null && !isOrphan ? (
       <p className="hollow">

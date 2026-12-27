@@ -1,8 +1,8 @@
 import { Activity, type KeyboardEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import { Family } from "#components/panel/Family";
+import type { Swarm } from "#components/panel/Lack";
 import { PanelHead } from "#components/panel/PanelHead";
 import { Why } from "#components/panel/Why";
-import type { useRecorderFeed } from "#hooks/useRecorderFeed";
 import type { ThreadTurns } from "#hooks/useThreadTurns";
 import type { ThreadRow } from "#lib/thread/threads";
 import { PANEL_TABS, type PanelTab } from "#store/places";
@@ -51,7 +51,7 @@ export function Panel({
   readonly turns: ThreadTurns["turns"];
   readonly log: Omit<ThreadTurns, "recording" | "turns">;
   /** The log of all threads, which alone says who started whom. */
-  readonly swarm: ReturnType<typeof useRecorderFeed>;
+  readonly swarm: Swarm;
   /** The selected event of this thread. */
   readonly selected: number | null;
   readonly onTab: (tab: PanelTab) => void;
@@ -121,7 +121,7 @@ export function Panel({
             tabIndex={0}
           >
             {one === "why" ? (
-              <Why {...{ thread, recording, turns, log }} seq={selected} onGo={go} />
+              <Why {...{ thread, recording, turns, log, rows, swarm }} seq={selected} onGo={go} />
             ) : (
               <Family {...{ thread, rows, swarm }} onOpen={(to) => onGo(to, null)} />
             )}

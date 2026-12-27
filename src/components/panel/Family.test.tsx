@@ -168,6 +168,37 @@ describe("Family of a log that is not all here", () => {
     expect(press()).toBeNull();
   });
 
+  it("does not say that a thread is alone while the server is away, whose threads go on", () => {
+    const { rerender } = show(alone, [alone]);
+    expect(screen.getByText("No Family.")).toBeVisible();
+    loseServer(1);
+    expect(screen.getByText("Family Not Known.")).toBeVisible();
+    expect(screen.queryByText("No Family.")).toBeNull();
+    const words = "Nothing Is Heard Now, And The Server Is Away.";
+    expect(screen.getByText(words)).toBeVisible();
+    // More of a family that is drawn may have begun, too.
+    const child = row("Child", { parent: "Top" });
+    const top = row("Top", { children: ["Child"] });
+    rerender(family(top, [top, child]));
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.getByText(words)).toBeVisible();
+    serverIsBack();
+    expect(screen.queryByText(words)).toBeNull();
+  });
+
+  it("says when what is over was over, and not how long ago, which reads as how long it lasted", () => {
+    const since = Date.now() - 4 * 60_000;
+    const kids = [
+      row("Ran Out", { parent: "Top", status: { kind: "ended", since } }),
+      row("Was Killed", { parent: "Top", status: { kind: "stopped", since, by: null } }),
+    ];
+    const top = row("Top", { children: kids.map(({ id }) => id) });
+    show(top, [top, ...kids]);
+    const line = (name: RegExp) => screen.getByRole("button", { name }).textContent;
+    expect(line(/Ran Out/)).toMatch(/Ended ([A-Z][a-z]{2} \d+, )?\d\d:\d\d$/);
+    expect(line(/Was Killed/)).toMatch(/Stopped ([A-Z][a-z]{2} \d+, )?\d\d:\d\d$/);
+  });
+
   it("says that another thread started it, though the list does not have that one", () => {
     const orphan = row("Orphan", { parent: "Gone" });
     const { rerender } = show(orphan, [orphan]);

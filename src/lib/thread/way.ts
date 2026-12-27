@@ -1,10 +1,10 @@
 // Why an event happened, as the panel says it: the recorder's chain, with each
 // entry named by the event it is and each link by how it is known. Pure.
 
-import { turnStart } from "#lib/recorder/as-of";
+import { momentOf, turnStart } from "#lib/recorder/as-of";
 import { type Chain, chain, momentAt, type Step } from "#lib/recorder/chain";
 import { fields, text } from "#lib/recorder/payload";
-import { isUnacknowledged, type Moment, type Recording } from "#lib/recorder/recording";
+import { isUnacknowledged, type Moment, type Recording, tornAfter } from "#lib/recorder/recording";
 
 export interface WayEntry {
   readonly moment: Moment;
@@ -29,8 +29,8 @@ export interface Way {
   /** Whether the first entry is a message of a person, before which there is no cause to look for. */
   readonly begins: boolean;
   /**
-   * Where the beginning of the turn that the way starts with lies, when that is not loaded: what led to it
-   * may be there, and nobody can say that it was not recorded. Null when that beginning is here.
+   * Where what the way starts with began, when that is not loaded: what led to it may be there, and nobody
+   * can say that it was not recorded. Null when that beginning is here.
    */
   readonly unloaded: Place | null;
 }
@@ -96,29 +96,69 @@ export function placeOf({ log, tears }: Recording, seq: number): Place | null {
   return tears.some(({ fromSeq, toSeq }) => fromSeq < seq && seq < toSeq) ? "between" : null;
 }
 
-/** Where the beginning of the turn that starts at `first` lies; null when it is loaded, or `first` starts none. */
+/** Moments of which only their own event says what caused them: no other one that is not here could. */
+const TELLS_ITSELF: ReadonlySet<Moment["kind"]> = new Set([
+  "sent",
+  "chat",
+  "spawned",
+  "killed",
+  "message",
+  "input",
+  "file",
+  "state",
+  "shipStarted",
+]);
+
+/** Where the beginning of what `first` belongs to lies, its turn, its call or its ship; null when nothing of it is missing. */
 function beginningOf(
   { log, lanes, turns, earlier, tears }: Recording,
   first: Moment,
 ): Place | null {
+  if (TELLS_ITSELF.has(first.kind)) return null;
   const turn = first.kind === "running" ? turns.get(first.turn) : undefined;
-  if (turn === undefined) return null;
-  if (log.find(turn.seq)?.type === "agent_turn_dispatched") return null;
-  const lane = lanes.get(turn.worker);
-  const previous = lane?.turns[lane.turns.findIndex(({ id }) => id === turn.id) - 1];
+  if (turn !== undefined && log.find(turn.seq)?.type === "agent_turn_dispatched") return null;
+  const lane = lanes.get(first.worker ?? "");
+  const previous = turn && lane?.turns[lane.turns.findIndex(({ id }) => id === turn.id) - 1];
   const after = previous?.lastSeq ?? lane?.spawn ?? null;
-  if (tears.some(({ toSeq }) => toSeq > (after ?? -1) && toSeq <= turn.seq)) return "between";
+  if (tears.some(({ toSeq }) => toSeq > (after ?? -1) && toSeq <= first.seq)) return "between";
   return earlier && after === null ? "before" : null;
 }
 
-/** The way to the event at `seq` and on from it; null when that event is not loaded. */
-export function wayOf(recording: Recording, seq: number): Way | null {
+/**
+ * What other threads did because of the event `seq`, and `own`, a thread's own read, does not bring: only
+ * the log of all threads has it.
+ */
+function elsewhere(own: Recording, shared: Recording | null, seq: number): readonly Step[] {
+  if (shared === null || shared === own) return [];
+  return (shared.effects.get(seq) ?? []).flatMap((effect) => {
+    const moment = own.log.find(effect) === undefined ? momentOf(shared, effect) : null;
+    return moment === null ? [] : [{ moment, link: "recordedCause" } as const];
+  });
+}
+
+/** Whether something that `shared`, the log of all threads, does not hold came after the event `seq`. */
+export function lacksAfter(shared: Recording | null, seq: number): boolean {
+  const [first] = shared?.log ?? [];
+  if (shared === null || first === undefined) return true;
+  return (shared.earlier && first.seq > seq + 1) || tornAfter(shared, seq);
+}
+
+/**
+ * The way to the event at `seq` and on from it; null when that event is not loaded. `shared` is the log of
+ * all threads, where `recording` is what a thread read of itself.
+ */
+export function wayOf(
+  recording: Recording,
+  seq: number,
+  shared: Recording | null = null,
+): Way | null {
   const moment = momentAt(recording, seq);
   if (moment === null) return null;
   const { before, after, missing } = chainOf(recording, moment);
+  const others = elsewhere(recording, shared, seq);
   const entry = ({ moment: of, link }: Step, by: Moment): WayEntry => ({
     moment: of,
-    name: nameOf(recording, of),
+    name: nameOf(recording.log.find(of.seq) === undefined ? (shared ?? recording) : recording, of),
     link,
     cited: by.cause !== null,
   });
@@ -144,7 +184,9 @@ export function wayOf(recording: Recording, seq: number): Way | null {
   return {
     before: steps.map((step, index) => entry(step, steps[index + 1]?.moment ?? moment)),
     here: { moment, name: nameOf(recording, moment) },
-    after: followed.map((step) => entry(step, step.moment)),
+    after: [...followed, ...others]
+      .sort((a, b) => a.moment.seq - b.moment.seq)
+      .map((step) => entry(step, step.moment)),
     missing,
     begins: first.kind === "sent" || first.kind === "chat",
     unloaded: missing === null ? beginningOf(recording, first) : null,

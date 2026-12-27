@@ -1050,6 +1050,18 @@ export function turnsOf(
   return same ? previous : turns;
 }
 
+/**
+ * One turn by itself, for whoever tells of an event of another thread and shows none of its turns.
+ * Nothing of the turns around it is looked at, so its `number` says nothing.
+ */
+export function turnAlone(recording: Recording, id: string): ThreadTurn | null {
+  const turn = recording.turns.get(id);
+  const lane = turn && recording.lanes.get(turn.worker);
+  if (turn === undefined || lane === undefined) return null;
+  const lanes = new Map([[lane.id, { ...lane, turns: [turn], prompts: [] }]]);
+  return turnsOf({ ...recording, lanes }, lane.id, null)[0] ?? null;
+}
+
 /** The turn of `thread` that a kill of its worker ended; null when none did. */
 export function killedTurn(recording: Recording, thread: string): string | null {
   const kill = recording.lanes.get(thread)?.ends.findLast(({ how }) => how === "killed");

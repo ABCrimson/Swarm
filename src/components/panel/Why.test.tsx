@@ -88,9 +88,29 @@ const READ: Log = {
   closing: false,
   retry,
 };
-const why = (recording: Recording | null, seq: number | null, log: Partial<Log> = {}) => (
+const loadEvents = vi.fn();
+const swarmOf = (recording: Recording | null): Parameters<typeof Why>[0]["swarm"] => ({
+  state: {
+    status: recording === null ? "loading" : "ready",
+    error: null,
+    recording,
+    earlier: recording?.earlier ? { seq: 1, at: 1 } : null,
+    loadingEarlier: false,
+    earlierError: null,
+  },
+  retry,
+  loadEarlier: loadEvents,
+});
+const why = (
+  recording: Recording | null,
+  seq: number | null,
+  log: Partial<Log> = {},
+  shared = recording,
+) => (
   <Why
     {...{ thread, seq, recording, onGo }}
+    rows={new Map([[ID, thread]])}
+    swarm={swarmOf(shared)}
     log={{ ...READ, ...log }}
     turns={recording === null ? [] : turnsOf(recording, ID, null)}
   />
@@ -113,12 +133,11 @@ describe("Why", () => {
   it("offers the request of the same turn where no cause was recorded, and says so", async () => {
     show(turn(), 2);
     const [request, step] = within(led()).getAllByRole("listitem");
-    expect(request).toHaveTextContent(
-      /^Request.*Message Not Recorded.*Cause Not Recorded, Same Turn$/,
-    );
+    expect(request).toHaveTextContent(/^RequestMessage Not RecordedSame Turn$/);
     expect(step).toHaveTextContent(/^Step.*Ran pnpm test$/);
     expect(within(led()).getByRole("button", { current: true })).toHaveTextContent("Ran pnpm test");
-    expect(screen.getByText("Cause Not Recorded. The Chain Starts Here.")).toBeVisible();
+    // Said once: the entry says what is missing.
+    expect(screen.getAllByText(/Not Recorded/)).toHaveLength(1);
     // It has no row and no mark, so there is nothing to select.
     expect(within(led()).queryByRole("button", { name: /^Request/ })).toBeNull();
   });
@@ -263,7 +282,7 @@ describe("Why of what is not here", () => {
   });
 
   it("offers nothing where nothing helps: never recorded, gone from the log, the server away", () => {
-    show(turn(), 2, { earlier: true, earlierError: "Boom" });
+    show(logOf(1, ["worker_killed", {}]), 1, { earlier: true, earlierError: "Boom" });
     expect(screen.getByText("Cause Not Recorded. The Chain Starts Here.")).toBeVisible();
     expect(press()).toBeNull();
     walked.result = { rows: [], truncated: false, incomplete: true, failure: null };
@@ -337,5 +356,146 @@ describe("Why of what is not here", () => {
     show(recording, 4);
     expect(within(led()).getByText("Same Call")).toBeVisible();
     expect(screen.queryByText(/Cause Not Recorded/)).toBeNull();
+  });
+});
+
+describe("the words of an entry of Why", () => {
+  const asked: Row = ["agent_turn_requested", { requestId: "r", prompt: "Go", promptBytes: 2 }];
+  const begun: Row = ["agent_turn_dispatched", { turnId: "t", requestId: "r" }, 1];
+  const result = (more: object = {}): Row => [
+    "agent_tool_result",
+    { turnId: "t", toolUseId: "c", isError: false, content: "ok", ...more },
+    1,
+  ];
+  const ended: Row = ["agent_turn_settled", { turnId: "t", status: "ok", durationMs: 9000 }, 1];
+  const list = (heading: string) => {
+    const next = screen.getByRole("heading", { name: heading }).nextElementSibling;
+    if (!(next instanceof HTMLElement)) throw new Error("No list");
+    return within(next)
+      .getAllByRole("listitem")
+      .map(({ textContent }) => textContent.replace(/\d\d:\d\d:\d\d/, " "));
+  };
+
+  it.each([
+    [{}, "Result Done In 1 s", "Step Ran pnpm test"],
+    [{ isError: true, content: "exit 1" }, "Result Failed", "Step Ran pnpm test, Failed"],
+  ])(
+    "say only what came of the step that is selected, and all of it alone: %j",
+    (more, came, did) => {
+      const recording = logOf(
+        1,
+        asked,
+        begun,
+        ["agent_tool_call", call("pnpm test"), 1],
+        result(more),
+        ended,
+      );
+      const { rerender } = show(recording, 3);
+      expect(list("What Followed")).toEqual([came]);
+      rerender(why(recording, 4));
+      expect(list("What Led To This")).toEqual([
+        expect.stringMatching(/^Request Go/),
+        `${did}Same Call`,
+        did.replace("Step", "Result"),
+      ]);
+      rerender(why(recording, 1));
+      expect(list("What Followed").at(-1)).toBe("Turn End Finished A Turn In 3 s");
+    },
+  );
+
+  it("give no time to a request whose turn is not here from its beginning", () => {
+    const part = { ...logOf(20, ["agent_tool_call", call("ls")], result()), earlier: true };
+    show(part, 20, { earlier: true });
+    const [request, step] = within(led()).getAllByRole("listitem");
+    expect(request).toHaveTextContent(/^RequestMessage Not Loaded/);
+    expect(request?.querySelector("time")).toBeNull();
+    expect(step?.querySelector("time")).not.toBeNull();
+  });
+
+  it("say the day of an event of another day", () => {
+    const recording = foldLog(
+      [
+        { seq: 1, ts: 1000, type: "worker_spawned", payload: { workerId: ID, name: "Tides" } },
+        {
+          seq: 2,
+          ts: 3 * 86_400_000,
+          type: "worker_killed",
+          payload: { workerId: ID },
+          causeSeq: 1,
+        },
+      ],
+      3 * 86_400_000,
+    );
+    show(recording, 2);
+    const [start, stop] = within(led()).getAllByRole("listitem");
+    expect(start?.querySelector("time")).toHaveTextContent(/^[A-Z][a-z]{2} \d+, \d\d:\d\d:\d\d$/);
+    expect(stop?.querySelector("time")).toHaveTextContent(/^\d\d:\d\d:\d\d$/);
+  });
+
+  it("claim of nothing that it runs while the server is away", () => {
+    show(logOf(1, asked, begun, ["agent_tool_call", call("sleep 9"), 1]), 3);
+    const here = () => within(led()).getByRole("button", { current: true });
+    expect(here()).toHaveTextContent(/Running sleep 9$/);
+    loseServer(1);
+    expect(here()).toHaveTextContent(/Began sleep 9$/);
+  });
+
+  it("are for the call of another thread those that it has there", () => {
+    const start = { toolUseId: "p", name: "mcp__swarm__spawn_worker", input: { title: "Tides" } };
+    const recording = logOf(
+      1,
+      ["worker_spawned", { workerId: OTHER, name: "Parent" }],
+      ["agent_tool_call", { workerId: OTHER, turnId: "o", ...start }],
+      ["worker_spawned", { name: "Tides" }, 2],
+      ["agent_tool_result", { workerId: OTHER, turnId: "o", toolUseId: "p", isError: false }],
+    );
+    show(recording, 3);
+    expect(within(led()).getByRole("button", { name: /Parent, Step/ })).toHaveTextContent(
+      /Started Tides$/,
+    );
+  });
+});
+
+it("says before an event only what was said before it", () => {
+  const say = (text: string): Row => [
+    "agent_block",
+    { turnId: "t", kind: "text", content: { type: "text", text } },
+  ];
+  show(logOf(1, say("First words."), ["agent_tool_call", call("ls")], say("Last words.")), 2);
+  expect(screen.getByText("First words.")).toBeVisible();
+  expect(screen.queryByText("Last words.")).toBeNull();
+});
+
+describe("What Followed in a thread that read itself", () => {
+  const step = { turnId: "t", toolUseId: "c", name: "mcp__swarm__spawn_worker", input: {} };
+  const own = logOf(
+    5,
+    ["agent_tool_call", step],
+    ["agent_tool_result", { turnId: "t", toolUseId: "c", isError: false }],
+  );
+  const child = (earlier: boolean): Recording => ({
+    ...logOf(8, ["worker_spawned", { workerId: OTHER, name: "Child 1" }, 5]),
+    earlier,
+  });
+  const missing = /^Part Of The Log Is Not Loaded, And What Other Threads Did Because Of It/;
+
+  it("has the start of the child that only the log of all threads holds, by its name", async () => {
+    show(own, 5, {}, child(false));
+    const start = screen.getByRole("button", { name: /^Child 1, Start/ });
+    await userEvent.setup().click(start);
+    expect(onGo).toHaveBeenCalledExactlyOnceWith(OTHER, 8);
+    expect(screen.queryByText(missing)).toBeNull();
+  });
+
+  it("says that more may have followed where that log is not here from the event on", async () => {
+    const { rerender } = show(own, 5, {}, child(true));
+    expect(screen.getByText(missing)).toBeVisible();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Load Earlier Events" }));
+    expect(loadEvents).toHaveBeenCalledOnce();
+    // Its result reaches no other thread, nor does a command.
+    rerender(why(own, 6, {}, child(true)));
+    expect(screen.queryByText(missing)).toBeNull();
+    rerender(why(logOf(5, ["agent_tool_call", call("ls")]), 5, {}, child(true)));
+    expect(screen.queryByText(missing)).toBeNull();
   });
 });
