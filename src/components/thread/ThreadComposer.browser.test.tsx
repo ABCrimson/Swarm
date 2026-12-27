@@ -3,6 +3,7 @@
 
 import "#test/browser-styles";
 import "#styles/shell.css";
+import "#styles/spine.css";
 import "#styles/rail.css";
 import { createStore, Provider } from "jotai";
 import { flushSync } from "react-dom";

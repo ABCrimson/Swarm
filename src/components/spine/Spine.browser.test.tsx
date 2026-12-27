@@ -1,6 +1,7 @@
-// The record beside a thread, in Chromium and WebKit: where a thread opens,
-// and that the row of a selected event comes into sight without taking the
-// reader's scroll.
+// The record beside a thread, in Chromium and WebKit: where a thread opens;
+// that the row of a selected event comes into sight without taking the reader's
+// scroll; that a pointer finds a mark where it is drawn; and that what the
+// slider says lies on no word and on no question.
 
 import "#test/browser-styles";
 import "#styles/shell.css";
@@ -9,15 +10,18 @@ import { createStore, Provider } from "jotai";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, server, userEvent } from "vitest/browser";
 import { ThreadTile } from "#components/thread/ThreadTile";
 import type { FeedState } from "#lib/recorder/feed";
 import { bringTo } from "#lib/thread/hold";
+import { placesIn } from "#lib/thread/places";
+import { marksOf, type SpineMark } from "#lib/thread/spine";
 import { NO_FACTS, type ThreadRow, threadsOf } from "#lib/thread/threads";
 import { turnsOf } from "#lib/thread/turns";
 import { readingPlacesAtom } from "#store/places";
 import { type Selected, selectedEventAtom } from "#store/selection";
 import { useThreadFacts } from "#store/thread-facts";
+import { withFingers } from "#test/finger.browser";
 import { NOW, THREADS, threadRecording } from "#test/threads-fixture";
 
 const recording = threadRecording();
@@ -30,6 +34,7 @@ vi.mock("#hooks/useRecorderFeed", () => ({ useRecorderFeed: () => feed }));
 
 const { id } = THREADS["invoice-pdf"];
 const turns = turnsOf(recording, id, null);
+const marks = marksOf(turns);
 const rows = threadsOf({
   recording,
   workers: new Map(
@@ -248,4 +253,307 @@ describe("a selected event", () => {
     await frames(20);
     expect(find("[data-picked]")).toHaveAttribute("data-seq", `${step.seq}`);
   });
+});
+
+const slider = (): HTMLElement => find('[role="slider"]');
+/** A pointer of this suite's own making: it moves, presses and lifts at a height of the tile. */
+const point = (type: string, y: number): void => {
+  const { left, top } = tile().getBoundingClientRect();
+  const at = { clientX: left + 10, clientY: top + y, button: 0, isPrimary: true, bubbles: true };
+  slider().dispatchEvent(new PointerEvent(type, at));
+};
+/** Points at `y`, as a hand does that came from beside it. */
+const hover = async (y: number): Promise<void> => {
+  point("pointermove", y - 1);
+  point("pointermove", y);
+  // React draws a move when it has the time, not in the event.
+  await frames(2);
+};
+/** The place of a mark in the record, as the slider says it. */
+const numberOf = (mark: SpineMark): string => `${marks.indexOf(mark) + 1}`;
+/** The height of a row's own mark in the tile, as the browser lays it out. */
+const markOf = (row: Element): number => {
+  const { marginBlockStart, height } = getComputedStyle(row, "::before");
+  const { paddingBlockStart } = getComputedStyle(row);
+  const from = row.getBoundingClientRect().top + Number.parseFloat(paddingBlockStart);
+  const middle = from + Number.parseFloat(marginBlockStart) + Number.parseFloat(height) / 2;
+  return middle - tile().getBoundingClientRect().top;
+};
+/** Every painted line of words in the tile, but for those of the slider. */
+function wordsOf(within: Element): readonly DOMRect[] {
+  const range = document.createRange();
+  const texts = document.createTreeWalker(within, NodeFilter.SHOW_TEXT);
+  const lines: DOMRect[] = [];
+  while (texts.nextNode()) {
+    const { currentNode: text } = texts;
+    // The time of a message gives its place to the exact one.
+    if (text.parentElement?.closest(".sr-only, .spine-tip, .loupe, .at")) continue;
+    range.selectNodeContents(text);
+    lines.push(...range.getClientRects());
+  }
+  return lines;
+}
+const crosses = (a: DOMRect, b: DOMRect): boolean =>
+  a.left < b.right - 0.5 &&
+  b.left < a.right - 0.5 &&
+  a.top < b.bottom - 0.5 &&
+  b.top < a.bottom - 0.5;
+
+describe("the record as a slider", () => {
+  it.each([
+    [1440, 900],
+    [390, 844],
+  ])(
+    "finds every mark within 1.5 px of where its row draws it, at %i px",
+    async (width, height) => {
+      await page.viewport(width, height);
+      await open(rowOf("invoice-pdf"));
+      find(".turn-row[data-last] button.fold").click();
+      await frames(20);
+      const { places } = placesIn(tile(), marks);
+      const own = places.filter(({ row }) => row?.matches("[data-mark]"));
+      expect(own.length).toBeGreaterThan(5);
+      for (const { row, y, mark } of own) {
+        if (row === null) continue;
+        expect(Math.abs(markOf(row) - y), `event ${mark.seq}`).toBeLessThanOrEqual(1.5);
+        await hover(y);
+        await expect.element(slider()).toHaveAttribute("aria-valuenow", numberOf(mark));
+        expect(find("[data-lined]")).toBe(row);
+      }
+      // And those of a closed fold, each on its line.
+      const folds = [...tile().querySelectorAll<HTMLElement>(".fold:has(> .packed)")];
+      const packed = folds.filter((fold) => places.some(({ row }) => row === fold));
+      expect(packed.length).toBeGreaterThan(0);
+      const { top } = tile().getBoundingClientRect();
+      for (const fold of packed) {
+        const heights = places.filter(({ row }) => row === fold).map(({ y }) => y);
+        const lines = [...new Set(heights)].sort((a, b) => a - b);
+        const drawn = [...fold.querySelectorAll(".packed > i")].map((line) => {
+          const { marginBlockStart, height: thick } = getComputedStyle(line, "::before");
+          const from = line.parentElement?.getBoundingClientRect().top ?? 0;
+          return from + Number.parseFloat(marginBlockStart) + Number.parseFloat(thick) / 2 - top;
+        });
+        drawn.sort((a, b) => a - b);
+        expect(drawn).toHaveLength(lines.length);
+        for (const [index, y] of lines.entries()) {
+          expect(Math.abs((drawn[index] ?? 0) - y)).toBeLessThanOrEqual(1.5);
+        }
+      }
+    },
+  );
+
+  it.each([
+    [1440, 900],
+    [900, 700],
+    [390, 844],
+    [320, 568],
+  ])("says the moment beside a row on none of its words, at %i px", async (width, height) => {
+    await page.viewport(width, height);
+    await open(rowOf("invoice-pdf"));
+    const { places } = placesIn(tile(), marks);
+    const seen = places.filter(({ row }) => row !== null);
+    expect(seen.length).toBeGreaterThan(3);
+    const kinds = new Set<string>();
+    for (const { row, y } of seen) {
+      if (row === null) continue;
+      await hover(y);
+      // The marks of a fold share lines, on which the first is meant or the last.
+      const same = seen
+        .filter((one) => one.row === row && one.y === y)
+        .map((one) => numberOf(one.mark));
+      await expect
+        .poll(() => same.includes(slider().getAttribute("aria-valuenow") ?? ""))
+        .toBe(true);
+      const tip = find(".spine-tip");
+      const box = tip.getBoundingClientRect();
+      kinds.add(row.className);
+      expect(box.right).toBeLessThanOrEqual(width);
+      // A line's box is higher than its letters.
+      const letters = new DOMRect(box.x, box.y + 4, box.width, box.height - 8);
+      for (const line of wordsOf(log())) {
+        const words = new DOMRect(line.x, line.y + 4, line.width, line.height - 8);
+        expect(crosses(letters, words), `${tip.textContent} at ${y}`).toBe(false);
+      }
+    }
+    expect(kinds.size).toBeGreaterThan(2);
+  });
+
+  it("rings the first and the last row of a turn whole", async () => {
+    await open(rowOf("harmonics"));
+    // A turn that is not drawn has an estimated box, and its rows no place.
+    const drawn = [...tile().querySelectorAll<HTMLElement>(".turn-row")].filter((turn) =>
+      crosses(turn.getBoundingClientRect(), log().getBoundingClientRect()),
+    );
+    expect(drawn.length).toBeGreaterThan(0);
+    for (const turn of drawn) {
+      const box = turn.getBoundingClientRect();
+      const [prompt] = turn.querySelectorAll(".prompt");
+      const last = [...turn.querySelectorAll(".answer > .md")].at(-1);
+      expect((prompt?.getBoundingClientRect().top ?? 0) - box.top).toBeGreaterThanOrEqual(3);
+      expect(box.bottom - (last?.getBoundingClientRect().bottom ?? 0)).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it.each([
+    [1440, 900],
+    [1000, 640],
+    [390, 844],
+    [390, 600],
+  ])("ends above an open question, whatever is pointed at, at %i x %i", async (width, height) => {
+    await page.viewport(width, height);
+    await open(rowOf("backfill"));
+    const ask = find("[data-ask]").getBoundingClientRect();
+    let lists = 0;
+    for (let y = 2; y < tile().clientHeight; y += 23) {
+      await hover(y);
+      const said = tile().querySelector(".loupe, .spine-tip");
+      if (said === null) continue;
+      const { top, bottom, right } = said.getBoundingClientRect();
+      if (said.matches(".loupe")) lists += 1;
+      expect(top).toBeGreaterThanOrEqual(0);
+      expect(right).toBeLessThanOrEqual(width);
+      expect(bottom).toBeLessThanOrEqual(ask.top - (said.matches(".loupe") ? 8 : 0));
+    }
+    expect(lists).toBeGreaterThan(0);
+  });
+
+  it("is one stop between the transcript and the question, and Escape leads to the message box", async () => {
+    await open(rowOf("backfill"));
+    slider().focus();
+    await userEvent.keyboard("{ArrowUp}");
+    expect(tile().querySelector(".loupe, .spine-tip")).not.toBeNull();
+    await userEvent.tab();
+    expect(document.activeElement?.closest("[data-ask]")).not.toBeNull();
+    expect(tile().querySelector(".loupe, .spine-tip")).toBeNull();
+    slider().focus();
+    await userEvent.keyboard("{Escape}");
+    expect(document.activeElement).toBe(page.getByRole("textbox", { name: "Message" }).element());
+  });
+
+  it("leaves a reader where they are when the focus only passes through it", async () => {
+    await open(rowOf("invoice-pdf"));
+    log().scrollTop = -200;
+    await frames(4);
+    const at = log().scrollTop;
+    await userEvent.keyboard("{Shift}");
+    slider().focus();
+    await frames(6);
+    expect(log().scrollTop).toBe(at);
+  });
+
+  it("brings a row that was never drawn into view, and leaves it there", async () => {
+    await page.viewport(1440, 480);
+    await open(rowOf("invoice-pdf"));
+    slider().focus();
+    await userEvent.keyboard("{Home}{Enter}");
+    await frames(30);
+    const picked = find("[data-picked]");
+    expect(picked).toHaveClass("prompt");
+    expect(isInSight(picked)).toBe(true);
+    // The step after it is in a closed fold, which opens for it.
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    await frames(30);
+    expect(find("[data-picked]").closest(".body")).toHaveAttribute("data-open");
+    expect(isInSight(find("[data-picked]"))).toBe(true);
+  });
+
+  it("moves the thread as a thumb would when it is pulled, and by the wheel, whatever held it", async () => {
+    await page.viewport(1440, 480);
+    await open(rowOf("invoice-pdf"));
+    const scroller = log();
+    const room = scroller.scrollHeight - scroller.clientHeight;
+    expect(room).toBeGreaterThan(200);
+    point("pointerdown", 300);
+    point("pointermove", 280);
+    const by = (20 * scroller.scrollHeight) / scroller.clientHeight;
+    expect(Math.abs(scroller.scrollTop + by)).toBeLessThan(2);
+    point("pointerup", 280);
+    expect(store.get(selectedEventAtom)).toBeNull();
+    // Every turn is drawn once, so that none gets another height under the wheel, and the range with it.
+    scroller.scrollTop = -10_000;
+    await frames(12);
+    scroller.scrollTop = 0;
+    await frames(12);
+    bringTo(() => find(`[data-turn="${first.id}"] > .prompt`));
+    const { scrollTop } = scroller;
+    slider().dispatchEvent(new WheelEvent("wheel", { deltaY: 60, bubbles: true }));
+    expect(Math.abs(scroller.scrollTop - scrollTop - 60)).toBeLessThan(1);
+    await frames(8);
+    expect(Math.abs(scroller.scrollTop - scrollTop - 60)).toBeLessThan(1);
+  });
+
+  it("selects no words when a hand pulls across them", async () => {
+    await open(rowOf("invoice-pdf"));
+    await userEvent.dragAndDrop(slider(), find(".turn-row[data-last] .prompt"));
+    expect(getSelection()?.toString()).toBe("");
+    expect(document.activeElement).toBe(slider());
+  });
+
+  it("says anew what is under a pointer that rests while the thread scrolls", async () => {
+    await open(rowOf("invoice-pdf"));
+    await hover(200);
+    const was = slider().getAttribute("aria-valuenow");
+    log().scrollTop = -250;
+    await expect.poll(() => slider().getAttribute("aria-valuenow")).not.toBe(was);
+  });
+
+  it("keeps the whole thread on the edge: every mark has a height inside the tile, in its order", async () => {
+    await open(rowOf("invoice-pdf"));
+    log().scrollTop = -200;
+    await frames(4);
+    const { places, height } = placesIn(tile(), marks);
+    expect(places).toHaveLength(marks.length);
+    const heights = places.map(({ y }) => y);
+    for (const y of heights) {
+      expect(y).toBeGreaterThanOrEqual(24);
+      expect(y).toBeLessThanOrEqual(height);
+    }
+    expect(heights).toEqual(heights.toSorted((a, b) => a - b));
+  });
+
+  it("draws what is out of sight, and draws it again after a scroll and in another theme", async () => {
+    await page.viewport(1440, 480);
+    await open(rowOf("invoice-pdf"));
+    const canvas = tile().querySelector("canvas");
+    const pen = canvas?.getContext("2d");
+    if (!canvas || !pen) throw new Error("No canvas");
+    /** The colours drawn over the transcript, by how many pixels have each. */
+    const above = (): string => {
+      const edge = (log().offsetTop * canvas.height) / tile().clientHeight;
+      const { data } = pen.getImageData(0, 0, canvas.width, Math.floor(edge));
+      const found = new Map<string, number>();
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] !== 255) continue;
+        const colour = data.slice(i, i + 3).join(" ");
+        found.set(colour, (found.get(colour) ?? 0) + 1);
+      }
+      return JSON.stringify([...found]);
+    };
+    const atEnd = above();
+    // The line and its marks are faint, and one was a wait that nobody has seen.
+    expect(JSON.parse(atEnd).length).toBeGreaterThan(1);
+    document.documentElement.setAttribute("data-theme", "light");
+    await expect.poll(above).not.toBe(atEnd);
+    document.documentElement.removeAttribute("data-theme");
+    await expect.poll(above).toBe(atEnd);
+    log().scrollTop = -10_000;
+    await expect.poll(above).toBe("[]");
+  });
+
+  it.runIf(server.browser === "chromium")(
+    "selects by a finger's tap, says it to one that stays, and never scrolls the page for it",
+    async () => {
+      await withFingers(async (down) => {
+        await page.viewport(390, 844);
+        await open(rowOf("harmonics"));
+        const lift = await down(slider());
+        expect(tile().querySelector(".loupe, .spine-tip")).toBeNull();
+        await expect.poll(() => tile().querySelector(".loupe, .spine-tip")).not.toBeNull();
+        await lift();
+        expect(tile().querySelector(".loupe, .spine-tip")).toBeNull();
+        expect(store.get(selectedEventAtom)?.thread).toBe(THREADS.harmonics.id);
+        expect(tile().querySelectorAll("[data-picked]")).toHaveLength(1);
+      });
+    },
+  );
 });

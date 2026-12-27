@@ -4,6 +4,7 @@
 
 import "#test/browser-styles";
 import "#styles/shell.css";
+import "#styles/spine.css";
 import { createStore, Provider } from "jotai";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";

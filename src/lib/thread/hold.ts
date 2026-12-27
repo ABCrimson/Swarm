@@ -149,10 +149,15 @@ export function bringTo(find: () => HTMLElement | null, at?: number): void {
   hold(scroller, place);
 }
 
+/** Ends what holds `scroller` or brings it somewhere: a hand scrolls it from outside of it. */
+export function letGo(scroller: Element): void {
+  holds.get(scroller)?.abort();
+}
+
 /** Brings the end of the transcript of `from`'s tile into sight, whatever line was held. */
 export function toLatest(from: Element | null): void {
   const scroller = from?.closest("[data-tile]")?.querySelector<HTMLElement>('[role="log"]');
   if (!scroller) return;
-  holds.get(scroller)?.abort();
+  letGo(scroller);
   scroller.scrollTop = 0;
 }

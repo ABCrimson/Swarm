@@ -1,6 +1,9 @@
-import { useAtomValue } from "jotai";
+import { useAtom, useAtomValue } from "jotai";
 import { Fragment, type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { ThreadAct } from "#components/shell/ThreadMenu";
+import { Spine } from "#components/spine/Spine";
+import { SpineEnds } from "#components/spine/SpineEnds";
 import { PassingButton } from "#components/thread/PassingButton";
 import { Quote } from "#components/thread/Quote";
 import { askTitle, RequestCard } from "#components/thread/RequestCard";
@@ -9,7 +12,7 @@ import { ThreadHeader } from "#components/thread/ThreadHeader";
 import { ToLatest } from "#components/thread/ToLatest";
 import { NewSince, Quiet, Turn, type TurnProps } from "#components/thread/Turn";
 import { useBeyond } from "#hooks/useBeyond";
-import { enterTile } from "#hooks/useHandOff";
+import { enterTile, focusTile } from "#hooks/useHandOff";
 import { useNewSince } from "#hooks/useNewSince";
 import { useRecorderFeed } from "#hooks/useRecorderFeed";
 import { type ThreadTurns, useThreadTurns } from "#hooks/useThreadTurns";
@@ -19,11 +22,12 @@ import { day } from "#lib/recorder/clock";
 import { appLog } from "#lib/recorder/feed";
 import { neverRan, type Recording } from "#lib/recorder/recording";
 import type { LeftOver } from "#lib/thread/actions";
-import { bringTo, holdLine } from "#lib/thread/hold";
+import { bringTo, holdLine, inSight } from "#lib/thread/hold";
 import { pagesOf, type TurnPage } from "#lib/thread/pages";
 import { rowIn } from "#lib/thread/places";
-import { newIn, rowAt } from "#lib/thread/spine";
+import { marksOf, newIn, rowAt } from "#lib/thread/spine";
 import type { ThreadStatus } from "#lib/thread/status";
+import { overIn } from "#lib/thread/step-words";
 import type { ThreadRow } from "#lib/thread/threads";
 import { askedAt, contextOf, killedTurn, type ThreadTurn } from "#lib/thread/turns";
 import { costLine } from "#lib/thread/words";
@@ -503,7 +507,7 @@ export function ThreadTile({
     enterTile(tileRef.current);
   }, [id]);
 
-  const selected = useAtomValue(selectedEventAtom);
+  const [selected, setSelected] = useAtom(selectedEventAtom);
   const own = selected?.thread === id ? selected : null;
   /** The row on which the selected event stands, and its turn. */
   const at = own === null ? null : rowAt(log.turns, own.seq);
@@ -536,6 +540,21 @@ export function ThreadTile({
   useLayoutEffect(() => {
     if (stands && own !== null) shownBefore.add(own);
   }, [stands, own]);
+  /** Selects an event of this thread, and brings its row into view if it is not there. */
+  const select = (seq: number): void => {
+    const tile = tileRef.current;
+    const to = rowAt(log.turns, seq);
+    const row = tile && to && rowIn(tile, to);
+    // The line of a closed fold is not yet the row.
+    const isRow = row?.matches("[data-seq]") === true;
+    const stays = isRow && inSight(row);
+    // Its reader may have closed the fold of what is selected already: a new selection opens it.
+    if (!isRow) flushSync(() => setSelected(null));
+    flushSync(() => setSelected({ thread: id, seq }));
+    if (tile && to && !stays) bringTo(() => rowIn(tile, to));
+  };
+
+  const overOf = overIn(recording, id, thread.open === false);
 
   return (
     // A press on its words takes the focus to the tile, never to `<body>`.
@@ -569,6 +588,25 @@ export function ThreadTile({
           }}
         />
       </Scroller>
+      <SpineEnds
+        key={`ends-${id}`}
+        marks={marksOf(log.turns, overOf)}
+        seen={boundary?.seen ?? null}
+        way={null}
+        tileRef={tileRef}
+      />
+      <Spine
+        key={`spine-${id}`}
+        thread={thread}
+        turns={log.turns}
+        root={recording?.lanes.get(id)?.root ?? null}
+        selected={at?.seq ?? null}
+        tileRef={tileRef}
+        onSelect={select}
+        onWhy={select}
+        onLeave={() => focusTile(tileRef.current)}
+        overOf={overOf}
+      />
       <ToLatest key={`latest-${id}`} scrollerRef={scrollerRef} />
       {elsewhere !== undefined ? (
         <div className="tile-note">

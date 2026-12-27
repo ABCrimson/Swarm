@@ -12,6 +12,11 @@ afterEach(() => {
   if (typeof document !== "undefined") localStorage.clear();
 });
 
+// jsdom draws no canvas: it answers null, as this does, and prints a warning for each question.
+if (typeof HTMLCanvasElement !== "undefined") {
+  HTMLCanvasElement.prototype.getContext = () => null;
+}
+
 // ── Tauri APIs ──────────────────────────────────────
 // jsdom has no Tauri bridge; every module the source imports is stubbed
 // here with the members the source actually uses. A test that needs a

@@ -64,6 +64,18 @@
       100% 100%;
   }
 
+  /* A turn that is not drawn off the screen cuts what leaves its box, on the screen too. The ring of
+     its first and of its last row reaches 4 px past them, on room that moves nothing. */
+  .turn-row {
+    margin-block-end: -4px;
+    padding-block-end: 4px;
+
+    &[data-first] {
+      margin-block-start: -4px;
+      padding-block-start: 4px;
+    }
+  }
+
   /* ── The line ──────────────────────────────────── */
   .turn-row::before {
     position: absolute;
@@ -75,16 +87,16 @@
   }
 
   .sheet:not(:has(> .missing)) .turn-row[data-first]::before {
-    inset-block-start: 13px;
+    inset-block-start: 17px;
   }
 
   .turn-row[data-last]::before {
-    inset-block-end: 11px;
+    inset-block-end: 15px;
   }
 
   @container tile (width < 600px) {
     .sheet:not(:has(> .missing)) .turn-row[data-first]::before {
-      inset-block-start: 35px;
+      inset-block-start: 39px;
     }
   }
 
@@ -292,6 +304,8 @@
     z-index: 2;
     cursor: pointer;
     touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
 
     &:focus-visible {
       border-radius: 6px;
@@ -307,13 +321,13 @@
   .spine-tip {
     position: absolute;
     z-index: 8;
-    inset-inline-start: 36px;
-    background: var(--color-surface-2);
     font-size: 12px;
     pointer-events: none;
   }
 
   .loupe {
+    inset-inline-start: 36px;
+    background: var(--color-surface-2);
     width: min(340px, 100% - 48px);
     padding: 6px 14px 8px;
     border-radius: 12px;
@@ -356,15 +370,38 @@
     }
   }
 
+  /* The moment stands in the gutter beside its row, over the time of a message, and on no word. */
   .spine-tip {
-    padding: 0 8px;
-    overflow: hidden;
+    top: var(--y);
+    left: 26px;
     translate: 0 -50%;
-    border-radius: 4px;
+    background: var(--color-void);
     color: var(--color-fg);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
     line-height: 20px;
-    text-overflow: ellipsis;
     white-space: nowrap;
+
+    /* In the free middle of a fold's line it says the words too. */
+    &[data-words] {
+      padding: 0 8px;
+      overflow: hidden;
+      border-radius: 4px;
+      background: var(--color-surface-2);
+      font-size: 12px;
+      text-overflow: ellipsis;
+    }
+  }
+
+  /* Without that gutter it stands on the ring of the row, at its end, as a legend does. */
+  @container tile (width < 600px) {
+    .spine-tip:not([data-words]) {
+      top: min(var(--ring), var(--y));
+      right: calc(var(--end) + 8px);
+      left: auto;
+      padding: 0 4px;
+      line-height: 14px;
+    }
   }
 
   .new-since {

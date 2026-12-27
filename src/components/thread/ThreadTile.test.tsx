@@ -259,6 +259,25 @@ describe("ThreadTile", () => {
     expect(picked()).toEqual([]);
   });
 
+  it("goes to an event from its record, opens its fold as often as it is asked, and gives the focus back", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const { container } = render(
+      <Provider store={createStore()}>{view(rowOf("harmonics"))}</Provider>,
+    );
+    const slider = screen.getByRole("slider", { name: "What Was Recorded" });
+    act(() => slider.focus());
+    await user.keyboard("{Home}{ArrowDown}{Enter}");
+    const picked = container.querySelector("[data-picked]");
+    expect(picked?.closest(".body")).toHaveAttribute("data-open");
+    await user.click(container.querySelector("button.fold[aria-expanded='true']") ?? container);
+    expect(container.querySelector("button.fold")).toHaveAttribute("aria-expanded", "false");
+    act(() => slider.focus());
+    await user.keyboard("{Enter}");
+    expect(container.querySelector("button.fold")).toHaveAttribute("aria-expanded", "true");
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveFocus();
+  });
+
   describe("what came since the thread was left", () => {
     const turns = turnsOf(recording, THREADS.harmonics.id, null);
     const [, second, third] = turns;

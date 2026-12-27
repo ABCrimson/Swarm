@@ -6,6 +6,7 @@ import { askedOf } from "#lib/recorder/evidence";
 import { type PermissionRequest, waitedUntil } from "#lib/recorder/recording";
 import { endingOf, NOT_OVER, type Over } from "#lib/thread/step-words";
 import { askedAt, type ThreadTurn, type TurnItem } from "#lib/thread/turns";
+import { took } from "#lib/thread/words";
 
 /** `read` is whatever takes no time: a reading, a search, a thought. */
 export type MarkKind =
@@ -25,6 +26,10 @@ export interface SpineMark {
   /** Of a failure: only a provider's limit, which is a wait and nothing broken. */
   readonly limited: boolean;
 }
+
+/** How long it took, from one second on; null for less, and where nobody knows. */
+export const lastedOf = ({ at, end }: SpineMark): string | null =>
+  end === null || end - at < 1000 ? null : took(end - at);
 
 const BAR = 20;
 const WORDS = 3;
