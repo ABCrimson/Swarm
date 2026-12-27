@@ -387,12 +387,14 @@ describe("the head of a tile", () => {
     facts: NO_FACTS,
   };
   /** The head in a tile of `width` px: what of it is on screen, and how wide the title stands. */
-  function head(width: number, title = thread.title, branch = thread.branch) {
+  function head(width: number, title = thread.title, branch = thread.branch, model = thread.model) {
     draw(
       <div data-frame="threads" style={{ width }}>
         <main className="tile">
           <ThreadHeader
-            thread={{ ...thread, title, branch }}
+            panelOpen={false}
+            onPanel={() => {}}
+            thread={{ ...thread, title, branch, model }}
             rows={new Map()}
             onBack={() => {}}
             onAct={() => {}}
@@ -418,11 +420,11 @@ describe("the head of a tile", () => {
     };
   }
 
-  it.for([990, 1440, 1920])(
+  it.for([990, 1536, 1920])(
     "draws the end of a cut branch at its ellipsis, in a window of %i px",
     async (width) => {
-      await document.fonts.ready;
       await page.viewport(width, 900);
+      await document.fonts.ready;
       expect(head(width - 264, "Segments").branch).toBeGreaterThan(0);
       const [start, end] = [...host.querySelectorAll("code span")];
       if (start === undefined || end === undefined) throw new Error("No branch");
@@ -443,6 +445,13 @@ describe("the head of a tile", () => {
       expect(end.getBoundingClientRect().left - (room.left + drawn)).toBeLessThan(1);
     },
   );
+
+  it("has a cut branch beside a model of usual length in a window of 1440 px, and none beside a long one", async () => {
+    await page.viewport(1440, 900);
+    // Less than twelve letters say nothing: it goes, and the buttons stay.
+    expect(head(1176, "Segments", thread.branch, "a-gateway-with-a-long-name").branch).toBe(0);
+    expect(head(1176, "Segments", thread.branch, "claude-opus-5-6").branch).toBeGreaterThan(0);
+  });
 
   it("does not cut a branch that has room, whatever letters it has", async () => {
     await document.fonts.ready;

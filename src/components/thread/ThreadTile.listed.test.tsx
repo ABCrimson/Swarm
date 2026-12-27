@@ -132,6 +132,9 @@ function Thread(): React.ReactNode {
   const row = useThreads().rows.get(W);
   return row === undefined ? null : (
     <ThreadTile
+      panel={{ open: false, tab: "why" }}
+      onPanel={() => {}}
+      onGo={() => {}}
       thread={row}
       rows={new Map()}
       onBack={() => {}}

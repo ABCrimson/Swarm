@@ -109,7 +109,7 @@ it("keeps every line of text on a whole pixel", () => {
   }
 });
 
-it("says the day beside the column from 1,120 px on, under the request before, and never cuts it", () => {
+it("says the day beside the column from 1,120 px on, under the time where a panel is, under the request before, and never cuts it", () => {
   const [turn] = turns;
   if (turn === undefined) throw new Error("No turn");
   const at = (width: number, day: string | null, beside = true) => {
@@ -117,7 +117,14 @@ it("says the day beside the column from 1,120 px on, under the request before, a
     flushSync(() =>
       root.render(
         <>
-          <ThreadHeader thread={row} rows={new Map()} onBack={() => {}} onAct={() => {}} />
+          <ThreadHeader
+            panelOpen={false}
+            onPanel={() => {}}
+            thread={row}
+            rows={new Map()}
+            onBack={() => {}}
+            onAct={() => {}}
+          />
           <div className="scroller">
             <div className="turn-row">
               <Turn
@@ -153,10 +160,21 @@ it("says the day beside the column from 1,120 px on, under the request before, a
     expect(box(".tile-head > :last-child").right).toBe(end);
     expect(at(width, null).below).toBe(below);
   }
+  // A panel has the room beside it: the day stands under the time, clear of both, and moves nothing.
+  for (const width of [1120, 1656]) {
+    const { below } = at(width, null, false);
+    const { words, prompt, below: now, box } = at(width, "Sep 30", false);
+    expect(now).toBe(below);
+    expect(words?.left).toBe(box(".at").left);
+    expect(words?.top).toBeGreaterThanOrEqual(box(".at").bottom - 4);
+    const day = document.createRange();
+    day.selectNodeContents(host.querySelector(".turn-margin p") ?? host);
+    expect(day.getBoundingClientRect().right).toBeLessThanOrEqual(prompt.left - 4);
+  }
   for (const [width, beside] of [
     [1119, true],
+    [1119, false],
     [600, true],
-    [1656, false],
   ] as const) {
     const { words, prompt, below } = at(width, "Dec 23", beside);
     expect(words?.left).toBe(prompt.left);
@@ -260,6 +278,8 @@ it("begins every title on one axis, and the facts beside it on another, whoever 
     flushSync(() =>
       root.render(
         <ThreadHeader
+          panelOpen={false}
+          onPanel={() => {}}
           thread={{ ...row, ...more }}
           rows={new Map()}
           onBack={() => {}}

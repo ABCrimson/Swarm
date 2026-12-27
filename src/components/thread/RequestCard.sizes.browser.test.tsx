@@ -214,6 +214,9 @@ describe.each([0, 2])("The card at every size, over a queue of %s", (queued) => 
           root.render(
             <div data-frame="threads" data-depth="thread" className="shell">
               <ThreadTile
+                panel={{ open: false, tab: "why" }}
+                onPanel={() => {}}
+                onGo={() => {}}
                 thread={threadOf(request)}
                 rows={new Map()}
                 onBack={() => {}}

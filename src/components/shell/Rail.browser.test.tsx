@@ -259,7 +259,7 @@ it.each([1000, 390])(
   "fits a second line into a row of the same height, %i px wide",
   async (width) => {
     await page.viewport(width, 844);
-    store.set(frameAtom, { dense: true, byProject: false });
+    store.set(frameAtom, (was) => ({ ...was, dense: true, byProject: false }));
     await expect.poll(() => host.querySelector(".row-note")).not.toBeNull();
     const rows = [...host.querySelectorAll<HTMLElement>(".row")];
     expect(new Set(rows.map(({ offsetHeight }) => offsetHeight)).size).toBe(1);
@@ -278,7 +278,7 @@ it.each([1000, 390])(
     }
     // The field of a title takes a row's place, and nothing under it moves.
     for (const dense of [true, false]) {
-      store.set(frameAtom, { dense, byProject: false });
+      store.set(frameAtom, (was) => ({ ...was, dense, byProject: false }));
       await expect.poll(() => host.querySelector(".row-note") !== null).toBe(dense);
       const row = rowOf(hebrew.id);
       const { offsetHeight } = row;

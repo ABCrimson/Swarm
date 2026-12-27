@@ -3,10 +3,19 @@ import { type RefObject, useLayoutEffect } from "react";
 /** The box of a tile's message. A question that asks why it is denied, and a queued message that is changed, have one of their own, before it. */
 const MESSAGE = "textarea:not([data-ask] *, .queued-edit *)";
 
+/** What has the focus of a panel that covers its tile: the selected tab, or the way back while the tabs are still being read. */
+const COVERS = '.panel [role="tab"][aria-selected="true"], .panel[data-late] > .panel-head > .back';
+
+/** That of the panel that covers the tile of `from`, as an open one does in a window of one column (spine.css); else null. */
+export function coverOf(from: Element | null): HTMLElement | null {
+  const narrow = globalThis.matchMedia?.("(width < 760px)").matches ?? false;
+  return narrow ? (from?.closest("[data-tile]")?.querySelector<HTMLElement>(COVERS) ?? null) : null;
+}
+
 /**
  * Gives the focus to the tile that `from` stands in: to its message box, or to
  * its transcript where it has none, or where a finger is what presses and the
- * box would raise a keyboard over the thread.
+ * box would raise a keyboard over the thread. A panel that covers both has it.
  */
 export function focusTile(from: Element | null): void {
   const coarse = globalThis.matchMedia?.("(pointer: coarse)").matches ?? false;
@@ -57,7 +66,7 @@ function focusPart(from: Element | null, first: string | null): void {
   const tile = from?.closest("[data-tile]");
   // Two questions, not one selector: the transcript comes first in the document.
   const box = first === null ? null : tile?.querySelector<HTMLElement>(first);
-  const to = box ?? tile?.querySelector<HTMLElement>('[role="log"]');
+  const to = coverOf(from) ?? box ?? tile?.querySelector<HTMLElement>('[role="log"]');
   to?.focus({ preventScroll: true });
 }
 

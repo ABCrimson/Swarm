@@ -440,7 +440,7 @@ describe("Rail", () => {
   });
 
   it("groups by project and draws two lines as the frame says", () => {
-    store.set(frameAtom, { dense: true, byProject: true });
+    store.set(frameAtom, (was) => ({ ...was, dense: true, byProject: true }));
     show();
     expect(screen.queryByRole("region", { name: "Needs You" })).toBeNull();
     expect(rowsShown()).toHaveLength(24);
@@ -448,7 +448,7 @@ describe("Rail", () => {
   });
 
   it("says in the second line what a thread did last, its branch and its cost, each only where the log says it", () => {
-    store.set(frameAtom, { dense: true, byProject: false });
+    store.set(frameAtom, (was) => ({ ...was, dense: true, byProject: false }));
     show(changed({ [THREADS.tabs.id]: { branch: null } }));
     const note = (id: string) => [...(rowOf(id).querySelector(".row-note")?.children ?? [])];
     const [did, branch, cost] = note(THREADS.tides.id);
@@ -468,7 +468,7 @@ describe("Rail", () => {
     [{ status: "error", error: "API Error: 500" }, "Turn Failed"],
     [{ status: "error", error: "Process Exited Without A Receipt (No Stderr Output)" }, "Cut Off"],
   ])("says in the second line what a turn that only spoke came to: %o", (end, words) => {
-    store.set(frameAtom, { dense: true, byProject: false });
+    store.set(frameAtom, (was) => ({ ...was, dense: true, byProject: false }));
     const { id } = THREADS.tides;
     const newest = threadEvents.at(-1);
     if (newest === undefined) throw new Error("No event");
@@ -483,7 +483,7 @@ describe("Rail", () => {
   });
 
   it("says in the second line which line of a script runs something, and how many others there are", () => {
-    store.set(frameAtom, { dense: true, byProject: false });
+    store.set(frameAtom, (was) => ({ ...was, dense: true, byProject: false }));
     const { id } = THREADS.tides;
     const last = threadEvents.findLast(
       ({ type, payload }) => type === "agent_tool_call" && fields(payload).workerId === id,

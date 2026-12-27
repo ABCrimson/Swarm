@@ -105,6 +105,9 @@ async function open(thread: ThreadRow, mode: "visible" | "hidden" = "visible"): 
         <Activity mode={mode}>
           <div data-frame="threads" data-depth="thread" className="shell">
             <ThreadTile
+              panel={{ open: false, tab: "why" }}
+              onPanel={() => {}}
+              onGo={() => {}}
               {...{ thread, rows }}
               onBack={() => {}}
               onAct={() => {}}

@@ -6,15 +6,16 @@ import "#test/browser-styles";
 import { createStore, Provider } from "jotai";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { loadPanel } from "#components/panel/PanelPart";
 import { ThreadShell } from "#components/shell/ThreadShell";
 import { useLink } from "#store/link";
 import { useNotices } from "#store/notices";
-import { tilesAtom } from "#store/places";
+import { frameAtom, tilesAtom } from "#store/places";
 import { useThreadFacts } from "#store/thread-facts";
 import { useWorkerStore } from "#store/workers";
-import { THREADS, threadRecording } from "#test/threads-fixture";
+import { NOW, THREADS, threadRecording } from "#test/threads-fixture";
 
 const recording = threadRecording();
 vi.mock("#hooks/useRecorderFeed", () => ({
@@ -31,7 +32,7 @@ vi.mock("#hooks/useRecorderFeed", () => ({
 }));
 vi.mock("#lib/thread/start", () => ({ startThreads: vi.fn() }));
 
-const { hebrew, backfill } = THREADS;
+const { hebrew, backfill, harmonics } = THREADS;
 let host: HTMLElement;
 let root: Root;
 let store: ReturnType<typeof createStore>;
@@ -53,6 +54,8 @@ const show = async (width: number, id: string | null): Promise<void> => {
 const undo = page.getByRole("button", { name: "Undo" });
 /** The menu in the header of the open thread. */
 const menu = () => page.getByRole("main").getByRole("button", { name: "Thread Menu" });
+const panelButton = () =>
+  page.getByRole("main").getByRole("button", { name: "Panel", exact: true });
 const choose = async (name: string): Promise<void> => {
   await userEvent.click(menu());
   await userEvent.click(page.getByRole("menuitem", { name }));
@@ -62,6 +65,7 @@ const isOnGlass = (element: Element): boolean => {
   return left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight;
 };
 
+beforeAll(loadPanel);
 beforeEach(() => {
   localStorage.clear();
   store = createStore();
@@ -130,15 +134,16 @@ it.each([1280, 390])(
 );
 
 it.each([320, 390, 759, 800, 1024, 1440, 1920])(
-  "has the title and the whole menu button in the header, %i px wide",
+  "has the title and both buttons whole in the header, %i px wide",
   async (width) => {
     await show(width, backfill.id);
-    const button = menu().element();
-    expect(isOnGlass(button)).toBe(true);
     const title = page.getByRole("main").getByRole("heading", { level: 1 }).element();
     expect(title.getBoundingClientRect().width).toBeGreaterThanOrEqual(88);
-    const box = button.getBoundingClientRect();
-    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(width < 760 ? 44 : 24);
+    for (const button of [menu().element(), panelButton().element()]) {
+      expect(isOnGlass(button)).toBe(true);
+      const box = button.getBoundingClientRect();
+      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(width < 760 ? 44 : 24);
+    }
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
   },
 );
@@ -222,3 +227,89 @@ it.each([320, 390, 760, 1440])(
     }
   },
 );
+
+const panel = () => page.getByRole("complementary", { name: "Panel", exact: true });
+const rowOf = (id: string): HTMLElement => {
+  const row = host.querySelector<HTMLElement>(`.rail [data-thread="${id}"]`);
+  if (row === null) throw new Error(`No row for ${id}`);
+  return row;
+};
+const focusedIn = (part: string): boolean => document.activeElement?.closest(part) != null;
+
+it("closes with Escape what lies over the panel first, then the panel, and gives the focus back", async () => {
+  await show(1280, hebrew.id);
+  const log = page.getByRole("log").element() as HTMLElement;
+  log.focus();
+  await userEvent.keyboard("{Control>}.{/Control}");
+  await expect.element(panel()).toBeVisible();
+  expect(document.activeElement).toBe(log);
+  await userEvent.click(menu());
+  await userEvent.keyboard("{Escape}");
+  expect(document.querySelector(":popover-open")).toBeNull();
+  await expect.element(panel()).toBeVisible();
+  // The slider's Escape leaves the slider.
+  (page.getByRole("slider").element() as HTMLElement).focus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(panel()).toBeVisible();
+  // Who writes a message leaves with it nothing.
+  expect(focusedIn(".composer")).toBe(true);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(panel()).toBeVisible();
+  log.focus();
+  await userEvent.keyboard("{F6}");
+  expect(focusedIn(".panel")).toBe(true);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(panel()).not.toBeInTheDocument();
+  expect(document.activeElement).toBe(log);
+});
+
+it("asks on a phone why a thread is as it is, and leads back by one column at a time", async () => {
+  store.set(tilesAtom, { open: [{ kind: "home" }], focus: 0, sizes: [1] });
+  await show(390, null);
+  rowOf(hebrew.id).focus();
+  await userEvent.keyboard("w");
+  await expect.element(page.getByRole("tab", { name: "Why", selected: true })).toHaveFocus();
+  // What it covers is hidden, and has no role then.
+  expect(host.querySelector('[role="log"]')?.checkVisibility({ visibilityProperty: true })).toBe(
+    false,
+  );
+  await userEvent.click(page.getByRole("button", { name: "Back To The Thread" }));
+  await expect.element(panel()).not.toBeInTheDocument();
+  expect(focusedIn(".tile")).toBe(true);
+  expect(document.activeElement?.checkVisibility({ visibilityProperty: true })).toBe(true);
+  // What the state rests on is in sight.
+  const picked = page.getByRole("log").element().querySelector("[data-picked]");
+  expect(picked !== null && isOnGlass(picked)).toBe(true);
+  await userEvent.click(page.getByRole("button", { name: /^Back To Threads/ }));
+  expect(focusedIn(".rail")).toBe(true);
+  expect(store.get(frameAtom).panel.open).toBe(false);
+});
+
+it("goes round what a phone shows with F6: the question of a thread and the panel over it", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(NOW);
+  onTestFinished(() => void vi.restoreAllMocks());
+  await show(390, backfill.id);
+  expect(focusedIn("[data-ask]")).toBe(true);
+  await userEvent.keyboard("{Control>}.{/Control}");
+  await expect.element(panel()).toBeVisible();
+  expect(focusedIn("[data-ask]")).toBe(true);
+  await userEvent.keyboard("{F6}");
+  expect(focusedIn(".panel")).toBe(true);
+  await userEvent.keyboard("{F6}");
+  expect(focusedIn("[data-ask]")).toBe(true);
+});
+
+it("brings what the state of the open thread rests on into sight when its row is asked why", async () => {
+  await show(1440, harmonics.id);
+  const log = page.getByRole("log").element();
+  log.scrollTop = -log.scrollHeight;
+  rowOf(harmonics.id).focus();
+  await userEvent.keyboard("w");
+  await expect.element(panel()).toBeVisible();
+  await expect
+    .poll(() => {
+      const picked = log.querySelector("[data-picked]");
+      return picked !== null && isOnGlass(picked);
+    })
+    .toBe(true);
+});

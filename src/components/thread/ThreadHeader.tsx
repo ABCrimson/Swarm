@@ -23,16 +23,21 @@ export function ThreadHeader({
   thread,
   rows,
   waiting = 0,
+  panelOpen,
   onBack,
   onAct,
+  onPanel,
 }: {
   readonly thread: ThreadRow;
   /** All threads, for the menu (`ThreadMenu`). */
   readonly rows: ReadonlyMap<string, ThreadRow>;
   /** How many other threads need you: where one column hides the rail, the way back to it says so. */
   readonly waiting?: number;
+  readonly panelOpen: boolean;
   readonly onBack: () => void;
   readonly onAct: (thread: ThreadRow, act: ThreadAct) => void;
+  /** Opens the panel, or closes it. */
+  readonly onPanel: () => void;
 }): React.ReactElement {
   const menuRef = useRef<HTMLButtonElement>(null);
   /** The button that its menu hangs on, while that is open. */
@@ -121,6 +126,9 @@ export function ThreadHeader({
           onClose={() => setSource(null)}
         />
       )}
+      <button type="button" className="button" aria-expanded={panelOpen} onClick={onPanel}>
+        Panel
+      </button>
     </header>
   );
 }

@@ -9,7 +9,9 @@ export function isBound(event: KeyboardEvent, bindings: Keybindings): boolean {
 }
 
 export type ShellKey =
-  | { readonly do: "new" | "next" | "undo" }
+  | { readonly do: "new" | "next" | "undo" | "panel" | "close" }
+  /** To the next part of the frame, or to the one before it. */
+  | { readonly do: "part"; readonly by: 1 | -1 }
   /** The thread at this place of the list, from 0. */
   | { readonly do: "open"; readonly place: number };
 
@@ -39,12 +41,17 @@ export function shellKey(
   }
   if (desktop && matchesBinding(event, "ctrl+n")) return { do: "new" };
   if (matchesBinding(event, "ctrl+j")) return { do: "next" };
+  if (matchesBinding(event, "ctrl+.")) return { do: "panel" };
+  if (matchesBinding(event, "f6")) return { do: "part", by: 1 };
+  if (matchesBinding(event, "shift+f6")) return { do: "part", by: -1 };
+  // Whoever types leaves the text with it, and not the panel.
+  if (!typing && matchesBinding(event, "escape")) return { do: "close" };
   // In a text field it takes back what was typed.
   if (!typing && matchesBinding(event, "ctrl+z")) return { do: "undo" };
   return null;
 }
 
-export type RowKey = "allow" | "deny" | "settle" | "pin" | "snooze" | "rename";
+export type RowKey = "allow" | "deny" | "settle" | "pin" | "snooze" | "rename" | "why";
 
 const ROW_KEYS: ReadonlyMap<string, RowKey> = new Map([
   ["a", "allow"],
@@ -53,6 +60,7 @@ const ROW_KEYS: ReadonlyMap<string, RowKey> = new Map([
   ["p", "pin"],
   ["z", "snooze"],
   ["F2", "rename"],
+  ["w", "why"],
 ]);
 
 /** What a key does to the row that has the focus. A key that is held down is one press. */

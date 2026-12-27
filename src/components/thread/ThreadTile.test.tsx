@@ -59,7 +59,14 @@ const onBack = vi.fn();
 const onWorkers = vi.fn();
 const onGoOn = vi.fn();
 const view = (thread: ThreadRow) => (
-  <ThreadTile {...{ thread, onBack, onGoOn, onWorkers }} rows={new Map()} onAct={vi.fn()} />
+  <ThreadTile
+    panel={{ open: false, tab: "why" }}
+    onPanel={() => {}}
+    onGo={() => {}}
+    {...{ thread, onBack, onGoOn, onWorkers }}
+    rows={new Map()}
+    onAct={vi.fn()}
+  />
 );
 const command = () => screen.getByRole("region", { name: /^The Exact Command/ });
 

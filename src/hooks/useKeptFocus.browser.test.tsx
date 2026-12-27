@@ -61,6 +61,22 @@ it("goes to the part that is left when the window gets narrow, and back when it 
   await expect.element(row).toHaveFocus();
 });
 
+it("goes into an open panel that covers the tile in a narrow window, and back to the message box", async () => {
+  const cover = document.createElement("style");
+  cover.textContent =
+    "@media (width < 760px) { .tile:has(.panel) > :not(.panel) { visibility: hidden } }";
+  const panel = document.createElement("aside");
+  panel.className = "panel";
+  panel.innerHTML = '<button type="button" role="tab" aria-selected="true">Why</button>';
+  host.append(cover);
+  page.getByRole("main").element().append(panel);
+  await box.click();
+  await page.viewport(700, 900);
+  await expect.element(page.getByRole("tab", { name: "Why" })).toHaveFocus();
+  await page.viewport(1024, 900);
+  await expect.element(box).toHaveFocus();
+});
+
 it("brings no focus into the frame that it did not have", async () => {
   await page.viewport(390, 844);
   await page.viewport(1440, 900);

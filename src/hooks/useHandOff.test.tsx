@@ -52,3 +52,14 @@ it.each([
   rerender(tile(false));
   expect(getByRole(to)).toHaveFocus();
 });
+
+it.each([
+  ["to its selected tab in one column", true, '[role="tab"]'],
+  ["to the message box beside it", false, "textarea"],
+])("leads past an open panel %s", (_, narrow, to) => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: narrow && query.includes("width") }));
+  document.body.innerHTML =
+    '<main data-tile="a"><button>Deny</button><textarea></textarea><aside class="panel"><button role="tab" aria-selected="true">Why</button></aside></main>';
+  focusTile(document.querySelector("button"));
+  expect(document.activeElement).toBe(document.querySelector(to));
+});

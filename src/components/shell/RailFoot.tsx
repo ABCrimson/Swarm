@@ -4,7 +4,7 @@ import { Menu, type MenuEntry } from "#components/ui/Menu";
 import type { Threads } from "#hooks/useThreads";
 import { type ColorTheme, colorThemeAtom } from "#store/color-theme";
 import { useLostAt } from "#store/link";
-import { type Frame, frameAtom } from "#store/places";
+import { frameAtom } from "#store/places";
 
 /** Why messages wait although nobody works on them; null while there is room for another turn. */
 function slotsLine({ slots, rows }: Pick<Threads, "slots" | "rows">): string | null {
@@ -32,7 +32,7 @@ export function RailFoot({
   // Only the server counts them.
   const isAway = useLostAt() !== null;
   const slots = isAway ? null : slotsLine(threads);
-  const part = (label: string, name: keyof Frame): MenuEntry => ({
+  const part = (label: string, name: "dense" | "byProject"): MenuEntry => ({
     label,
     checked: frame[name],
     run: () => setFrame({ ...frame, [name]: !frame[name] }),

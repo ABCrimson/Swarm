@@ -67,6 +67,9 @@ async function draw(row: ThreadRow, width: number, height: number): Promise<void
       <Provider store={createStore()}>
         <div data-frame="threads" data-depth="thread" className="shell">
           <ThreadTile
+            panel={{ open: false, tab: "why" }}
+            onPanel={() => {}}
+            onGo={() => {}}
             thread={row}
             rows={new Map()}
             onBack={() => {}}

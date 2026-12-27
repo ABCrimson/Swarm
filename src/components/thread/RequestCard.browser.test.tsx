@@ -80,6 +80,9 @@ function drawShell(asked: PermissionRequest, kind: ThreadRow["kind"] = "agent"):
   draw(
     <div data-frame="threads" data-depth="thread" className="shell">
       <ThreadTile
+        panel={{ open: false, tab: "why" }}
+        onPanel={() => {}}
+        onGo={() => {}}
         thread={row}
         rows={new Map()}
         onBack={() => {}}

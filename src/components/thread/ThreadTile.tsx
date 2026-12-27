@@ -1,6 +1,7 @@
 import { useAtom, useAtomValue } from "jotai";
 import { Fragment, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { PanelPart } from "#components/panel/PanelPart";
 import type { ThreadAct } from "#components/shell/ThreadMenu";
 import { Spine } from "#components/spine/Spine";
 import { SpineEnds } from "#components/spine/SpineEnds";
@@ -12,15 +13,18 @@ import { ThreadHeader } from "#components/thread/ThreadHeader";
 import { ToLatest } from "#components/thread/ToLatest";
 import { NewSince, Quiet, Turn, type TurnProps } from "#components/thread/Turn";
 import { useBeyond } from "#hooks/useBeyond";
-import { enterTile, focusTile } from "#hooks/useHandOff";
+import { coverOf, enterTile, focusTile } from "#hooks/useHandOff";
 import { useNewSince } from "#hooks/useNewSince";
+import { useRecorderFeed } from "#hooks/useRecorderFeed";
 import { newestIn, type ThreadTurns, useThreadTurns } from "#hooks/useThreadTurns";
 import type { PermissionDecision } from "#lib/agent-events";
 import { escapeForDisplay } from "#lib/display-escape";
 import { day } from "#lib/recorder/clock";
+import { appLog } from "#lib/recorder/feed";
 import { neverRan, type Recording } from "#lib/recorder/recording";
 import type { LeftOver } from "#lib/thread/actions";
 import { bringTo, holdLine, inSight } from "#lib/thread/hold";
+import { rowKey } from "#lib/thread/keys";
 import { pagesOf, type TurnPage } from "#lib/thread/pages";
 import { rowIn } from "#lib/thread/places";
 import { type Boundary, marksOf, newIn, rowAt } from "#lib/thread/spine";
@@ -32,7 +36,7 @@ import { costLine } from "#lib/thread/words";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
 import { type ThreadQueue, useCompose } from "#store/compose";
 import { useLostAt } from "#store/link";
-import { readingPlacesAtom } from "#store/places";
+import { type PanelFrame, readingPlacesAtom } from "#store/places";
 import { type Selected, selectedEventAtom } from "#store/selection";
 import { useThreadFacts } from "#store/thread-facts";
 
@@ -117,7 +121,7 @@ function TurnRow({
   since,
   partial: loadedInPart,
   ...props
-}: Omit<TurnProps, "day" | "beside"> & {
+}: Omit<TurnProps, "day"> & {
   readonly previous: ThreadTurn | null;
   /** Whether all of it came since the thread was last left: the line of that stands over it. */
   readonly whole: boolean;
@@ -140,7 +144,6 @@ function TurnRow({
         partial={partial}
         since={whole ? null : since}
         day={previous !== null && day(askedAt(previous)) === at ? null : at}
-        beside
       />
     </div>
   );
@@ -190,12 +193,15 @@ function Scroller({
   id,
   asks,
   scrollerRef,
+  onWhy,
   children,
 }: {
   readonly id: string;
   /** What is asked stands on the end of the transcript, which is then what is read. */
   readonly asks: boolean;
   readonly scrollerRef: RefObject<HTMLDivElement | null>;
+  /** Asks why the event of a row happened. */
+  readonly onWhy: (seq: number) => void;
   readonly children: React.ReactNode;
 }): React.ReactElement {
   const places = useAtomValue(readingPlacesAtom);
@@ -232,7 +238,17 @@ function Scroller({
       aria-live="off"
       // biome-ignore lint/a11y/noNoninteractiveTabindex: a scroller must take the focus so that it scrolls without a mouse (WCAG 2.1.1)
       tabIndex={0}
-      onKeyDown={onTranscriptKeyDown}
+      onKeyDown={(event) => {
+        const { target, nativeEvent } = event;
+        const row = target instanceof Element ? target.closest<HTMLElement>("[data-seq]") : null;
+        const { seq } = row?.dataset ?? {};
+        if (seq === undefined || rowKey(nativeEvent) !== "why") {
+          onTranscriptKeyDown(event);
+          return;
+        }
+        event.preventDefault();
+        onWhy(Number(seq));
+      }}
     >
       {children}
     </div>
@@ -245,6 +261,8 @@ interface Common {
   readonly seen: number | null;
   /** Whether the way from the selected event back to its message is drawn. */
   readonly way: boolean;
+  /** Whether the room beside the column is free. */
+  readonly beside: boolean;
 }
 
 /** What only one page has, each part a plain value: the other pages turn back at their props. */
@@ -282,6 +300,7 @@ function Page({
   provider,
   seen,
   way,
+  beside,
   pickedTurn,
   pickedSeq,
   newTurn,
@@ -318,6 +337,7 @@ function Page({
           seen={seen}
           picked={one.turn.id === pickedTurn ? pickedSeq : null}
           way={way}
+          beside={beside}
           whole={newWhole && one.turn.id === newTurn}
           since={one.turn.id === newTurn ? newAt : null}
           upTo={one.turn.id === newTurn ? newUpTo : null}
@@ -459,6 +479,9 @@ export function ThreadTile({
   thread,
   rows,
   waiting = 0,
+  panel,
+  onPanel,
+  onGo,
   onBack,
   onAct,
   onGoOn,
@@ -469,6 +492,11 @@ export function ThreadTile({
   readonly rows: ReadonlyMap<string, ThreadRow>;
   /** How many other threads need you. */
   readonly waiting?: number;
+  /** The panel beside the thread, and the one way to change it (`usePanel`). */
+  readonly panel: PanelFrame;
+  readonly onPanel: (next: PanelFrame) => void;
+  /** To another thread, and to an event of it. */
+  readonly onGo: (thread: string, seq: number | null) => void;
   readonly onBack: () => void;
   readonly onAct: (thread: ThreadRow, act: ThreadAct) => void;
   /** Leads an ended thread on in a new one. */
@@ -561,8 +589,16 @@ export function ThreadTile({
   useLayoutEffect(() => {
     if (stands && own !== null) shownBefore.add(own);
   }, [stands, own]);
+  // Under 760 px a panel leaves the dock free only while a question stands in it.
+  const asks = request !== null;
+  useLayoutEffect(() => {
+    const dock = tileRef.current?.querySelector(".dock") ?? null;
+    if (!asks && dock?.contains(document.activeElement)) coverOf(dock)?.focus();
+  }, [asks]);
+
+  const swarm = useRecorderFeed(appLog);
   /** Selects an event of this thread, and brings its row into view if it is not there. */
-  const select = (seq: number): void => {
+  const select = (seq: number, next = panel): void => {
     const tile = tileRef.current;
     const to = rowAt(log.turns, seq);
     const row = tile && to && rowIn(tile, to);
@@ -572,8 +608,18 @@ export function ThreadTile({
     // Its reader may have closed the fold of what is selected already: a new selection opens it.
     if (!isRow) flushSync(() => setSelected(null));
     flushSync(() => setSelected({ thread: id, seq }));
+    // It holds the row that was picked just now.
+    if (next !== panel) onPanel(next);
     if (tile && to && !stays) bringTo(() => rowIn(tile, to));
   };
+
+  const askWhy = (seq: number): void => select(seq, { open: true, tab: "why" });
+
+  /** While Why is open: the way from the selected event back to the message of its turn. */
+  const isWhy = panel.open && panel.tab === "why";
+  const asked = log.turns.find(({ id }) => id === at?.turn)?.prompt?.seq ?? null;
+  const way =
+    isWhy && at !== null && asked !== null && asked !== at.seq ? { from: asked, to: at.seq } : null;
 
   const isAway = useLostAt() !== null;
   const overOf = overIn(recording, id, thread.open === false, isAway);
@@ -581,7 +627,11 @@ export function ThreadTile({
   return (
     // A press on its words takes the focus to the tile, never to `<body>`.
     <main ref={tileRef} className="tile" data-tile={id} tabIndex={-1}>
-      <ThreadHeader {...{ thread, rows, waiting, onBack, onAct }} />
+      <ThreadHeader
+        {...{ thread, rows, waiting, onBack, onAct }}
+        panelOpen={panel.open}
+        onPanel={() => onPanel({ ...panel, open: !panel.open })}
+      />
       {/* A question that comes while the thread is open takes no focus, so it is said, and so is
           the answer, with which the card goes. A line that stands before its words come is read
           out; the key makes the next question, in the same words, a new one. */}
@@ -592,11 +642,15 @@ export function ThreadTile({
         )}
       </p>
       {/* The key: another thread's transcript is not scrolled to where this one was. */}
-      <Scroller key={id} id={id} asks={request !== null} scrollerRef={scrollerRef}>
+      <Scroller key={id} id={id} asks={asks} scrollerRef={scrollerRef} onWhy={askWhy}>
         <Transcript
           thread={thread}
           log={log}
-          common={{ seen: boundary?.seen ?? null, way: false }}
+          common={{
+            seen: boundary?.seen ?? null,
+            way: isWhy,
+            beside: !panel.open,
+          }}
           own={{
             ...NOT_HERE,
             pickedTurn: at?.turn ?? null,
@@ -614,7 +668,7 @@ export function ThreadTile({
         key={`ends-${id}`}
         marks={marksOf(log.turns, overOf)}
         seen={boundary?.seen ?? null}
-        way={null}
+        way={way}
         tileRef={tileRef}
       />
       <Spine
@@ -625,7 +679,7 @@ export function ThreadTile({
         selected={at?.seq ?? null}
         tileRef={tileRef}
         onSelect={select}
-        onWhy={select}
+        onWhy={askWhy}
         onLeave={() => focusTile(tileRef.current)}
         overOf={overOf}
       />
@@ -654,7 +708,22 @@ export function ThreadTile({
         </Dock>
       )}
       {elsewhere === undefined && thread.open !== false && (
-        <Quote key={`quote-${id}`} thread={id} tileRef={tileRef} />
+        <Quote key={`quote-${id}`} thread={id} tileRef={tileRef} onWhy={askWhy} />
+      )}
+      {panel.open && (
+        <PanelPart
+          key={`panel-${id}`}
+          {...{ thread, rows, recording, log, swarm }}
+          turns={log.turns}
+          tab={panel.tab}
+          selected={own?.seq ?? null}
+          onTab={(tab) => onPanel({ open: true, tab })}
+          onGo={(to, seq) => {
+            if (to !== id) onGo(to, seq);
+            else if (seq !== null) select(seq);
+          }}
+          onClose={() => onPanel({ ...panel, open: false })}
+        />
       )}
     </main>
   );

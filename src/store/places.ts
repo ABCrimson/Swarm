@@ -71,20 +71,37 @@ export const tilesAtom = atomWithSettings<Tiles>(
   { label: "Open Threads", schema: TilesSchema, ofWindow: true },
 );
 
-/** How the list of threads is drawn. Each part has its own default, so a later one costs none of the others. */
+/** The tabs of the panel, in their order. A tab stands here once there is something in it. */
+export const PANEL_TABS = ["why", "family"] as const;
+export type PanelTab = (typeof PANEL_TABS)[number];
+
+/** Whether the panel beside the thread is open, and on which tab. */
+export interface PanelFrame {
+  readonly open: boolean;
+  readonly tab: PanelTab;
+}
+
+/** How the frame is drawn. Each part has its own default, so a later one costs none of the others. */
 export interface Frame {
   /** A second line under each thread: what it did last, its branch and its cost. */
   readonly dense: boolean;
   /** Grouped by project and not by what each thread needs. */
   readonly byProject: boolean;
+  readonly panel: PanelFrame;
 }
 
 export const frameAtom = atomWithSettings<Frame>(
   "swarm:ui:frame",
-  { dense: false, byProject: false },
+  { dense: false, byProject: false, panel: { open: false, tab: "why" } },
   {
     label: "Thread List",
-    schema: z.object({ dense: z.boolean().catch(false), byProject: z.boolean().catch(false) }),
+    schema: z.object({
+      dense: z.boolean().catch(false),
+      byProject: z.boolean().catch(false),
+      panel: z
+        .object({ open: z.boolean().catch(false), tab: z.enum(PANEL_TABS).catch("why") })
+        .catch({ open: false, tab: "why" }),
+    }),
   },
 );
 

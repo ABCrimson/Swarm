@@ -121,6 +121,9 @@ function Thread(): React.ReactNode {
     <>
       <output aria-label="State">{row.status.kind}</output>
       <ThreadTile
+        panel={{ open: false, tab: "why" }}
+        onPanel={() => {}}
+        onGo={() => {}}
         thread={row}
         rows={new Map()}
         onBack={() => {}}

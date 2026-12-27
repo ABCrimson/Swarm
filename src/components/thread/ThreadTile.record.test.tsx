@@ -123,6 +123,9 @@ function tileOf(log: readonly DomainEvent[], from: number, seen = 0): React.Reac
   if (row === undefined) throw new Error("the log has the thread");
   return (
     <ThreadTile
+      panel={{ open: false, tab: "why" }}
+      onPanel={() => {}}
+      onGo={() => {}}
       thread={row}
       rows={new Map()}
       onBack={() => {}}

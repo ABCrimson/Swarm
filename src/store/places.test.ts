@@ -63,6 +63,19 @@ describe("what is kept", () => {
 
   it("keeps the parts of the frame that it can read", () => {
     localStorage.setItem("swarm:ui:frame", JSON.stringify({ dense: true, byProject: "yes" }));
-    expect(createStore().get(frameAtom)).toEqual({ dense: true, byProject: false });
+    expect(createStore().get(frameAtom)).toEqual({
+      dense: true,
+      byProject: false,
+      panel: { open: false, tab: "why" },
+    });
+  });
+
+  it.each([
+    ["a tab of a later version", { open: true, tab: "board" }, { open: true, tab: "why" }],
+    ["no panel at all", undefined, { open: false, tab: "why" }],
+    ["a panel that is none", "open", { open: false, tab: "why" }],
+  ])("keeps the rest of the frame for %s", (_, panel, kept) => {
+    localStorage.setItem("swarm:ui:frame", JSON.stringify({ dense: true, byProject: true, panel }));
+    expect(createStore().get(frameAtom)).toEqual({ dense: true, byProject: true, panel: kept });
   });
 });

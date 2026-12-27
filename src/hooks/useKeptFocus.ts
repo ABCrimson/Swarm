@@ -19,8 +19,11 @@ function hitsWords(element: Element, x: number, y: number): boolean {
   );
 }
 
+/** What an open panel covers in a narrow window keeps its box, and is hidden (spine.css). */
 const drawn = (element: Element | null): boolean =>
-  element !== null && element.getClientRects().length > 0;
+  element !== null &&
+  element.getClientRects().length > 0 &&
+  getComputedStyle(element).visibility !== "hidden";
 
 /**
  * Keeps the focus in the frame through a window that changes its size and
