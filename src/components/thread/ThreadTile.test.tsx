@@ -5,8 +5,10 @@ import { ThreadTile } from "#components/thread/ThreadTile";
 import { AgentTurnRequestedPayloadSchema } from "#lib/agent-events";
 import type { FeedState } from "#lib/recorder/feed";
 import { foldLog } from "#lib/recorder/recording";
-import { type ThreadRow, threadsOf } from "#lib/thread/threads";
+import { NO_FACTS, type ThreadRow, threadsOf } from "#lib/thread/threads";
+import { turnsOf } from "#lib/thread/turns";
 import { useAgentSessionStore } from "#store/agent-sessions";
+import { useThreadFacts } from "#store/thread-facts";
 import { installIntersectionObserver } from "#test/intersection-observer";
 import { NOW, THREADS, threadEvents, threadRecording } from "#test/threads-fixture";
 
@@ -231,5 +233,72 @@ describe("ThreadTile", () => {
     rerender(view({ ...row, open: null }));
     expect(screen.getByRole("textbox", { name: "Message" })).toBeVisible();
     expect(screen.queryByText("This Thread Has Ended")).toBeNull();
+  });
+
+  describe("what came since the thread was left", () => {
+    const turns = turnsOf(recording, THREADS.harmonics.id, null);
+    const [, second, third] = turns;
+    if (second === undefined || third === undefined) throw new Error("Too few turns");
+    /** The thread, left when `seen` was its newest event. */
+    const left = (seen: number): ThreadRow => ({
+      ...rowOf("harmonics"),
+      facts: { ...NO_FACTS, seenSeq: seen, seenAt: NOW - 60_000 },
+    });
+    const lines = () => screen.queryAllByText(/^New Since /);
+
+    beforeEach(() => useThreadFacts.setState({ status: "ready" }));
+
+    it("begins over the turn that is wholly new, once, and moves for nothing that comes later", () => {
+      const { rerender } = render(view(left(third.turn.seq - 2)));
+      const [line, ...others] = lines();
+      expect(others).toEqual([]);
+      const row = line?.closest(".turn-row");
+      expect(line?.parentElement).toBe(row);
+      expect(row?.querySelector("[data-turn]")).toHaveAttribute("data-turn", third.id);
+      // It is read, and more comes.
+      const more = { ...left(rowOf("harmonics").lastSeq), lastSeq: rowOf("harmonics").lastSeq + 9 };
+      rerender(view(more));
+      expect(lines()).toEqual([line]);
+      // Another thread, and back: all of it was seen by then.
+      rerender(view(rowOf("tides")));
+      rerender(view(more));
+      expect(lines()).toEqual([]);
+    });
+
+    it("stands inside the turn that went on, or is counted on its closed fold", () => {
+      const step = second.items.find(({ kind }) => kind === "step");
+      if (step === undefined) throw new Error("No step");
+      render(view(left(step.seq - 1)));
+      expect(lines()).toEqual([]);
+      const news = screen.getAllByText(/^\d+ New$/);
+      expect(news).toHaveLength(1);
+      expect(news[0]?.closest("[data-turn]")).toHaveAttribute("data-turn", second.id);
+    });
+
+    it("waits until what was seen is read, and draws nothing in a thread that nobody left", () => {
+      useThreadFacts.setState({ status: "loading" });
+      const seen = third.turn.seq - 2;
+      const { rerender } = render(view(rowOf("harmonics")));
+      expect(lines()).toEqual([]);
+      act(() => useThreadFacts.setState({ status: "ready" }));
+      expect(lines()).toEqual([]);
+      rerender(view(rowOf("tides")));
+      act(() => useThreadFacts.setState({ status: "loading" }));
+      rerender(view(left(seen)));
+      expect(lines()).toEqual([]);
+      act(() => useThreadFacts.setState({ status: "ready" }));
+      expect(lines()).toHaveLength(1);
+    });
+
+    it("is one line from the first turn to the last, and says where it ends", () => {
+      const { container } = render(view(rowOf("harmonics")));
+      const rows = [...container.querySelectorAll(".turn-row")];
+      expect(rows.map((row) => row.hasAttribute("data-first"))).toEqual(
+        turns.map((_, index) => index === 0),
+      );
+      expect(rows.map((row) => row.hasAttribute("data-last"))).toEqual(
+        turns.map((_, index) => index === turns.length - 1),
+      );
+    });
   });
 });

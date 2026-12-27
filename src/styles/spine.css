@@ -384,7 +384,22 @@
   }
 
   .turn-row + .turn-row > .hush + .new-since {
-    inset-inline-start: calc(var(--axis) + 160px);
+    inset-inline-start: calc(var(--axis) + 128px);
+  }
+
+  /* Right after the words of the quiet, however long they are. */
+  @supports (anchor-name: --quiet) {
+    .turn-row {
+      anchor-scope: --quiet;
+
+      > .hush {
+        anchor-name: --quiet;
+      }
+    }
+
+    .turn-row + .turn-row > .hush + .new-since {
+      inset-inline-start: calc(anchor(--quiet end) + 12px);
+    }
   }
 
   /* ── The panel ─────────────────────────────────── */

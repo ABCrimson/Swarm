@@ -14,7 +14,7 @@ import { page } from "vitest/browser";
 import { Markdown } from "#components/thread/Markdown";
 import { StepRow } from "#components/thread/StepRow";
 import { ThreadHeader } from "#components/thread/ThreadHeader";
-import { Turn } from "#components/thread/Turn";
+import { NewSince, Quiet, Turn } from "#components/thread/Turn";
 import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
 import { turnsOf } from "#lib/thread/turns";
 import { THREADS, threadRecording } from "#test/threads-fixture";
@@ -476,6 +476,46 @@ it("draws the mark of a message on the line, whichever way its words run", () =>
   };
   expect(prompt("Move The Gauge")).toEqual(["ltr", "-72px"]);
   expect(prompt("\u05D4\u05D6\u05D6 \u05D0\u05EA \u05D4\u05DE\u05D3")).toEqual(["rtl", "-72px"]);
+});
+
+it("says since when it is new on the line of the quiet, right after its words, and moves none", () => {
+  const [turn] = turns;
+  if (turn === undefined) throw new Error("No turn");
+  const at = (width: number, quiet: number | null, news: React.ReactNode) => {
+    host.style.inlineSize = `${width}px`;
+    flushSync(() =>
+      root.render(
+        <div className="scroller">
+          <div className="sheet">
+            <div className="turn-row" />
+            <div className="turn-row">
+              {quiet !== null && <Quiet from={0} to={quiet} />}
+              {news}
+              <div className="turn">
+                <p className="prompt">Next</p>
+              </div>
+            </div>
+          </div>
+        </div>,
+      ),
+    );
+    const box = (selector: string) => host.querySelector(selector)?.getBoundingClientRect();
+    return { hush: box(".hush"), line: box(".new-since"), prompt: box(".prompt") };
+  };
+  // With the day, and the longest words that a quiet of under two days has.
+  const news = <NewSince at={0} of={3 * 86_400_000} />;
+  const long = (47 * 60 + 59) * 60_000;
+  for (const width of [900, 390, 320]) {
+    for (const quiet of [6 * 60_000, long]) {
+      const { hush, line, prompt } = at(width, quiet, news);
+      expect(line?.top).toBe(hush?.top);
+      expect((line?.left ?? 0) - (hush?.right ?? 0)).toBeCloseTo(12, 0);
+      expect(line?.right).toBeLessThanOrEqual(width - 8);
+      expect(prompt?.top).toBe(at(width, null, null).prompt?.top);
+    }
+    const { line, prompt } = at(width, null, news);
+    expect(line?.left).toBe(prompt?.left);
+  }
 });
 
 it("hatches a wait from the top of its row, whatever the row holds", () => {

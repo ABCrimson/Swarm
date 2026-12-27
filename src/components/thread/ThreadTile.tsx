@@ -7,9 +7,10 @@ import { askTitle, RequestCard } from "#components/thread/RequestCard";
 import { ThreadComposer } from "#components/thread/ThreadComposer";
 import { ThreadHeader } from "#components/thread/ThreadHeader";
 import { ToLatest } from "#components/thread/ToLatest";
-import { Quiet, Turn, type TurnProps } from "#components/thread/Turn";
+import { NewSince, Quiet, Turn, type TurnProps } from "#components/thread/Turn";
 import { useBeyond } from "#hooks/useBeyond";
 import { enterTile } from "#hooks/useHandOff";
+import { useNewSince } from "#hooks/useNewSince";
 import { useRecorderFeed } from "#hooks/useRecorderFeed";
 import { type ThreadTurns, useThreadTurns } from "#hooks/useThreadTurns";
 import type { PermissionDecision } from "#lib/agent-events";
@@ -20,6 +21,7 @@ import { neverRan, type Recording } from "#lib/recorder/recording";
 import type { LeftOver } from "#lib/thread/actions";
 import { holdLine } from "#lib/thread/hold";
 import { pagesOf, type TurnPage } from "#lib/thread/pages";
+import { newIn } from "#lib/thread/spine";
 import type { ThreadStatus } from "#lib/thread/status";
 import type { ThreadRow } from "#lib/thread/threads";
 import { askedAt, contextOf, killedTurn, type ThreadTurn } from "#lib/thread/turns";
@@ -27,6 +29,7 @@ import { costLine } from "#lib/thread/words";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
 import { type ThreadQueue, useCompose } from "#store/compose";
 import { readingPlacesAtom } from "#store/places";
+import { useThreadFacts } from "#store/thread-facts";
 
 const DECIDED: Readonly<Record<PermissionDecision, string>> = {
   allow: "Allowed",
@@ -104,9 +107,13 @@ const lastOf = ({ turn }: ThreadTurn): number => turn.end ?? turn.last;
 function TurnRow({
   previous,
   last,
+  whole,
+  since,
   ...props
 }: Omit<TurnProps, "day" | "beside"> & {
   readonly previous: ThreadTurn | null;
+  /** Whether all of it came since the thread was last left: the line of that stands over it. */
+  readonly whole: boolean;
   /** Whether no turn follows it: the line of the record ends with it. */
   readonly last: boolean;
 }): React.ReactElement {
@@ -119,8 +126,10 @@ function TurnRow({
       data-last={last ? "" : undefined}
     >
       {previous !== null && !partial && <Quiet from={lastOf(previous)} to={turn.turn.start} />}
+      {whole && since !== null && <NewSince at={since} of={askedAt(turn)} />}
       <Turn
         {...props}
+        since={whole ? null : since}
         day={previous !== null && day(askedAt(previous)) === at ? null : at}
         beside
       />
@@ -221,6 +230,33 @@ function Scroller({
   );
 }
 
+/** What is the same for every turn of the thread. */
+interface Common {
+  /** The newest event that was there when the thread was last left; null in one that never was. */
+  readonly seen: number | null;
+  /** Whether the way from the selected event back to its message is drawn. */
+  readonly way: boolean;
+}
+
+/** What only one page has, each part a plain value: the other pages turn back at their props. */
+interface Own {
+  /** The turn in which an event is selected, and the event. */
+  readonly pickedTurn: string | null;
+  readonly pickedSeq: number | null;
+  /** The turn in which the unseen part begins, whether all of it is unseen, and when the thread was last left. */
+  readonly newTurn: string | null;
+  readonly newWhole: boolean;
+  readonly newAt: number | null;
+}
+
+const NOT_HERE: Own = {
+  pickedTurn: null,
+  pickedSeq: null,
+  newTurn: null,
+  newWhole: false,
+  newAt: null,
+};
+
 /** Some of the turns that follow each other. */
 function Page({
   page,
@@ -233,23 +269,31 @@ function Page({
   ended,
   root,
   provider,
-}: {
-  readonly page: TurnPage;
-  /** Whether no page follows it. */
-  readonly last: boolean;
-  /** The turn of this page that `status` speaks of; both are null on every other page. */
-  readonly spoken: string | null;
-  readonly status: ThreadStatus | null;
-  /** The turn that a kill ended. */
-  readonly killed: string | null;
-  /** Whether what never ran waited for a worker that was killed. */
-  readonly unsent: boolean;
-  /** Whether another worker killed it, and no person. */
-  readonly foreign: boolean;
-  readonly ended: boolean;
-  readonly root: string | null;
-  readonly provider: string | null;
-}): React.ReactElement {
+  seen,
+  way,
+  pickedTurn,
+  pickedSeq,
+  newTurn,
+  newWhole,
+  newAt,
+}: Common &
+  Own & {
+    readonly page: TurnPage;
+    /** Whether no page follows it. */
+    readonly last: boolean;
+    /** The turn of this page that `status` speaks of; both are null on every other page. */
+    readonly spoken: string | null;
+    readonly status: ThreadStatus | null;
+    /** The turn that a kill ended. */
+    readonly killed: string | null;
+    /** Whether what never ran waited for a worker that was killed. */
+    readonly unsent: boolean;
+    /** Whether another worker killed it, and no person. */
+    readonly foreign: boolean;
+    readonly ended: boolean;
+    readonly root: string | null;
+    readonly provider: string | null;
+  }): React.ReactElement {
   return (
     // The key makes it a node of React's own, at which it turns back when the page is the same;
     // without one it goes through every row to find that out.
@@ -259,10 +303,11 @@ function Page({
           key={one.turn.id}
           {...one}
           last={last && index === page.length - 1}
-          seen={null}
-          picked={null}
-          way={false}
-          since={null}
+          seen={seen}
+          picked={one.turn.id === pickedTurn ? pickedSeq : null}
+          way={way}
+          whole={newWhole && one.turn.id === newTurn}
+          since={one.turn.id === newTurn ? newAt : null}
           status={one.turn.id === spoken ? status : null}
           killed={one.turn.id === killed || (unsent && neverRan(one.turn.turn))}
           foreign={foreign}
@@ -287,10 +332,14 @@ function Transcript({
   thread: { id, kind, status, open, provider },
   recording,
   log,
+  common,
+  own,
 }: {
   readonly thread: ThreadRow;
   readonly recording: Recording | null;
   readonly log: ThreadTurns;
+  readonly common: Common;
+  readonly own: Own;
 }): React.ReactElement {
   const { turns } = log;
   const [known, setKnown] = useState<Paged>({ turns: [], recording: null, pages: [] });
@@ -312,10 +361,16 @@ function Transcript({
       <Missing log={log} unread={recording === null} />
       {hollow !== null && <p className="hollow">{hollow}</p>}
       {pages.map((page, index) => {
-        const here = page.some(({ turn }) => turn.id === spoken);
+        const holds = (id: string | null): boolean => page.some(({ turn }) => turn.id === id);
+        const here = holds(spoken);
+        const { pickedTurn, pickedSeq, newTurn, newWhole, newAt } = own;
         return (
           <Page
             key={page[0]?.turn.id}
+            {...common}
+            {...NOT_HERE}
+            {...(holds(pickedTurn) && { pickedTurn, pickedSeq })}
+            {...(holds(newTurn) && { newTurn, newWhole, newAt })}
             page={page}
             last={index === pages.length - 1}
             spoken={here ? spoken : null}
@@ -416,6 +471,11 @@ export function ThreadTile({
   // Under a question, and in a thread that has ended, the queue gives way to the transcript.
   const log = request === null && thread.open !== false ? withoutQueued(known, queue) : known;
   const answered = request === null ? answeredIn(log.turns) : null;
+  // What was seen is read by itself, and may come after the log.
+  const factsRead = useThreadFacts((s) => s.status) !== "loading";
+  const loaded = recording !== null && log.turns.length > 0 && factsRead;
+  const boundary = useNewSince(thread, loaded);
+  const fresh = boundary === null ? null : newIn(log.turns, boundary);
   /** This window's own messages that stand in the transcript. */
   const standing = new Set(log.turns.flatMap(({ prompt }) => prompt?.own ?? []));
   // Until the log is read nobody knows what the thread cost.
@@ -453,7 +513,20 @@ export function ThreadTile({
       </p>
       {/* The key: another thread's transcript is not scrolled to where this one was. */}
       <Scroller key={id} id={id} asks={request !== null} scrollerRef={scrollerRef}>
-        <Transcript thread={thread} recording={recording} log={log} />
+        <Transcript
+          thread={thread}
+          recording={recording}
+          log={log}
+          common={{ seen: boundary?.seen ?? null, way: false }}
+          own={{
+            ...NOT_HERE,
+            ...(fresh !== null && {
+              newTurn: fresh.turn,
+              newWhole: fresh.whole,
+              newAt: boundary?.at ?? null,
+            }),
+          }}
+        />
       </Scroller>
       <ToLatest key={`latest-${id}`} scrollerRef={scrollerRef} />
       {elsewhere !== undefined ? (
