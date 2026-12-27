@@ -1418,22 +1418,29 @@ mod tests {
     #[test]
     fn test_a_bounded_git_that_takes_more_memory_than_that_is_stopped() {
         let repo = TempRepo::new("memory");
-        // 40 MB in the shell, and a few in git.
-        let hold = r"alias.hold=!x=$(head -c 40000000 /dev/zero | tr '\0' a); sleep 5; echo ${#x}";
-        let args = args_in(repo.root(), &["-c", hold, "hold"]);
-        let run_with = |max_memory| {
+        // 2^25 bytes in the shell, which doubles what it has: no pipe has to carry them.
+        // It waits second by second, so that nothing long is left when the shell is killed.
+        let hold = |seconds| {
+            format!(
+                "alias.hold=!x=a; for i in 1 2 3 4 5; do x=$x$x$x$x$x$x$x$x; \
+                 x=$x$x$x$x; done; n=0; while [ $n -lt {seconds} ]; do sleep 1; n=$((n+1)); done; \
+                 echo ${{#x}}"
+            )
+        };
+        let run_with = |max_memory, seconds: u32| {
+            let args = args_in(repo.root(), &["-c", &hold(seconds), "hold"]);
             let collected = Collected {
                 max_memory: Some(max_memory),
                 ..Collected::default()
             };
-            execute(&args, None, READ_TIMEOUT, Env::Also(&[]), collected)
+            execute(&args, None, SCAN_TIMEOUT, Env::Also(&[]), collected)
         };
-        let whole = run_with(MAX_GIT_MEMORY).unwrap().output;
-        assert_eq!(whole.stdout_trimmed(), "40000000", "the control");
-        let at = Instant::now();
-        let why = run_with(30_000_000).unwrap_err().to_string();
+        let whole = run_with(MAX_GIT_MEMORY, 1).unwrap().output;
+        assert_eq!(whole.stdout_trimmed(), "33554432", "the control");
+        // It would hold them for longer than its time: only the look ends it in words
+        // about memory, however slow the machine is.
+        let why = run_with(30_000_000, 300).unwrap_err().to_string();
         assert!(why.contains("of memory"), "{why}");
-        assert!(at.elapsed() < Duration::from_secs(5), "{:?}", at.elapsed());
     }
 
     /// Windows gives the number of a process that ended to another one, and goes on
