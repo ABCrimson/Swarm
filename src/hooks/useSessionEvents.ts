@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { onEvent } from "#lib/event-bus";
+import { onAttached, onEvent } from "#lib/event-bus";
 import { listSessions } from "#lib/tauri";
 import { useSessionStore } from "#store/sessions";
 import type { Session } from "#store/types";
@@ -43,10 +43,11 @@ function applyEditsToSnapshot(
 /**
  * Global session sync. Must be called once, at the app root.
  *
- * On mount it restores the sessions the backend persisted (`sessions.json`,
- * reloaded at backend startup) into the store — without this, the session
- * list and history search would only ever show sessions created in the
- * current run. It then keeps the store in step with the ordered event bus:
+ * Once the event stream is attached (`onAttached`, so that no session created
+ * before then is missed) it restores the sessions the backend persisted
+ * (`sessions.json`, reloaded at backend startup) into the store — without this,
+ * the session list and history search would only ever show sessions created in
+ * the current run. It keeps the store in step with the ordered event bus:
  *
  * - `session_created`        -> store.addSession() (merged, see below)
  * - `session_deleted`        -> store.removeSession()
@@ -59,8 +60,10 @@ function applyEditsToSnapshot(
  * (a `session_created` needs no record, because `hydrateSessions` keeps the
  * store's copy). A session deleted, or a
  * worker added or removed, in that window therefore wins over the stale
- * snapshot instead of being undone by it. Events after hydration, and every
- * event when the restore fails, are applied immediately and recorded nowhere.
+ * snapshot instead of being undone by it. Events after hydration are applied
+ * immediately and recorded nowhere. A restore that failed is tried again when
+ * the stream next attaches; one that worked is not, since the replay brings
+ * every later change.
  * Unmounting before the snapshot resolves discards it.
  *
  * Payloads arrive already validated by `#lib/event-bus`. All listeners
@@ -76,22 +79,8 @@ export function useSessionEvents(): void {
       removeWorkerFromSession,
     } = useSessionStore.getState();
 
-    // Non-null while the snapshot is in flight; null once it settled or the
-    // hook unmounted.
+    // Non-null until a snapshot was restored or the hook unmounted.
     let pendingEdits: SnapshotEdit[] | null = [];
-
-    void listSessions().then(
-      (snapshot) => {
-        if (pendingEdits === null) return;
-        const edits = pendingEdits;
-        pendingEdits = null;
-        hydrateSessions(applyEditsToSnapshot(snapshot, edits));
-      },
-      (err: unknown) => {
-        pendingEdits = null;
-        console.error("useSessionEvents: could not restore persisted sessions", err);
-      },
-    );
 
     const offs = [
       onEvent("session_created", ({ payload: { sessionId, name } }) => {
@@ -138,6 +127,20 @@ export function useSessionEvents(): void {
           workerId: payload.workerId,
         });
         removeWorkerFromSession(payload.sessionId, payload.workerId);
+      }),
+      onAttached(() => {
+        if (pendingEdits === null) return;
+        void listSessions().then(
+          (snapshot) => {
+            if (pendingEdits === null) return;
+            const edits = pendingEdits;
+            pendingEdits = null;
+            hydrateSessions(applyEditsToSnapshot(snapshot, edits));
+          },
+          (err: unknown) => {
+            console.error("useSessionEvents: could not restore persisted sessions", err);
+          },
+        );
       }),
     ];
 

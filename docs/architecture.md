@@ -745,12 +745,18 @@ first render already shows persisted settings, then renders `App`. `App` connect
 the app-wide subscriptions once (`useWorkerEvents`, `useAgentSessionEvents`,
 `useProvenanceEvents`, `useSystemLogEvents`, `useSessionEvents`, `useMetrics`, `useAlerts`,
 `useSettingsBridge`); the auto-snapshot loop and the store integrity check wait for the first idle period.
-`useSessionEvents` restores sessions from a `listSessions` snapshot at startup, recording `session_deleted` and
-worker-membership events that arrive while it is in flight and replaying them over the snapshot before
-`hydrateSessions`, so a late snapshot never undoes them; unmounting discards it.
 
-`useAgentSessionEvents` reads `list_agent_sessions` each time the live stream attaches (`onAttached` in
-`src/lib/event-bus.ts`: once connected, and after every daemon replay), with five more tries when that fails
+A list that is read before the event listener stands misses what is made between the two, so every snapshot waits
+for `onAttached` in `src/lib/event-bus.ts`: once connected, and after every daemon replay. `useSessionEvents`
+restores sessions from `list_sessions` once, recording `session_deleted` and worker-membership events that arrive
+before the answer and replaying them over it before `hydrateSessions`, so a late snapshot never undoes them;
+unmounting discards it, and a restore that failed is tried again at the next attach. `useWorkerEvents` reads
+`list_workers` at every attach. The list adds the workers the store lacks, but none whose `worker_killed` was heard,
+and takes away each one that the store held when the list was asked for and the list lacks: a daemon that was killed
+took its workers with it and logged no `worker_killed`. Worktrees have no list of their own (a worker's row names its
+worktree), and agent metadata exists only in the page that spawned the worker.
+
+`useAgentSessionEvents` reads `list_agent_sessions` at every attach too, with five more tries when that fails
 and then a toast with a Retry, and `hydrate` in `src/store/agent-sessions.ts` merges it: the list is newer
 than every event at or below its `asOfSeq`, and older than every event above it. swarmd sends an `rpcResult`
 ahead of queued events, so an event the list already covers can still arrive after it; such an event adds its

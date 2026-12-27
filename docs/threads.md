@@ -24,7 +24,8 @@ stopped, new, idle, ended. A new state needs a place in both.
 
 - **`Worker.state` is never asked.** It is the state of the worker's shell. A shell can exit while its agent
   works on, and an agent can wait for an answer in a shell that calls itself running.
-- **Nothing is called ended before `list_workers` has answered.** `alive` is `null` until then.
+- **Nothing is called ended before `list_workers` has answered.** `alive` is `null` until then. It answers
+  again after every daemon replay, and a worker it no longer names has ended.
 - **Only the provider's words say that a limit was reached.** No event does, so `LIMIT_WORDS` reads the error
   text. A full context, a full disk and a busy server are other failures and must not match.
 - **The live session is ahead of the log.** The recording lags behind it, and the log of an older build holds nothing of

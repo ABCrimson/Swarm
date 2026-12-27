@@ -151,6 +151,32 @@ test.describe("swarmd --serve-ui", () => {
     );
   });
 
+  // A daemon that is killed logs no `worker_killed`: only the list says it.
+  test("a worker that the daemon lost while the socket was away leaves the page", async ({
+    page,
+  }) => {
+    const events = new EventLog();
+    const workers = [SNAPSHOT_WORKER, { ...SNAPSHOT_WORKER, id: AGENT_WORKER, name: "Survivor" }];
+    const daemon = await installSwarmd(page, {
+      token: TOKEN,
+      replies: { list_workers: () => workers },
+      log: [events.webviewWorker(SNAPSHOT_WORKER.id, SNAPSHOT_WORKER.name)],
+    });
+    const app = new SwarmApp(page);
+    await page.goto(`/#t=${TOKEN}`);
+    await app.waitUntilReady();
+    await app.goTo("Workers");
+    await app.main.getByRole("tab", { name: "List" }).click();
+    const rows = app.main.getByRole("listitem");
+    await expect(rows.filter({ hasText: SNAPSHOT_WORKER.name })).toHaveCount(1);
+
+    workers.shift();
+    await daemon.drop(1001, "Daemon Shutting Down.");
+
+    await expect(rows.filter({ hasText: SNAPSHOT_WORKER.name })).toHaveCount(0);
+    await expect(rows.filter({ hasText: "Survivor" })).toHaveCount(1);
+  });
+
   // The daemon's event log is deleted while a tab is open. The tab's
   // `lastSeq` is past the new head, where the event bus would drop every new
   // event as already seen, so the transport reloads the page and the new
