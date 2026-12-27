@@ -26,8 +26,10 @@ export interface ThreadTurns {
   readonly error: string | null;
   /** Whether nothing of the swarm-wide log is here. What was held of the thread still is. */
   readonly unread: boolean;
-  /** Whether a part of the log that can hold events of this thread could not be read. */
+  /** Whether a part of the log that can hold events of this thread is missing. */
   readonly torn: boolean;
+  /** Whether that part is only being read: no read of it has failed. */
+  readonly closing: boolean;
   /** Reads the whole log again. */
   readonly retry: () => void;
 }
@@ -146,8 +148,9 @@ export function useThreadTurns(thread: string): ThreadTurns {
     loading: state.status === "loading",
     error: state.error,
     unread: state.recording === null,
-    // What could not be read before the thread began is not its loss.
+    // What is missing before the thread began is not its loss.
     torn: recording !== null && tornAfter(recording, spawn ?? -1),
+    closing: read.closing || (lacks && read.status === "idle"),
     retry: () => {
       retry();
       history.retry();

@@ -44,11 +44,13 @@ function hollowWords({ turns, loading, error, earlier, torn }: ThreadTurns): str
 
 /** What of the log is not here, and the way to it. */
 function Missing({ log }: { readonly log: ThreadTurns }): React.ReactElement | null {
-  const { earlier, loadingEarlier, earlierError, error, unread, torn } = log;
+  const { earlier, loadingEarlier, earlierError, error, unread, torn, closing } = log;
   if (!earlier && !torn && error === null) return null;
+  const isLost = error !== null || (torn && !closing);
   return (
     <div className="missing">
-      {(torn || error !== null) && (
+      {torn && !isLost && <p>Part Of This Thread Is Still Being Read.</p>}
+      {isLost && (
         <div className="acts">
           <p role="alert">
             {!unread || error === null

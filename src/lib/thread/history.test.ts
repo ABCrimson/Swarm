@@ -324,6 +324,147 @@ describe("ThreadHistory", () => {
     expect(history.getState().recording?.tears).toEqual([]);
   });
 
+  it("takes in what was heard after thousands of jumps at once when the read of them fails", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const log = [block(1)];
+    const { source, read, tell } = server(log, 1e5);
+    const history = new ThreadHistory(ME, source);
+    history.subscribe(() => {});
+    await settle();
+    read.mockRejectedValueOnce("Event Log: disk I/O error");
+    for (let seq = 3; seq <= 10_001; seq += 2) {
+      log.push(block(seq - 1, OTHER), block(seq));
+      tell(block(seq));
+    }
+    const start = performance.now();
+    await settle();
+    // One by one they would take a hundred times as long as this takes.
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(said(history.getState())).toHaveLength(5001);
+    expect(history.getState().recording?.tears).toHaveLength(5000);
+    history.retry();
+    await settle();
+    expect(history.getState().recording?.tears).toEqual([]);
+  });
+
+  it("tells a place that is only being read from one that could not be", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const log = [1, 2, 3].map((seq) => block(seq));
+    const { source, read, tell } = server(log, 9);
+    const answer = read.getMockImplementation();
+    const history = new ThreadHistory(ME, source);
+    const leave = history.subscribe(() => {});
+    await settle();
+    leave();
+    /** The next read waits until it is let go, and then fails or not. */
+    const held = () => {
+      const { promise, resolve } = Promise.withResolvers<boolean>();
+      read.mockImplementationOnce(async (...args) => {
+        if (await promise) throw "Event Log: disk I/O error";
+        return (await answer?.(...args)) ?? null;
+      });
+      return async (fails: boolean) => {
+        resolve(fails);
+        await settle();
+      };
+    };
+    let shared = sharedFrom(log, 1);
+    const place = () => {
+      const { recording, closing } = history.over(shared);
+      return (recording?.tears.length ?? 0) === 0 ? "whole" : closing ? "being read" : "lost";
+    };
+    const grow = (...seqs: number[]) => {
+      log.push(...seqs.map((seq) => block(seq)));
+      shared = sharedFrom(log, seqs.at(-1) ?? 0);
+    };
+
+    // The shared log was read anew, and begins after what is here.
+    grow(4, 5, 6);
+    expect(place()).toBe("being read");
+    let go = held();
+    history.subscribe(() => {});
+    await settle();
+    expect(place()).toBe("being read");
+    await go(true);
+    expect(place()).toBe("lost");
+
+    // It stays lost while a jump has it read again, until that brings it.
+    go = held();
+    grow(7, 8);
+    tell(block(8));
+    await settle();
+    expect(place()).toBe("lost");
+    await go(false);
+    expect(place()).toBe("whole");
+
+    // A later place has nothing to do with it.
+    go = held();
+    grow(9, 10);
+    tell(block(10));
+    expect(place()).toBe("being read");
+    await settle();
+    expect(place()).toBe("being read");
+    await go(true);
+    expect(place()).toBe("lost");
+    go = held();
+    history.retry();
+    expect(place()).toBe("being read");
+    await go(false);
+    expect(place()).toBe("whole");
+  });
+
+  it("shows what it heard at once when the shared log begins after it", async () => {
+    const log = [block(1)];
+    const { source, tell } = server(log);
+    const history = new ThreadHistory(ME, source);
+    history.subscribe(() => {});
+    await settle();
+    for (const seq of [2, 3, 4]) {
+      log.push(block(seq));
+      tell(block(seq));
+    }
+    const { recording } = history.over(sharedFrom(log, 4));
+    expect([...(recording?.log ?? [])].map(({ seq }) => seq)).toEqual([1, 2, 3, 4]);
+    expect(recording?.tears).toEqual([]);
+  });
+
+  it("reads what the shared log begins after, though no live event says that it is missing", async () => {
+    const log = [block(1)];
+    const { source, read } = server(log);
+    const history = new ThreadHistory(ME, source);
+    history.subscribe(() => {});
+    await settle();
+    log.push(block(2), block(3));
+    const shared = sharedFrom(log, 3);
+    expect(history.over(shared)).toMatchObject({ closing: true });
+    history.reach(3, true);
+    await settle();
+    expect(said(history.over(shared))).toEqual([1, 2, 3]);
+    expect(history.over(shared).recording?.tears).toEqual([]);
+    expect(read).toHaveBeenCalledTimes(2);
+    // Then nothing is missing, and nothing is read.
+    history.reach(2, true);
+    await settle();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("says that something is missing behind what the shared log has", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const log = [block(1), block(2)];
+    const { source, read, tell } = server(log);
+    const history = new ThreadHistory(ME, source);
+    history.subscribe(() => {});
+    await settle();
+    const shared = sharedFrom(log, 1, false);
+    expect(history.over(shared).recording).toBe(shared);
+    read.mockRejectedValueOnce("Event Log: disk I/O error");
+    // What 3 was nobody knows, and 4 is another thread's.
+    tell(block(4, OTHER));
+    await settle();
+    expect(history.over(shared).recording?.tears).toMatchObject([{ fromSeq: 2 }]);
+  });
+
   it("tells no longer of a place that turned out to hold nothing of the thread", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const log = [block(1), block(2)];

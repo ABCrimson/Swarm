@@ -75,7 +75,7 @@ const seqOf = (log: readonly DomainEvent[], toolUseId: string): number =>
   log.find(({ payload }) => Reflect.get(Object(payload), "toolUseId") === toolUseId)?.seq ?? 0;
 
 /** Shows the thread, of which the shared log holds what came from the seq `from` on. */
-function show(log: readonly DomainEvent[], from: number): void {
+function show(log: readonly DomainEvent[], from: number): ReturnType<typeof render> {
   const recording = { ...foldLog(log.filter(({ seq }) => seq >= from)), earlier: true };
   feed.state = {
     status: "ready",
@@ -100,7 +100,7 @@ function show(log: readonly DomainEvent[], from: number): void {
     now: T0 + 1e6,
   }).get(me);
   if (row === undefined) throw new Error("the log has the thread");
-  render(<ThreadTile thread={row} onBack={() => {}} onWorkers={() => {}} />);
+  return render(<ThreadTile thread={row} onBack={() => {}} onWorkers={() => {}} />);
 }
 const turns = () => screen.getAllByRole("article");
 const files = (turn: Element | undefined) =>
@@ -192,4 +192,27 @@ it("tells of a place that the thread's own recording lacks at the turn it lies i
     "At Least 2 Changed Files",
   ]);
   expect(screen.getByRole("alert")).toHaveTextContent("This Thread May Not Be Whole");
+});
+
+it("says that a place is only being read, and that it is lost once that has failed", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const log = threeTurns(true);
+  const first = log.filter(({ seq }) => seq < seqOf(log, "u-c1.ts"));
+  invoke.mockImplementation(whole(first));
+  const { unmount } = show(first, seqOf(log, "u-b1.ts"));
+  await wait();
+  unmount();
+  // More came since than the shared log holds, and it was read anew.
+  const { promise, reject } = Promise.withResolvers<never>();
+  invoke.mockReturnValueOnce(promise);
+  show(log, seqOf(log, "u-c3.ts"));
+  await wait();
+  expect(turns().map(files).at(-1)).toMatch(/^At Least/);
+  expect(screen.getByText("Part Of This Thread Is Still Being Read.")).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  reject("Event Log: disk I/O error");
+  await wait();
+  expect(screen.queryByText("Part Of This Thread Is Still Being Read.")).toBeNull();
+  expect(screen.getByRole("alert")).toHaveTextContent("Part Of The Log Could Not Be Read");
 });
