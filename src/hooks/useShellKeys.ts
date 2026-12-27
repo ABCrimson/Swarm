@@ -1,8 +1,7 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { useAtomValue } from "jotai";
 import { useEffect, useEffectEvent, useState } from "react";
-import { isBound } from "#lib/keybindings";
-import { type ShellKey, shellKey } from "#lib/thread/keys";
+import { isBound, type ShellKey, shellKey } from "#lib/thread/keys";
 import { keybindingsAtom } from "#store/ui";
 
 /** Alt is held this long before the digits show, so that Alt+Tab shows none. */

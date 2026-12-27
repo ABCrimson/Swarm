@@ -1,7 +1,12 @@
 // The keys of the threads' frame. Pure: which key means what, and where it is
 // left to the page.
 
-import { matchesBinding } from "#lib/keybindings";
+import { type Keybindings, matchesBinding } from "#lib/keybindings";
+
+/** Whether a person gave the key to one of the app's shortcuts: then it is nobody else's. */
+export function isBound(event: KeyboardEvent, bindings: Keybindings): boolean {
+  return Object.values(bindings).some((binding) => matchesBinding(event, binding));
+}
 
 export type ShellKey =
   | { readonly do: "new" | "next" | "undo" }

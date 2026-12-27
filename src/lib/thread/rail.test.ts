@@ -112,7 +112,7 @@ describe("railGroups", () => {
     const family = (view: Partial<RailView> = {}, rows = all) =>
       groupsOf(rows, view)[0]?.families[0];
     expect(family()).toMatchObject({ under: ["c"], more: ["b", "a"] });
-    expect(family({ onScreen: new Set(["a"]) })).toMatchObject({ under: ["a", "c"], more: ["b"] });
+    expect(family({ onScreen: new Set(["a"]) })).toMatchObject({ under: ["c", "a"], more: ["b"] });
     expect(family({ opened: new Set(["p"]) })).toMatchObject({ more: [], fewer: true });
     const asks = all.map((row) => (row.id === "a" ? rowOf("a", "needs_you", under, settled) : row));
     expect(family({}, asks)).toMatchObject({ under: ["a", "c"], more: ["b"] });

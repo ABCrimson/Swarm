@@ -879,11 +879,6 @@
       bottom: auto;
     }
 
-    /* The window would cut a ring around them. */
-    .rail-foot > .rail-link:focus-visible {
-      outline-offset: -2px;
-    }
-
     :is(.rail-ask-acts, .queue, .notice, .new-thread, .details, .over) .button,
     .button.quote {
       min-width: 44px;
@@ -899,6 +894,11 @@
     .rail-link {
       min-width: 44px;
       justify-content: center;
+    }
+
+    /* The window would cut a ring around them. */
+    .rail-foot > .rail-link:focus-visible {
+      outline-offset: -2px;
     }
 
     .row-line {

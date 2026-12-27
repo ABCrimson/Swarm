@@ -84,11 +84,6 @@ export function matchesBinding(e: KeyboardEvent, binding: string): boolean {
   );
 }
 
-/** Whether a person gave the key to one of the app's shortcuts: then it is nobody else's. */
-export function isBound(e: KeyboardEvent, bindings: Keybindings): boolean {
-  return Object.values(bindings).some((binding) => matchesBinding(e, binding));
-}
-
 /** Display names for multi-word named keys that plain capitalization would mangle. */
 const KEY_DISPLAY_NAMES: Record<string, string> = {
   arrowup: "ArrowUp",

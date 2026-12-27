@@ -17,10 +17,10 @@ import { useNow } from "#hooks/useNow";
 import { useSteadyList } from "#hooks/useSteadyList";
 import type { Threads } from "#hooks/useThreads";
 import { escapeForDisplay } from "#lib/display-escape";
-import { formatBinding, isBound } from "#lib/keybindings";
+import { formatBinding } from "#lib/keybindings";
 import type { PermissionRequest } from "#lib/recorder/recording";
 import { rename } from "#lib/thread/actions";
-import { rowKey } from "#lib/thread/keys";
+import { isBound, rowKey } from "#lib/thread/keys";
 import {
   isOpen,
   projectNames,
