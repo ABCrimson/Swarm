@@ -240,6 +240,24 @@ export function threadStatus(input: StatusInput): ThreadStatus {
   return { kind: "idle", since };
 }
 
+/** What only the server can say, as long as it is heard. */
+const RUNS: ReadonlySet<StatusKind> = new Set(["working", "waiting"]);
+
+/** `kind` as it can be said while the server is away: what ran then may be over by now. */
+export const heardKind = (kind: StatusKind, isAway: boolean): StatusKind =>
+  isAway && RUNS.has(kind) ? "silent" : kind;
+
+/**
+ * `status` as it can be said while the server is away; `heardAt` is when it was heard last, 0 when this window
+ * never did, and null while it is there. For words and marks alone: a thread keeps its place and what can be
+ * done with it, or the list would jump at every loss.
+ */
+export function lastHeard(status: ThreadStatus, heardAt: number | null): ThreadStatus {
+  if (heardAt === null || !RUNS.has(status.kind)) return status;
+  const turn = "turn" in status ? status.turn : null;
+  return { kind: "silent", since: Math.max(status.since, heardAt), turn };
+}
+
 export function mostUrgent(kinds: Iterable<StatusKind>): StatusKind {
   const present = new Set(kinds);
   return URGENCY.find((kind) => present.has(kind)) ?? "idle";

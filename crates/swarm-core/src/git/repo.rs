@@ -30,12 +30,16 @@ fn rev_parse_args(repo_root: &Path, rev: &str) -> Vec<String> {
     )
 }
 
-/// The error for a failed `git rev-parse` in `dir`. It says "is not
-/// inside a git repository" only when git said so; otherwise it gives
+/// What the error of [`locate`] says when git found no repository.
+/// [`super::sealed`] knows that case by it.
+pub(super) const NOT_IN_A_REPOSITORY: &str = "is not inside a git repository";
+
+/// The error for a failed `git rev-parse` in `dir`. It says
+/// [`NOT_IN_A_REPOSITORY`] only when git said so; otherwise it gives
 /// git's own reason (a missing directory, dubious ownership).
 fn rev_parse_failure(dir: &Path, output: &cli::GitOutput) -> AppError {
     let reason = if output.raw_stderr().contains("not a git repository") {
-        "is not inside a git repository"
+        NOT_IN_A_REPOSITORY
     } else {
         "could not be resolved by git rev-parse"
     };

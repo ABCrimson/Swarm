@@ -14,18 +14,16 @@ import { NewSince, Quiet, Turn, type TurnProps } from "#components/thread/Turn";
 import { useBeyond } from "#hooks/useBeyond";
 import { enterTile, focusTile } from "#hooks/useHandOff";
 import { useNewSince } from "#hooks/useNewSince";
-import { useRecorderFeed } from "#hooks/useRecorderFeed";
-import { type ThreadTurns, useThreadTurns } from "#hooks/useThreadTurns";
+import { newestIn, type ThreadTurns, useThreadTurns } from "#hooks/useThreadTurns";
 import type { PermissionDecision } from "#lib/agent-events";
 import { escapeForDisplay } from "#lib/display-escape";
 import { day } from "#lib/recorder/clock";
-import { appLog } from "#lib/recorder/feed";
 import { neverRan, type Recording } from "#lib/recorder/recording";
 import type { LeftOver } from "#lib/thread/actions";
 import { bringTo, holdLine, inSight } from "#lib/thread/hold";
 import { pagesOf, type TurnPage } from "#lib/thread/pages";
 import { rowIn } from "#lib/thread/places";
-import { marksOf, newIn, rowAt } from "#lib/thread/spine";
+import { type Boundary, marksOf, newIn, rowAt } from "#lib/thread/spine";
 import type { ThreadStatus } from "#lib/thread/status";
 import { overIn } from "#lib/thread/step-words";
 import type { ThreadRow } from "#lib/thread/threads";
@@ -33,6 +31,7 @@ import { askedAt, contextOf, killedTurn, type ThreadTurn } from "#lib/thread/tur
 import { costLine } from "#lib/thread/words";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
 import { type ThreadQueue, useCompose } from "#store/compose";
+import { useLostAt } from "#store/link";
 import { readingPlacesAtom } from "#store/places";
 import { type Selected, selectedEventAtom } from "#store/selection";
 import { useThreadFacts } from "#store/thread-facts";
@@ -58,19 +57,14 @@ function hollowWords({ turns, loading, error, earlier, torn }: ThreadTurns): str
 }
 
 /** What of the log is not here, and the way to it. */
-function Missing({
-  log,
-  unread,
-}: {
-  readonly log: ThreadTurns;
-  /** Whether nothing of the log is here. */
-  readonly unread: boolean;
-}): React.ReactElement | null {
-  const { earlier, loadingEarlier, earlierError, error, torn } = log;
+function Missing({ log }: { readonly log: ThreadTurns }): React.ReactElement | null {
+  const { earlier, loadingEarlier, earlierError, error, unread, torn, closing } = log;
   if (!earlier && !torn && error === null) return null;
+  const isLost = error !== null || (torn && !closing);
   return (
     <div className="missing">
-      {(torn || error !== null) && (
+      {torn && !isLost && <p>Part Of This Thread Is Still Being Read.</p>}
+      {isLost && (
         <div className="acts">
           <p role="alert">
             {!unread || error === null
@@ -106,6 +100,12 @@ function Missing({
 const lastOf = ({ turn }: ThreadTurn): number => turn.end ?? turn.last;
 
 /**
+ * Whether only this window heard that `turn` ended, which gives its end no time: the log could not be
+ * read since, and may have more of the turn, and its price.
+ */
+const isOnlyHeard = ({ turn }: ThreadTurn): boolean => turn.endSeq !== null && turn.end === null;
+
+/**
  * One turn in the transcript, as wide as the tile: off the screen it is not
  * drawn, and what such a box holds is cut at its edge, so it reaches past the
  * column to what stands beside it.
@@ -115,6 +115,7 @@ function TurnRow({
   last,
   whole,
   since,
+  partial: loadedInPart,
   ...props
 }: Omit<TurnProps, "day" | "beside"> & {
   readonly previous: ThreadTurn | null;
@@ -123,7 +124,8 @@ function TurnRow({
   /** Whether no turn follows it: the line of the record ends with it. */
   readonly last: boolean;
 }): React.ReactElement {
-  const { turn, partial } = props;
+  const { turn } = props;
+  const partial = loadedInPart || isOnlyHeard(turn);
   const at = day(askedAt(turn));
   return (
     <div
@@ -135,6 +137,7 @@ function TurnRow({
       {whole && since !== null && <NewSince at={since} of={askedAt(turn)} />}
       <Turn
         {...props}
+        partial={partial}
         since={whole ? null : since}
         day={previous !== null && day(askedAt(previous)) === at ? null : at}
         beside
@@ -340,18 +343,17 @@ interface Paged {
 /** What the thread did, turn by turn. */
 function Transcript({
   thread: { id, kind, status, open, provider },
-  recording,
   log,
   common,
   own,
 }: {
   readonly thread: ThreadRow;
-  readonly recording: Recording | null;
   readonly log: ThreadTurns;
   readonly common: Common;
   readonly own: Own;
 }): React.ReactElement {
-  const { turns } = log;
+  // What is said of the turns, and of what is missing, is judged by what they are made of.
+  const { turns, recording } = log;
   const [known, setKnown] = useState<Paged>({ turns: [], recording: null, pages: [] });
   const current =
     known.turns === turns && known.recording === recording
@@ -368,7 +370,7 @@ function Transcript({
   const killed = recording === null ? null : killedTurn(recording, id);
   return (
     <div className="sheet">
-      <Missing log={log} unread={recording === null} />
+      <Missing log={log} />
       {hollow !== null && <p className="hollow">{hollow}</p>}
       {pages.map((page, index) => {
         const holds = (id: string | null): boolean => page.some(({ turn }) => turn.id === id);
@@ -447,6 +449,8 @@ function withoutQueued(log: ThreadTurns, queue: ThreadQueue | undefined): Thread
   return turns.length === log.turns.length ? log : { ...log, turns };
 }
 
+const hasNew = (since: Boundary | null): boolean => since !== null && since.upTo > since.seen;
+
 /** The selections that a tile has shown. A thread that is opened again goes back to none of them. */
 const shownBefore = new WeakSet<Selected>();
 
@@ -478,22 +482,23 @@ export function ThreadTile({
   useBeyond(scrollerRef, id);
   const elsewhere = ELSEWHERE[kind];
   const request = status.kind === "needs_you" && elsewhere === undefined ? status.request : null;
-  const { recording } = useRecorderFeed(appLog).state;
   const queue = useCompose((s) => s.queues.get(id));
   const known = useThreadTurns(id);
+  const { recording } = known;
   // Under a question, and in a thread that has ended, the queue gives way to the transcript.
   const log = request === null && thread.open !== false ? withoutQueued(known, queue) : known;
   const answered = request === null ? answeredIn(log.turns) : null;
   // What was seen is read by itself, and may come after the log.
   const factsRead = useThreadFacts((s) => s.status) !== "loading";
   const loaded = recording !== null && log.turns.length > 0 && factsRead;
-  const boundary = useNewSince(thread, loaded);
+  const newest = Math.max(thread.lastSeq, newestIn(recording, id));
+  const boundary = useNewSince(thread, loaded, newest);
   const fresh = boundary === null ? null : newIn(log.turns, boundary);
   /** This window's own messages that stand in the transcript. */
   const standing = new Set(log.turns.flatMap(({ prompt }) => prompt?.own ?? []));
   // Until the log is read nobody knows what the thread cost.
   const cost =
-    recording === null
+    recording === null || log.turns.some(isOnlyHeard)
       ? ""
       : costLine(
           log.turns,
@@ -516,6 +521,11 @@ export function ThreadTile({
   /** The row on which the selected event stands, and its turn. */
   const at = own === null ? null : rowAt(log.turns, own.seq);
   const stands = loaded && at !== null;
+  /** Whether what it is to open at is here, or nothing more of it comes by itself. */
+  const isHere = own !== null ? at !== null : fresh !== null || !hasNew(boundary);
+  const opens = loaded && (isHere || !log.loadingEarlier);
+  /** Where the transcript stood when that began to be awaited: a reader who scrolls meanwhile is not moved. */
+  const awaitedRef = useRef<{ readonly id: string; readonly top: number } | null>(null);
   /** The thread that the effect below has opened: whoever comes back from the classic view is not moved. */
   const openedRef = useRef<string | null>(null);
   // A thread opens at the event it was opened for; else where its reader left it (`Scroller`); else
@@ -524,12 +534,19 @@ export function ThreadTile({
   useLayoutEffect(() => {
     const tile = tileRef.current;
     if (!loaded || tile === null || openedRef.current === id) return;
+    const top = scrollerRef.current?.scrollTop ?? 0;
+    if (!opens) {
+      awaitedRef.current = { id, top };
+      return;
+    }
     openedRef.current = id;
+    const awaited = awaitedRef.current;
+    if (awaited?.id === id && Math.abs(awaited.top - top) > 1) return;
     if (own !== null && at !== null && !shownBefore.has(own)) {
       bringTo(() => rowIn(tile, at));
       return;
     }
-    if ((scrollerRef.current?.scrollTop ?? 0) < -1 || request !== null) return;
+    if (top < -1 || request !== null) return;
     // A message that still waits stands after the turn that works.
     const last = log.turns.findLast(({ unstarted }) => unstarted === null);
     if (last?.turn.outcome === "open") return;
@@ -540,7 +557,7 @@ export function ThreadTile({
       const turn = CSS.escape(fresh.turn);
       return tile.querySelector<HTMLElement>(`.turn[data-turn="${turn}"] > .fold`);
     }, 20);
-  }, [id, loaded]);
+  }, [id, loaded, opens]);
   useLayoutEffect(() => {
     if (stands && own !== null) shownBefore.add(own);
   }, [stands, own]);
@@ -558,7 +575,8 @@ export function ThreadTile({
     if (tile && to && !stays) bringTo(() => rowIn(tile, to));
   };
 
-  const overOf = overIn(recording, id, thread.open === false);
+  const isAway = useLostAt() !== null;
+  const overOf = overIn(recording, id, thread.open === false, isAway);
 
   return (
     // A press on its words takes the focus to the tile, never to `<body>`.
@@ -577,7 +595,6 @@ export function ThreadTile({
       <Scroller key={id} id={id} asks={request !== null} scrollerRef={scrollerRef}>
         <Transcript
           thread={thread}
-          recording={recording}
           log={log}
           common={{ seen: boundary?.seen ?? null, way: false }}
           own={{

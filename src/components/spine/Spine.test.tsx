@@ -61,7 +61,7 @@ function Tile({
         {...{ thread, selected, tileRef, onSelect, onWhy, onLeave }}
         turns={of}
         root={null}
-        overOf={() => ({ killed, foreign: false, ended: killed })}
+        overOf={() => ({ killed, foreign: false, ended: killed, away: false })}
       />
     </main>
   );

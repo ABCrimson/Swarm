@@ -1,22 +1,30 @@
 //! Git facade: the argv runner and capability probe ([`cli`]), repo
 //! discovery ([`repo`]), worktree lifecycle ([`worktree`]), remote URL
 //! parsing and compare-URL construction ([`remote`]), the ship chain —
-//! preflight, staged commit, push ([`ship`]) — and the causal record
-//! behind a ship's PR body ([`causal`]). See [`ship`]'s module doc for the
+//! preflight, staged commit, push ([`ship`]) — the causal record
+//! behind a ship's PR body ([`causal`]), and what a thread's worktree
+//! changed ([`changes`]). See [`ship`]'s module doc for the
 //! worktree/ship ownership split: [`worktree`] (driven by
 //! `worker::lifecycle`) owns worktree creation and removal, [`ship`]
 //! owns commit and push, and they meet at
 //! [`ship::worktree_info_for_worker`], the one accessor between them.
 //!
+//! Two modules read a worktree, for two readers. [`ship`] reads what it is
+//! about to commit, in the repository, with the user's own hooks, filters and
+//! configuration. [`changes`] reads for the page, also in a browser elsewhere,
+//! and obeys nothing in the repository: git runs in a private git directory
+//! (`sealed`), and a file is opened without following a link (`inside`).
+//!
 //! `swarm-core` stays Tauri-free here too. Every module that runs git
-//! ([`repo`], [`worktree`], [`ship`]) shells out to the system `git`
-//! binary through [`cli::run`] (argument vectors only, never a shell
-//! string), and the only filesystem root this module assumes is the
-//! worktrees root its caller (`worker::lifecycle`) passes in:
-//! `SystemConfig::worktrees_root`, by default `~/.swarm/worktrees`
-//! (from `crate::paths::home_dir`). [`remote`] is a pure text
-//! function; [`causal`] works on the event-log rows
-//! (`orchestration::log::StoredEvent`) it is handed and never runs git.
+//! shells out to the system `git` binary (argument vectors only, never a
+//! shell string): [`repo`], [`worktree`] and [`ship`] through [`cli::run`],
+//! `sealed`, and with it [`changes`], through `cli::run_bounded`. The
+//! filesystem root this module assumes is the worktrees root its caller
+//! (`worker::lifecycle`) passes in: `SystemConfig::worktrees_root`, by
+//! default `~/.swarm/worktrees` (from `crate::paths::home_dir`); beside it,
+//! `sealed` makes its private directories in the system's temp directory.
+//! [`remote`] is a pure text function; [`causal`] works on the event-log
+//! rows (`orchestration::log::StoredEvent`) it is handed and never runs git.
 //!
 //! ## Why shell out to `git` instead of a Rust git library
 //!
@@ -28,9 +36,13 @@
 //! ship's `git commit`/`git push` must run.
 
 pub mod causal;
+pub mod changes;
 pub mod cli;
+mod index_file;
+mod inside;
 pub mod remote;
 pub mod repo;
+mod sealed;
 pub mod ship;
 #[cfg(test)]
 pub(crate) mod test_support;

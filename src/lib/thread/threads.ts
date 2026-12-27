@@ -4,12 +4,12 @@
 import { fields } from "#lib/recorder/payload";
 import {
   type Lane,
-  modelAt,
   onlyReceipt,
   type Recording,
   SILENT_AFTER_MS,
   tornAfter,
 } from "#lib/recorder/recording";
+import { type Beginning, beginningOf, modelOf } from "#lib/thread/beginning";
 import type { LiveSession } from "#lib/thread/live";
 import {
   mostUrgent,
@@ -90,6 +90,8 @@ export interface ThreadSources {
   /** Whether a list of the server's sessions has answered. */
   readonly sessionsListed: boolean;
   readonly facts: ReadonlyMap<string, ThreadFacts>;
+  /** What the threads' own reads told of their beginnings, which `recording` may lack. */
+  readonly begun: ReadonlyMap<string, Beginning>;
   readonly queued: ReadonlyMap<string, NonNullable<StatusInput["queued"]>>;
   readonly running: ReadonlyMap<string, NonNullable<StatusInput["running"]>>;
   readonly streamedAt: ReadonlyMap<string, number>;
@@ -137,9 +139,16 @@ function queueOf(lane: Lane | null, own: StatusInput["queued"]): StatusInput["qu
   };
 }
 
-/** Who started whom, by the recorded cause of each start: an agent's own `spawn_worker`. */
-function startedBy(recording: Recording | null): ReadonlyMap<string, string> {
+/** Who of `ids` was started by whom, by the recorded cause of each start: an agent's own `spawn_worker`. */
+function startedBy(
+  ids: ReadonlySet<string>,
+  { recording, begun }: ThreadSources,
+): ReadonlyMap<string, string> {
   const parents = new Map<string, string>();
+  for (const id of ids) {
+    const parent = begun.get(id)?.parent ?? null;
+    if (parent !== null) parents.set(id, parent);
+  }
   for (const moment of recording?.moments ?? []) {
     if (moment.kind === "spawned" && moment.worker !== null && moment.by !== null) {
       parents.set(moment.worker, moment.by);
@@ -200,13 +209,13 @@ function rowOf(
   });
   const over = alive === false || (lane?.ends.length ?? 0) > 0;
   const gone = over || sources.sessionsListed || agentGone(lane);
-  const name = worker?.name ?? lane?.name ?? null;
-  const turn = lane?.turns.at(-1)?.id ?? null;
+  const beginning = beginningOf(lane, parent, sources.begun.get(id));
+  const name = worker?.name ?? beginning.name;
   return {
     id,
     title: facts.title ?? name ?? id.slice(0, 8),
     titleFrom: facts.title !== null ? "person" : name !== null ? "worker" : "id",
-    kind: session === undefined ? (lane?.kind ?? "unknown") : "agent",
+    kind: session === undefined ? beginning.kind : "agent",
     status,
     // What the live session said last is not the log's to miss.
     unheard:
@@ -216,13 +225,13 @@ function rowOf(
     family: status.kind,
     parent,
     children,
-    repoRoot: lane?.repoRoot ?? null,
-    worktreePath: worker?.worktreePath ?? lane?.root ?? null,
-    branch: worker?.branch ?? lane?.branch ?? null,
-    baseCommit: lane?.baseCommit ?? null,
-    provider: session?.provider ?? lane?.provider ?? null,
-    model: session?.model ?? (lane === null ? null : modelAt(lane, Number.POSITIVE_INFINITY, turn)),
-    tier: session?.trustTier ?? lane?.tier ?? null,
+    repoRoot: worker?.repoRoot ?? beginning.repoRoot,
+    worktreePath: worker?.worktreePath ?? beginning.root,
+    branch: worker?.branch ?? beginning.branch,
+    baseCommit: worker?.baseCommit ?? beginning.baseCommit,
+    provider: session?.provider ?? beginning.provider,
+    model: session?.model ?? modelOf(beginning),
+    tier: session?.trustTier ?? beginning.tier,
     // A server that died says no end of a session, but its list of workers has none of it.
     open: alive !== false && session !== undefined ? true : gone ? false : null,
     lastSeq: Math.max(lane?.heard.at(-1) ?? 0, lane?.spawn ?? 0),
@@ -270,7 +279,7 @@ export function threadsOf(
   previous?: ReadonlyMap<string, ThreadRow>,
 ): ReadonlyMap<string, ThreadRow> {
   const ids = new Set([...(sources.recording?.lanes.keys() ?? []), ...sources.workers.keys()]);
-  const parents = startedBy(sources.recording);
+  const parents = startedBy(ids, sources);
   const childrenOf = Map.groupBy(parents.keys(), (id) => parents.get(id));
   const own = new Map<string, ThreadRow>();
   for (const id of ids) {

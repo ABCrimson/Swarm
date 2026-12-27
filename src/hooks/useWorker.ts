@@ -2,6 +2,7 @@ import { useOptimistic, useTransition } from "react";
 import { toast } from "sonner";
 import { escapeForDisplay } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
+import { failureHead } from "#lib/lost-reply";
 import { killWorker, pauseWorker, resumeWorker } from "#lib/tauri";
 import type { Worker, WorkerState } from "#store/types";
 import { useWorkerAgentStore } from "#store/worker-agents";
@@ -26,7 +27,7 @@ interface UseWorkerReturn {
  * at once (`useOptimistic`) while the backend call is in flight, and
  * React drops the optimistic value when the action settles. On success
  * the store already holds the new state; on failure the worker shows
- * its real state again and a toast says what failed.
+ * its real state again and a toast says what failed, or that no reply came.
  */
 export function useWorker(id: string): UseWorkerReturn {
   const worker = useWorkerStore((s) => s.workers.get(id));
@@ -36,7 +37,7 @@ export function useWorker(id: string): UseWorkerReturn {
   const run = (
     target: WorkerState,
     command: (id: string) => Promise<void>,
-    failure: string,
+    what: string,
     onSuccess: () => void,
   ): void => {
     startTransition(async () => {
@@ -45,25 +46,27 @@ export function useWorker(id: string): UseWorkerReturn {
         await command(id);
         onSuccess();
       } catch (err) {
-        toast.error(failure, { description: escapeForDisplay(errorMessage(err)) });
+        toast.error(failureHead(what, err, `Could Not ${what}`), {
+          description: escapeForDisplay(errorMessage(err)),
+        });
       }
     });
   };
 
   const pause = (): void => {
-    run("paused", pauseWorker, "Could Not Pause Worker", () => {
+    run("paused", pauseWorker, "Pause Worker", () => {
       useWorkerStore.getState().updateState(id, "paused");
     });
   };
 
   const resume = (): void => {
-    run("running", resumeWorker, "Could Not Resume Worker", () => {
+    run("running", resumeWorker, "Resume Worker", () => {
       useWorkerStore.getState().updateState(id, "running");
     });
   };
 
   const kill = (): void => {
-    run("idle", killWorker, "Could Not Kill Worker", () => {
+    run("idle", killWorker, "Kill Worker", () => {
       useWorkerStore.getState().removeWorker(id);
       useWorkerAgentStore.getState().removeAgentMetadata(id);
     });

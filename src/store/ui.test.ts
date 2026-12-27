@@ -219,4 +219,14 @@ describe("the two frames", () => {
     store.set(currentPageAtom, "logs");
     expect(store.get(currentPageAtom)).toBe("logs");
   });
+
+  it("opens the frame that was open, in this window", () => {
+    const store = createStore();
+    store.set(currentPageAtom, "threads");
+    // Another window left them.
+    localStorage.setItem("swarm:ui:threads", "false");
+    expect(createStore().get(currentPageAtom)).toBe("threads");
+    store.set(currentPageAtom, "logs");
+    expect(createStore().get(currentPageAtom)).toBe("dashboard");
+  });
 });

@@ -113,6 +113,27 @@ describe("useAgentSessionEvents", () => {
     expect(listAgentSessions).toHaveBeenCalledTimes(2);
   });
 
+  it("takes what streams on after the stream attached again for text with a hole", async () => {
+    const workerId = "22222222-3333-4333-8444-555555555555";
+    vi.mocked(listAgentSessions).mockResolvedValue(list(1, workerId));
+    renderHook(() => useAgentSessionEvents());
+    const of = { workerId, turnId: "t1" };
+    const wrote = (seq: number, text: string) =>
+      registered.get("agent_turn_delta")?.({
+        seq,
+        payload: { ...of, blockIndex: 0, kind: "text", text },
+      });
+    registered.get("agent_turn_dispatched")?.({ seq: 1, payload: of });
+    wrote(2, "One. ");
+    attach();
+    wrote(9, "Four.");
+    const chat = useAgentSessionStore.getState().transcripts.get(workerId);
+    expect([...(chat?.streaming.values() ?? [])]).toMatchObject([
+      { text: "One. Four.", breaks: [5] },
+    ]);
+    await vi.waitFor(() => expect(useAgentSessionStore.getState().listed).toBe(true));
+  });
+
   it("stops reading the list when it unmounts between two tries", async () => {
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());

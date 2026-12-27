@@ -59,6 +59,18 @@ describe("eventWords", () => {
     expect(eventWords(said(`${"\n".repeat(500)}Done`), 7, null)).toBe("Done");
   });
 
+  it.each(["say", "think"] as const)("says of a %s that not all of it is here", (kind) => {
+    const words = (more: object) =>
+      eventWords(
+        { ...turn, items: [{ kind, seq: 7, at: 7, text: "One. Two.", ...more }] },
+        7,
+        null,
+      );
+    expect(words({})).toBe("One. Two.");
+    expect(words({ breaks: [5] })).toBe("One. Two., Words May Be Missing");
+    expect(words({ cut: true })).toBe("One. Two., Cut Off");
+  });
+
   it("does not say that you were asked what Swarm declined by itself", () => {
     const items = all.flatMap((one) => one.items);
     const ask = items.find((item) => item.kind === "ask");
@@ -184,7 +196,7 @@ describe("endingOf", () => {
   it("says of whoever cancelled it that it was you, but not where a worker killed it", () => {
     const cancelled = { ...cut, turn: { ...cut.turn, cancelled: true } };
     expect(endingOf(cancelled, NOT_OVER)?.words).toMatch(/^Stopped By You At /);
-    const by = { killed: true, foreign: true, ended: true };
+    const by = { ...NOT_OVER, killed: true, foreign: true, ended: true };
     expect(endingOf(cancelled, by)?.words).toMatch(/^Stopped At /);
   });
 });

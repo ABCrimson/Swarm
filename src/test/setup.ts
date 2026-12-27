@@ -9,7 +9,9 @@ afterEach(cleanup);
 // Outside the desktop shell a setting is kept in the page's storage (#store/persisted): what one
 // test sets, the next must not begin with. A suite that runs without a page has none.
 afterEach(() => {
-  if (typeof document !== "undefined") localStorage.clear();
+  if (typeof document === "undefined") return;
+  localStorage.clear();
+  sessionStorage.clear();
 });
 
 // jsdom draws no canvas: it answers null, as this does, and prints a warning for each question.

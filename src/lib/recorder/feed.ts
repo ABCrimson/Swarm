@@ -180,6 +180,12 @@ class Inbox {
   #wake = Promise.withResolvers<void>();
   /** The newest live seq. */
   covered: number;
+  /** Up to this seq the recording that is out holds all that the log does, or has a tear there. */
+  judged: number;
+  /** Whether something came that may not be in that recording yet. */
+  isBehind = false;
+  /** The newest live seq when the items were taken last. */
+  #taken: number;
   /** The newest live time, from events of every kind. */
   clock = 0;
   /** A clock past this wakes the feed although nothing was recorded. */
@@ -187,6 +193,8 @@ class Inbox {
 
   constructor(covered: number) {
     this.covered = covered;
+    this.judged = covered;
+    this.#taken = covered;
   }
 
   push(event: DomainEvent): void {
@@ -197,7 +205,15 @@ class Inbox {
     this.covered = event.seq;
     this.clock = Math.max(this.clock, event.ts);
     if (isPersisted(event)) this.#items.push(event);
+    if (this.#items.length > 0) this.isBehind = true;
+    if (!this.isBehind) this.judged = this.covered;
     if (this.#items.length > 0 || this.clock > this.alarm) this.wake();
+  }
+
+  /** A recording of all that was taken goes out. */
+  publish(): void {
+    this.isBehind = this.#items.length > 0;
+    this.judged = this.isBehind ? this.#taken : this.covered;
   }
 
   wake(): void {
@@ -211,6 +227,7 @@ class Inbox {
 
   take(): (DomainEvent | Jump)[] {
     this.#wake = Promise.withResolvers();
+    this.#taken = this.covered;
     return this.#items.splice(0);
   }
 }
@@ -239,6 +256,23 @@ const LOADING: FeedState = {
   loadingEarlier: false,
   earlierError: null,
 };
+
+/** How far the reader of the log has come with a recording. */
+export interface Reach {
+  /** Up to this seq the recording holds all that the log does, or has a tear there. */
+  readonly to: number;
+  /** Whether it reads on: what came after `to` will be in the next recording, or a tear for it. */
+  readonly isBehind: boolean;
+}
+
+/** The recording that each reader has out. */
+const out = new WeakMap<Recording, Inbox>();
+
+/** How far the log was read that `recording` is of; null for one that no reader has out now. */
+export function reachOf(recording: Recording): Reach | null {
+  const inbox = out.get(recording);
+  return inbox === undefined ? null : { to: inbox.judged, isBehind: inbox.isBehind };
+}
 
 /**
  * One reader of the log, for as many views as want its state. `getState` and
@@ -283,6 +317,7 @@ export class RecorderFeed {
     void this.#follow(inbox, inbox.covered, run.signal).catch((error: unknown) => {
       if (run.signal.aborted) return;
       run.abort();
+      inbox.isBehind = false;
       this.#set({ ...this.#state, status: "failed", error: errorMessage(error) });
     });
     return () => run.abort();
@@ -302,6 +337,8 @@ export class RecorderFeed {
   };
 
   #set(state: FeedState): void {
+    const { recording: before } = this.#state;
+    if (before !== null && before !== state.recording) out.delete(before);
     this.#state = state;
     for (const listener of this.#listeners) listener();
   }
@@ -331,6 +368,8 @@ export class RecorderFeed {
       const earlier = first !== null && first.seq <= floor ? first : null;
       const recording = fold.snapshot(inbox.clock, { torn, earlier: earlier !== null });
       inbox.alarm = fold.silenceAt;
+      inbox.publish();
+      out.set(recording, inbox);
       this.#set({ ...this.#state, status: "ready", recording, earlier, ...more });
     };
     publish();

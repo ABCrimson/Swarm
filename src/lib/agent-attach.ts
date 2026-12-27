@@ -9,6 +9,7 @@
 
 import { toast } from "sonner";
 import { listAgentSessions } from "#lib/tauri";
+import { RpcConnectionLostError } from "#lib/transport";
 import { useAgentSessionStore } from "#store/agent-sessions";
 
 /** The waits before each try after the first; five, as the event bus's backfill has. */
@@ -91,6 +92,17 @@ function sayUnread(signal: AbortSignal, retrying: boolean): void {
       },
     },
   });
+}
+
+/**
+ * Asks the list what became of a command that failed with `error` after it may
+ * have arrived. Where the connection went with the reply nothing is asked: the
+ * list is read once the stream is attached again.
+ */
+export function listAfterLoss(error: unknown): void {
+  if (!(error instanceof RpcConnectionLostError)) {
+    void attachSessions(new AbortController().signal);
+  }
 }
 
 /** How long after a question's deadline the list is read, how often again, and how many times. */

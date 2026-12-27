@@ -17,7 +17,8 @@ import { askedFor, type CardSays, exactOf, plain, SHELLS } from "#lib/thread/ask
 import { directionRuns } from "#lib/thread/bidi";
 import type { ThreadRow } from "#lib/thread/threads";
 import { remaining } from "#lib/thread/words";
-import { nameOfQuestion, useAnswers } from "#store/answers";
+import { faultOf, nameOfQuestion, useAnswers } from "#store/answers";
+import { useLostAt } from "#store/link";
 
 const askerOf = ({ provider }: ThreadRow): string =>
   provider === null ? "The Agent" : providerName(provider);
@@ -30,6 +31,9 @@ export function askTitle(thread: ThreadRow, request: PermissionRequest): string 
 /** When the provider answers by itself. A component of its own: it alone renders every second. */
 function Expiry({ at }: { readonly at: number }): React.ReactElement {
   const now = useNow(1000);
+  const isAway = useLostAt() !== null;
+  // Nobody knows whether the agent that counts is still there.
+  if (isAway) return <span className="ask-expiry">{`Set To Auto-Deny At ${clock(at)}`}</span>;
   // The clock runs on while the machine sleeps, and the provider's timer does not.
   const left = at > now ? `In ${remaining(at - now)}` : "Soon";
   return <span className="ask-expiry">Auto-Denies {left}</span>;
@@ -177,6 +181,7 @@ export function RequestCard({
   const whyRef = useRef<HTMLButtonElement>(null);
   const whyNotRef = useRef<HTMLTextAreaElement>(null);
   const { evidence, failure, readAgain } = useEvidence(request);
+  const heardAt = useLostAt();
   /** Whether what the provider sent for programs is shown. */
   const [unfolded, setUnfolded] = useState(false);
   const question = nameOfQuestion(request);
@@ -250,7 +255,7 @@ export function RequestCard({
 
   /** Why the log could not give the whole request. */
   const unread = evidence === null && failure !== null ? escapeForDisplay(failure) : null;
-  const unsent = answered?.state === "failed" ? escapeForDisplay(answered.message) : null;
+  const unsent = faultOf(answered);
 
   return (
     <section
@@ -266,7 +271,11 @@ export function RequestCard({
         <p className="ask-head">
           <strong>{askTitle(thread, request)}</strong>
           {request.expires === null ? (
-            <span className="ask-expiry">Waits Until You Answer</span>
+            <span className="ask-expiry">
+              {heardAt === null
+                ? "Waits Until You Answer"
+                : `Last Heard ${clock(heardAt || request.at)}`}
+            </span>
           ) : (
             <Expiry at={request.expires} />
           )}
@@ -338,7 +347,11 @@ export function RequestCard({
         {(unread !== null || unsent !== null) && (
           <div className="ask-fault">
             <FewLines name="What Went Wrong" className="ask-failed">
-              {unsent !== null && <p role="alert">Your Answer Was Not Sent. {unsent}</p>}
+              {unsent !== null && (
+                <p role="alert" data-doubt={answered?.state === "unknown" ? "" : undefined}>
+                  {unsent}
+                </p>
+              )}
               {unread !== null && <p id={faultId}>{unread}</p>}
             </FewLines>
             {unread !== null && (

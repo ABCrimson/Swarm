@@ -62,7 +62,7 @@ const rowsOf = ({ items, later }: ThreadTurn): readonly TurnItem[] =>
 export function markOf(
   item: TurnItem,
   turn: ThreadTurn,
-  { ended }: Over = NOT_OVER,
+  { ended, away }: Over = NOT_OVER,
 ): SpineMark | null {
   const { seq, at, kind } = item;
   if (!isRecorded(seq)) return null;
@@ -97,7 +97,7 @@ export function markOf(
       const { end } = call;
       const length = end === null ? MOMENT : lengthOf(end - at);
       if (call.failed) return { ...mark, kind: "failure", length: Math.max(12, length), end };
-      const open = end === null && turn.turn.outcome === "open" && !ended;
+      const open = end === null && turn.turn.outcome === "open" && !ended && !away;
       if (step === "read" || step === "search" || step === "tasks") {
         return { ...mark, kind: "read", end, open };
       }
@@ -127,12 +127,14 @@ export function messageMark(turn: ThreadTurn): SpineMark | null {
 
 /** The mark of an end that is no answer. A turn that finished says so by its answer, and needs none. */
 export function endingMark(one: ThreadTurn, over: Over = NOT_OVER): SpineMark | null {
-  const { endSeq, end } = one.turn;
+  const { endSeq, end, last } = one.turn;
   // A message that no turn answered has the bar of a message, and its row says the rest.
-  if (endSeq === null || end === null || one.unstarted !== null) return null;
+  if (endSeq === null || one.unstarted !== null) return null;
   const ending = endingOf(one, over);
   if (ending === null) return null;
-  const mark = { seq: endSeq, at: end, turn: one.id, end: null, open: false } as const;
+  // One that only this window heard has no time of its own: it is as late as the last thing that has.
+  const at = end ?? Math.max(last, one.items.at(-1)?.at ?? last);
+  const mark = { seq: endSeq, at, turn: one.id, end: null, open: false } as const;
   return ending.tone === "stop"
     ? { ...mark, kind: "stop", length: 12, limited: false }
     : { ...mark, kind: "failure", length: BAR, limited: ending.tone === "wait" };
@@ -141,20 +143,25 @@ export function endingMark(one: ThreadTurn, over: Over = NOT_OVER): SpineMark | 
 /** A turn that did not change is the same object (`turnsOf`), and so are its marks while its end is told alike. */
 const known = new WeakMap<
   ThreadTurn,
-  { readonly killed: boolean; readonly ended: boolean; readonly marks: readonly SpineMark[] }
+  {
+    readonly killed: boolean;
+    readonly ended: boolean;
+    readonly away: boolean;
+    readonly marks: readonly SpineMark[];
+  }
 >();
 
 function marksIn(turn: ThreadTurn, over: Over): readonly SpineMark[] {
-  const { killed, ended } = over;
+  const { killed, ended, away } = over;
   const was = known.get(turn);
-  if (was?.killed === killed && was.ended === ended) return was.marks;
+  if (was?.killed === killed && was.ended === ended && was.away === away) return was.marks;
   const marks = [
     messageMark(turn),
     ...turn.items.map((item) => markOf(item, turn, over)),
     endingMark(turn, over),
     ...turn.later.map((item) => markOf(item, turn, over)),
   ].filter((mark) => mark !== null);
-  known.set(turn, { killed, ended, marks });
+  known.set(turn, { killed, ended, away, marks });
   return marks;
 }
 

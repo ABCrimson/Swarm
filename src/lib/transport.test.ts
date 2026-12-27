@@ -110,6 +110,8 @@ import {
   IDLE_SILENCE_MS,
   initTokenFromLocationHash,
   isOutcomeUnknown,
+  LINK_CHANNEL,
+  type LinkState,
   REFUSED_CHANNEL,
   REPLAY_CHANNEL,
   type ReplayMarker,
@@ -552,14 +554,79 @@ describe("wsTransport", () => {
       expect(markers).toStrictEqual([{ phase: "start" }]);
     });
 
-    it("tauriTransport serves no replay channel (desktop IPC has no reconnect to replay)", async () => {
-      vi.stubGlobal("isTauri", true);
-      const handler = vi.fn();
-      const unlisten = await tauriTransport.listen(REPLAY_CHANNEL, handler);
+    it("says on swarm://link that the server is gone and when it was heard last, once for a loss, and that it is back after the replay", async () => {
+      vi.useFakeTimers({ now: 1_000_000 });
+      vi.spyOn(Math, "random").mockReturnValue(0);
+      const told: LinkState[] = [];
+      await transport.listen<LinkState>(LINK_CHANNEL, (state) => told.push(state));
+      const listening = transport.listen(EVENT_CHANNEL, () => {});
+      const socket = openAndReady(0);
+      await listening;
+      socket.simulateServerFrame({ frame: "replayEnd", seq: 0 });
+      await vi.advanceTimersByTimeAsync(3_000);
+      socket.simulateServerFrame(event(1));
+      expect(told).toStrictEqual([]);
 
-      expect(tauriListen).not.toHaveBeenCalled();
-      unlisten();
+      await vi.advanceTimersByTimeAsync(2_000);
+      socket.simulateAbruptClose(1006);
+      const away = { up: false, heardAt: 1_003_000, refused: false };
+      expect(told).toStrictEqual([away]);
+
+      // Every further attempt that fails changes nothing of that.
+      await vi.advanceTimersByTimeAsync(500);
+      latestSocket().simulateAbruptClose(1006);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(told).toStrictEqual([away]);
+      const late: LinkState[] = [];
+      await transport.listen<LinkState>(LINK_CHANNEL, (state) => late.push(state));
+      expect(late).toStrictEqual([away]);
+
+      const again = openAndReady(1);
+      // What the log held meanwhile is still on its way.
+      expect(told).toStrictEqual([away]);
+      again.simulateServerFrame({ frame: "replayEnd", seq: 1 });
+      expect(told).toStrictEqual([away, { up: true, heardAt: 1_006_500, refused: false }]);
     });
+
+    it("says on swarm://link that the server took no token, after which nothing is tried", async () => {
+      vi.useFakeTimers({ now: 1_000_000 });
+      const told: LinkState[] = [];
+      await transport.listen<LinkState>(LINK_CHANNEL, (state) => told.push(state));
+      const listening = transport.listen(EVENT_CHANNEL, () => {});
+      openAndReady(0);
+      await listening;
+      latestSocket().simulateAbruptClose(1001);
+      await vi.advanceTimersByTimeAsync(1_000);
+      latestSocket().simulateOpen();
+      latestSocket().simulateAbruptClose(4401);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(told).toStrictEqual([
+        { up: false, heardAt: 1_000_000, refused: false },
+        { up: false, heardAt: 1_000_000, refused: true },
+      ]);
+    });
+
+    it("says of a server that was never heard that it is gone, and not since when", async () => {
+      const told: LinkState[] = [];
+      await transport.listen<LinkState>(LINK_CHANNEL, (state) => told.push(state));
+      const listening = transport.listen(EVENT_CHANNEL, () => {});
+      latestSocket().simulateError();
+      latestSocket().simulateAbruptClose(1006);
+      await listening;
+      expect(told).toStrictEqual([{ up: false, heardAt: 0, refused: false }]);
+    });
+
+    it.each([REPLAY_CHANNEL, LINK_CHANNEL])(
+      "tauriTransport does not serve %s (desktop IPC has no connection to lose)",
+      async (channel) => {
+        vi.stubGlobal("isTauri", true);
+        const handler = vi.fn();
+        const unlisten = await tauriTransport.listen(channel, handler);
+
+        expect(tauriListen).not.toHaveBeenCalled();
+        unlisten();
+      },
+    );
 
     it("stops delivering to a listener once it unlistens", async () => {
       const received: number[] = [];

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { NewThread } from "#components/thread/NewThread";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { FOLDER_WAIT_MS, NewThread } from "#components/thread/NewThread";
 import type { Threads } from "#hooks/useThreads";
 import { PAGE_ID } from "#lib/page-lock";
 import {
@@ -31,6 +31,16 @@ vi.mock("#lib/tauri", async (original) => ({
   validateRepoRoot: vi.fn(),
 }));
 
+/** Who hears that the server is there. */
+const attached = vi.hoisted(() => [] as (() => void)[]);
+vi.mock("#lib/event-bus", async (original) => ({
+  ...(await original<typeof import("#lib/event-bus")>()),
+  onAttached: (handler: () => void) => {
+    attached.push(handler);
+    return () => attached.splice(attached.indexOf(handler), 1);
+  },
+}));
+
 const rows = threadsOf({
   recording: threadRecording(),
   workers: new Map(),
@@ -38,6 +48,7 @@ const rows = threadsOf({
   sessions: new Map(),
   sessionsListed: false,
   facts: new Map(),
+  begun: new Map(),
   queued: new Map(),
   running: new Map(),
   streamedAt: new Map(),
@@ -161,6 +172,22 @@ describe("NewThread", () => {
     expect(screen.getByRole("combobox", { name: "Folder" })).toHaveFocus();
   });
 
+  it("reads what could not be read while the server was away, once it is back", async () => {
+    const gone = new Error("WebSocket Connection Failed.");
+    vi.mocked(validateRepoRoot).mockRejectedValueOnce(gone);
+    vi.mocked(agentProbe).mockRejectedValueOnce(gone);
+    await show(none, { ...PLACE, project: "/dev/tern" });
+    expect(screen.getByText(/^Probe Failed/)).toBeVisible();
+    expect(attached).toHaveLength(1);
+    await act(async () => attached[0]?.());
+    expect(screen.getByText("Claude Code 2.1.400")).toBeVisible();
+    expect(screen.getByRole("radio", { name: "New Worktree" })).toBeChecked();
+    // What is known is not asked for again.
+    await act(async () => attached[0]?.());
+    expect(agentProbe).toHaveBeenCalledTimes(2);
+    expect(validateRepoRoot).toHaveBeenCalledTimes(2);
+  });
+
   it("does not take the home folder for a saved folder that could not be read", async () => {
     vi.mocked(readConfig).mockRejectedValue(new Error("It Is Not A JSON Object\u202e"));
     const user = userEvent.setup();
@@ -216,6 +243,74 @@ describe("NewThread", () => {
     rerender(page(some));
     expect(await screen.findByRole("radio", { name: "New Worktree" })).toBeChecked();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  /** The threads "one" and so on, each in its folder; null is a thread that has not said it yet. */
+  const working = (...folders: readonly (string | null)[]): Threads => {
+    const [any] = rows.values();
+    if (any === undefined) throw new Error("The fixture has no thread");
+    const all = folders.map((repoRoot, at) => {
+      const id = ["one", "two"][at] ?? "more";
+      return [id, { ...any, id, repoRoot, worktreePath: null, lastSeq: at + 1 }] as const;
+    });
+    return { ...none, rows: new Map(all) };
+  };
+  const folder = () => screen.getByRole("combobox", { name: "Folder" });
+
+  it.each([
+    ["the home folder", null, "Home Folder"],
+    ["the saved folder", "/dev/tern", "tern"],
+  ])(
+    "takes the folder of a thread that had just begun once it is known, in place of %s, and then stays with it",
+    async (_, saved, before) => {
+      vi.mocked(readConfig).mockResolvedValue(saved);
+      const { rerender } = await show(working(null));
+      expect(folder()).toHaveDisplayValue(before);
+      // Another window's thread is not what this page waited for.
+      rerender(page(working(null, "/dev/other")));
+      expect(folder()).toHaveDisplayValue(before);
+      rerender(page(working("/dev/atlas", "/dev/other")));
+      expect(folder()).toHaveDisplayValue("atlas");
+      rerender(page(working("/dev/other")));
+      expect(folder()).toHaveDisplayValue("atlas");
+    },
+  );
+
+  it("keeps the folder that stands there when a thread begins elsewhere, whatever was typed", async () => {
+    const { rerender } = await show();
+    expect(folder()).toHaveDisplayValue("Home Folder");
+    rerender(page(working(null)));
+    rerender(page(working("/dev/atlas")));
+    expect(folder()).toHaveDisplayValue("Home Folder");
+  });
+
+  it("keeps the folder that a person went on with, also when a thread that had just begun names its own", async () => {
+    const user = userEvent.setup();
+    const { rerender } = await show(working(null));
+    await user.type(box(), "Tidy My Notes");
+    rerender(page(working("/dev/atlas")));
+    expect(folder()).toHaveDisplayValue("Home Folder");
+    await user.type(box(), "{Enter}");
+    await waitFor(() => expect(spawned()).toHaveLength(1));
+    expect(spawned()[0]?.[0]).toEqual({ name: "Tidy My Notes" });
+  });
+
+  it("waits a few seconds for that name, and no longer", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { rerender } = await show(working(null));
+    act(() => vi.advanceTimersByTime(FOLDER_WAIT_MS));
+    rerender(page(working("/dev/atlas")));
+    expect(folder()).toHaveDisplayValue("Home Folder");
+  });
+
+  it("leaves the folder that a person chose, the home folder too", async () => {
+    const user = userEvent.setup();
+    vi.mocked(readConfig).mockResolvedValue("/dev/tern");
+    const { rerender } = await show(working(null));
+    await user.selectOptions(folder(), "Home Folder");
+    rerender(page(working("/dev/atlas")));
+    expect(folder()).toHaveDisplayValue("Home Folder");
   });
 
   it("knows the folder that is chosen, also when another one answers after it", async () => {

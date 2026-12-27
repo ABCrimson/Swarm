@@ -47,7 +47,7 @@ async function show(width: number): Promise<void> {
   flushSync(() =>
     root.render(
       <>
-        <div data-frame="threads" style={{ display: "flex", height: 700 }}>
+        <div data-frame="threads" className="shell" style={{ height: 700 }}>
           <NewThread
             threads={{
               status: "ready",

@@ -29,6 +29,12 @@ const counterAtom = atomWithSettings("test:counter", 1, {
   schema: z.int().positive(),
 });
 
+const ownAtom = atomWithSettings("test:own", "none", {
+  label: "Own",
+  schema: z.string(),
+  ofWindow: true,
+});
+
 const legacyAwareAtom = atomWithSettings("test:v2", "fresh", {
   label: "Legacy Aware",
   schema: z.string(),
@@ -86,6 +92,25 @@ describe("#store/persisted", () => {
     await removePersistedSetting("test:counter");
     expect(createStore().get(counterAtom)).toBe(1);
     expect(settingsStore.delete).not.toHaveBeenCalled();
+  });
+
+  it("keeps what is a window's own in that window, and gives a new one what was set last anywhere", () => {
+    tauri.active = false;
+    createStore().set(ownAtom, "here");
+    // Another window sets its own.
+    localStorage.setItem("test:own", '"there"');
+    localStorage.setItem("test:counter", "7");
+    expect(createStore().get(ownAtom)).toBe("here");
+    expect(createStore().get(counterAtom)).toBe(7);
+    sessionStorage.clear();
+    expect(createStore().get(ownAtom)).toBe("there");
+  });
+
+  it("forgets a window's own setting whole", async () => {
+    tauri.active = false;
+    createStore().set(ownAtom, "here");
+    await removePersistedSetting("test:own");
+    expect(createStore().get(ownAtom)).toBe("none");
   });
 
   it("lasts as long as the page where storage is blocked or full, or holds something else", () => {

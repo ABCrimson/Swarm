@@ -27,11 +27,11 @@ const row = (seen: number, last: number, id = "a"): ThreadRow => ({
   facts: { ...NO_FACTS, seenSeq: seen, seenAt: seen === 0 ? null : 1000 + seen },
 });
 const open = (first: ThreadRow, ready = true) =>
-  renderHook(({ thread, is }) => useNewSince(thread, is), {
+  renderHook(({ thread, is }) => useNewSince(thread, is, thread.lastSeq), {
     initialProps: { thread: first, is: ready },
   });
 function Tile({ thread }: { readonly thread: ThreadRow }) {
-  return JSON.stringify(useNewSince(thread, true));
+  return JSON.stringify(useNewSince(thread, true, thread.lastSeq));
 }
 const show = (state: "visible" | "hidden") => {
   vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);

@@ -30,6 +30,20 @@ export interface Worker {
   worktreePath?: string | undefined;
   /** Branch checked out in `worktreePath` (`swarm/<slug>-<id8>`). */
   branch?: string | undefined;
+  /** Root of the repository that `worktreePath` was made from. */
+  repoRoot?: string | undefined;
+  /** Commit that the worktree began at. */
+  baseCommit?: string | undefined;
+  /**
+   * Log seq that the last successful push shipped through. As of the last
+   * `list_workers`: a push since then is in its `ship_settled`.
+   */
+  lastShippedSeq?: number | undefined;
+  /**
+   * Commit of the last successful push. As of the last `list_workers`: a push
+   * since then is in its `ship_settled`.
+   */
+  lastShippedCommit?: string | undefined;
   /**
    * Build number of the Windows whose ConPTY runs the worker, which can be
    * another machine than this client's. Absent on every other system.

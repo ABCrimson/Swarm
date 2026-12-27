@@ -76,9 +76,37 @@
 
   /* The rail and the tile on one ground, with no line between them. */
   .shell {
-    display: flex;
+    display: grid;
+    grid-template: minmax(0, 1fr) / auto minmax(0, 1fr);
     height: 100dvh;
     overflow: clip;
+  }
+
+  /* What is said of the server, under the name at the head of the list. The head always has this
+     room, so nothing moves when the line comes or goes, and it takes no press. It goes past the
+     rail into the margin of the tile. What has no room on it is not cut, it is gone. */
+  .server {
+    position: absolute;
+    z-index: 1;
+    inset-block-start: 35px;
+    inset-inline-start: 12px;
+    width: 276px;
+    height: 14px;
+    overflow: clip;
+    color: var(--color-fg-muted);
+    font-size: 11px;
+    line-height: 14px;
+    pointer-events: none;
+
+    :is(strong, span) {
+      display: inline-block;
+      white-space: nowrap;
+    }
+
+    strong {
+      color: var(--color-fg-bright);
+      font-weight: 500;
+    }
   }
 
   /* ── Marks ─────────────────────────────────────── */
@@ -163,7 +191,7 @@
   /* ── Rail ──────────────────────────────────────── */
   .rail {
     display: flex;
-    flex: none;
+    grid-area: 1 / 1;
     flex-direction: column;
     width: 264px;
     min-height: 0;
@@ -175,6 +203,11 @@
     align-items: center;
     height: 48px;
     padding: 0 8px 0 4px;
+
+    /* Clear of the line about the server. */
+    > :focus-visible {
+      outline-offset: -2px;
+    }
   }
 
   .brand,
@@ -188,7 +221,7 @@
   }
 
   .brand {
-    height: 32px;
+    height: 28px;
     margin-inline-end: auto;
     font-size: 13px;
     line-height: 20px;
@@ -350,10 +383,10 @@
     container: tile / inline-size;
     position: relative;
     display: flex;
-    flex: 1 1 0;
+    grid-area: 1 / 2;
     flex-direction: column;
     min-width: 0;
-    height: 100%;
+    min-height: 0;
 
     /* It takes the focus of a press on its words, which no ring needs to say. */
     &:focus {
@@ -1381,6 +1414,11 @@
     color: var(--color-rose);
   }
 
+  /* Nobody knows whether it failed, so it is not in the colour of a failure. */
+  :is(.ask-failed p, .rail-ask-failed, .refused)[data-doubt] {
+    color: var(--color-fg-bright);
+  }
+
   /* Why it is denied: two lines, and up to five while they are needed. */
   .ask-why {
     display: block;
@@ -1970,7 +2008,20 @@
   /* 44 px to press, and as much drawn as before: the rest is a clear border. A `background`
      shorthand on one of these would undo the clip and paint it. */
   @media (width < 760px) {
+    .server {
+      inset-block-start: 36px;
+      inset-inline: 20px 8px;
+      width: auto;
+
+      /* Under the title, beside the way back. */
+      [data-depth="thread"] > & {
+        inset-block-start: 34px;
+        inset-inline-start: 60px;
+      }
+    }
+
     .rail {
+      grid-column: 1 / -1;
       width: 100%;
     }
 

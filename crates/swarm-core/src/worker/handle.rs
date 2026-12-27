@@ -201,6 +201,14 @@ pub struct WorkerInfo {
     /// `None` for an unisolated worker.
     #[serde(default)]
     pub branch: Option<String>,
+    /// Root of the repository the worktree was made from; `None` for an
+    /// unisolated worker.
+    #[serde(default)]
+    pub repo_root: Option<String>,
+    /// Commit the worktree began at: what `worker_changes` compares with.
+    /// `None` for an unisolated worker.
+    #[serde(default)]
+    pub base_commit: Option<String>,
     /// Log `seq` the most recent successful ship pushed through; `None`
     /// until the first successful `git_push` for this worker.
     #[serde(default)]
@@ -276,10 +284,9 @@ pub struct WorkerHandle {
     pub repo_root: Option<String>,
     /// Branch checked out in `worktree_path`, if isolated.
     pub branch: Option<String>,
-    /// `HEAD` of `repo_root` the branch was created from, if isolated.
-    /// Internal bookkeeping, never sent to the frontend: at kill time a
-    /// branch whose tip still equals it (the worker made no commits) is
-    /// deleted with `git branch -d`.
+    /// `HEAD` of `repo_root` the branch was created from, if isolated. At
+    /// kill time a branch whose tip still equals it (the worker made no
+    /// commits) is deleted with `git branch -d`.
     pub base_commit: Option<String>,
     /// Log `seq` the most recent successful ship pushed through, if
     /// any. Written only by the ship chain, through
@@ -320,8 +327,7 @@ impl std::fmt::Debug for WorkerHandle {
 impl WorkerHandle {
     /// Creates a serializable [`WorkerInfo`] snapshot of this worker.
     ///
-    /// Copies every metadata field the frontend sees (everything but
-    /// the PTY handles and the internal `repo_root`/`base_commit`).
+    /// Copies every metadata field: everything but the PTY handles.
     ///
     /// # Examples
     ///
@@ -355,6 +361,8 @@ impl WorkerHandle {
             started_at: self.started_at,
             worktree_path: self.worktree_path.clone(),
             branch: self.branch.clone(),
+            repo_root: self.repo_root.clone(),
+            base_commit: self.base_commit.clone(),
             last_shipped_seq: self.last_shipped_seq,
             last_shipped_commit: self.last_shipped_commit.clone(),
             windows_build: windows_build(),
@@ -368,13 +376,14 @@ mod tests {
 
     use super::*;
 
-    /// A `list_workers` row writes `pid`, `worktreePath`, `branch` and
-    /// `windowsBuild` as `null` when unset, never omits them.
+    /// A `list_workers` row writes `pid`, `worktreePath`, `branch`,
+    /// `repoRoot`, `baseCommit` and `windowsBuild` as `null` when unset,
+    /// never omits them.
     /// `WorkerInfoSchema` in `src/lib/tauri.ts` takes the first three as
     /// `.nullable()` and rejects a row without one, so a
     /// `skip_serializing_if` on them would fail every unisolated worker's
-    /// row at runtime. It accepts a row without `windowsBuild`, which an
-    /// older daemon sends, so only this test catches a rename of that key.
+    /// row at runtime. It accepts a row without one of the last three, which
+    /// an older daemon sends, so only this test catches a rename of those keys.
     #[test]
     fn test_worker_info_writes_unset_fields_as_null() {
         let info = WorkerInfo {
@@ -385,12 +394,21 @@ mod tests {
             started_at: 1_700_000_000,
             worktree_path: None,
             branch: None,
+            repo_root: None,
+            base_commit: None,
             last_shipped_seq: None,
             last_shipped_commit: None,
             windows_build: None,
         };
         let row = serde_json::to_value(&info).unwrap();
-        for key in ["pid", "worktreePath", "branch", "windowsBuild"] {
+        for key in [
+            "pid",
+            "worktreePath",
+            "branch",
+            "repoRoot",
+            "baseCommit",
+            "windowsBuild",
+        ] {
             assert_eq!(row.get(key), Some(&Value::Null), "{key} in {row}");
         }
     }

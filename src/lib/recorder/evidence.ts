@@ -40,12 +40,18 @@ export type QuestionState =
   "open" | "allowed" | "denied" | "untold" | "begun" | "retried" | "maybeAsked" | "maybeRetried";
 
 /** A call of a turn, with all that tells what became of it. */
-export interface KnownCall {
+export interface JudgedCall {
   readonly call: ToolCall;
   /** What came back, read only when it is asked for. */
   readonly result: () => unknown;
   /** Null where no question about it is known. */
   readonly asked: QuestionState | null;
+}
+
+/** One that can be shown. */
+export interface KnownCall extends JudgedCall {
+  /** Whether only the beginning of what came back is here, as a page of `worker_events` brings a long one. */
+  readonly cut: () => boolean;
 }
 
 /**
@@ -184,7 +190,7 @@ const COMES_BACK_DECLINED: ReadonlySet<QuestionState | null> = new Set([
  * a command that had, it says `failed`. A result does not tell two calls apart that do the same under one id, so where
  * this one is not known to be denied and the other may be the one that was declined, nobody knows of which it is.
  */
-function declined({ call, result, asked }: KnownCall, calls: readonly KnownCall[]): CallState {
+function declined({ call, result, asked }: JudgedCall, calls: readonly JudgedCall[]): CallState {
   if (asked === "denied") return "notRun";
   const isPatch = call.name === "fileChange" || Array.isArray(fields(result()).changes);
   const isRetried = asked === "retried" && isPatch;
@@ -207,7 +213,7 @@ function declined({ call, result, asked }: KnownCall, calls: readonly KnownCall[
  * allowed, or nothing tells that it was asked about, they prove nothing. Words that say of Claude
  * Code's own call that it never began do, and those that leave it open (`leavesOpen`) prove neither.
  */
-function resulted(known: KnownCall, calls: readonly KnownCall[]): CallState {
+function resulted(known: JudgedCall, calls: readonly JudgedCall[]): CallState {
   const { call, result, asked } = known;
   const back = result();
   // Codex says so itself, whatever was answered: it gives an answer to another call where two share an id.
@@ -231,7 +237,7 @@ function resulted(known: KnownCall, calls: readonly KnownCall[]): CallState {
  * only `partial`ly loaded, one that has none may stand before the first of them.
  */
 export function callStates(
-  calls: readonly KnownCall[],
+  calls: readonly JudgedCall[],
   provider: string | null,
   partial = false,
 ): CallState[] {
@@ -325,10 +331,12 @@ export function recordedCalls(
     const says = heard.get(seq);
     if (says !== undefined) asked.set(seq, askedAgain(asked.get(seq), says, { tool: name }));
   }
+  const endOf = ({ endSeq }: ToolCall) =>
+    fields(endSeq === null ? undefined : log.find(endSeq)?.payload);
   return turn.calls.map((call) => ({
     call,
-    result: () =>
-      call.endSeq === null ? undefined : fields(log.find(call.endSeq)?.payload).content,
+    result: () => endOf(call).content,
+    cut: () => endOf(call).truncated === true,
     asked: refused.has(call.seq) ? "denied" : (asked.get(call.seq) ?? null),
   }));
 }
@@ -351,7 +359,7 @@ function heardAsked(row: PermissionItem, answers: Answers): QuestionState {
   const now = sent ?? state;
   if (now === "allow") return "allowed";
   if (now === "deny") return "denied";
-  if (now === "pending" || now === "answering") return "open";
+  if (now === "pending" || now === "answering" || now === "unknown") return "open";
   return by === undefined || by === "provider" ? "untold" : "denied";
 }
 
@@ -475,6 +483,7 @@ export function heardCalls(
           row,
           call: { id, seq: Number(row.id), at, end, endSeq: null, name, input, failed },
           result: () => result?.content,
+          cut: () => false,
           asked: asked.get(Number(row.id)) ?? null,
           ask: told.get(Number(row.id)) ?? null,
         };

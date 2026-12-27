@@ -164,8 +164,14 @@ function aboutBlock(content: unknown): string | null {
   return text(query) ?? text(path) ?? text(saved) ?? text(prompt) ?? text(fields(input).query);
 }
 
-/** Of a thought that was stopped in the middle. */
+/** Of words that were stopped in the middle. */
 const CUT_OFF = "Cut Off";
+
+/** Whether not all of a text is here: it was stopped in the middle, or this window did not hear all of it. */
+function gapOf({ cut, breaks }: Extract<TurnItem, { kind: "say" | "think" }>): string | null {
+  if (cut === true) return CUT_OFF;
+  return breaks === undefined ? null : "Words May Be Missing";
+}
 
 /** As much of a text as one line can hold. The rest is there when the step is opened. */
 const LINE_LETTERS = 240;
@@ -215,8 +221,7 @@ export function wordsOf(item: TurnItem, root: string | null, live: boolean, next
     }
     default: {
       const line = begin(item.text.trim().replaceAll(/\s+/g, " "));
-      const note = item.cut === true ? CUT_OFF : null;
-      return { verb: "Thought", ...prose(escapeForDisplay(unmarked(line)), note) };
+      return { verb: "Thought", ...prose(escapeForDisplay(unmarked(line)), gapOf(item)) };
     }
   }
 }
@@ -271,15 +276,21 @@ export interface Over {
   readonly foreign: boolean;
   /** Whether its thread has ended: then nothing of it runs, also when no end of the turn was recorded. */
   readonly ended: boolean;
+  /** Whether the server is away: what ran when it was heard last may be over by now. */
+  readonly away: boolean;
 }
 
-export const NOT_OVER: Over = { killed: false, foreign: false, ended: false };
+export const NOT_OVER: Over = { killed: false, foreign: false, ended: false, away: false };
 
-/** What the log says of the end of the thread `id`, for each of its turns. `ended`: it is not open any more. */
+/**
+ * What the log says of the end of the thread `id`, for each of its turns. `ended`: it is not open any
+ * more. `away`: the server is not heard now.
+ */
 export function overIn(
   recording: Recording | null,
   id: string,
   ended: boolean,
+  away = false,
 ): (turn: ThreadTurn) => Over {
   const last = recording?.lanes.get(id)?.ends.at(-1);
   const over = last?.how === "killed";
@@ -289,6 +300,7 @@ export function overIn(
     killed: turn === killed || (over && neverRan(of)),
     foreign,
     ended,
+    away,
   });
 }
 
@@ -397,8 +409,11 @@ export function eventWords(
   if (turn.endSeq === seq) return endLine(one, over);
   const item = itemAt(one, seq);
   if (item === undefined) return null;
-  if (item.kind === "say" || item.kind === "think") return line(item.text);
-  const live = turn.outcome === "open" && !over.ended;
+  if (item.kind === "say" || item.kind === "think") {
+    const gap = gapOf(item);
+    return gap === null ? line(item.text) : `${line(item.text)}, ${gap}`;
+  }
+  const live = turn.outcome === "open" && !over.ended && !over.away;
   const { verb, target, more = 0 } = wordsOf(item, root, live);
   const rest = more > 0 ? `, ${pluralize("More Line", more)}` : "";
   if (item.kind === "ask") {

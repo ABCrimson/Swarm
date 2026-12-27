@@ -62,6 +62,14 @@ describe("rpc deadlines", () => {
     expect(rpcDeadlineMs("ship_compare_url")).toBe(90_000);
   });
 
+  it("waits for a comparison as long as the daemon may take, its place in the line included", () => {
+    const longest = GIT_READ_BUDGET_MS + GIT_SCAN_BUDGET_MS + RPC_DEADLINE_MARGIN_MS;
+    expect(rpcDeadlineMs("worker_changes")).toBe(longest);
+    expect(rpcDeadlineMs("worker_file_diff")).toBe(longest);
+    expect(longest).toBe(105_000);
+    expect(rpcDeadlineMs("worker_events")).toBe(DEFAULT_RPC_DEADLINE_MS);
+  });
+
   it("gives every other command the default deadline", () => {
     for (const cmd of ["list_workers", "ship_context", "kill_worker"]) {
       expect(rpcDeadlineMs(cmd)).toBe(DEFAULT_RPC_DEADLINE_MS);

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { Turn, type TurnProps } from "#components/thread/Turn";
 import type { ThreadStatus } from "#lib/thread/status";
 import { receiptOf, type StepKind, type ThreadTurn, turnsOf } from "#lib/thread/turns";
+import { loseServer, serverIsBack } from "#test/server-link";
 import { NOW, THREADS, threadRecording } from "#test/threads-fixture";
 
 const recording = threadRecording();
@@ -21,23 +22,20 @@ const working = (turn: ThreadTurn): ThreadStatus => ({
   turn: turn.turn,
   call: null,
 });
+const plain = {
+  status: null,
+  root: null,
+  day: null,
+  beside: false,
+  partial: false,
+  seen: null,
+  picked: null,
+  way: false,
+  since: null,
+  upTo: null,
+};
 const show = (turn: ThreadTurn, props: Partial<TurnProps> = {}) =>
-  render(
-    <Turn
-      turn={turn}
-      status={null}
-      root={null}
-      day={null}
-      beside={false}
-      partial={false}
-      seen={null}
-      picked={null}
-      way={false}
-      since={null}
-      upTo={null}
-      {...props}
-    />,
-  );
+  render(<Turn {...plain} turn={turn} {...props} />);
 const steps = (page: HTMLElement) => page.querySelectorAll(".step, .says");
 
 describe("Turn", () => {
@@ -94,6 +92,21 @@ describe("Turn", () => {
     expect(screen.getByRole("button", { expanded: false, name: /14 Earlier Steps/ })).toBeVisible();
     expect(steps(container)).toHaveLength(4);
     expect(screen.getByText(/^Working /)).toBeVisible();
+  });
+
+  it("claims nothing of a turn that runs while the server is away", () => {
+    const turn = { ...done, turn: { ...done.turn, outcome: "open" as const, end: null } };
+    const request = recording.requests.get(494_568);
+    if (request === undefined) throw new Error("No request");
+    const { rerender } = show(turn, { status: working(turn) });
+    loseServer(NOW);
+    expect(screen.getByText(/^Last Heard \d\d:\d\d, In The Middle Of This Turn\.$/)).toBeVisible();
+    expect(screen.queryByText(/^Working/)).toBeNull();
+    const asks = { kind: "needs_you", since: request.at, request, deadline: null } as const;
+    rerender(<Turn {...plain} turn={turn} status={asks} />);
+    expect(screen.getByText(/^Last Heard \d\d:\d\d, Waiting For Your Answer\.$/)).toBeVisible();
+    serverIsBack();
+    expect(screen.getByText(/^Waiting For Your Answer \d/)).toBeVisible();
   });
 
   it("says how long nothing was recorded, past five minutes only", () => {
@@ -197,7 +210,7 @@ describe("Turn", () => {
   it("says that a process which died left no message, and has no report to open then", () => {
     const report = (error: string) => {
       const turn = { ...done.turn, outcome: "cut" as const, error };
-      const { container, unmount } = show({ ...done, turn });
+      const { container, unmount } = show({ ...done, turn, items: [] });
       const said = container.querySelector(".ending")?.textContent ?? "";
       unmount();
       return said;
@@ -208,6 +221,42 @@ describe("Turn", () => {
     const told = report("Process Exited Without A Receipt (Stderr: out of memory)");
     expect(told).toContain("What It Reported");
     expect(told).not.toContain("Left No Message");
+  });
+
+  it.each([
+    ["finished", false, "Answered"],
+    ["failed", false, "Turn Failed"],
+    ["cut", false, "Cut Off"],
+    ["cut", true, "Stopped"],
+    ["interrupted", true, "Stopped"],
+    ["interrupted", false, "Interrupted"],
+    ["lost", false, null],
+  ] as const)(
+    "heads words of a turn that is %s, cancelled: %s, with %s",
+    (outcome, cancelled, head) => {
+      const items = [{ kind: "say", seq: 1, at: NOW, text: "One" }] as const;
+      const turn = { ...done.turn, outcome, cancelled, error: null, dollars: null };
+      const { container } = show({
+        ...done,
+        items,
+        turn,
+        receipt: { ...receiptOf(turn, items), durationMs: null, dollars: null, tokens: null },
+      });
+      if (head === null) expect(container.querySelector(".fold")).toBeNull();
+      else expect(container.querySelector(".fold")).toHaveTextContent(new RegExp(`^${head}$`));
+    },
+  );
+
+  it("says that the agent left no message only where it left none", () => {
+    const error = "Process Exited Without A Receipt (No Stderr Output)";
+    const turn = { ...done.turn, outcome: "cut" as const, error };
+    const { container } = show({
+      ...done,
+      items: [{ kind: "say", seq: 1, at: NOW, text: "Half Of It" }],
+      turn,
+    });
+    expect(container.querySelector(".ending")).toHaveTextContent(/In The Middle Of This Turn\./);
+    expect(container).not.toHaveTextContent("Left No Message");
   });
 
   it("calls a message queued that waits", () => {
@@ -222,6 +271,44 @@ describe("Turn", () => {
     show({ ...done, prompt: { text, seq: 1, at: null, cutFrom: 300_000, own: null } });
     expect(screen.getByText("The First 256 KiB Of 293 KiB")).toBeVisible();
     expect(screen.getByRole("button", { name: "Show All That Was Saved" })).toBeVisible();
+  });
+
+  it("says where streamed words may be missing, and what becomes of them", () => {
+    const say = { kind: "say", seq: 1, at: NOW, text: "One. Four. Six." } as const;
+    const open = { ...done.turn, outcome: "open", end: null } as const;
+    const words = (breaks: readonly number[], props: Partial<TurnProps> = {}) => {
+      const { container, unmount } = show(
+        { ...done, turn: open, items: [{ ...say, breaks }] },
+        { status: working(done), ...props },
+      );
+      const found = [...container.querySelectorAll(".answer p")].map((p) => p.textContent.trim());
+      unmount();
+      return found;
+    };
+    const comes = "Words May Be Missing Here. The Whole Text Comes When This Part Is Done.";
+    expect(words([])).toEqual(["One. Four. Six."]);
+    expect(words([0])).toEqual([comes, "One. Four. Six."]);
+    // On a line that comes and goes the last place alone says what becomes of them.
+    const short = "… Words May Be Missing Here.";
+    expect(words([5, 11])).toEqual(["One.", short, "Four.", comes, "Six."]);
+    // Nothing completes them once the server that had them is gone.
+    expect(words([5], { ended: true })).toEqual([
+      "One.",
+      "Words May Be Missing Here.",
+      "Four. Six.",
+    ]);
+  });
+
+  it("says of a turn whose server died that what it was writing was not saved", () => {
+    const turn = { ...done.turn, outcome: "open", end: null } as const;
+    const status = { kind: "silent", since: NOW, turn } as const;
+    const said = "In The Middle Of This Turn.";
+    const lost = `${said} What It Was Writing Then, If Anything, Was Not Saved.`;
+    const { container, unmount } = show({ ...done, turn }, { status });
+    expect(container.querySelector(".now")).toHaveTextContent(new RegExp(`${said}$`));
+    unmount();
+    show({ ...done, turn }, { status, ended: true });
+    expect(screen.getByText(new RegExp(`${lost}$`))).toBeVisible();
   });
 
   it("says where words were cut off by a stop", () => {
@@ -287,6 +374,34 @@ describe("Turn", () => {
     const { container } = show(lost, { partial: true });
     expect(container).not.toHaveTextContent("Nothing Was Changed.");
     expect(container).toHaveTextContent("What It Changed Is Not Wholly Known.");
+  });
+
+  it("says nothing of the steps when a part of the turn is not loaded and none is here", () => {
+    const bare = { ...done, items: [], receipt: receiptOf(done.turn, []) };
+    const lineOf = (partial: boolean, turn: ThreadTurn = bare) => {
+      const { container, unmount } = show(turn, { partial });
+      const line = container.querySelector(".fold")?.textContent;
+      const cost = container.querySelector(".cost")?.textContent;
+      unmount();
+      return [line, cost];
+    };
+    const [whole, cost] = lineOf(false);
+    expect(whole).toBe(`No Step Recorded${cost}`);
+    // How long it took and what it cost stand in the row that ended it.
+    expect(cost).not.toBe("");
+    expect(lineOf(true)).toEqual([cost, cost]);
+
+    // A change of the model is no step, and the line that it stands behind says so little.
+    const moved: ThreadTurn["items"][number] = {
+      kind: "model",
+      seq: 1,
+      at: done.turn.start,
+      from: "a",
+      to: "b",
+      reason: null,
+      once: false,
+    };
+    expect(lineOf(true, { ...bare, items: [moved] })).toEqual([`What Is Loaded${cost}`, cost]);
   });
 
   it("gives the provider's words of a failure as text", () => {

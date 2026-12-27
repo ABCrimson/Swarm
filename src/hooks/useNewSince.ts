@@ -6,8 +6,8 @@ import type { ThreadRow } from "#lib/thread/threads";
 const CATCHES_UP_MS = 5000;
 
 /** Null in a thread that nobody has left yet: all of it is as new as the rest. */
-function boundaryOf({ facts: { seenSeq, seenAt }, lastSeq }: ThreadRow): Boundary | null {
-  return seenSeq > 0 && seenAt !== null ? { seen: seenSeq, at: seenAt, upTo: lastSeq } : null;
+function boundaryOf({ facts: { seenSeq, seenAt } }: ThreadRow, upTo: number): Boundary | null {
+  return seenSeq > 0 && seenAt !== null ? { seen: seenSeq, at: seenAt, upTo } : null;
 }
 
 /** The newest event of the thread that was open when the window was hidden, or the classic view came. */
@@ -21,14 +21,15 @@ interface Left {
  * is opened: what comes under the reader's eyes is not new to them. Whoever comes
  * back, to the window or from the classic view (`<Activity>`), is asked for once
  * more, and the line stays when nothing came. `ready` says that the log and what
- * was seen are both read.
+ * was seen are both read, and `newest` is the last event of the thread that is
+ * here: its row knows only the shared log, which may hold none of an old one.
  */
-export function useNewSince(thread: ThreadRow, ready: boolean): Boundary | null {
+export function useNewSince(thread: ThreadRow, ready: boolean, newest: number): Boundary | null {
   const { id } = thread;
   const [kept, setKept] = useState<{ id: string; boundary: Boundary | null } | null>(null);
   /** Set for as long as what comes may have come while nobody looked. */
   const [back, setBack] = useState<Left | null>(null);
-  const now = ready ? boundaryOf(thread) : null;
+  const now = ready ? boundaryOf(thread, newest) : null;
   const was = kept?.id === id ? kept.boundary : null;
   if (ready && kept?.id !== id) setKept({ id, boundary: now });
   else if (
@@ -43,7 +44,7 @@ export function useNewSince(thread: ThreadRow, ready: boolean): Boundary | null 
   }
   const leftRef = useRef<Left | null>(null);
   const leave = useEffectEvent(() => {
-    leftRef.current = { id, newest: thread.lastSeq };
+    leftRef.current = { id, newest };
   });
   useEffect(() => {
     let late: ReturnType<typeof setTimeout> | undefined;

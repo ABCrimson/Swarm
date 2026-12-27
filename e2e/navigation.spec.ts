@@ -85,6 +85,42 @@ test.describe("Navigation", () => {
     expect(least).toBe(1);
   });
 
+  test("a reload opens the frame that was open, and never shows the other one on the way", async ({
+    app,
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const seen = new Set<string>();
+      Object.assign(window, { seen });
+      const look = (): void => {
+        for (const nav of document.querySelectorAll("nav")) {
+          if (nav.checkVisibility()) seen.add(nav.getAttribute("aria-label") ?? "");
+        }
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    const seen = () => page.evaluate(() => [...Reflect.get(window, "seen")]);
+    await app.nav.getByRole("button", { name: "Threads" }).click();
+    const rail = page.getByRole("navigation", { name: "Threads" });
+    await expect(rail).toBeVisible();
+    await page.reload();
+    await expect(rail).toBeVisible();
+    // What is hidden is drawn after what is on screen.
+    const pages = page.locator('nav[aria-label="Page Navigation"]');
+    await expect(pages).toBeAttached();
+    await expect(pages).toBeHidden();
+    expect(await seen()).toEqual(["Threads"]);
+
+    await rail.getByRole("button", { name: "Classic View" }).click();
+    await expect(app.heading("Dashboard")).toBeVisible();
+    await expect(app.nav.getByRole("button", { name: "Dashboard" })).toBeFocused();
+    await page.reload();
+    await app.waitUntilReady();
+    await expect(rail).toHaveCount(0);
+    expect(await seen()).toEqual(["Page Navigation"]);
+  });
+
   test("the palette leads into the threads and out to another page, and the focus follows", async ({
     app,
     page,

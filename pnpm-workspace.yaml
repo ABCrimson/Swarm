@@ -81,6 +81,7 @@ minimumReleaseAgeExclude:
   - "@radix-ui/react-use-size@1.1.10"
   - "@radix-ui/react-visually-hidden@1.2.19"
   - "@radix-ui/utils@0.0.8"
+  - "knip@6.59.0"
   - "node@28.0.0-nightly20261227c756b94216"
   - "playwright@1.67.0-alpha-2026-12-27"
   - "playwright-core@1.67.0-alpha-2026-12-27"

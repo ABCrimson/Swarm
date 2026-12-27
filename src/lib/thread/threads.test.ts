@@ -32,6 +32,7 @@ const sources: ThreadSources = {
   sessions: new Map(),
   sessionsListed: false,
   facts,
+  begun: new Map(),
   queued: new Map(),
   running: new Map(),
   streamedAt: new Map(),
@@ -226,6 +227,22 @@ describe("threadsOf", () => {
     expect(threadsOf({ ...sources, workers: new Map([[id, worker]]) }).get(id)).toMatchObject({
       branch: "swarm/other",
       worktreePath: "/w/other",
+    });
+  });
+
+  it("knows where the tree of a thread came from, also when the loaded log begins after that", () => {
+    const { id } = THREADS.tides;
+    const worker: Worker = {
+      id,
+      state: "running",
+      startedAt: "2026-12-24T12:00:00Z",
+      repoRoot: "/home/dev/src/tides",
+      baseCommit: "deadbeef",
+    };
+    const listed = { ...sources, recording: foldLog([], NOW), workers: new Map([[id, worker]]) };
+    expect(threadsOf(listed).get(id)).toMatchObject({
+      repoRoot: "/home/dev/src/tides",
+      baseCommit: "deadbeef",
     });
   });
 

@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, server, userEvent } from "vitest/browser";
 import { ThreadTile } from "#components/thread/ThreadTile";
 import type { FeedState } from "#lib/recorder/feed";
+import { foldLog } from "#lib/recorder/recording";
 import { bringTo } from "#lib/thread/hold";
 import { placesIn } from "#lib/thread/places";
 import { marksOf, type SpineMark } from "#lib/thread/spine";
@@ -49,6 +50,7 @@ const rows = threadsOf({
   sessions: new Map(),
   sessionsListed: false,
   facts: new Map(),
+  begun: new Map(),
   queued: new Map(),
   running: new Map(),
   streamedAt: new Map(),
@@ -242,6 +244,57 @@ describe("where a thread opens", () => {
     await open(thread);
     await frames(12);
     expect(Math.abs(log().scrollTop)).toBeLessThan(1);
+  });
+
+  /** The log as it is while the events before `second` are still being read. */
+  const readFromSecond = (): void => {
+    const from = second.prompt?.seq ?? second.turn.seq;
+    const recorded = threadEvents.filter(({ seq }) => seq >= from);
+    feed.state = {
+      ...feed.state,
+      status: "ready",
+      error: null,
+      recording: { ...foldLog(recorded, NOW), earlier: true },
+      earlier: { seq: from, at: second.turn.start },
+      loadingEarlier: true,
+      earlierError: null,
+    };
+  };
+  const readAll = (): void => {
+    if (feed.state === null) throw new Error("No log");
+    feed.state = { ...feed.state, recording, earlier: null, loadingEarlier: false };
+  };
+
+  it.each(["the event it was opened for", "where the unseen part begins"])(
+    "is %s, also when that is read after the end of the thread",
+    async (what) => {
+      await page.viewport(1440, 400);
+      const isPicked = what.startsWith("the event");
+      if (isPicked) store.set(selectedEventAtom, { thread: id, seq: deep });
+      const thread = isPicked ? rowOf("invoice-pdf") : left("invoice-pdf", first.turn.endSeq ?? 0);
+      readFromSecond();
+      await open(thread);
+      expect(document.querySelector(".new-since, [data-picked]")).toBeNull();
+      expect(Math.abs(log().scrollTop)).toBeLessThan(1);
+      readAll();
+      await open({ ...thread });
+      await frames(12);
+      expect(isInSight(find(isPicked ? "[data-picked]" : ".new-since"))).toBe(true);
+    },
+  );
+
+  it("is left to a reader who scrolls before that is read", async () => {
+    await page.viewport(1440, 400);
+    store.set(selectedEventAtom, { thread: id, seq: deep });
+    readFromSecond();
+    await open(rowOf("invoice-pdf"));
+    log().scrollTop = -30;
+    await frames(4);
+    readAll();
+    await open({ ...rowOf("invoice-pdf") });
+    await frames(12);
+    expect(Math.abs(log().scrollTop + 30)).toBeLessThan(1.5);
+    expect(isInSight(find("[data-picked]"))).toBe(false);
   });
 
   it("is not the event that was looked at before the thread was left", async () => {

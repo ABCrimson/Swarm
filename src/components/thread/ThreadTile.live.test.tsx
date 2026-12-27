@@ -827,6 +827,32 @@ describe("the tile while its thread lives", () => {
     expect(screen.getByText("The Answer.")).toBeVisible();
   });
 
+  it("keeps what was read when the log is lost, and claims nothing of what it only heard since", () => {
+    const answered = event(3, "agent_turn_settled", {
+      turnId: "A",
+      status: "ok",
+      durationMs: 1000,
+      costUsd: 0.1,
+    });
+    hear([spawned, says(2, "A", "One."), answered]);
+    const { rerender } = render(<Thread />);
+    expect(screen.getByText("$0.10 So Far")).toBeVisible();
+    feed.state = { ...(feed.state as FeedState), status: "failed", error: "disk", recording: null };
+    rerender(<Thread />);
+    expect(screen.getByText("One.")).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent("The Log Could Not Be Read. disk");
+    hear([says(65, "B", "Two."), settles(66, "B", { status: "error", error: "x" })], false);
+    expect(turns()).toHaveLength(2);
+    expect(screen.getByText("What It Changed Is Not Wholly Known.")).toBeVisible();
+    expect(screen.queryByText(/So Far|No Price Reported|In What Is Loaded/)).toBeNull();
+    // The record says it too, though nobody knows when it was.
+    const ending = document.querySelector(".ending");
+    expect(ending).toHaveAttribute("data-mark", "failure");
+    expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toMatch(
+      /The Turn Ended With An Error$/,
+    );
+  });
+
   it.each([
     [{ status: "error", error: "Turn Cancelled", cancelled: true }, "Stopped By You."],
     [{ status: "error", error: "Boom" }, "The Turn Ended With An Error."],

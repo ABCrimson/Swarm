@@ -5,8 +5,10 @@ import { appLog } from "#lib/recorder/feed";
 import type { PermissionRequest, Recording } from "#lib/recorder/recording";
 import { agentPermissionRespond } from "#lib/tauri";
 import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
+import { RpcConnectionLostError } from "#lib/transport";
 import { useAnswers } from "#store/answers";
 import { installIntersectionObserver, setIntersecting } from "#test/intersection-observer";
+import { loseServer } from "#test/server-link";
 import { NOW, threadRecording } from "#test/threads-fixture";
 
 const feed = vi.hoisted(() => ({ recording: null as Recording | null }));
@@ -290,6 +292,22 @@ describe("RailRequest", () => {
     expect(answers()).toEqual(["allow", "deny"]);
   });
 
+  it("says that nobody knows of an answer whose reply was lost, and offers neither", async () => {
+    installIntersectionObserver({ intersecting: true });
+    respond.mockRejectedValueOnce(new RpcConnectionLostError("agent_permission_respond"));
+    show({ command: "ls" });
+    await wait(ARMED + 500);
+    press("Allow Once");
+    await wait(ARMED + 500);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /^You Pressed Allow Once. No Answer Came. It May Have Gone Out Already$/,
+    );
+    expect(screen.getByText("Held Until The Server Says What Arrived")).toBeVisible();
+    press("Deny");
+    press("Allow Once");
+    expect(answers()).toEqual(["allow"]);
+  });
+
   it("names the tool of a request that is no command, and says when it is denied by itself", async () => {
     show({ url: "https://example.org" });
     await wait(0);
@@ -298,5 +316,9 @@ describe("RailRequest", () => {
     );
     expect(screen.getByText("Auto-Denies In 4 min 09 s")).toBeInTheDocument();
     expect(screen.getByText("4:09")).toHaveAttribute("title", "Auto-Denies In 4 min 09 s");
+    loseServer(NOW - 60_000);
+    const at = screen.getByText(/^Set To Auto-Deny At \d\d:\d\d$/).textContent.slice(-5);
+    expect(screen.queryByText(/^Auto-Denies/)).toBeNull();
+    expect(screen.getByText(`At ${at}`)).toBeVisible();
   });
 });

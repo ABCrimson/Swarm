@@ -13,6 +13,7 @@ import {
   rowAt,
   type SpineMark,
 } from "#lib/thread/spine";
+import { NOT_OVER } from "#lib/thread/step-words";
 import { type ThreadTurn, type TurnItem, turnsOf } from "#lib/thread/turns";
 import { THREADS, threadRecording } from "#test/threads-fixture";
 
@@ -115,8 +116,16 @@ describe("what the log claims no more of than a row does", () => {
 
   it("lets nothing run in a thread that is over", () => {
     const open = { ...settled, turn: { ...settled.turn, outcome: "open" as const } };
-    const over = { killed: false, foreign: false, ended: true };
+    const over = { killed: false, foreign: false, ended: true, away: false };
     expect(markOf(step({ step: "command", took: null }), open, over)?.open).toBe(false);
+  });
+
+  it("lets nothing run while the server is away, and makes no mark anew for the rest", () => {
+    const running = { ...settled, items: [step({ step: "command", took: null })], later: [] };
+    const open = { ...running, turn: { ...settled.turn, outcome: "open" as const } };
+    const runs = (away: boolean) =>
+      marksOf([open], () => ({ ...NOT_OVER, away })).some((mark) => mark.open);
+    expect([runs(false), runs(true), runs(false)]).toEqual([true, false, true]);
   });
 
   it("has a mark and a row for a question that was asked after its turn", () => {
@@ -134,7 +143,7 @@ describe("what the log claims no more of than a row does", () => {
     const cut = { ...settled.turn, outcome: "cut", cancelled: false, end: 5, endSeq: 9 } as const;
     const turn = { ...settled, items: [], later: [], turn: cut };
     const kindOf = (killed: boolean) =>
-      marksOf([turn], () => ({ killed, foreign: false, ended: true })).at(-1)?.kind;
+      marksOf([turn], () => ({ killed, foreign: false, ended: true, away: false })).at(-1)?.kind;
     expect(kindOf(false)).toBe("failure");
     expect(kindOf(true)).toBe("stop");
   });
@@ -157,6 +166,11 @@ describe("the ends of a turn", () => {
     [{ outcome: "cut", cancelled: true }, { kind: "stop" }],
   ] as const)("%j", (more, mark) => {
     expect(ended(more)).toMatchObject({ seq: 9, at: 5000, ...mark });
+  });
+
+  it("is as late as the last thing that has a time where only this window heard it", () => {
+    const at = ended({ outcome: "failed", error: "Boom", end: null })?.at;
+    expect(at).toBe(Math.max(settled.turn.last, settled.items.at(-1)?.at ?? 0));
   });
 
   it("says nothing of a turn that finished, and nothing of an end that nobody recorded", () => {

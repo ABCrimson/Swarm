@@ -578,7 +578,11 @@ class LogView implements Iterable<DomainEvent> {
 }
 
 /** The model `lane` answered with at the event `seq`, in `turn`; the first one known before any is. */
-export function modelAt({ models }: Lane, seq: number, turn: string | null): string | null {
+export function modelAt(
+  { models }: Pick<Lane, "models">,
+  seq: number,
+  turn: string | null,
+): string | null {
   const used = models.findLast((use) => use.seq <= seq && (use.turn === null || use.turn === turn));
   return (used ?? models.find((use) => use.turn === null))?.model ?? null;
 }

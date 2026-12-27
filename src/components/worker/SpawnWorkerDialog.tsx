@@ -7,6 +7,7 @@ import { Reveal } from "#components/ui/Reveal";
 import { PROVIDER_LABELS, type TrustTier, TrustTierSchema } from "#lib/agent-events";
 import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
+import { failureLine } from "#lib/lost-reply";
 import { DEFAULT_REPO_ROOT_KEY, getPersistedRepoRoot } from "#lib/project-root";
 import {
   AgentSpawnCommandError,
@@ -326,7 +327,7 @@ export function SpawnWorkerDialog({
       }
       // The adapter's own report (an init timeout, a non-zero exit…),
       // never a guessed cause.
-      const message = `Spawn Failed: ${escapeForDisplay(errorMessage(err))}`;
+      const message = failureLine("Spawn", err);
       toast.error(message);
       return message;
     }

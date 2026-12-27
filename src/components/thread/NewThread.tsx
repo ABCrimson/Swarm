@@ -1,9 +1,18 @@
 import { open as openFolderPicker } from "@tauri-apps/plugin-dialog";
-import { type SubmitEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  type SubmitEvent,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { focusTile } from "#hooks/useHandOff";
 import type { Threads } from "#hooks/useThreads";
 import { PROVIDER_LABELS, type TrustTier } from "#lib/agent-events";
 import { escapeForDisplay, nameInSentence } from "#lib/display-escape";
+import { onAttached } from "#lib/event-bus";
 import { errorMessage } from "#lib/is-error";
 import { getPersistedRepoRoot } from "#lib/project-root";
 import { hasCapability, validateRepoRoot } from "#lib/tauri";
@@ -31,6 +40,9 @@ const TIERS = ["restricted", "standard", "write_enabled"] as const satisfies rea
 const UNDECIDED = "\0";
 const HOME = "";
 const ANOTHER = "\n";
+
+/** How long the page waits for the folder of a thread that had just begun when it was opened. */
+export const FOLDER_WAIT_MS = 5000;
 
 /** What stands in a folder: the top level of its repository, or null and why none is known. */
 interface Folder {
@@ -69,8 +81,8 @@ const savedRoot = (): Promise<Saved> =>
   );
 
 /** The folder of the thread that was heard last. */
-function lastFolder(rows: ReadonlyMap<string, ThreadRow>): string | null {
-  const [first] = [...rows.values()]
+function lastFolder(rows: readonly ThreadRow[]): string | null {
+  const [first] = rows
     .filter((row) => projectOf(row) !== null)
     .toSorted((a, b) => b.lastSeq - a.lastSeq);
   return first === undefined ? null : projectOf(first);
@@ -155,17 +167,33 @@ export function NewThread({
 
   const [saved, setSaved] = useState<Saved>();
   const [project, setProject] = useState<string | null>();
+  /** Whether the folder stands: a person chose it or went on with it, or a thread or the place names it. */
+  const [isSettled, setSettled] = useState(false);
+  /** Whether a person has done anything on the page: then the folder that stands there is theirs. */
+  const [isTouched, setTouched] = useState(false);
+  /**
+   * The threads that had not said where they work when the saved folder or the home folder was put in.
+   * A thread says it a moment after it began, and for that moment, and for these alone, the two stand in.
+   */
+  const [nameless, setNameless] = useState<ReadonlySet<string>>();
   /** Why the folder that was used last is not known. The home folder is not taken for it: a person chooses. */
   let unread: string | null = null;
-  // Decided once, as soon as it can be: a thread that is heard meanwhile must not change the folder.
-  if (project === undefined) {
+  // Settled once, as soon as it can be: a thread that begins later must not change the folder.
+  if (!isSettled && !(isTouched && project !== undefined) && start?.state !== "starting") {
     const known = place.project ?? (from === undefined ? null : projectOf(from));
-    const first =
-      known ?? (status === "loading" ? null : (lastFolder(rows) ?? saved?.root ?? null));
-    if (first !== null) setProject(first);
-    else if (status !== "loading" && saved !== undefined) {
-      unread = saved.why ?? (status === "failed" ? (logWhy ?? "") : null);
-      if (unread === null) setProject(null);
+    const heard = [...rows.values()].filter(({ id }) => nameless?.has(id) ?? true);
+    const first = known ?? (status === "loading" ? null : lastFolder(heard));
+    if (first !== null) {
+      setProject(first);
+      setSettled(true);
+    } else if (project === undefined && status !== "loading" && saved !== undefined) {
+      unread = saved.why ?? (saved.root === null && status === "failed" ? (logWhy ?? "") : null);
+      if (unread === null) {
+        setProject(saved.root);
+        // None of them has a folder, or it would be the first.
+        if (rows.size > 0) setNameless(new Set(rows.keys()));
+        else setSettled(true);
+      }
     }
   }
   const [folders, setFolders] = useState<ReadonlyMap<string, Folder>>(new Map());
@@ -210,6 +238,11 @@ export function NewThread({
   useEffect(() => {
     void savedRoot().then(setSaved);
   }, []);
+  useEffect(() => {
+    if (nameless === undefined) return;
+    const timer = setTimeout(() => setSettled(true), FOLDER_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [nameless]);
   const lookInto = (path: string): void => {
     void readFolder(path).then((one) => setFolders((all) => new Map(all).set(path, one)));
   };
@@ -218,6 +251,14 @@ export function NewThread({
     void readFolder(project).then((one) => setFolders((all) => new Map(all).set(project, one)));
   }, [project]);
 
+  const readFailed = useEffectEvent(() => {
+    if (found !== undefined && found.reason !== null) look(provider);
+    if (read !== undefined && read.root === null && !read.hasNone) lookInto(read.path);
+    if (saved !== undefined && saved.why !== null) void savedRoot().then(setSaved);
+  });
+  // What could not be read while the server was away is read as soon as it is back.
+  useEffect(() => onAttached(readFailed), []);
+
   const roots = [...rows.values()].map(projectOf);
   const names = projectNames(
     [...roots, project ?? null].filter((path): path is string => path !== null),
@@ -225,6 +266,7 @@ export function NewThread({
 
   const choose = (path: string | null): void => {
     setProject(path);
+    setSettled(true);
     setAsking(false);
     setPickerWhy(null);
   };
@@ -252,6 +294,7 @@ export function NewThread({
   };
 
   const begin = async (): Promise<void> => {
+    setTouched(true);
     if (!ready || project === undefined) return;
     const prompt = text.trim();
     const { root } = project === null ? { root: null } : (read ?? (await readFolder(project)));
@@ -290,6 +333,7 @@ export function NewThread({
       <form
         className="new-thread"
         aria-labelledby={`${id}title`}
+        onChange={() => setTouched(true)}
         onKeyDown={onKeyDown}
         onSubmit={(event: SubmitEvent<HTMLFormElement>) => {
           event.preventDefault();

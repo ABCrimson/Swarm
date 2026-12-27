@@ -67,7 +67,7 @@ export const tauriTransport: Transport = {
     return tauriInvoke<T>(cmd, args);
   },
   async listen<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
-    if (!isTauri() || event === REPLAY_CHANNEL || event === REFUSED_CHANNEL) return noopUnlisten;
+    if (!isTauri() || LINK_CHANNELS.includes(event)) return noopUnlisten;
     return tauriListen<T>(event, (e) => handler(e.payload));
   },
   async connect(): Promise<void> {
@@ -113,6 +113,25 @@ export const REPLAY_CHANNEL = "swarm://replay";
  * once. Only `wsTransport` serves it; Tauri IPC has no token.
  */
 export const REFUSED_CHANNEL = "swarm://refused";
+/**
+ * Says that the link to `swarmd` was lost, and that it is back, once for
+ * each; a refused token says the first a second time, with `refused`. It is
+ * back at the `replayEnd`, when this tab has what it missed. Who subscribes
+ * while the link is lost hears that at once. Only `wsTransport` serves it;
+ * Tauri IPC has no link to lose.
+ */
+export const LINK_CHANNEL = "swarm://link";
+/** What `wsTransport` alone serves, about its own socket. */
+const LINK_CHANNELS: readonly string[] = [REPLAY_CHANNEL, REFUSED_CHANNEL, LINK_CHANNEL];
+
+/** What {@link LINK_CHANNEL} delivers. */
+export interface LinkState {
+  readonly up: boolean;
+  /** When the last frame arrived, in epoch milliseconds; 0 when none ever did. */
+  readonly heardAt: number;
+  /** `swarmd` refused the token, so nothing is tried any more. */
+  readonly refused: boolean;
+}
 
 /** What {@link REPLAY_CHANNEL} delivers. */
 export type ReplayMarker =
@@ -244,6 +263,10 @@ export const RPC_DEADLINE_MARGIN_MS = 30_000;
  *   4 reads (`resolve_live_branch`, which runs only when no push is on
  *   record; `remote_url`; `resolve_base_branch`'s two queries;
  *   `READ_TIMEOUT` each) = 4 × 15 s.
+ * - `worker_changes` and `worker_file_diff` (`compare` in
+ *   `commands/git.rs`): at most `READ_TIMEOUT` for a place among the two
+ *   comparisons that run at once (`GIT_READS`), then one `SCAN_TIMEOUT` for
+ *   all the comparison's git calls and file reads together = 15 s + 60 s.
  *
  * Every other command gets {@link DEFAULT_RPC_DEADLINE_MS}. The ship
  * flow reuses this as the window in which a lost reply may still be
@@ -268,6 +291,9 @@ export function rpcDeadlineMs(cmd: string): number {
       return 5 * GIT_SCAN_BUDGET_MS + 4 * GIT_READ_BUDGET_MS + RPC_DEADLINE_MARGIN_MS;
     case "ship_compare_url":
       return 4 * GIT_READ_BUDGET_MS + RPC_DEADLINE_MARGIN_MS;
+    case "worker_changes":
+    case "worker_file_diff":
+      return GIT_READ_BUDGET_MS + GIT_SCAN_BUDGET_MS + RPC_DEADLINE_MARGIN_MS;
     default:
       return DEFAULT_RPC_DEADLINE_MS;
   }
@@ -467,8 +493,13 @@ export class WsTransport implements Transport {
   private connection: Connection | null = null;
   private connectPromise: Promise<void> | null = null;
   private readonly listeners = new Set<(payload: unknown) => void>();
-  private readonly replayListeners = new Set<(marker: ReplayMarker) => void>();
-  private readonly refusedListeners = new Set<(err: DaemonAuthError) => void>();
+  /** Who listens on each of {@link LINK_CHANNELS}. */
+  private readonly reports = new Map(
+    LINK_CHANNELS.map((channel) => [channel, new Set<(payload: unknown) => void>()]),
+  );
+  /** What {@link LINK_CHANNEL} said last. */
+  private link: LinkState = { up: true, heardAt: 0, refused: false };
+  private heardAt = 0;
   private reconnectAttempt = 0;
   /** The period the next socket's idle watchdog runs with; see {@link IDLE_SILENCE_MS}. */
   private idleSilenceMs = IDLE_SILENCE_MS;
@@ -611,6 +642,7 @@ export class WsTransport implements Transport {
     ws.addEventListener("message", (ev) => {
       if (this.connection !== conn) return;
       conn.framesReceived++;
+      this.heardAt = Date.now();
       let raw: unknown;
       try {
         raw = JSON.parse(String(ev.data));
@@ -640,6 +672,7 @@ export class WsTransport implements Transport {
           // to live events.
           conn.replayEnded = true;
           this.emitReplay({ phase: "end", seq: raw.seq });
+          this.tellLink(true);
         } else if (raw.frame === "rpcResult") {
           const pending = conn.pending.get(raw.id);
           if (pending) {
@@ -673,7 +706,8 @@ export class WsTransport implements Transport {
       );
       if (this.connection !== conn) return;
       this.connection = null;
-      if (!this.disposed && !unauthorized) this.armReconnect();
+      if (unauthorized) this.tellLink(false, true);
+      else if (!this.disposed) this.armReconnect();
     });
 
     ws.addEventListener("error", () => {
@@ -832,6 +866,7 @@ export class WsTransport implements Transport {
   }
 
   private armReconnect(): void {
+    this.tellLink(false);
     if (this.reconnectTimer !== null) return;
     const attempt = this.reconnectAttempt++;
     const backoff = Math.min(MAX_RECONNECT_DELAY_MS, BASE_RECONNECT_DELAY_MS * 2 ** attempt);
@@ -852,7 +887,7 @@ export class WsTransport implements Transport {
   private reconnect(): void {
     this.connect().catch((err: unknown) => {
       if (!(err instanceof DaemonAuthError)) return;
-      for (const listener of this.refusedListeners) listener(err);
+      this.report(REFUSED_CHANNEL, err);
     });
   }
 
@@ -892,7 +927,18 @@ export class WsTransport implements Transport {
   }
 
   private emitReplay(marker: ReplayMarker): void {
-    for (const listener of this.replayListeners) listener(marker);
+    this.report(REPLAY_CHANNEL, marker);
+  }
+
+  /** Says a change on {@link LINK_CHANNEL}, and nothing where nothing changed. */
+  private tellLink(up: boolean, refused = false): void {
+    if (up === this.link.up && refused === this.link.refused) return;
+    this.link = { up, heardAt: this.heardAt, refused };
+    this.report(LINK_CHANNEL, this.link);
+  }
+
+  private report(channel: string, payload: unknown): void {
+    for (const listener of this.reports.get(channel) ?? []) listener(payload);
   }
 
   /**
@@ -901,28 +947,21 @@ export class WsTransport implements Transport {
    * handshake only delays delivery until the reconnect loop gets
    * through; a refused token rejects with {@link DaemonAuthError} and
    * removes the listener, since no reconnect follows.
-   * {@link REPLAY_CHANNEL} and {@link REFUSED_CHANNEL} subscribe at once
-   * and connect nothing: they only report the replays the event
-   * subscription's sockets carry and a refusal the reconnect loop meets.
-   * Any other channel is a no-op.
+   * {@link REPLAY_CHANNEL}, {@link REFUSED_CHANNEL} and
+   * {@link LINK_CHANNEL} subscribe at once and connect nothing: they only
+   * report on the event subscription's sockets. Any other channel is a no-op.
    */
   async listen<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
-    if (event === REPLAY_CHANNEL) {
-      const listener = (marker: ReplayMarker): void => handler(marker as T);
-      this.replayListeners.add(listener);
+    const listener = (payload: unknown): void => handler(payload as T);
+    const listeners = this.reports.get(event);
+    if (listeners !== undefined) {
+      listeners.add(listener);
+      if (event === LINK_CHANNEL && !this.link.up) listener(this.link);
       return () => {
-        this.replayListeners.delete(listener);
-      };
-    }
-    if (event === REFUSED_CHANNEL) {
-      const listener = (err: DaemonAuthError): void => handler(err as T);
-      this.refusedListeners.add(listener);
-      return () => {
-        this.refusedListeners.delete(listener);
+        listeners.delete(listener);
       };
     }
     if (event !== EVENT_CHANNEL) return noopUnlisten;
-    const listener = (payload: unknown): void => handler(payload as T);
     this.listeners.add(listener);
     this.syncIdleWatchdog(this.connection);
     const unlisten = (): void => {
@@ -953,8 +992,7 @@ export class WsTransport implements Transport {
     conn?.pending.clear();
     conn?.ws.close();
     this.listeners.clear();
-    this.replayListeners.clear();
-    this.refusedListeners.clear();
+    this.reports.clear();
   }
 }
 

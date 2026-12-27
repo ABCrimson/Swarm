@@ -4,16 +4,21 @@
 //
 // Only what was changed here is written, field by field, over what the server
 // holds at that moment: two windows that change two things of one thread keep both,
-// and what this version cannot read stays as it is.
+// and what this version cannot read stays as it is. Until the server has taken a
+// change this browser keeps it, and the next window saves what a closed one could not.
 
 import * as z from "zod";
 import { create } from "zustand";
 import { errorMessage } from "#lib/is-error";
-import { withPageLock } from "#lib/page-lock";
+import { mayHaveArrived } from "#lib/lost-reply";
+import { PAGE_ID, pageLives, withPageLock } from "#lib/page-lock";
+import { pageKeys, pageRead, pageStoreTakes, pageWrite } from "#lib/page-store";
 import { readConfig, writeConfig } from "#lib/tauri";
 import { NO_FACTS, type ThreadFacts } from "#lib/thread/threads";
 
 const KEY = "thread_facts";
+/** Where each window keeps what the server has not taken yet, by its name. */
+const UNSAVED = "swarm.facts.";
 /** Changes that come together are one write. */
 const WRITE_AFTER_MS = 400;
 /** The config file is written whole each time, so what nobody touched for longest leaves it first. */
@@ -30,11 +35,20 @@ const RowSchema = z.object({
   changedAt: z.number().catch(0),
 });
 
+const FieldsSchema = z.record(z.string(), z.unknown());
+/** What a window keeps under `UNSAVED`, by thread: the fields it changed, and what the server held in them as far as it knew. */
+const UnsavedSchema = z.record(z.string(), z.object({ change: FieldsSchema, was: FieldsSchema }));
+
 type FactChange = Partial<Omit<ThreadFacts, "changedAt">>;
 
 interface FactsStore {
-  /** `failed`: what is changed here lasts as long as this window. */
-  readonly status: "loading" | "ready" | "failed";
+  /**
+   * `failed`: what is changed here is written with the next read. `unknown`: the
+   * reply to a write was lost, and it is written once more then.
+   */
+  readonly status: "loading" | "ready" | "failed" | "unknown";
+  /** False when this browser does not take it either: what is not saved lasts as long as this window. */
+  readonly keeps: boolean;
   readonly error: string | null;
   readonly facts: ReadonlyMap<string, ThreadFacts>;
   /**
@@ -173,12 +187,58 @@ function taken(id: string, asked: Fields, sent: Fields): void {
   keepUnsaved(id, left, Object.fromEntries(took));
 }
 
+/** Keeps in this browser what the server has not taken yet: the window may be closed before it does. */
+function remember(): void {
+  const left = [...unsaved].map(([id, change]) => {
+    const row = rows.get(id);
+    const known = isRow(row) ? row : NO_FACTS;
+    const was = Object.keys(change).map((name) => [name, Reflect.get(known, name)]);
+    return [id, { change, was: Object.fromEntries(was) }];
+  });
+  const text = JSON.stringify(Object.fromEntries(left), (_, value: unknown) => value ?? null);
+  pageWrite(UNSAVED + PAGE_ID, left.length === 0 ? null : text);
+  useThreadFacts.setState({ keeps: pageStoreTakes() });
+}
+
+/** Lays over `all` what windows that are gone could not save, but nothing over what somebody changed since. */
+async function takeOver(all: Map<string, unknown>, at: number) {
+  const keys: string[] = [];
+  let changed = false;
+  for (const key of pageKeys(UNSAVED)) {
+    if (await pageLives(key.slice(UNSAVED.length))) continue;
+    keys.push(key);
+    for (const [id, { change, was }] of Object.entries(keptUnder(key))) {
+      const row = all.get(id) ?? { ...NO_FACTS };
+      if (!isRow(row)) continue;
+      const same = ([name]: readonly [string, unknown]): boolean =>
+        Object.is(row[name] ?? null, was[name] ?? null);
+      const part = Object.entries(change).filter(same);
+      if (part.length === 0) continue;
+      all.set(id, laidOver(id, row, at, Object.fromEntries(part)));
+      changed = true;
+    }
+  }
+  return { keys, changed };
+}
+
+function keptUnder(key: string): z.output<typeof UnsavedSchema> {
+  try {
+    return UnsavedSchema.parse(JSON.parse(pageRead(key) ?? "{}"));
+  } catch {
+    return {};
+  }
+}
+
 async function save(): Promise<void> {
   let laid: readonly Step[] = [];
+  /** Only a write leaves a doubt: a read whose answer was lost has changed nothing. */
+  let wrote = false;
   try {
     await withPageLock("swarm-thread-facts", async () => {
       const began = ++asked;
       const all = await stored();
+      const at = Date.now();
+      const left = await takeOver(all, at);
       const rowOf = (id: string): Fields => {
         const row = all.get(id);
         return isRow(row) ? row : { ...NO_FACTS };
@@ -189,13 +249,14 @@ async function save(): Promise<void> {
         sent: fitting(id, rowOf(id), change),
       }));
       const writes = asks.filter(({ sent }) => Object.keys(sent).length > 0);
-      const at = Date.now();
       const ids = new Set(writes.map(({ id }) => id));
       laid = [...steps].filter(({ id, over }) => over === null && ids.has(id));
       for (const step of laid) step.over = rowOf(step.id);
       for (const { id, sent } of writes) all.set(id, laidOver(id, rowOf(id), at, sent));
-      const next = writes.length === 0 ? all : kept(all);
-      if (writes.length > 0) await writeConfig(KEY, Object.fromEntries(next));
+      wrote = left.changed || writes.length > 0;
+      const next = wrote ? kept(all) : all;
+      if (wrote) await writeConfig(KEY, Object.fromEntries(next));
+      for (const key of left.keys) pageWrite(key, null);
       for (const step of laid) steps.delete(step);
       for (const { id, change, sent } of asks) taken(id, change, sent);
       // A read that began meanwhile waits for this lock: `loadThreadFacts` saves while anything is unsaved.
@@ -203,7 +264,8 @@ async function save(): Promise<void> {
     });
   } catch (error) {
     for (const step of laid) step.over = null;
-    useThreadFacts.setState({ status: "failed", error: errorMessage(error) });
+    const status = wrote && mayHaveArrived(error) ? "unknown" : "failed";
+    useThreadFacts.setState({ status, error: errorMessage(error) });
   }
 }
 
@@ -225,6 +287,7 @@ function show(all: ReadonlyMap<string, unknown>, when: number): void {
   if (when < shown) return;
   shown = when;
   rows = all;
+  remember();
   const ids = new Set([...rows.keys(), ...unsaved.keys()]);
   const facts = new Map([...ids].map((id) => [id, factsHere(id)]));
   useThreadFacts.setState({ status: "ready", error: null, facts });
@@ -249,11 +312,13 @@ export const useThreadFacts = create<FactsStore>()((set, get) => {
       ([name]) => name === "seenSeq" || !Object.hasOwn(part, name),
     );
     keepUnsaved(id, left, { ...Object.fromEntries(still), ...took });
+    remember();
     set(({ facts }) => ({ facts: new Map(facts).set(id, factsHere(id)) }));
     later();
   };
   return {
     status: "loading",
+    keeps: true,
     error: null,
     facts: new Map(),
     update(id, part) {
@@ -294,9 +359,9 @@ export const useThreadFacts = create<FactsStore>()((set, get) => {
   };
 });
 
-/** Reads what every window did, and saves what this one could not. Called at the start and each time the window is shown. */
+/** Reads what every window did, and saves what this one could not, or one that is closed. Called at the start, and each time the window is shown or the stream attaches again. */
 export async function loadThreadFacts(): Promise<void> {
-  if (unsaved.size > 0) {
+  if (unsaved.size > 0 || pageKeys(UNSAVED).length > 0) {
     clearTimeout(timer);
     await save();
     return;

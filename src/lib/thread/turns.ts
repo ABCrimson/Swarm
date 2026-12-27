@@ -68,6 +68,8 @@ export type TurnItem =
       readonly text: string;
       /** The turn ended before it was all said. */
       readonly cut?: true;
+      /** Where in `text`, which still streams, words may be missing: this window did not hear them. */
+      readonly breaks?: readonly number[];
     }
   | {
       readonly kind: "step";
@@ -79,6 +81,8 @@ export type TurnItem =
       readonly ran: boolean | null;
       /** The raw result, read only when the step is opened. */
       readonly result: () => unknown;
+      /** Whether only the beginning of that result is here. */
+      readonly cut: () => boolean;
     }
   | {
       readonly kind: "ask";
@@ -459,11 +463,12 @@ function stepsOf(
   newest = -1,
 ): Step[] {
   const states = callStates(calls, provider, partial);
-  return calls.flatMap(({ call, result }, index) => {
+  return calls.flatMap(({ call, result, cut }, index) => {
     const state = states[index] ?? "requested";
     const { seq, at, name, input } = call;
     if (state === "held" || seq <= newest) return [];
-    return [{ kind: "step", seq, at, step: stepKind(name, input), call, ran: RAN[state], result }];
+    const step = stepKind(name, input);
+    return [{ kind: "step", seq, at, step, call, ran: RAN[state], result, cut }];
   });
 }
 
@@ -750,7 +755,7 @@ function tailTurns(
   // Its start alone was heard: nothing of it is drawn yet but its message.
   if (currentTurnId !== null) turnOf(currentTurnId).fresh = true;
   let index = 0;
-  for (const { turnId, kind, text: words } of streaming.values()) {
+  for (const { turnId, kind, text: words, breaks = [] } of streaming.values()) {
     // After everything that has a seq of its own.
     const seq = Number.MAX_SAFE_INTEGER - streaming.size + index;
     index += 1;
@@ -760,7 +765,8 @@ function tailTurns(
     const at = timeOf(turnId);
     turn.fresh = true;
     if (isSaid(words)) {
-      turn.items.push({ kind: kind === "thinking" ? "think" : "say", seq, at, text: words });
+      const item = { kind: kind === "thinking" ? "think" : "say", seq, at, text: words } as const;
+      turn.items.push(breaks.length === 0 ? item : { ...item, breaks });
     }
   }
   const waiting = new Set(paired.waiting.map(({ id }) => id));

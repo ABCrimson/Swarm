@@ -124,6 +124,30 @@ const result = (toolUseId: string, isError = false) =>
 const settled = ["agent_turn_settled", { status: "ok", durationMs: 1000 }] as const;
 const edit = (path: string) => ({ file_path: path, old_string: "a", new_string: "b" });
 
+// The shapes that `cap_tool_result` in `crates/swarm-core/src/orchestration/log.rs` leaves.
+it.each<[provider: string, tool: string, content: unknown]>([
+  ["Claude Code, as text", "Bash", "a".repeat(32)],
+  ["Claude Code, as parts", "Bash", [{ type: "text", text: "a".repeat(32) }]],
+  [
+    "Codex",
+    "commandExecution",
+    { type: "commandExecution", command: "ls", aggregatedOutput: "a".repeat(32), exitCode: 1 },
+  ],
+])("knows of a result whether the log's page cut it: %s", (_, tool, content) => {
+  const cuts = [{ truncated: true }, {}].map((more) => {
+    const back = { toolUseId: "1", isError: false, content, ...more };
+    const events = lone(call("1", tool, { command: "ls" }), ["agent_tool_result", back], settled);
+    const [turn] = turnsOf(foldLog(events, NOW), LONE, null);
+    return turn?.items.map((item) => item.kind === "step" && [item.result(), item.cut()]);
+  });
+  expect(cuts).toEqual([[[content, true]], [[content, false]]]);
+});
+
+it("does not call a step cut that has no result yet", () => {
+  const [turn] = turnsOf(foldLog(lone(call("1", "Bash", { command: "ls" })), NOW), LONE, null);
+  expect(turn?.items.map((item) => item.kind === "step" && item.cut())).toEqual([false]);
+});
+
 describe("a receipt", () => {
   it("counts a file only when a result says that it was read or written", () => {
     const events = lone(
@@ -889,6 +913,11 @@ describe("turnsOf", () => {
       items: [{ kind: "block", id: `${seq}`, payload: event.payload as AgentBlockPayload }],
     });
     expect(said(turnsOf(recording, TIDES, streaming))).toEqual([...before, words]);
+    const broken = tail({
+      streaming: new Map([[key, { turnId: OPEN, kind: "text", text: words, breaks: [0] }]]),
+    });
+    const torn = turnsOf(recording, TIDES, broken).find(({ id }) => id === OPEN);
+    expect(torn?.items.at(-1)).toMatchObject({ text: words, breaks: [0] });
     expect(said(turnsOf(recording, TIDES, settled))).toEqual([...before, words]);
     expect(said(turnsOf(threadRecording([event]), TIDES, settled))).toEqual([...before, words]);
   });

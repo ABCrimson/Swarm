@@ -3,10 +3,11 @@ import userEvent from "@testing-library/user-event";
 import { createStore, Provider } from "jotai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FeedState } from "#lib/recorder/feed";
+import { foldLog } from "#lib/recorder/recording";
 import { agentPermissionRespond, agentSpawn } from "#lib/tauri";
 import { NO_FACTS } from "#lib/thread/threads";
 import { installIntersectionObserver } from "#test/intersection-observer";
-import { NOW, THREADS, threadRecording } from "#test/threads-fixture";
+import { NOW, THREADS, threadEvents, threadRecording } from "#test/threads-fixture";
 import "#test/top-layer-shim";
 
 const recording = threadRecording();
@@ -14,8 +15,10 @@ const feed = vi.hoisted(() => ({ state: null as FeedState | null }));
 vi.mock("#hooks/useRecorderFeed", () => ({ useRecorderFeed: () => feed }));
 // What it reads and sends has suites of its own.
 vi.mock("#lib/thread/start", () => ({ startThreads: vi.fn() }));
+const invoke = vi.hoisted(() => vi.fn());
 vi.mock("#lib/tauri", async (original) => ({
   ...(await original<typeof import("#lib/tauri")>()),
+  invoke,
   agentPermissionRespond: vi.fn(async () => ({ applied: true })),
   agentProbe: vi.fn(async () => ({ available: true })),
   agentSendTurn: vi.fn(async () => null),
@@ -43,6 +46,7 @@ const load = async () => ({
   ...(await import("#components/shell/ThreadShell")),
   ...(await import("#store/answers")),
   ...(await import("#store/compose")),
+  ...(await import("#store/link")),
   ...(await import("#store/notices")),
   ...(await import("#store/places")),
   ...(await import("#store/thread-facts")),
@@ -423,6 +427,23 @@ describe("ThreadShell and what is put away", () => {
     expect(the.useThreadFacts.getState().facts.size).toBe(0);
   });
 
+  it("has seen an old thread of which only its own read brought anything", async () => {
+    const own = threadEvents.filter(
+      ({ payload }) => Reflect.get(Object(payload), "workerId") === hebrew.id,
+    );
+    const last = own.at(-1)?.seq ?? 0;
+    invoke.mockResolvedValue({ events: own, nextBefore: null, asOfSeq: threadEvents.at(-1)?.seq });
+    const [other] = threadEvents.filter(({ seq }) => seq > last);
+    if (other === undefined) throw new Error("Nothing came after it");
+    const rest = { ...foldLog([other], NOW), earlier: true };
+    feed.state = { ...ready, recording: rest, earlier: { seq: other.seq, at: other.ts } };
+    show();
+    open(hebrew.id);
+    await waitFor(() => expect(screen.getByRole("slider")).toBeVisible());
+    open(tides.id);
+    expect(factsOf(hebrew.id)?.seenSeq).toBe(last);
+  });
+
   it("has seen the open thread when the window is hidden", () => {
     show();
     open(hebrew.id);
@@ -495,6 +516,9 @@ describe("ThreadShell and what is put away", () => {
     expect(dialog).toHaveTextContent(hebrew.id);
     expect(dialog).toHaveTextContent("ProcessNot Recorded");
     expect(dialog).toHaveTextContent("Running For");
+    act(() => the.useLink.setState({ link: { kind: "away", heardAt: NOW, refused: false } }));
+    expect(dialog).toHaveTextContent("Was Running For");
+    act(() => the.useLink.setState({ link: { kind: "back" } }));
     act(() => the.useWorkerStore.setState({ workers: new Map() }));
     // Nothing runs, and one line says so.
     expect(dialog).toHaveTextContent("ProcessIt Has Ended");
