@@ -1921,6 +1921,7 @@ Returns one worker's **persisted** envelopes, the newest page first, in the shap
 |-------------|------------|----------|-------------|
 | `workerId`  | `string`   | Yes      | UUID of the worker |
 | `beforeSeq` | `number`   | No       | Return events with a smaller `seq`; without it, from the newest one down |
+| `afterSeq`  | `number`   | No       | Return events with a larger `seq`: what came since the last one a client has, without reading the log below it |
 | `types`     | `string[]` | No       | Only events of these [type tags](#type-tags), at most 64. An empty list matches nothing |
 | `limit`     | `number`   | No       | Most events in the page, default and maximum 5000 (`PAGE_LIMIT`); a larger value is clamped, and 0 counts as 1 |
 | `maxBytes`  | `number`   | No       | Most payload bytes in the page, default and maximum 1 MiB (`PAGE_BYTES`); a larger value is clamped. One event that is larger still comes, alone |
@@ -1933,7 +1934,7 @@ Returns one worker's **persisted** envelopes, the newest page first, in the shap
 | `nextBefore` | `number \| null` | `beforeSeq` for the next page down; `null` when there is none |
 | `asOfSeq`    | `number`         | The newest `seq` in the log when the page was read. Without `beforeSeq`, every event of the worker up to it is in this page or below it |
 
-**An empty page is not the end.** A page also ends when it has looked for 1 s, and may have found nothing by then. Only `nextBefore: null` is the end: the worker's `worker_spawned` was reached, or, for a worker whose `worker_spawned` the log does not hold, the log's first row. So when all pages are read without `types` and the oldest event is not a `worker_spawned`, the beginning is not in this log. An id that the log does not know has only empty pages.
+**An empty page is not the end.** A page also ends when it has looked for 1 s, and may have found nothing by then. Only `nextBefore: null` is the end: `afterSeq` was reached, or the worker's `worker_spawned`, or, for a worker whose `worker_spawned` the log does not hold, the log's first row. So when all pages are read without `types` and `afterSeq` and the oldest event is not a `worker_spawned`, the beginning is not in this log. An id that the log does not know has only empty pages.
 
 **A long tool result comes cut.** An `agent_tool_result` whose `content` holds more than 32 KiB of text keeps the first 32 KiB (`TOOL_RESULT_CAP`), and its payload then says `truncated: true`. A Codex item keeps its `command` and `changes` whole, because they name the call that the result belongs to. `events_since({ afterSeq: seq - 1, limit: 1 })` brings the same row whole.
 

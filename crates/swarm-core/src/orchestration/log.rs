@@ -98,8 +98,9 @@ pub struct WorkerEventsPage {
     /// Oldest first inside the page; pages run newest first. Empty when the
     /// time was up before one was found.
     pub events: Vec<StoredEvent>,
-    /// `before` of the next page down; `None` once the worker's first event,
-    /// or the log's first row, was read.
+    /// The end of the seqs for the next page down; `None` once the worker's
+    /// first event, the first of the seqs that were asked for, or the log's first
+    /// row was read.
     pub next_before: Option<u64>,
     /// The newest seq in the log when the page was read.
     pub as_of_seq: u64,
@@ -701,8 +702,8 @@ impl EventLog {
         Ok(seq.map(i64::cast_unsigned))
     }
 
-    /// The newest page of `worker`'s events before the seq `before`, bounded in
-    /// rows, payload bytes and time; `types` narrows it to those event types.
+    /// The newest page of `worker`'s events among `seqs`, bounded in rows,
+    /// payload bytes and time; `types` narrows it to those event types.
     /// Events of a tool result that is over [`TOOL_RESULT_CAP`] come cut
     /// ([`cap_tool_result`]).
     ///
@@ -715,7 +716,7 @@ impl EventLog {
     pub fn worker_events_page(
         &self,
         worker: Uuid,
-        before: Option<u64>,
+        seqs: Range<u64>,
         types: Option<&[String]>,
         limit: u32,
         max_bytes: usize,
@@ -726,13 +727,13 @@ impl EventLog {
             step: FIRST_STEP,
             out_of_time: &out_of_time,
         };
-        self.page_until(worker, before, types, limit, max_bytes, pace)
+        self.page_until(worker, seqs, types, limit, max_bytes, pace)
     }
 
     fn page_until(
         &self,
         worker: Uuid,
-        before: Option<u64>,
+        seqs: Range<u64>,
         types: Option<&[String]>,
         limit: u32,
         max_bytes: usize,
@@ -744,7 +745,8 @@ impl EventLog {
         let worker = worker.to_string();
         let first = self
             .find_first_for_worker("worker_spawned", &worker)?
-            .unwrap_or(0);
+            .unwrap_or(0)
+            .max(seqs.start);
         let limit = usize::try_from(limit.max(1)).unwrap_or(usize::MAX);
         let mut page = Filling {
             events: Vec::new(),
@@ -753,7 +755,7 @@ impl EventLog {
             max_bytes,
         };
         // Everything from here up is read; the seq itself is not.
-        let mut above = before.unwrap_or(u64::MAX).min(as_of_seq.saturating_add(1));
+        let mut above = seqs.end.min(as_of_seq.saturating_add(1));
         if types.is_some_and(<[String]>::is_empty) {
             above = first;
         }
@@ -865,6 +867,8 @@ mod tests {
         assert_eq!(events[0].cause_seq, None);
     }
 
+    /// Every seq.
+    const ALL: Range<u64> = 0..u64::MAX;
     const ME: Uuid = Uuid::from_u128(1);
     const OTHER: Uuid = Uuid::from_u128(2);
 
@@ -902,7 +906,7 @@ mod tests {
         let (mut pages, mut before) = (Vec::new(), None);
         loop {
             let page = log
-                .worker_events_page(ME, before, None, limit, max_bytes)
+                .worker_events_page(ME, 0..before.unwrap_or(u64::MAX), None, limit, max_bytes)
                 .unwrap();
             before = page.next_before;
             pages.push(page);
@@ -942,9 +946,9 @@ mod tests {
     #[test]
     fn test_a_worker_page_starts_below_before_and_takes_any_edge() {
         let (log, _) = log_of_two(31);
-        let seqs = |before| {
+        let seqs = |before: Option<u64>| {
             let page = log
-                .worker_events_page(ME, before, None, 2, PAGE_BYTES)
+                .worker_events_page(ME, 0..before.unwrap_or(u64::MAX), None, 2, PAGE_BYTES)
                 .unwrap();
             (
                 page.events.iter().map(|e| e.seq).collect::<Vec<_>>(),
@@ -991,7 +995,7 @@ mod tests {
     fn test_an_unknown_worker_has_an_empty_last_page() {
         let (log, _) = log_of_two(31);
         let page = log
-            .worker_events_page(Uuid::from_u128(9), None, None, 10, PAGE_BYTES)
+            .worker_events_page(Uuid::from_u128(9), ALL, None, 10, PAGE_BYTES)
             .unwrap();
         assert!(page.events.is_empty());
         assert_eq!((page.next_before, page.as_of_seq), (None, 31));
@@ -1036,15 +1040,13 @@ mod tests {
             step: 8,
             out_of_time: &|| true,
         };
-        let page = log
-            .page_until(ME, None, None, 10, PAGE_BYTES, slow)
-            .unwrap();
+        let page = log.page_until(ME, ALL, None, 10, PAGE_BYTES, slow).unwrap();
         assert!(page.events.is_empty());
         assert_eq!(page.next_before, Some(23), "one step of 8 seqs below 31");
         let (mut before, mut found) = (page.next_before, Vec::new());
         while let Some(at) = before {
             let page = log
-                .page_until(ME, Some(at), None, 10, PAGE_BYTES, slow)
+                .page_until(ME, 0..at, None, 10, PAGE_BYTES, slow)
                 .unwrap();
             assert!(
                 page.next_before.is_none_or(|next| next < at),
@@ -1054,6 +1056,75 @@ mod tests {
             before = page.next_before;
         }
         assert_eq!(found, [1]);
+    }
+
+    /// What happens to the log while a page fills is not in the page.
+    #[test]
+    fn test_a_page_is_of_one_moment() {
+        let (path, _cleanup) = temp_db();
+        let mut log = EventLog::open(&path).unwrap();
+        let mine = serde_json::json!({ "workerId": ME }).to_string();
+        for seq in 1..=4 {
+            append(&mut log, seq, "agent_block", &mine);
+        }
+        let reader = EventLog::open_readonly(&path).unwrap();
+        let looks = Cell::new(0);
+        let log = std::cell::RefCell::new(log);
+        let meanwhile = || {
+            looks.set(looks.get() + 1);
+            if looks.get() == 1 {
+                let mut log = log.borrow_mut();
+                log.conn
+                    .execute("DELETE FROM events WHERE seq < 3", [])
+                    .unwrap();
+                append(&mut log, 5, "agent_block", &mine);
+            }
+            false
+        };
+        let pace = Pace {
+            step: 1,
+            out_of_time: &meanwhile,
+        };
+        let page = reader
+            .page_until(ME, ALL, None, 10, PAGE_BYTES, pace)
+            .unwrap();
+        let seqs: Vec<u64> = page.events.iter().map(|e| e.seq).collect();
+        assert_eq!((seqs, page.as_of_seq), (vec![1, 2, 3, 4], 4));
+        assert!(looks.get() > 1, "the page took several steps");
+    }
+
+    /// The rows below the seqs that are asked for are not even looked at.
+    #[test]
+    fn test_a_page_ends_at_the_first_seq_that_is_asked_for() {
+        let (log, mine) = log_of_two(31);
+        let looks = Cell::new(0);
+        let count = || {
+            looks.set(looks.get() + 1);
+            false
+        };
+        let pace = Pace {
+            step: 1,
+            out_of_time: &count,
+        };
+        let page = log
+            .page_until(ME, 27..u64::MAX, None, 10, PAGE_BYTES, pace)
+            .unwrap();
+        let seqs: Vec<u64> = page.events.iter().map(|e| e.seq).collect();
+        let newest: Vec<u64> = mine.into_iter().filter(|&seq| seq >= 27).collect();
+        assert_eq!(newest.len(), 2);
+        assert_eq!((seqs, page.next_before), (newest, None));
+        assert_eq!(looks.get(), 3, "31, 29 and 30, then 27 and 28");
+        let one = log
+            .worker_events_page(ME, 27..u64::MAX, None, 1, PAGE_BYTES)
+            .unwrap();
+        assert!(one.next_before.is_some_and(|before| before > 27), "{one:?}");
+        let none = log
+            .worker_events_page(ME, 90..u64::MAX, None, 10, PAGE_BYTES)
+            .unwrap();
+        assert!(
+            none.events.is_empty() && none.next_before.is_none(),
+            "{none:?}"
+        );
     }
 
     #[test]
@@ -1069,7 +1140,7 @@ mod tests {
             out_of_time: &count,
         };
         let page = log
-            .page_until(Uuid::from_u128(9), None, None, 10, PAGE_BYTES, pace)
+            .page_until(Uuid::from_u128(9), ALL, None, 10, PAGE_BYTES, pace)
             .unwrap();
         assert_eq!(page.next_before, None);
         assert_eq!(looks.get(), 6, "1, 2, 4, 8 and 16 seqs, then what is left");
@@ -1081,7 +1152,7 @@ mod tests {
         let ask = |types: &[&str]| {
             let types: Vec<String> = types.iter().map(|&t| t.to_owned()).collect();
             let page = log
-                .worker_events_page(ME, None, Some(&types), 100, PAGE_BYTES)
+                .worker_events_page(ME, ALL, Some(&types), 100, PAGE_BYTES)
                 .unwrap();
             page.events.iter().map(|e| e.seq).collect::<Vec<_>>()
         };
@@ -1109,7 +1180,7 @@ mod tests {
         );
         append(&mut log, 2, "agent_tool_result", &payload.to_string());
         let page = log
-            .worker_events_page(ME, None, None, 10, PAGE_BYTES)
+            .worker_events_page(ME, ALL, None, 10, PAGE_BYTES)
             .unwrap();
         let cut = &page.events[1].payload;
         let text = cut["content"].as_str().unwrap();
@@ -1909,9 +1980,15 @@ mod tests {
         drop(log);
 
         let log = EventLog::open_readonly(&path).unwrap();
-        let page = |worker, before| {
-            log.worker_events_page(worker, before, None, 5000, PAGE_BYTES)
-                .unwrap()
+        let page = |worker, before: Option<u64>| {
+            log.worker_events_page(
+                worker,
+                0..before.unwrap_or(u64::MAX),
+                None,
+                5000,
+                PAGE_BYTES,
+            )
+            .unwrap()
         };
         let print = |name: &str, run: &dyn Fn() -> String| {
             let mut said = String::new();

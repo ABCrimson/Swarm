@@ -41,6 +41,7 @@ use std::time::Duration;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::task::JoinError;
 use uuid::Uuid;
 
 use crate::Paths;
@@ -448,9 +449,23 @@ pub(crate) const LOG_PATIENCE: Duration = Duration::from_secs(10);
 /// What a read that found no place answers.
 pub(crate) const TOO_MANY_READS: &str = "Too Many Reads Are Running. Try Again.";
 
-/// A place among `reads`. The permit goes into the blocking closure: a caller
-/// who left does not free a place whose thread still works.
-pub(crate) async fn read_place(
+/// Runs `read` on a blocking thread, in a place among `reads`. The permit goes
+/// with it: a caller who left does not free a place whose thread still works.
+pub(crate) async fn read_in_place<T: Send + 'static>(
+    reads: &'static Semaphore,
+    patience: Duration,
+    read: impl FnOnce() -> T + Send + 'static,
+) -> Result<Result<T, JoinError>, Value> {
+    let place = read_place(reads, patience).await?;
+    let reading = tokio::task::spawn_blocking(move || {
+        let _place = place;
+        read()
+    });
+    Ok(reading.await)
+}
+
+/// A place among `reads`.
+async fn read_place(
     reads: &'static Semaphore,
     patience: Duration,
 ) -> Result<SemaphorePermit<'static>, Value> {
@@ -505,6 +520,23 @@ mod tests {
             drop(held);
         });
         assert!(next.is_ok());
+    }
+
+    #[tokio::test]
+    async fn test_a_caller_who_leaves_does_not_free_the_place_of_a_read_that_goes_on() {
+        static ONE: Semaphore = Semaphore::const_new(1);
+        let (begun, has_begun) = tokio::sync::oneshot::channel();
+        let (end, ended) = std::sync::mpsc::channel::<()>();
+        let caller = tokio::spawn(read_in_place(&ONE, Duration::from_secs(10), move || {
+            begun.send(()).unwrap();
+            let _ = ended.recv();
+        }));
+        has_begun.await.unwrap();
+        caller.abort();
+        assert!(caller.await.unwrap_err().is_cancelled());
+        assert_eq!(ONE.available_permits(), 0, "its thread still works");
+        drop(end);
+        drop(ONE.acquire().await.unwrap());
     }
 
     #[tokio::test]

@@ -39,7 +39,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::{Ctx, GIT_READS, err_value, ok_value, parse_args, parse_uuid, read_place};
+use super::{Ctx, GIT_READS, err_value, ok_value, parse_args, parse_uuid, read_in_place};
 use crate::error::AppError;
 use crate::events::emitter::ShipStepStatus;
 use crate::events::{
@@ -636,17 +636,16 @@ async fn compare<T: serde::Serialize + Send + 'static>(
     read: impl FnOnce(&Path, &str) -> Result<T, AppError> + Send + 'static,
 ) -> Result<Value, Value> {
     let id = parse_uuid(worker_id).map_err(Value::String)?;
-    let place = read_place(&GIT_READS, READ_TIMEOUT).await?;
     let registry = ctx.registry.clone();
     let db_path = ctx.engine.db_path().map(Path::to_path_buf);
-    let answer = tokio::task::spawn_blocking(move || {
-        let _place = place;
+    let compare = move || {
         let (worktree, base) = worktree_of(&registry, db_path.as_deref(), id)?;
         read(&worktree, &base)
-    })
-    .await
-    .map_err(|e| task_panicked("compare", &e))?
-    .map_err(|e| err_value(&e))?;
+    };
+    let answer = read_in_place(&GIT_READS, READ_TIMEOUT, compare)
+        .await?
+        .map_err(|e| task_panicked("compare", &e))?
+        .map_err(|e| err_value(&e))?;
     ok_value(&answer)
 }
 

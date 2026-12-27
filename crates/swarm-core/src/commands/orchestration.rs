@@ -66,6 +66,8 @@ struct WorkerEventsArgs {
     #[serde(default)]
     before_seq: Option<u64>,
     #[serde(default)]
+    after_seq: Option<u64>,
+    #[serde(default)]
     types: Option<Vec<String>>,
     #[serde(default)]
     limit: Option<u32>,
@@ -73,15 +75,16 @@ struct WorkerEventsArgs {
     max_bytes: Option<usize>,
 }
 
-/// The newest page of one worker's persisted events before `beforeSeq`
-/// ([`EventLog::worker_events_page`]): at most `limit` rows (capped at
+/// The newest page of one worker's persisted events before `beforeSeq` and after
+/// `afterSeq` ([`EventLog::worker_events_page`]): at most `limit` rows (capped at
 /// [`PAGE_LIMIT`]) and `maxBytes` of payload (capped at [`PAGE_BYTES`]), and at
-/// least one event unless the time ran out first. An id the log does not know
-/// has only empty pages; the last one has nothing before it.
+/// least one event, if there is one, unless the time ran out first. An id the
+/// log does not know has only empty pages; the last one has nothing before it.
 pub async fn worker_events(ctx: Ctx, args: Value) -> Result<Value, Value> {
     let WorkerEventsArgs {
         worker_id,
         before_seq,
+        after_seq,
         types,
         limit,
         max_bytes,
@@ -100,20 +103,20 @@ pub async fn worker_events(ctx: Ctx, args: Value) -> Result<Value, Value> {
         });
     };
     let max_bytes = max_bytes.map_or(PAGE_BYTES, |bytes| bytes.min(PAGE_BYTES));
-    let place = super::read_place(&super::LOG_READS, super::LOG_PATIENCE).await?;
-    let page = tokio::task::spawn_blocking(move || {
-        let _place = place;
+    let seqs = after_seq.map_or(0, |after| after.saturating_add(1))..before_seq.unwrap_or(u64::MAX);
+    let read = move || {
         EventLog::open_readonly(&path)?.worker_events_page(
             worker,
-            before_seq,
+            seqs,
             types.as_deref(),
             clamp_limit(limit),
             max_bytes,
         )
-    })
-    .await
-    .map_err(|e| Value::String(e.to_string()))?
-    .map_err(|e| Value::String(e.to_string()))?;
+    };
+    let page = super::read_in_place(&super::LOG_READS, super::LOG_PATIENCE, read)
+        .await?
+        .map_err(|e| Value::String(e.to_string()))?
+        .map_err(|e| Value::String(e.to_string()))?;
     super::ok_value(&page)
 }
 
@@ -213,6 +216,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(rest["events"], json!([page["events"][0]]));
+        let after = json!({ "workerId": worker_id, "afterSeq": page["events"][0]["seq"] });
+        let newer = ask(after).await.unwrap();
+        assert_eq!(newer["events"], json!([page["events"][1]]));
+        assert_eq!(newer["nextBefore"], Value::Null);
     }
 
     #[tokio::test]

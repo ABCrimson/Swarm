@@ -222,7 +222,7 @@ any thread/task ──EventSink::emit / emit_with / emit_awaiting_seq──▶ o
   events queued behind it wait too ([Event Log Persistence](performance.md#event-log-persistence)).
 - **Replay:** `events_since(afterSeq, limit?)` returns persisted rows after a seq, ascending, capped at
   (and defaulting to) 5000 per call. Clients use it for gap backfill; `swarmd` for connection replay.
-- **One thread:** `worker_events(workerId, beforeSeq?, ...)` returns one worker's persisted rows, newest page
+- **One thread:** `worker_events(workerId, beforeSeq?, afterSeq?, ...)` returns one worker's persisted rows, newest page
   first, bounded in rows, bytes and time, with a tool result over 32 KiB cut and marked. The thread view uses it
   for a thread that began before the loaded log. No index names the worker, so it reads through the log and is
   never a read for each row of a list ([Reading One Thread](performance.md#reading-one-thread)).
