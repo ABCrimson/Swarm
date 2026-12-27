@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  asksUnder,
   countdown,
   isAsleep,
+  isPutAway,
+  newestOf,
   nextNeeding,
   nextWake,
   projectNames,
@@ -236,6 +239,43 @@ describe("a thread that sleeps", () => {
       { settledAt: NOW + 50 },
     );
     expect(asleep(rowOf("a", "idle", {}, seen), NOW, settled)).toBe(true);
+  });
+
+  it("sleeps, and stays put away, with a sub-agent that failed after its own last word", () => {
+    const wrong = rowOf("child", "failed", { parent: "a", lastSeq: ended, lastAt: NOW + 60_000 });
+    const put = (facts: Partial<ThreadFacts>, family: StatusKind = "failed") => {
+      const row = rowOf("a", family, { ...rests, children: ["child"], lastSeq: 1 }, facts);
+      return { row, rows: new Map([row, wrong].map((one) => [one.id, one])) };
+    };
+    const { row, rows } = put({});
+    const { seq, at } = newestOf(row, rows);
+    expect([seq, at]).toEqual([ended, NOW + 60_000]);
+    // By its own last word alone it would say that it sleeps, and stand in Needs You.
+    const own = put({ snoozedUntil: NOW + 3_600_000, seenSeq: row.lastSeq });
+    expect(isAsleep(own.row, own.rows, NOW)).toBe(false);
+    // What brings it back is asked by the end of its turn, also where the row has heard of nothing so late.
+    const unheard = {
+      ...wrong,
+      lastSeq: 1,
+      lastAt: NOW,
+      status: { ...wrong.status, since: NOW + 9 },
+    };
+    expect(newestOf(unheard, new Map())).toEqual({ seq: ended, at: NOW + 9 });
+    const slept = put({ snoozedUntil: NOW + 3_600_000, seenSeq: seq });
+    expect(isAsleep(slept.row, slept.rows, NOW)).toBe(true);
+    // One that was put away has the state of its own again (`countsFor`, threads.ts).
+    const settled = put({ settledAt: at }, "idle");
+    expect(isPutAway(settled.row, settled.rows)).toBe(true);
+  });
+
+  it("knows that one further down asks, under a thread that was put away", () => {
+    const row = rowOf("a", "idle", { children: ["b"] }, { settledAt: NOW });
+    const between = rowOf("b", "idle", { parent: "a", children: ["c"] });
+    const asks = rowOf("c", "needs_you", { parent: "b" });
+    const rows = new Map([row, between, asks].map((one) => [one.id, one]));
+    expect(asksUnder(row, rows)).toBe(true);
+    expect(isPutAway(row, rows)).toBe(false);
+    expect(asksUnder(row, new Map([["a", row]]))).toBe(false);
   });
 
   it("does not wake for one that stands beside it", () => {

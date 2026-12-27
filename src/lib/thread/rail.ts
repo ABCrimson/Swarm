@@ -90,6 +90,37 @@ export const isAsleep = (
   now: number,
 ): boolean => awayAs(row, withAllUnder(row.id, rows), now) === "snoozed";
 
+/** Whether a thread is put away as settled: it stands in the list again once one under it asks, or failed since. */
+export const isPutAway = (row: ThreadRow, rows: ReadonlyMap<string, ThreadRow>): boolean =>
+  awayAs(row, withAllUnder(row.id, rows), 0) === "settled";
+
+/** Whether the thread or one that stands under it waits for an answer. */
+export const asksUnder = (row: ThreadRow, rows: ReadonlyMap<string, ThreadRow>): boolean =>
+  [row, ...withAllUnder(row.id, rows)].some(({ status }) => status.kind === "needs_you");
+
+/**
+ * How far the log goes for a thread and for all that stand under it: `seq` is what is seen of a thread that
+ * is put to sleep, and one is settled no earlier than `at`. With less than that, something that is over
+ * already brings it back: a sub-agent can fail after its parent said its last word, and the server's clock
+ * can be ahead of this one.
+ */
+export function newestOf(
+  row: ThreadRow,
+  rows: ReadonlyMap<string, ThreadRow>,
+): { readonly seq: number; readonly at: number } {
+  const family = [row, ...withAllUnder(row.id, rows)];
+  return {
+    seq: Math.max(
+      ...family.map(({ status, lastSeq }) =>
+        status.kind === "failed" || status.kind === "limited"
+          ? Math.max(lastSeq, status.turn.endSeq ?? status.turn.lastSeq)
+          : lastSeq,
+      ),
+    ),
+    at: Math.max(...family.flatMap(({ status, lastAt }) => [status.since, lastAt])),
+  };
+}
+
 /** The next time at which a sleeping thread wakes by itself. */
 export function nextWake(rows: Iterable<ThreadRow>, now: number): number | null {
   let next = Number.POSITIVE_INFINITY;
