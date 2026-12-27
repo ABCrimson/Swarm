@@ -853,7 +853,8 @@ Nothing in the repository is obeyed or written: see [Reading A Worktree](archite
 | `baseCommit` | `string`         | The commit the worktree began at |
 | `headCommit` | `string \| null` | The commit it is at now; `null` on a branch that has none |
 | `files`      | `ChangedFile[]`  | By path, at most 2000 |
-| `truncated`  | `boolean`        | `true` when more files differ, or may differ, than are listed: there were more than 2000, git's listing went over 4 MiB, or the untracked files could not be listed in 15 s (or in half of the time that was left, when that is less) |
+| `notCompared` | `NotCompared[]` | What may differ and was not looked at, by path, at most 2000: `{ path, why }`. It names each submodule whose folder is not empty, with `why` `A Submodule, With A History Of Its Own` |
+| `truncated`  | `boolean`        | `true` when more files differ, or may differ, than are listed: there were more than 2000 of either list, git's listing went over 4 MiB, or the untracked files could not be listed in 15 s (or in half of the time that was left, when that is less) |
 
 **`ChangedFile` object:**
 
@@ -875,13 +876,13 @@ Nothing in the repository is obeyed or written: see [Reading A Worktree](archite
 | `Larger Than 5 MB` | is over 5 MiB, now or at the base |
 | `SWARM Configuration File` | is an untracked `.claude/settings.json` |
 | `Nested Git Repository` | is an untracked directory with a repository of its own (its `path` ends in `/`) |
-| `A Submodule, With A History Of Its Own` | is a submodule, listed when it was added, removed or is at another commit; what was edited inside it is not looked at |
+| `A Submodule, With A History Of Its Own` | is a submodule, listed when the index has another commit for it than the base, when one of the two does not have it, when it is unmerged, or when its folder is gone. Its folder is not looked into: see `notCompared` |
 | `Kept By A Git Filter, Which Is Not Run Here` | has a `filter` attribute, as with Git LFS |
 | `Behind A Link, Which Is Not Followed` | is below a directory that is a symbolic link or a junction |
 | `Its Name Cannot Be Shown Exactly` | has a name that is not UTF-8 |
 | `Too Many Files Changed To Rule Out A Renamed Credential` | is new, and could be a renamed credential: one was deleted and git did not compare it with every new file, or git's listing was cut |
 
-**What an empty `files` does not say.** Ignored files are not looked at. A file that was rewritten with the same length and given its old modification time counts as unchanged, as it does for `git status`. A read that could not be finished is never an empty list: it is an error, or `truncated` is `true`.
+**What an empty `files` does not say.** Whether the folder of a submodule is at the commit that the index has for it is not known, because only the submodule's own repository could say it, and that can be on another machine: `notCompared` names these. Ignored files are not looked at. A file that was rewritten with the same length and given its old modification time counts as unchanged, as it does for `git status`. A read that could not be finished is never an empty list: it is an error, or `truncated` is `true`.
 
 **Errors:** plain strings.
 
@@ -933,7 +934,7 @@ Read-only: the patch of one file that [`worker_changes`](#worker_changes) lists,
 | Error | When |
 |-------|------|
 | `This File Does Not Differ From Where The Thread Began.` | The list has no such path |
-| `Not Shown: <reason>.` | The file is withheld, with a reason of the table above |
+| `Not Shown: <reason>.` | The file is withheld, with a reason of the table above, or `notCompared` names the path |
 | `Not Shown: Too Many Files Changed To Find It.` | The path was not found, and the listing was cut |
 | `Not Shown: It Is No Longer A File Of This Worktree.` | What stands at the path now is no file that can be opened |
 

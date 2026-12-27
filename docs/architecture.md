@@ -436,7 +436,14 @@ git directory.
 - **The repository itself is asked** only where it is, for `HEAD`, for its object format and for those
   settings. No such question loads its index, because loading one can fetch a missing object, by a program
   that the configuration names. `git/index_file.rs` reads what has to be known of the index: the shared part
-  of a split one, and that no entry's name leads out of the worktree. An index with such a name is refused.
+  of a split one, that no entry's name leads out of the worktree (an index with such a name is refused), and
+  which entries are submodules.
+- **No other repository in the worktree is looked into.** To compare a submodule git opens the `.git` in its
+  folder, which can lead to another machine; on Windows that offers the user's login there, and no option of
+  `git diff` stops it. So every submodule is marked "assume unchanged" in the private index, a file that is a
+  folder now is taken out of it, and `GIT_COMMON_DIR` names the private directory. What the index says of a
+  submodule is still compared. Whether its folder is at that commit is not known, so the answer names it under
+  `notCompared` unless the folder is empty.
 - **Git never opens the worktree's file for the text that is shown.** `git/inside.rs` opens it without
   following a link anywhere in its path, and git gets its bytes on standard input. On
   Windows a short name (`ENV~1`) does not find the file it belongs to. A client's path is only compared with
@@ -448,8 +455,14 @@ git directory.
 
 Not covered:
 
-- Git follows the worktree's `.git` file, the repository's `objects/info/alternates` and the files its
-  configuration includes to wherever they lead.
+- Git goes to wherever the repository's own files lead it, also to another machine: the worktree's `.git` file,
+  the `commondir` of its git directory, `objects/info/alternates` and those of the alternates, the files that
+  its configuration includes and that these include, and a link in the place of any of them.
+- On Windows a symbolic link in the worktree can lead to a directory of another machine, if the user may make
+  one. Git goes through it for the `.gitattributes` below a directory of the base or of the index that is such
+  a link now, and for an untracked folder whose `.git` is one or names a path through one.
+- A program that runs at the same time can put a folder with a `.git` in the place of a file after the private
+  index was refreshed. Git then looks there.
 - A secret under a plain name is shown when it is a copy of or a hard link to a denied file, when it was
   renamed and more than half rewritten, or when the denied file was not in the commit the thread began at.
 - Ignored files are not listed. A file rewritten with the same length and its old modification time counts

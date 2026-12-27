@@ -1,6 +1,6 @@
 //! What must be known of a worktree's index before git loads it, read from the
-//! index file: which other file it is a part of, and that it names no file
-//! outside the worktree.
+//! index file: which other file it is a part of, that it names no file outside
+//! the worktree, and which of its entries are submodules.
 //!
 //! Git can be asked (`git rev-parse --shared-index-path`), but it loads the
 //! index to answer, and loading one can start a program that the repository
@@ -27,12 +27,29 @@ const STAT: usize = 40;
 /// The longest object id, that of SHA-256.
 const MAX_OID: usize = 32;
 
+/// The flag of an entry that says that git takes it for unchanged and does not
+/// look at what stands there ("assume valid").
+pub(super) const ASSUME_VALID: u16 = 0x8000;
+
 /// The flag of an entry that says that 16 more flags follow.
 const EXTENDED: u16 = 0x4000;
 
 /// The bits of an entry's flags that hold the length of its path, and the
 /// value that they hold when it is that long or longer.
 const PATH_LEN: u16 = 0x0FFF;
+
+/// The bits of an entry's flags that say which side of a merge it is.
+const STAGE: u16 = 0x3000;
+
+/// The bits of an entry's mode that say what it is, and what they are for a
+/// submodule and for a folder of a sparse index.
+const KIND: u32 = 0o170_000;
+const SUBMODULE: u32 = 0o160_000;
+const SPARSE_FOLDER: u32 = 0o040_000;
+
+/// The most that the paths which [`submodules`] gives may take together. In
+/// version 4 a short entry can stand for a long path.
+const MAX_NAMED: usize = 16 * 1024 * 1024;
 
 /// The longest path that is taken. No system opens a longer one: the most is
 /// Windows' 32,767 UTF-16 units, each of up to three bytes here.
@@ -49,6 +66,73 @@ pub(super) fn shared_part(
     bytes: u64,
     oid_len: usize,
 ) -> io::Result<Option<String>> {
+    walk(file, bytes, oid_len, |_, _| Ok(()))
+}
+
+/// What an entry says beside its path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Entry {
+    mode: u32,
+    pub(super) flags: u16,
+    /// Where in the file its flags are: two bytes, the higher one first.
+    pub(super) flags_at: u64,
+}
+
+/// What of an index has to be looked at apart from git.
+#[derive(Debug, Default)]
+pub(super) struct Listed {
+    /// Every entry that is a submodule, with its path.
+    pub(super) submodules: Vec<(Vec<u8>, Entry)>,
+    /// The other paths that have a line feed, which a list of lines cannot name.
+    pub(super) with_line_feed: Vec<Vec<u8>>,
+}
+
+/// The submodules of the index `file`, for which all is as for
+/// [`shared_part`]. It is an error too when it does not hold every entry
+/// itself: when it is split, or has one entry for a whole folder. And when its
+/// entries are not in order, because git then does not find one by its path.
+pub(super) fn submodules(file: impl BufRead, bytes: u64, oid_len: usize) -> io::Result<Listed> {
+    let mut listed = Listed::default();
+    let mut room = MAX_NAMED;
+    let mut before = (Vec::new(), 0);
+    let shared = walk(file, bytes, oid_len, |path, entry| {
+        let stage = entry.flags & STAGE;
+        if (path, stage) <= (before.0.as_slice(), before.1) {
+            return Err(malformed("its entries are not in order"));
+        }
+        path.clone_into(&mut before.0);
+        before.1 = stage;
+        let kind = entry.mode & KIND;
+        if kind == SPARSE_FOLDER {
+            return Err(malformed("it has one entry for a whole folder"));
+        }
+        if kind != SUBMODULE && !path.contains(&b'\n') {
+            return Ok(());
+        }
+        room = room
+            .checked_sub(path.len())
+            .ok_or_else(|| malformed("it has too many submodules"))?;
+        if kind == SUBMODULE {
+            listed.submodules.push((path.to_vec(), entry));
+        } else {
+            listed.with_line_feed.push(path.to_vec());
+        }
+        Ok(())
+    })?;
+    match shared {
+        None => Ok(listed),
+        Some(_) => Err(malformed("it is a part of another one")),
+    }
+}
+
+/// Reads the index `file` and gives `each` its entries; what it returns is
+/// [`shared_part`]'s.
+fn walk(
+    file: impl BufRead,
+    bytes: u64,
+    oid_len: usize,
+    mut each: impl FnMut(&[u8], Entry) -> io::Result<()>,
+) -> io::Result<Option<String>> {
     // The checksum is as long as an object id.
     let content = bytes
         .checked_sub(oid_len as u64)
@@ -63,7 +147,16 @@ pub(super) fn shared_part(
     }
     let mut path = Vec::new();
     for _ in 0..number(index)? {
-        pass_entry(index, version, oid_len, &mut path)?;
+        let (mode, flags, left) = pass_entry(index, version, oid_len, &mut path)?;
+        let flags_at = content - left;
+        each(
+            &path,
+            Entry {
+                mode,
+                flags,
+                flags_at,
+            },
+        )?;
     }
 
     let mut shared = None;
@@ -92,14 +185,19 @@ pub(super) fn shared_part(
 }
 
 /// Passes over one entry. `path` is that of the entry before it, with a part of
-/// which the path starts in version 4, and becomes that of this one.
+/// which the path starts in version 4, and becomes that of this one. Returns its
+/// mode, its flags, and what was left of the index before them.
 fn pass_entry(
     index: &mut Take<impl BufRead>,
     version: u32,
     oid_len: usize,
     path: &mut Vec<u8>,
-) -> io::Result<()> {
-    index.read_exact(&mut [0; STAT + MAX_OID][..STAT + oid_len])?;
+) -> io::Result<(u32, u16, u64)> {
+    let mut stat = [0; STAT + MAX_OID];
+    index.read_exact(&mut stat[..STAT + oid_len])?;
+    // The times are four numbers, then come the device, the inode and the mode.
+    let mode = u32::from_be_bytes([stat[24], stat[25], stat[26], stat[27]]);
+    let left = index.limit();
     let flags = u16::from_be_bytes(array(index)?);
     let mut size = STAT + oid_len + 2;
     if flags & EXTENDED != 0 {
@@ -136,7 +234,7 @@ fn pass_entry(
         size += path.len() + 1;
         skip(index, (size.next_multiple_of(8) - size) as u64)?;
     }
-    Ok(())
+    Ok((mode, flags, left))
 }
 
 /// Whether `path` can be a file outside the worktree: it has a part `..`, or it
@@ -319,6 +417,113 @@ mod tests {
                 git_in(&base, &["add", &new]);
             }
         }
+    }
+
+    /// A flag that is set where it says makes git say the same of the same entries.
+    #[test]
+    fn test_it_finds_the_submodules_and_their_flags_where_git_does() {
+        for (format, oid_len) in [("sha1", SHA1), ("sha256", SHA256)] {
+            let (base, _guard) = temp_dir("index-modules");
+            let format = format!("--object-format={format}");
+            git_in(&base, &["init", "-b", "main", &format]);
+            write_file(&base, "a.txt", "one\n");
+            git_in(&base, &["add", "."]);
+            let oid = "ab".repeat(oid_len);
+            for name in ["dir/sub", "dir/submodule", "z"] {
+                let link = format!("160000,{oid},{name}");
+                git_in(&base, &["update-index", "--add", "--cacheinfo", &link]);
+            }
+            for version in ["2", "3", "4"] {
+                git_in(&base, &["update-index", "--index-version", version]);
+                if version == "3" {
+                    // An entry with more flags makes it one of version 3.
+                    write_file(&base, "b.txt", "");
+                    git_in(&base, &["add", "--intent-to-add", "b.txt"]);
+                    git_in(&base, &["update-index", "--skip-worktree", "dir/sub"]);
+                }
+                let path = base.join(".git/index");
+                let mut index = fs::read(&path).unwrap();
+                assert_eq!(index[7].to_string(), version);
+                let listed = submodules(&index[..], index.len() as u64, oid_len).unwrap();
+                let names: Vec<_> = listed.submodules.iter().map(|(name, _)| name).collect();
+                assert_eq!(names, ["dir/sub", "dir/submodule", "z"].map(str::as_bytes));
+                for (name, entry) in listed.submodules {
+                    let at = usize::try_from(entry.flags_at).unwrap();
+                    assert_eq!(index[at..at + 2], entry.flags.to_be_bytes(), "{name:?}");
+                    index[at..at + 2].copy_from_slice(&(entry.flags | ASSUME_VALID).to_be_bytes());
+                }
+                fs::write(&path, index).unwrap();
+                // A small letter says "assume unchanged".
+                let said = git_in(&base, &["ls-files", "-v"]).stdout_trimmed();
+                let marked: Vec<&str> = said
+                    .lines()
+                    .filter(|line| line.starts_with(|tag: char| tag.is_ascii_lowercase()))
+                    .map(|line| &line[2..])
+                    .collect();
+                assert_eq!(marked, ["dir/sub", "dir/submodule", "z"], "{said}");
+            }
+        }
+    }
+
+    /// `path` in version 2, with `mode` and the side `stage` of a merge.
+    fn staged(path: &str, mode: u32, stage: u8) -> Vec<u8> {
+        let mut entry = entry(SHA1, path, None, None);
+        entry[24..28].copy_from_slice(&mode.to_be_bytes());
+        entry[STAT + SHA1] |= stage << 4;
+        entry
+    }
+
+    /// Submodules that git could still look into are not passed over.
+    #[test]
+    fn test_an_index_that_does_not_have_its_submodules_is_refused() {
+        let list = |entries: &[Vec<u8>], rest: Vec<u8>| {
+            let parts = [entries, &[rest]].concat();
+            let count = u32::try_from(entries.len()).unwrap();
+            let index = index(2, count, SHA1, &parts);
+            submodules(&index[..], index.len() as u64, SHA1)
+        };
+        let file = |path| staged(path, 0o100_644, 0);
+        let sides = [1, 2, 3].map(|side| staged("m", SUBMODULE, side));
+        // Only the lower half of the mode's 32 bits counts for git.
+        let odd = [file("a\nb"), staged("l", 0xFFFF_0000 | SUBMODULE, 0)];
+        let good = list(&[&odd[..], &sides].concat(), Vec::new()).unwrap();
+        let names: Vec<_> = good.submodules.iter().map(|(name, _)| &name[..]).collect();
+        assert_eq!(names, [b"l", b"m", b"m", b"m"]);
+        assert_eq!(good.with_line_feed, [b"a\nb"]);
+
+        for (what, entries, rest) in [
+            ("two paths", vec![file("b"), file("a")], Vec::new()),
+            ("a path twice", vec![file("a"), file("a")], Vec::new()),
+            (
+                "two sides",
+                [&sides[1..2], &sides[..1]].concat(),
+                Vec::new(),
+            ),
+            ("a folder", vec![staged("a/", SPARSE_FOLDER, 0)], Vec::new()),
+            ("a part", vec![file("a")], extension(b"link", &[1; SHA1])),
+        ] {
+            assert!(list(&entries, rest).is_err(), "{what}");
+        }
+
+        // Each takes all of the long path but its last byte from the one before.
+        let long = "x".repeat(MAX_PATH - 1);
+        let many = |count: u8| {
+            let entries: Vec<Vec<u8>> = (0..count)
+                .map(|at| {
+                    let (path, takes) = if at == 0 { (&long[..], 0) } else { ("", 1) };
+                    let mut entry = entry(SHA1, path, None, Some(&[takes]));
+                    entry.insert(entry.len() - 1, at + 1);
+                    entry[24..28].copy_from_slice(&SUBMODULE.to_be_bytes());
+                    entry[STAT + SHA1..STAT + SHA1 + 2].copy_from_slice(&PATH_LEN.to_be_bytes());
+                    entry
+                })
+                .collect();
+            let index = index(4, count.into(), SHA1, &entries);
+            submodules(&index[..], index.len() as u64, SHA1)
+        };
+        let most = u8::try_from(MAX_NAMED / MAX_PATH).unwrap();
+        assert_eq!(many(most).unwrap().submodules.len(), usize::from(most));
+        assert!(many(most + 1).is_err(), "a small file with long names");
     }
 
     /// Whatever is cut off, and whatever length or count is a lie, it is refused.

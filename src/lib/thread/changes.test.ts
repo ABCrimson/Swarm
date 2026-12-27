@@ -35,6 +35,7 @@ describe("workerChanges and workerFileDiff", () => {
     baseCommit: "a".repeat(40),
     headCommit: null,
     files: [FILE],
+    notCompared: [{ path: "vendor/lib", why: "A Submodule, With A History Of Its Own" }],
     truncated: true,
   };
 
@@ -64,10 +65,13 @@ describe("workerChanges and workerFileDiff", () => {
     await expect(workerChanges(WORKER_UUID)).rejects.toBe(gone);
   });
 
-  it("refuses an answer without its list, which would read as nothing changed", async () => {
-    vi.mocked(tauriInvoke).mockResolvedValueOnce({ ...CHANGES, files: undefined });
-    await expect(workerChanges(WORKER_UUID)).rejects.toThrow(
-      "Worker Changes Returned An Unexpected Shape.",
-    );
-  });
+  it.each(["files", "notCompared"])(
+    "refuses an answer without its %s, which would read as nothing changed",
+    async (list) => {
+      vi.mocked(tauriInvoke).mockResolvedValueOnce({ ...CHANGES, [list]: undefined });
+      await expect(workerChanges(WORKER_UUID)).rejects.toThrow(
+        "Worker Changes Returned An Unexpected Shape.",
+      );
+    },
+  );
 });

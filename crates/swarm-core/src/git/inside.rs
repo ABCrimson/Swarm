@@ -39,8 +39,8 @@ pub(super) enum Found {
     File { file: File, bytes: u64 },
     /// A symbolic link or a junction: where it points, as text. It is not followed.
     Link { target: String },
-    /// A directory.
-    Directory,
+    /// A directory. One that cannot be listed is not called empty.
+    Directory { is_empty: bool },
     /// Nothing.
     Gone,
 }
@@ -241,7 +241,7 @@ fn at(parts: &[&str]) -> String {
 mod system {
     use std::os::fd::{AsFd, OwnedFd};
 
-    use rustix::fs::{CWD, Mode, OFlags, openat, readlinkat};
+    use rustix::fs::{CWD, Dir, Mode, OFlags, openat, readlinkat};
     use rustix::io::Errno;
 
     use super::{Blocked, File, Found, Path, at, io};
@@ -307,7 +307,14 @@ mod system {
         };
         let meta = file.metadata()?;
         if meta.is_dir() {
-            Ok(Found::Directory)
+            Ok(Found::Directory {
+                is_empty: Dir::read_from(&file).is_ok_and(|mut entries| {
+                    entries.all(|entry| {
+                        entry
+                            .is_ok_and(|entry| matches!(entry.file_name().to_bytes(), b"." | b".."))
+                    })
+                }),
+            })
         } else if meta.is_file() {
             Ok(Found::File {
                 file,
@@ -362,7 +369,9 @@ mod system {
             Ok(meta) if meta.is_symlink() => Found::Link {
                 target: fs::read_link(&path)?.to_string_lossy().into_owned(),
             },
-            Ok(meta) if meta.is_dir() => Found::Directory,
+            Ok(meta) if meta.is_dir() => Found::Directory {
+                is_empty: fs::read_dir(&path).is_ok_and(|mut entries| entries.next().is_none()),
+            },
             Ok(_) => match open_itself(&path) {
                 Ok(file) => {
                     let meta = file.metadata()?;
@@ -446,7 +455,8 @@ mod tests {
                 String::from_utf8(read_at_most(&mut file, 1000).unwrap().unwrap()).unwrap()
             }
             Ok(Found::Link { target }) => format!("link to {target}"),
-            Ok(Found::Directory) => "directory".to_owned(),
+            Ok(Found::Directory { is_empty: false }) => "directory".to_owned(),
+            Ok(Found::Directory { is_empty: true }) => "empty directory".to_owned(),
             Ok(Found::Gone) => "gone".to_owned(),
             Err(Blocked::BehindLink { at }) => format!("behind {at}"),
             Err(blocked) => format!("{blocked:?}"),
@@ -459,6 +469,8 @@ mod tests {
         assert_eq!(text(find(&root, "dir/a.txt")), "inside\n");
         assert_eq!(text(find(&root, "--output=x")), "dash\n");
         assert_eq!(text(find(&root, "dir")), "directory");
+        std::fs::create_dir(root.join("empty")).unwrap();
+        assert_eq!(text(find(&root, "empty")), "empty directory");
         assert_eq!(text(find(&root, "dir/none.txt")), "gone");
         assert_eq!(text(find(&root, "none/a.txt")), "gone");
         assert_eq!(text(find(&root, "dir/a.txt/below")), "gone");
