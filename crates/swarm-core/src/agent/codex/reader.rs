@@ -454,7 +454,8 @@ fn write_call(
 /// written all the same: a turn can leave a command running, and what became of
 /// it is told nowhere else. A call that Codex did not start is written before its
 /// end: of two commands that a response gives one id it starts one and completes
-/// both. A patch that ends is the one with the same changes, and never another.
+/// both. A patch that ends is the one with the same changes, and never another; if
+/// the same completion has ended one before, it may run on ([`Inner::lingering`]).
 fn on_item_completed(shared: &Shared, notification: ItemNotification) {
     if !shared.is_own_thread(&notification.thread_id) {
         return;
@@ -467,11 +468,12 @@ fn on_item_completed(shared: &Shared, notification: ItemNotification) {
     let digest = completion_digest(&turn_id, &raw);
     let deed = deed_of(&item);
     let mut inner = shared.state.lock();
-    let end_call =
-        |inner: &mut Inner| tool_id(&item).and_then(|id| inner.end_call(&turn_id, id, &deed));
+    let end_call = |inner: &mut Inner, again| {
+        tool_id(&item).and_then(|id| inner.end_call(&turn_id, id, &deed, again))
+    };
     if is_over(shared, &inner, &turn_id) {
         if !inner.over
-            && let Some(from) = end_call(&mut inner)
+            && let Some(from) = end_call(&mut inner, false)
             && let Some(result) = tool_result(shared, &turn_id, &item, raw)
         {
             shared.sink.emit_with(result, from);
@@ -482,9 +484,8 @@ fn on_item_completed(shared: &Shared, notification: ItemNotification) {
     }
     let id = raw.get("id").and_then(Value::as_str);
     let completed = id.and_then(|id| inner.blocks.completed.get(id));
-    if completed.is_some_and(|digests| digests.contains(&digest))
-        && !tool_id(&item).is_some_and(|id| inner.runs_call(&turn_id, id, &deed))
-    {
+    let again = completed.is_some_and(|digests| digests.contains(&digest));
+    if again && !tool_id(&item).is_some_and(|id| inner.runs_call(&turn_id, id, &deed)) {
         tracing::warn!(worker_id = %shared.worker_id, %turn_id, "codex adapter: an item completed again, dropped");
         return;
     }
@@ -545,7 +546,7 @@ fn on_item_completed(shared: &Shared, notification: ItemNotification) {
         | Item::FileChange { .. }
         | Item::McpToolCall { .. }
         | Item::DynamicToolCall { .. } => {
-            if end_call(&mut inner).is_none()
+            if end_call(&mut inner, again).is_none()
                 && let Some(call) = tool_call(&item)
             {
                 write_call(shared, &inner, &turn_id, call);
@@ -881,8 +882,9 @@ fn write_asked_call(
 
 /// The patch that `request`, a question of this thread about one, means: the
 /// changes of the patch that runs under its item id, or `None` when none does.
-/// Several that would all do the same are as one. An error when they would not:
-/// nothing in the question tells which of them it is about.
+/// Several that would all do the same are as one, and one that only may run counts.
+/// An error when they would not: nothing in the question tells which of them it is
+/// about.
 fn asked_patch<'a>(
     inner: &'a Inner,
     request: &ApprovalRequest,

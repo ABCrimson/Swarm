@@ -283,6 +283,10 @@ pub(super) struct Inner {
     /// The tool calls in the log that have no result there, in its order. Codex
     /// can end one long after its turn.
     pub(super) running_calls: Vec<RunningCall>,
+    /// The patches whose result is in the log and that may run all the same: the
+    /// completion that ended each had ended an equal one before it. Either both
+    /// ended in the same millisecond, or the line came twice.
+    pub(super) lingering: Vec<RunningCall>,
     /// The places where an answer could reach the wrong call, each with how many
     /// questions were declined there whose calls have not completed. Until all
     /// have, another question there may still get an answer to one of those.
@@ -338,6 +342,7 @@ impl Inner {
             blocks: BlockIndex::default(),
             streaming: Vec::new(),
             running_calls: Vec::new(),
+            lingering: Vec::new(),
             contested: HashMap::new(),
             usage: None,
             turn_error: None,
@@ -449,18 +454,25 @@ impl Inner {
     }
 
     /// Takes the newest such call out, because its result is here, and returns
-    /// the cause its row names. A result that is of none of them ends none.
+    /// the cause its row names. A result that is of none of them ends none. One that
+    /// comes `again` leaves a patch among those that may run ([`Self::lingering`]).
     pub(super) fn end_call(
         &mut self,
         turn_id: &str,
         item_id: &str,
         deed: &Deed,
+        again: bool,
     ) -> Option<Provenance> {
         let at = self.running(turn_id, item_id, deed)?;
-        Some(self.running_calls.remove(at).from)
+        let call = self.running_calls.remove(at);
+        let from = call.from.clone();
+        if again && matches!(call.deed, Deed::Patch(_)) {
+            self.lingering.push(call);
+        }
+        Some(from)
     }
 
-    /// The changes of each patch that runs under `item_id` in `turn_id`.
+    /// The changes of each patch that runs, or may run, under `item_id` in `turn_id`.
     pub(super) fn running_patches(
         &self,
         turn_id: &str,
@@ -468,6 +480,7 @@ impl Inner {
     ) -> impl Iterator<Item = &Value> {
         self.running_calls
             .iter()
+            .chain(&self.lingering)
             .filter(move |call| call.turn_id == turn_id && call.item_id == item_id)
             .filter_map(|call| match &call.deed {
                 Deed::Patch(changes) => changes.as_ref(),
@@ -479,6 +492,7 @@ impl Inner {
     /// only a question needs. The calls themselves can still end.
     pub(super) fn release_turn(&mut self, turn_id: &str) {
         self.contested.retain(|slot, _| slot.turn_id != turn_id);
+        self.lingering.retain(|call| call.turn_id != turn_id);
         for call in &mut self.running_calls {
             if let Deed::Patch(changes) = &mut call.deed
                 && call.turn_id == turn_id
