@@ -134,6 +134,14 @@ export function useThreadTurns(thread: string): ThreadTurns {
   if (current !== known) setKnown(current);
 
   const spawn = spawnOf(recording);
+  // Its worker can leave the list before anybody reads that far.
+  const part = read.status === "ready" && !read.loadingEarlier && spawn === null ? read.from : null;
+  useEffect(() => {
+    if (part === null) return;
+    void history.tell().then((told) => {
+      if (told !== null) noteBeginning(thread, told);
+    });
+  }, [history, thread, part]);
   const why = state.earlierError ?? (passed === thread ? null : (read.error ?? read.earlierError));
   return {
     turns: current.turns,

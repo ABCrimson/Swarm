@@ -138,14 +138,21 @@ function world(seed: number) {
     }
   };
 
-  const page = (of: string, before: number, after: number): WorkerEventsPage => {
+  const page = (
+    of: string,
+    before: number,
+    after: number,
+    types: readonly string[] | undefined,
+  ): WorkerEventsPage => {
     const asOfSeq = log.at(-1)?.seq ?? 0;
     const above = Math.min(before, asOfSeq + 1);
     const mine = log.filter((event) => ownerOf(event) === of);
     const begun = mine.find(({ type }) => type === "worker_spawned")?.seq ?? 0;
     const lowest = Math.max(after + 1, begun);
     const from = Math.max(lowest, above - reach);
-    const all = mine.filter(({ seq }) => seq >= from && seq < above);
+    const all = mine.filter(
+      ({ seq, type }) => seq >= from && seq < above && (types?.includes(type) ?? true),
+    );
     const events = all.slice(-pageSize).map(paged);
     const reached = events.length < all.length ? (events[0]?.seq ?? from) : Math.min(from, above);
     return { events, nextBefore: reached > lowest ? reached : null, asOfSeq };
@@ -154,11 +161,12 @@ function world(seed: number) {
     readonly workerId: string;
     readonly beforeSeq?: number;
     readonly afterSeq?: number;
+    readonly types?: readonly string[];
   }
   invoke.mockImplementation((_: string, args: Args) => {
-    const { workerId, beforeSeq = Number.POSITIVE_INFINITY, afterSeq = -1 } = args;
+    const { workerId, beforeSeq = Number.POSITIVE_INFINITY, afterSeq = -1, types } = args;
     const { promise, resolve, reject } = Promise.withResolvers<WorkerEventsPage>();
-    const read = page(workerId, beforeSeq, afterSeq);
+    const read = page(workerId, beforeSeq, afterSeq, types);
     calls.push({ answer: () => resolve(read), fail: () => reject("Event Log: disk I/O error") });
     return promise;
   });
