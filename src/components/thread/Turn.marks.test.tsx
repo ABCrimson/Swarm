@@ -32,6 +32,7 @@ const view = (turn: ThreadTurn, props: Partial<TurnProps> = {}) => (
     picked={null}
     way={false}
     since={null}
+    upTo={Number.POSITIVE_INFINITY}
     {...props}
   />
 );
@@ -83,6 +84,10 @@ describe("the marks of a turn", () => {
     expect(line()).toHaveTextContent(/^New Since \d\d:\d\d$/);
     expect(line()?.nextElementSibling).toHaveAttribute("data-seq", `${middle.seq}`);
     expect(container.querySelectorAll(".new-since")).toHaveLength(1);
+    // What came once it was open again is not counted.
+    const later = render(view(long, { seen, since: middle.at, upTo: middle.seq }));
+    expect(later.container.querySelector("button.fold")).toHaveTextContent(/(^|\D)1 New/);
+    later.unmount();
     // A time alone would be read as one of the day beside it.
     rerender(view(long, { seen, since: middle.at - 2 * DAY_MS }));
     expect(line()).toHaveTextContent(/^New Since \S+ \d+, \d\d:\d\d$/);

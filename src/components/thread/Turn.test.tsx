@@ -34,6 +34,7 @@ const show = (turn: ThreadTurn, props: Partial<TurnProps> = {}) =>
       picked={null}
       way={false}
       since={null}
+      upTo={null}
       {...props}
     />,
   );
@@ -365,6 +366,7 @@ describe("Turn", () => {
         picked={null}
         way={false}
         since={null}
+        upTo={null}
       />
     );
     const step = (seq: number) => document.querySelector<HTMLElement>(`[data-seq="${seq}"] button`);

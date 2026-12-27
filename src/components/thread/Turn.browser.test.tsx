@@ -69,6 +69,7 @@ beforeEach(async () => {
               picked={null}
               way={false}
               since={null}
+              upTo={null}
             />
           ))}
         </div>
@@ -121,7 +122,7 @@ it("says the day beside the column from 1,120 px on, under the request before, a
             <div className="turn-row">
               <Turn
                 {...{ turn, day, beside, status: null, root: null, partial: false }}
-                {...{ seen: null, picked: null, way: false, since: null }}
+                {...{ seen: null, picked: null, way: false, since: null, upTo: null }}
               />
             </div>
           </div>
@@ -465,7 +466,7 @@ it("draws the mark of a message on the line, whichever way its words run", () =>
         <div className="scroller">
           <Turn
             {...{ turn: asked, status: null, root: null, day: null, beside: false, partial: false }}
-            {...{ seen: null, picked: null, way: false, since: null }}
+            {...{ seen: null, picked: null, way: false, since: null, upTo: null }}
           />
         </div>,
       ),
@@ -596,7 +597,7 @@ it.each([900, 390])(
               <Turn
                 key={turn.id}
                 {...{ turn, status: null, root: null, day: null, beside: false, partial: false }}
-                {...{ seen: null, picked: null, way: false, since: null }}
+                {...{ seen: null, picked: null, way: false, since: null, upTo: null }}
               />
             ))}
           </div>

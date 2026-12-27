@@ -62,6 +62,8 @@ export interface TurnProps {
   readonly way: boolean;
   /** When the thread was last left, where what came since begins inside this turn; else null. */
   readonly since: number | null;
+  /** The newest event that had come when it was opened again: what comes under the eyes is not new. Null as `since`. */
+  readonly upTo: number | null;
   /** Whether a kill of its worker ended it, or kept it from beginning: its process did not end by itself. */
   readonly killed?: boolean;
   /** Whether it was another worker that killed it, and no person. */
@@ -567,6 +569,7 @@ export function Turn({
   picked,
   way,
   since,
+  upTo,
   killed = false,
   foreign = false,
   ended = false,
@@ -608,7 +611,7 @@ export function Turn({
   const askedSeq = turn.prompt?.seq ?? null;
   const sent = askedAt(turn);
   const isNew = ({ seq }: { readonly seq: number }): boolean =>
-    since !== null && seen !== null && seq > seen;
+    since !== null && seen !== null && upTo !== null && seq > seen && seq <= upTo;
   const dock = live && status?.kind === "needs_you" ? status.request : null;
   /** What is unseen, from top to bottom: rows, the question of the dock, the end, what was asked after it. */
   const firstNew =

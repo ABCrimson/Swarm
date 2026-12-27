@@ -239,7 +239,7 @@ export function pressed(distance: number, room: number, reach: number): number {
 /** What was there when the thread was last left, and what had come when it was opened again. */
 export interface Boundary {
   readonly seen: number;
-  /** When it was last left. */
+  /** When it was left with `seen` as its newest event. A later visit in which nothing came does not move it (`markSeen`). */
   readonly at: number;
   readonly upTo: number;
 }

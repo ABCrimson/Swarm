@@ -42,7 +42,10 @@ interface FactsStore {
    * changed since: what the server held when the change was saved.
    */
   readonly update: (id: string, change: FactChange) => () => void;
-  /** Called when a thread is left, never when it is opened. It only moves forward. */
+  /**
+   * Called when a thread is left, never when it is opened. It only moves forward: a visit in which
+   * nothing came writes nothing, and `seenAt` stays the time of the one that saw `seq` first.
+   */
   readonly markSeen: (id: string, seq: number, at: number) => void;
 }
 

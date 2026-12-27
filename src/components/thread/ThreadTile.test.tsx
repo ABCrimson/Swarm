@@ -318,6 +318,25 @@ describe("ThreadTile", () => {
       expect(news[0]?.closest("[data-turn]")).toHaveAttribute("data-turn", second.id);
     });
 
+    it("counts only what had come when the thread was opened, and not what comes under the eyes", () => {
+      const steps = second.items.filter(({ kind }) => kind === "step");
+      const [one, two, three] = steps;
+      if (one === undefined || two === undefined || three === undefined)
+        throw new Error("No steps");
+      /** The log and the thread as they were once `last` had come. */
+      const until = (last: number): ThreadRow => {
+        const events = threadEvents.filter(({ seq }) => seq <= last);
+        feed.state = { ...ready, recording: foldLog(events, NOW) };
+        return { ...left(one.seq - 1), lastSeq: last };
+      };
+      const news = () => screen.queryAllByText(/^\d+ New$/).map(({ textContent }) => textContent);
+      const { rerender } = render(view(until(two.seq)));
+      for (const last of [three.seq, second.turn.endSeq ?? 0]) {
+        rerender(view(until(last)));
+      }
+      expect(news()).toEqual(["2 New"]);
+    });
+
     it("waits until what was seen is read, and draws nothing in a thread that nobody left", () => {
       useThreadFacts.setState({ status: "loading" });
       const seen = third.turn.seq - 2;

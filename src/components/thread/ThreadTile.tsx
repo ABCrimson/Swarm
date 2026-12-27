@@ -249,10 +249,11 @@ interface Own {
   /** The turn in which an event is selected, and the event. */
   readonly pickedTurn: string | null;
   readonly pickedSeq: number | null;
-  /** The turn in which the unseen part begins, whether all of it is unseen, and when the thread was last left. */
+  /** The turn in which the unseen part begins, whether all of it is unseen, when the thread was last left, and the newest event that had come since. */
   readonly newTurn: string | null;
   readonly newWhole: boolean;
   readonly newAt: number | null;
+  readonly newUpTo: number | null;
 }
 
 const NOT_HERE: Own = {
@@ -261,6 +262,7 @@ const NOT_HERE: Own = {
   newTurn: null,
   newWhole: false,
   newAt: null,
+  newUpTo: null,
 };
 
 /** Some of the turns that follow each other. */
@@ -282,6 +284,7 @@ function Page({
   newTurn,
   newWhole,
   newAt,
+  newUpTo,
 }: Common &
   Own & {
     readonly page: TurnPage;
@@ -314,6 +317,7 @@ function Page({
           way={way}
           whole={newWhole && one.turn.id === newTurn}
           since={one.turn.id === newTurn ? newAt : null}
+          upTo={one.turn.id === newTurn ? newUpTo : null}
           status={one.turn.id === spoken ? status : null}
           killed={one.turn.id === killed || (unsent && neverRan(one.turn.turn))}
           foreign={foreign}
@@ -369,14 +373,14 @@ function Transcript({
       {pages.map((page, index) => {
         const holds = (id: string | null): boolean => page.some(({ turn }) => turn.id === id);
         const here = holds(spoken);
-        const { pickedTurn, pickedSeq, newTurn, newWhole, newAt } = own;
+        const { pickedTurn, pickedSeq, newTurn, newWhole, newAt, newUpTo } = own;
         return (
           <Page
             key={page[0]?.turn.id}
             {...common}
             {...NOT_HERE}
             {...(holds(pickedTurn) && { pickedTurn, pickedSeq })}
-            {...(holds(newTurn) && { newTurn, newWhole, newAt })}
+            {...(holds(newTurn) && { newTurn, newWhole, newAt, newUpTo })}
             page={page}
             last={index === pages.length - 1}
             spoken={here ? spoken : null}
@@ -584,6 +588,7 @@ export function ThreadTile({
               newTurn: fresh.turn,
               newWhole: fresh.whole,
               newAt: boundary?.at ?? null,
+              newUpTo: boundary?.upTo ?? null,
             }),
           }}
         />
