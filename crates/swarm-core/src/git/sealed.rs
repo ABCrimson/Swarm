@@ -8,7 +8,14 @@
 //! temp directory, with its own configuration, a copy of the worktree's index
 //! and the repository's objects behind it, and git runs there
 //! ([`Sealed::run`]). The repository itself is asked only where it is
-//! ([`locate`]) and four things more ([`ask`]), none of which starts a program.
+//! ([`locate`]) and three things more ([`ask`]): its `HEAD`, its object format
+//! and a few settings. None of these questions starts a program, and none loads
+//! the index there. Loading it can: in a partial clone git fetches an object
+//! that is missing, by a program that the configuration names, and a sparse
+//! index that is loaded in full needs trees. So the shared part of a split index
+//! is found in the copy ([`index_file`]) and not asked for. As a second lock the
+//! three questions and every run in the private directory are told to fetch
+//! nothing ([`NO_FETCH`]).
 //!
 //! Three doors stay shut that a configuration alone does not shut:
 //!
@@ -31,13 +38,14 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, DirBuilder, File};
-use std::io::{self, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use uuid::Uuid;
 
-use super::cli::{self, Bounded, Bounds, GitOutput, READ_TIMEOUT, SCAN_TIMEOUT, args_in};
+use super::cli::{self, Bounded, Bounds, Env, GitOutput, READ_TIMEOUT, SCAN_TIMEOUT, args_in};
+use super::index_file;
 use super::inside::{open_regular, read_at_most};
 use super::repo::{self, Location};
 use crate::error::AppError;
@@ -63,6 +71,12 @@ const MAX_REFRESH: usize = 16 * 1024 * 1024;
 
 /// The most that git may say of one object: its name.
 const MAX_OBJECT_NAME: usize = 1024;
+
+/// Keeps git from fetching a missing object, which starts a program that the
+/// repository names. Each of the two is enough where git knows it: an old git
+/// does not know the first, and the second allows no protocol but one that does
+/// not exist, whatever `protocol.<name>.allow` says in a configuration.
+const NO_FETCH: [(&str, &str); 2] = [("GIT_NO_LAZY_FETCH", "1"), ("GIT_ALLOW_PROTOCOL", "none")];
 
 /// How the private directories are named, so that [`sweep`] knows them.
 const PREFIX: &str = "swarm-read-";
@@ -181,19 +195,19 @@ impl Sealed {
         for name in ["exclude", "attributes"] {
             copy_info(&location.common_dir, dir, name)?;
         }
-        copy_index(&location, dir, until)?;
+        copy_index(&location.git_dir, dir, sha256, until)?;
 
-        let env = vec![
+        let mut env = vec![
             ("GIT_DIR", dir.into()),
             ("GIT_WORK_TREE", location.toplevel.clone().into()),
             ("GIT_CONFIG_NOSYSTEM", "1".into()),
             ("GIT_CONFIG_GLOBAL", dir.join("empty").into()),
             ("GIT_ATTR_NOSYSTEM", "1".into()),
             ("GIT_LITERAL_PATHSPECS", "1".into()),
-            ("GIT_NO_LAZY_FETCH", "1".into()),
             ("GIT_NO_REPLACE_OBJECTS", "1".into()),
             ("GIT_PAGER", "cat".into()),
         ];
+        env.extend(no_fetch());
         Ok(Self {
             objects: quoted(&location.common_dir.join("objects").to_string_lossy()).into(),
             private,
@@ -266,7 +280,7 @@ impl Sealed {
         bounded(
             &args_in(&self.toplevel, &args),
             &Bounds {
-                env: &env,
+                env: Env::Own(&env),
                 stdin,
                 max_stdout,
                 timeout: limit.min(self.time_left()),
@@ -420,8 +434,14 @@ fn locate(worktree: &Path) -> Result<Location, AppError> {
     }
 }
 
+/// [`NO_FETCH`], as a run takes it.
+fn no_fetch() -> [(&'static str, OsString); 2] {
+    NO_FETCH.map(|(name, value)| (name, value.into()))
+}
+
 /// Asks the repository itself, in `toplevel`. Only for the questions of this
-/// module, which were seen to start no program and to write nothing.
+/// module, which were seen to start no program and to write nothing, and not
+/// for one that loads the index: see the module's doc.
 fn ask(toplevel: &Path, until: Instant, args: &[&str]) -> Result<GitOutput, AppError> {
     let mut quiet = vec!["-c", "core.fsmonitor=false"];
     quiet.extend(args);
@@ -430,7 +450,7 @@ fn ask(toplevel: &Path, until: Instant, args: &[&str]) -> Result<GitOutput, AppE
     let asked = bounded(
         &args,
         &Bounds {
-            env: &[],
+            env: Env::Also(&no_fetch()),
             stdin: None,
             max_stdout: MAX_ANSWER,
             timeout: time_left.min(READ_TIMEOUT),
@@ -564,26 +584,27 @@ fn copy_info(common_dir: &Path, dir: &Path, name: &str) -> Result<(), AppError> 
     Ok(())
 }
 
-/// Copies the worktree's index, if it has one, and the shared part of a split one.
-fn copy_index(location: &Location, dir: &Path, until: Instant) -> Result<(), AppError> {
-    let index = location.git_dir.join("index");
-    if !copy_aged(&index, &dir.join("index"), until)? {
+/// Copies the index in `git_dir`, if there is one, and the shared part of a split one.
+fn copy_index(git_dir: &Path, dir: &Path, sha256: bool, until: Instant) -> Result<(), AppError> {
+    let index = git_dir.join("index");
+    let copy = dir.join("index");
+    if !copy_aged(&index, &copy, until)? {
         return Ok(());
     }
-    let which = ["rev-parse", "--path-format=absolute", "--shared-index-path"];
-    let output = ask(&location.toplevel, until, &which)?;
-    if !output.success() {
-        return Err(refused("rev-parse", &output));
-    }
-    // Only git's line terminator goes: a directory's name may end in a space.
-    let text = String::from_utf8_lossy(&output.stdout);
-    let shared = Path::new(text.trim_end_matches(['\r', '\n']));
-    if let Some(name) = shared.file_name()
-        && !copy_aged(shared, &dir.join(name), until)?
-    {
+    let copy = File::open(copy)?;
+    let bytes = copy.metadata()?.len();
+    let oid_len = if sha256 { 32 } else { 20 };
+    let shared = index_file::shared_part(BufReader::new(copy), bytes, oid_len)
+        .map_err(|why| AppError::Git(format!("{} is not a git index: {why}", index.display())))?;
+    let Some(shared) = shared else {
+        return Ok(());
+    };
+    let name = format!("sharedindex.{shared}");
+    let from = git_dir.join(&name);
+    if !copy_aged(&from, &dir.join(name), until)? {
         return Err(AppError::Git(format!(
             "{} is missing, which the index is a part of",
-            shared.display()
+            from.display()
         )));
     }
     Ok(())
@@ -770,14 +791,14 @@ mod tests {
         // Without the user's own helpers and prompts, which are not to be asked.
         write_file(repo.base(), "empty.cfg", "");
         let ask = Bounds {
-            env: &[
+            env: Env::Own(&[
                 ("GIT_CONFIG_NOSYSTEM", "1".into()),
                 (
                     "GIT_CONFIG_GLOBAL",
                     repo.base().join("empty.cfg").into_os_string(),
                 ),
                 ("GIT_ASKPASS", OsString::new()),
-            ],
+            ]),
             stdin: Some(b"protocol=https\nhost=example.invalid\n\n"),
             max_stdout: 1000,
             timeout: READ_TIMEOUT,
@@ -884,6 +905,139 @@ mod tests {
             git_in(&wt, &["rev-parse", "HEAD:README.md"]).stdout_trimmed()
         );
         assert_eq!(times_below(&objects), old);
+    }
+
+    /// Makes `repo` a partial clone whose index cannot be loaded without a
+    /// fetch, and the fetch a program that writes into the returned file.
+    ///
+    /// The index is sparse and has one entry for the folder `out`, whose tree is
+    /// missing, and `index.sparse=false` makes git load it in full. That setting
+    /// is the worktree's: one of the repository loses to what `sparse-checkout`
+    /// wrote there.
+    fn arm_fetch(repo: &TempRepo) -> PathBuf {
+        repo.write("in/a.txt", "one\n");
+        repo.write("out/b.txt", "one\n");
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-m", "two folders"]);
+        repo.git(&["sparse-checkout", "init", "--cone", "--sparse-index"]);
+        repo.git(&["sparse-checkout", "set", "in"]);
+        let tree = missing_tree(repo);
+        let (dir, file) = tree.split_at(2);
+        fs::remove_file(repo.root().join(".git/objects").join(dir).join(file)).unwrap();
+
+        let marker = repo.base().join("ran.txt");
+        let fetch = format!(
+            "echo fetch >> '{}'; false",
+            marker.display().to_string().replace('\\', "/")
+        );
+        let nowhere = repo.base().join("nowhere").display().to_string();
+        for setting in [
+            &["core.repositoryFormatVersion", "1"][..],
+            &["extensions.partialClone", "p"],
+            &["remote.p.url", &nowhere],
+            &["remote.p.promisor", "true"],
+            &["remote.p.uploadpack", &fetch],
+            &["--worktree", "index.sparse", "false"],
+        ] {
+            repo.git(&[&["config"], setting].concat());
+        }
+        marker
+    }
+
+    /// The tree that [`arm_fetch`] takes away.
+    fn missing_tree(repo: &TempRepo) -> String {
+        repo.git(&["rev-parse", "HEAD:out"]).stdout_trimmed()
+    }
+
+    /// In a partial clone git fetches an object that is missing, by a program
+    /// that the repository names, and loading the index can be enough for it.
+    #[test]
+    fn test_a_missing_object_is_not_fetched() {
+        for protocol in [None, Some("protocol.file.allow"), Some("protocol.allow")] {
+            let repo = TempRepo::new("lazy");
+            let marker = arm_fetch(&repo);
+            if let Some(key) = protocol {
+                repo.git(&["config", key, "always"]);
+            }
+            let plain = args_in(repo.root(), &["ls-files"]);
+            cli::run(&plain, READ_TIMEOUT).unwrap();
+            assert_eq!(ran(&marker), ["fetch"], "the trap is armed: {protocol:?}");
+
+            repo.write("in/a.txt", "two\n");
+            repo.write("new.txt", "new\n");
+            let sealed = Sealed::open(repo.root(), soon()).unwrap();
+            assert_eq!(ran(&marker), [""; 0], "{protocol:?}");
+            assert_eq!(says(&sealed, &["diff", "--name-only"]), "in/a.txt");
+            let others = ["ls-files", "--others", "--exclude-standard"];
+            assert_eq!(says(&sealed, &others), "new.txt");
+            let tree = missing_tree(&repo);
+            let entry = format!("040000,{tree},out/");
+            for read in [
+                &["diff", "HEAD"][..],
+                &["ls-files", "--stage"],
+                &["cat-file", "-e", &tree],
+                &["cat-file", "blob", "HEAD:out/b.txt"],
+                &["hash-object", "-w", "in/a.txt"],
+                &["update-index", "--add", "--cacheinfo", &entry],
+                &["write-tree", "--missing-ok"],
+            ] {
+                // Without the tree some of them fail, which is their right.
+                sealed.run(read, None, 100_000).unwrap();
+                assert_eq!(ran(&marker), [""; 0], "{protocol:?} {read:?}");
+            }
+        }
+    }
+
+    /// Were a question to load the index after all, nothing would be fetched.
+    #[test]
+    fn test_a_question_that_loads_the_index_fetches_nothing_either() {
+        let repo = TempRepo::new("lazy-ask");
+        let marker = arm_fetch(&repo);
+        repo.git(&["config", "protocol.file.allow", "always"]);
+        let list = ["ls-files"];
+        cli::run(&args_in(repo.root(), &list), READ_TIMEOUT).unwrap();
+        assert_eq!(ran(&marker), ["fetch"], "the trap is armed");
+
+        assert!(ask(repo.root(), soon(), &list).unwrap().success());
+        assert_eq!(ran(&marker), [""; 0]);
+
+        for one in no_fetch() {
+            let bounds = Bounds {
+                env: Env::Also(std::slice::from_ref(&one)),
+                stdin: None,
+                max_stdout: 1000,
+                timeout: READ_TIMEOUT,
+            };
+            cli::run_bounded(&args_in(repo.root(), &list), &bounds).unwrap();
+            assert_eq!(ran(&marker), [""; 0], "{one:?} is enough");
+        }
+    }
+
+    /// An index that cannot be read hides what it says, so nothing is compared.
+    #[test]
+    fn test_a_broken_index_or_one_without_its_shared_part_is_no_answer() {
+        let repo = TempRepo::new("broken-index");
+        // A linked worktree has both parts in its own directory.
+        let wt = repo.add_worktree("wt", "swarm/broken-index");
+        git_in(&wt, &["update-index", "--split-index"]);
+        let which = ["rev-parse", "--path-format=absolute", "--shared-index-path"];
+        let shared = PathBuf::from(git_in(&wt, &which).stdout_trimmed());
+        assert!(Sealed::open(&wt, soon()).is_ok());
+        fs::remove_file(&shared).unwrap();
+        assert_matches!(
+            Sealed::open(&wt, soon()),
+            Err(AppError::Git(reason)) if reason.contains("is missing")
+        );
+        fs::create_dir(&shared).unwrap();
+        assert!(Sealed::open(&wt, soon()).is_err());
+
+        let index = shared.with_file_name("index");
+        let whole = fs::read(&index).unwrap();
+        fs::write(&index, &whole[..whole.len() - 30]).unwrap();
+        assert_matches!(
+            Sealed::open(&wt, soon()),
+            Err(AppError::Git(reason)) if reason.contains("is not a git index")
+        );
     }
 
     #[test]

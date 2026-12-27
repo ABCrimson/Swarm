@@ -29,6 +29,7 @@
 
 pub mod causal;
 pub mod cli;
+mod index_file;
 #[expect(dead_code, reason = "Tasks 5 to 7 use it")]
 mod inside;
 pub mod remote;

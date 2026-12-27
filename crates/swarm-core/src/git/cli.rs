@@ -293,7 +293,7 @@ impl GitOutput {
 /// * [`AppError::GitTimeout`] — `timeout` elapsed; the process tree was
 ///   terminated (see the module doc).
 pub fn run(args: &[impl AsRef<OsStr>], timeout: Duration) -> Result<GitOutput, AppError> {
-    execute(args, None, timeout, &[], Collected::default()).map(|ran| ran.output)
+    execute(args, None, timeout, Env::Also(&[]), Collected::default()).map(|ran| ran.output)
 }
 
 /// Runs `git args…`, writing `stdin` to the child's standard input and
@@ -313,17 +313,24 @@ pub fn run_with_stdin(
         args,
         Some(stdin.to_vec()),
         timeout,
-        &[],
+        Env::Also(&[]),
         Collected::default(),
     )
     .map(|ran| ran.output)
 }
 
+/// What a run sees of the environment.
+#[derive(Clone, Copy)]
+pub(super) enum Env<'a> {
+    /// What [`run`] sees, and these variables.
+    Also(&'a [(&'static str, OsString)]),
+    /// These variables, set after every inherited `GIT_*` one was taken away.
+    Own(&'a [(&'static str, OsString)]),
+}
+
 /// Limits of a run whose output nobody trusts to end.
 pub(super) struct Bounds<'a> {
-    /// Set after every inherited `GIT_*` variable was taken away. When it is
-    /// empty, the run sees the variables that [`run`] sees.
-    pub(super) env: &'a [(&'static str, OsString)],
+    pub(super) env: Env<'a>,
     /// What git reads from its standard input, if anything.
     pub(super) stdin: Option<&'a [u8]>,
     /// Git is stopped once it wrote more than this.
@@ -499,18 +506,23 @@ impl Collected {
 }
 
 /// Runs git and collects what it writes into `collected`, which brings the
-/// limits. An empty `env` leaves the environment as [`command`] makes it.
+/// limits.
 fn execute(
     args: &[impl AsRef<OsStr>],
     stdin: Option<Vec<u8>>,
     timeout: Duration,
-    env: &[(&'static str, OsString)],
+    env: Env<'_>,
     mut collected: Collected,
 ) -> Result<Bounded, AppError> {
     let name = subcommand(args);
     let mut command = command(args);
-    if !env.is_empty() {
-        set_own_env(&mut command, env, std::env::vars_os().map(|(name, _)| name));
+    match env {
+        Env::Also(env) => {
+            command.envs(env.iter().map(|(name, value)| (name, value)));
+        }
+        Env::Own(env) => {
+            set_own_env(&mut command, env, std::env::vars_os().map(|(name, _)| name));
+        }
     }
     command.stdin(if stdin.is_some() {
         Stdio::piped()
@@ -1116,7 +1128,7 @@ mod tests {
         let run = |max_stdout| {
             let args = args_in(repo.root(), &["cat-file", "blob", ":big.txt"]);
             let bounds = Bounds {
-                env: &[],
+                env: Env::Also(&[]),
                 stdin: None,
                 max_stdout,
                 timeout: SCAN_TIMEOUT,
