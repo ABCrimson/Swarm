@@ -547,7 +547,8 @@ digit types a character, so in a text field Alt+N and the digits are the text's.
 - **In the home folder every change asks first, so Write-Enabled is off there.** The server refuses it
   ([architecture](architecture.md#adapter-layer)), so with Home Folder, chosen or stood in, the page does not offer it
   and says why. A thread that would have it, by choice or from the one it goes on from, falls to Standard on the page,
-  before Start, and has it back in another folder. The page knows only Home Folder for the home folder: a path that
+  before Start, and has it back in another folder, unless a person pressed a tier meanwhile, the one that already shows
+  as chosen included. The page knows only Home Folder for the home folder: a path that
   leads to it or around it, typed or picked, is refused at Start, and the page says what the server said.
 - **A worktree that Swarm made is no project either** (`asProject`): an agent that was started in it would get a
   worktree of a worktree. A row that names one and no repository has not said its folder yet.

@@ -188,6 +188,38 @@ it("draws the choice by more than a shade, and the arrows move it", async () => 
   expect(getComputedStyle(last.element()).outlineStyle).toBe("solid");
 });
 
+it("takes a press on the tier that stands there as chosen for a choice", async () => {
+  await show(1176);
+  const folder = page.getByRole("combobox", { name: "Folder" });
+  const trust = (name: string) => page.getByRole("radio", { name });
+  const home = async (): Promise<void> => {
+    await userEvent.click(page.getByText("Write-Enabled", { exact: true }));
+    await userEvent.selectOptions(folder, "Home Folder");
+    await expect.element(trust("Standard")).toBeChecked();
+  };
+  const elsewhere = async (): Promise<void> => {
+    await userEvent.selectOptions(folder, "Another Folder…");
+    await userEvent.fill(page.getByRole("textbox", { name: /^A Folder On/ }), "/dev/tern");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(trust("Write-Enabled")).toBeEnabled();
+  };
+
+  await home();
+  await elsewhere();
+  await expect.element(trust("Write-Enabled")).toBeChecked();
+
+  await home();
+  await userEvent.click(page.getByText("Standard", { exact: true }));
+  await elsewhere();
+  await expect.element(trust("Standard")).toBeChecked();
+
+  await home();
+  (trust("Standard").element() as HTMLElement).focus();
+  await userEvent.keyboard(" ");
+  await elsewhere();
+  await expect.element(trust("Standard")).toBeChecked();
+});
+
 it("takes a press beside the text for one on its box", async () => {
   await show(1176);
   await userEvent.click(page.getByText("Codex", { exact: true }));

@@ -146,6 +146,11 @@ function Choice({
         disabled={offBy !== undefined}
         aria-describedby={offBy}
         onChange={onChoose}
+        // On the one that shows as chosen a press changes nothing, and Space is no click. Both are a choice too.
+        onClick={onChoose}
+        onKeyDown={({ key }) => {
+          if (key === " ") onChoose();
+        }}
       />
       {label}
     </label>

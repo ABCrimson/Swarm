@@ -551,6 +551,16 @@ describe("NewThread", () => {
     expect(spawned()[0]).toEqual([{ name: "Go" }, "claude_code", "sonnet", "standard"]);
   });
 
+  it("keeps the tier that was pressed while it stood there as chosen", async () => {
+    const user = userEvent.setup();
+    await show(working("/dev/atlas"));
+    await user.click(trust("Write-Enabled"));
+    await user.selectOptions(folder(), "Home Folder");
+    await user.click(trust("Standard"));
+    await user.selectOptions(folder(), "atlas");
+    expect(trust("Standard")).toBeChecked();
+  });
+
   it("does not carry that tier into the home folder from the thread it goes on from", async () => {
     const threads = withHome();
     const two = threads.rows.get("two");
