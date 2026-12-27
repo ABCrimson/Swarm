@@ -540,17 +540,17 @@
   }
 
   /* ── New Thread ────────────────────────────────── */
+  /* The message box of an open thread, where its text will stand, and what it starts with under it. */
   .new-thread {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
+    display: grid;
+    grid-template-columns: var(--col);
+    align-content: start;
     min-height: 0;
     padding: 18dvh 0 40px var(--axis);
     overflow: hidden auto;
 
-    > :not(button) {
-      flex: none;
-      width: var(--col);
+    > * {
+      grid-column: 1;
     }
 
     h1 {
@@ -559,39 +559,243 @@
       font-weight: 600;
     }
 
-    > textarea {
-      min-height: 96px;
-      max-height: 40dvh;
-      padding: 12px 16px;
-      border-radius: 12px;
-      background: var(--color-surface-2);
-      field-sizing: content;
-      resize: none;
+    > .composer {
+      grid-row: 3;
+      margin: 16px -16px 0;
+
+      /* The room Start is drawn in. */
+      &::after {
+        content: "";
+        display: block;
+        height: 28px;
+        margin-block: 8px -4px;
+      }
+
+      > textarea {
+        min-height: 72px;
+      }
     }
 
-    :is(fieldset, label) {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 4px 16px;
+    > [type="submit"] {
+      grid-row: 3;
+      place-self: end;
+      margin: 0 -8px 8px 0;
+      border-radius: 8px;
+    }
+  }
+
+  .new-below {
+    grid-row: 4;
+    margin-top: 20px;
+
+    > [role="alert"] {
+      margin-bottom: 20px;
+      padding: 0;
+      font-size: 13px;
+      line-height: 20px;
+      overflow-wrap: anywhere;
+    }
+  }
+
+  /* One table: the names in one column, and in the other the values and what is to be said of them. */
+  .new-rows {
+    --row: 32px;
+    --names: 112px;
+    /* From the edge of what holds a value to its words. */
+    --in: 12px;
+    font-size: 13px;
+    line-height: 20px;
+
+    > :is(fieldset, label) {
+      color: var(--color-fg-muted);
+      line-height: var(--row);
     }
 
-    label:has([type="radio"]) {
-      gap: 8px;
-      min-height: 24px;
+    > label {
+      display: grid;
+      grid-template-columns: var(--names) minmax(0, 1fr);
     }
 
-    :is(select, input:not([type="radio"])) {
-      max-width: 100%;
-      height: 28px;
-      padding: 0 8px;
-      border: 1px solid var(--color-border-control);
+    /* A legend is no cell of a grid in any engine, and in WebKit not even one that floats. */
+    > fieldset {
+      position: relative;
+      padding-inline-start: var(--names);
+    }
+
+    > :is(fieldset, label) ~ :is(fieldset, label) {
+      margin-top: 12px;
+    }
+
+    legend {
+      position: absolute;
+      inset-inline-start: 0;
+    }
+
+    > .new-note {
+      padding: 4px 0 0 calc(var(--names) + var(--in));
+    }
+  }
+
+  .new-track,
+  .new-field {
+    border-radius: 8px;
+    background: var(--color-surface-0);
+  }
+
+  .new-track {
+    display: flex;
+    flex-wrap: wrap;
+    width: fit-content;
+    padding: 2px;
+  }
+
+  .new-field {
+    width: min(100%, 288px);
+    height: var(--row);
+    padding: 0 var(--in);
+    color: var(--color-fg-bright);
+    line-height: 20px;
+    text-overflow: ellipsis;
+  }
+
+  /* A radio button that is drawn as its word: the button lies under it, as large as the word's room. */
+  .new-choice {
+    position: relative;
+    isolation: isolate;
+    padding: 0 calc(var(--in) - 2px);
+    line-height: calc(var(--row) - 4px);
+    cursor: pointer;
+
+    &:hover {
+      color: var(--color-fg);
+    }
+
+    &:has(:checked) {
+      color: var(--color-fg-bright);
+      font-weight: 500;
+    }
+
+    > input {
+      position: absolute;
+      z-index: -1;
+      inset: 0;
+      appearance: none;
       border-radius: 6px;
-      background: var(--color-void);
+      cursor: pointer;
+
+      &:checked {
+        background-color: var(--color-surface-2);
+        box-shadow: inset 0 0 0 1px var(--color-border);
+      }
+
+      /* WebKit knows no `:focus-visible` on a radio button that an arrow reached. */
+      &:focus:not(:focus-visible) {
+        outline: 1px solid var(--color-border-control);
+        outline-offset: 0;
+      }
+    }
+  }
+
+  .new-select {
+    position: relative;
+    width: min(100%, 288px);
+
+    > select {
+      width: 100%;
+      appearance: none;
+      padding-inline-end: 36px;
+      cursor: pointer;
     }
 
-    [type="submit"] {
-      align-self: flex-start;
+    > svg {
+      position: absolute;
+      inset-block-start: calc((var(--row) - 16px) / 2);
+      inset-inline-end: 12px;
+      pointer-events: none;
+    }
+  }
+
+  /* With something to press, it says what is in the way. */
+  .new-note:has(> .button) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+    color: var(--color-fg-bright);
+    font-size: 13px;
+
+    > p {
+      overflow-wrap: anywhere;
+    }
+  }
+
+  /* Its field stands under the one that asked for it, and its words over its own. */
+  .new-path {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 4px 8px;
+    padding: 8px 0 4px var(--names);
+
+    > [role="alert"] {
+      flex: 1 1 100%;
+      padding-inline-start: var(--in);
+    }
+
+    > label {
+      flex: 1 1 200px;
+      max-width: 288px;
+      color: var(--color-fg-muted);
+      font-size: 12px;
+      text-indent: var(--in);
+    }
+
+    .new-field {
+      margin-top: 4px;
+      text-indent: 0;
+    }
+  }
+
+  /* The names over the values, whose words stand on the same line as the names. */
+  @container tile (width < 480px) {
+    .new-rows {
+      --in: 16px;
+
+      > :is(fieldset, label) {
+        display: block;
+        padding: 0;
+        line-height: 24px;
+      }
+
+      > :is(.new-note, .new-path) {
+        padding-inline-start: 0;
+      }
+
+      > .new-path > label {
+        flex-basis: 100%;
+        max-width: none;
+      }
+
+      > .new-path > .button {
+        margin-inline-start: var(--in);
+      }
+
+      > .new-path .new-field {
+        width: 100%;
+      }
+
+      legend {
+        position: static;
+      }
+    }
+
+    :is(.new-track, .new-select, .new-rows > label > .new-field, .new-path) {
+      margin-inline: calc(-1 * var(--in));
+    }
+
+    :is(.new-select, .new-rows > label > .new-field) {
+      display: block;
+      width: calc(100% + 2 * var(--in));
     }
   }
 
@@ -652,23 +856,55 @@
     }
 
     .new-thread {
-      padding: 12px 0 24px var(--axis);
+      padding: 0 0 24px var(--axis);
 
-      :is(label, select, input:not([type="radio"])) {
-        min-height: 44px;
+      /* As under the message box of an open thread. */
+      > .composer::after {
+        height: 44px;
+        margin-block: 0 -12px;
+      }
+
+      > [type="submit"] {
+        margin-bottom: 0;
+        border-radius: 8px / 16px;
       }
     }
 
-    :is(.queued-edit, .new-thread) :is(textarea, input),
+    .new-rows {
+      --row: 44px;
+    }
+
+    :is(.queued-edit, .new-thread) textarea,
+    .new-field,
     .row-rename {
       font-size: 16px;
     }
   }
 
+  @media (prefers-contrast: more) {
+    .new-track,
+    .new-field {
+      box-shadow: inset 0 0 0 1px var(--color-fg);
+    }
+  }
+
   @media (forced-colors: active) {
     /* Not round one line of a question: it would take its room, and the line would never be whole on screen. */
-    :is(.menu, .details, .notice > p, [data-open] > .rail-exact) {
+    :is(.menu, .details, .notice > p, [data-open] > .rail-exact, .new-track, .new-field) {
       border: 1px solid;
+    }
+
+    .new-thread > [type="submit"] {
+      border-radius: 8px;
+    }
+
+    .new-choice:has(:checked) {
+      forced-color-adjust: none;
+      color: SelectedItemText;
+
+      > input {
+        background-color: SelectedItem;
+      }
     }
   }
 }

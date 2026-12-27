@@ -62,7 +62,7 @@
 
   /* The bar of a large scroller lies on the ground beside words, and the fade at its edge says
      already that there is more. */
-  :is(.rail-list, .scroller, .home) {
+  :is(.rail-list, .scroller, .home, .new-thread) {
     scrollbar-color: var(--color-spine-faint) transparent;
 
     &::-webkit-scrollbar-thumb {

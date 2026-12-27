@@ -104,7 +104,7 @@ function Choice({
   readonly inputRef?: React.Ref<HTMLInputElement>;
 }): React.ReactElement {
   return (
-    <label>
+    <label className="new-choice">
       <input ref={inputRef} type="radio" name={name} checked={checked} onChange={onChoose} />
       {label}
     </label>
@@ -131,6 +131,7 @@ export function NewThread({
   const start = useStarts(({ starts }) => starts.get(key));
   const id = useId();
   const mainRef = useRef<HTMLElement>(null);
+  const boxRef = useRef<HTMLTextAreaElement>(null);
   const agentRef = useRef<HTMLInputElement>(null);
   const folderRef = useRef<HTMLSelectElement>(null);
   /** Whether the page is still on screen: a thread never opens under a person who went elsewhere. */
@@ -282,185 +283,218 @@ export function NewThread({
             <path d="M10 3 5 8l5 5" />
           </svg>
         </button>
-        <h1 id={`${id}title`}>
-          {status === "ready" && rows.size === 0 ? "Start Your First Thread" : "New Thread"}
-        </h1>
-        {from !== undefined && <GoesOnFrom row={from} />}
-        <textarea
-          aria-label="What Should Be Done?"
-          placeholder="What Should Be Done?"
-          dir="auto"
-          rows={3}
-          value={text}
-          readOnly={starting}
-          onChange={({ currentTarget }) => setDraft(key, currentTarget.value)}
-        />
-        {/* Beside the text that is kept: the foot of the page can be out of sight. */}
-        {start?.state === "failed" && (
-          <p role="alert">
-            {`The Thread Was Not Started. ${escapeForDisplay(start.why).replace(/\.$/, "")}.${start.left ? " A Terminal Without An Agent Is Left In Workers" : ""}`}
-          </p>
-        )}
-        {start?.state === "unknown" && (
-          <p role="alert">
-            No Answer Came. The Thread May Still Start, And Then It Stands In The List. Your Text Is
-            Kept Here.
-          </p>
-        )}
-
-        <fieldset>
-          <legend>Agent</legend>
-          {AGENT_PROVIDERS.map((one) => (
-            <Choice
-              key={one}
-              name={`${id}agent`}
-              label={PROVIDER_LABELS[one]}
-              checked={provider === one}
-              onChoose={() => setAgent(one)}
-              {...(provider === one && { inputRef: agentRef })}
-            />
-          ))}
-        </fieldset>
-        <div className="new-note">
-          <p id={`${id}found`} role="status">
-            {found === undefined
-              ? `Looking For ${PROVIDER_LABELS[provider]}`
-              : (found.reason ??
-                `${PROVIDER_LABELS[provider]} ${found.version === null ? "Is There" : numberOf(found.version)}`)}
-          </p>
-          {found !== undefined && found.reason !== null && (
-            <button
-              type="button"
-              className="button"
-              onClick={() => {
-                // The button goes when the program is there, and must not take the focus with it.
-                agentRef.current?.focus();
-                look(provider);
-              }}
-            >
-              Look Again
-            </button>
-          )}
+        <div className="new-head">
+          <h1 id={`${id}title`}>
+            {status === "ready" && rows.size === 0 ? "Start Your First Thread" : "New Thread"}
+          </h1>
+          {from !== undefined && <GoesOnFrom row={from} />}
         </div>
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: a press beside the text is a press on its box */}
+        <div
+          className="composer"
+          onMouseDown={(event) => {
+            if (event.target === boxRef.current) return;
+            event.preventDefault();
+            boxRef.current?.focus();
+          }}
+        >
+          <textarea
+            ref={boxRef}
+            aria-label="What Should Be Done?"
+            placeholder="What Should Be Done?"
+            dir="auto"
+            rows={3}
+            value={text}
+            readOnly={starting}
+            onChange={({ currentTarget }) => setDraft(key, currentTarget.value)}
+          />
+        </div>
+        <div className="new-below">
+          {/* Beside the text that is kept: the foot of the page can be out of sight. */}
+          {start?.state === "failed" && (
+            <p role="alert" className="refused">
+              {`The Thread Was Not Started. ${escapeForDisplay(start.why).replace(/\.$/, "")}.${start.left ? " A Terminal Without An Agent Is Left In Workers" : ""}`}
+            </p>
+          )}
+          {start?.state === "unknown" && (
+            <p role="alert">
+              No Answer Came. The Thread May Still Start, And Then It Stands In The List. Your Text
+              Is Kept Here.
+            </p>
+          )}
+          <div className="new-rows">
+            <fieldset>
+              <legend>Agent</legend>
+              <div className="new-track">
+                {AGENT_PROVIDERS.map((one) => (
+                  <Choice
+                    key={one}
+                    name={`${id}agent`}
+                    label={PROVIDER_LABELS[one]}
+                    checked={provider === one}
+                    onChoose={() => setAgent(one)}
+                    {...(provider === one && { inputRef: agentRef })}
+                  />
+                ))}
+              </div>
+            </fieldset>
+            <div className="new-note">
+              <p id={`${id}found`} role="status">
+                {found === undefined
+                  ? `Looking For ${PROVIDER_LABELS[provider]}`
+                  : (found.reason ??
+                    `${PROVIDER_LABELS[provider]} ${found.version === null ? "Is There" : numberOf(found.version)}`)}
+              </p>
+              {found !== undefined && found.reason !== null && (
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => {
+                    // The button goes when the program is there, and must not take the focus with it.
+                    agentRef.current?.focus();
+                    look(provider);
+                  }}
+                >
+                  Look Again
+                </button>
+              )}
+            </div>
 
-        <label>
-          Folder
-          <select
-            ref={folderRef}
-            value={project ?? HOME}
-            onChange={({ currentTarget: { value } }) => {
-              if (value === ANOTHER) void pickAnother();
-              else choose(value === HOME ? null : value);
-            }}
-          >
-            {[...names].map(([path, name]) => (
-              <option key={path} value={path} title={escapeForDisplay(path)}>
-                {escapeForDisplay(name)}
-              </option>
-            ))}
-            <option value={HOME}>{project === undefined ? "Reading" : "Home Folder"}</option>
-            <option value={ANOTHER}>Another Folder…</option>
-          </select>
-        </label>
-        {asking && (
-          <div className="new-path">
-            {pickerWhy !== null && <p role="alert">The Folder Picker Did Not Open. {pickerWhy}</p>}
             <label>
-              A Folder On The Machine That Runs Swarm
+              Folder
+              <span className="new-select">
+                <select
+                  className="new-field"
+                  ref={folderRef}
+                  value={project ?? HOME}
+                  onChange={({ currentTarget: { value } }) => {
+                    if (value === ANOTHER) void pickAnother();
+                    else choose(value === HOME ? null : value);
+                  }}
+                >
+                  {[...names].map(([path, name]) => (
+                    <option key={path} value={path} title={escapeForDisplay(path)}>
+                      {escapeForDisplay(name)}
+                    </option>
+                  ))}
+                  <option value={HOME}>{project === undefined ? "Reading" : "Home Folder"}</option>
+                  <option value={ANOTHER}>Another Folder…</option>
+                </select>
+                <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="m4.5 6.5 3.5 3.5 3.5-3.5" />
+                </svg>
+              </span>
+            </label>
+            {asking && (
+              <div className="new-path">
+                {pickerWhy !== null && (
+                  <p role="alert">The Folder Picker Did Not Open. {pickerWhy}</p>
+                )}
+                <label>
+                  A Folder On The Machine That Runs Swarm
+                  <input
+                    className="new-field"
+                    // The person asked for this field with the press before.
+                    ref={focusField}
+                    value={typedPath}
+                    spellCheck={false}
+                    autoCapitalize="off"
+                    autoComplete="off"
+                    onChange={({ currentTarget }) => setTypedPath(currentTarget.value)}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Enter") return;
+                      // It would send the form, and start in the folder that was chosen before.
+                      event.preventDefault();
+                      if (!event.repeat && !isComposed(event.nativeEvent)) takePath();
+                    }}
+                  />
+                </label>
+                <button type="button" className="button" onClick={takePath}>
+                  Use It
+                </button>
+              </div>
+            )}
+            {read !== undefined && read.root === null && (
+              <div className="new-note">
+                <p>
+                  {read.hasNone
+                    ? "No Repository Was Found There"
+                    : "Whether A Repository Is There Could Not Be Read"}
+                  , So The Agent Works In The Folder Itself. {read.why}
+                </p>
+                {!read.hasNone && (
+                  <button
+                    type="button"
+                    className="button"
+                    onClick={() => {
+                      folderRef.current?.focus();
+                      lookInto(read.path);
+                    }}
+                  >
+                    Read It Again
+                  </button>
+                )}
+              </div>
+            )}
+            {read !== undefined && read.root !== null && (
+              <fieldset>
+                <legend>Where It Works</legend>
+                <div className="new-track">
+                  <Choice
+                    name={`${id}where`}
+                    label="New Worktree"
+                    checked={where === "worktree"}
+                    onChoose={() => setWhere("worktree")}
+                  />
+                  <Choice
+                    name={`${id}where`}
+                    label="This Checkout"
+                    checked={where === "checkout"}
+                    onChoose={() => setWhere("checkout")}
+                  />
+                </div>
+              </fieldset>
+            )}
+
+            <label>
+              Model
               <input
-                // The person asked for this field with the press before.
-                ref={focusField}
-                value={typedPath}
+                className="new-field"
+                value={model}
+                placeholder={MODEL_PLACEHOLDER[provider]}
                 spellCheck={false}
                 autoCapitalize="off"
                 autoComplete="off"
-                onChange={({ currentTarget }) => setTypedPath(currentTarget.value)}
-                onKeyDown={(event) => {
-                  if (event.key !== "Enter") return;
-                  // It would send the form, and start in the folder that was chosen before.
-                  event.preventDefault();
-                  if (!event.repeat && !isComposed(event.nativeEvent)) takePath();
-                }}
+                onChange={({ currentTarget: { value } }) =>
+                  setModels((all) => ({ ...all, [provider]: value }))
+                }
               />
             </label>
-            <button type="button" className="button" onClick={takePath}>
-              Use It
-            </button>
-          </div>
-        )}
-        {read !== undefined && read.root === null && (
-          <div className="new-note">
-            <p>
-              {read.hasNone
-                ? "No Repository Was Found There"
-                : "Whether A Repository Is There Could Not Be Read"}
-              , So The Agent Works In The Folder Itself. {read.why}
+
+            <fieldset aria-describedby={`${id}tier`}>
+              <legend>Trust</legend>
+              <div className="new-track">
+                {TIERS.map((one) => (
+                  <Choice
+                    key={one}
+                    name={`${id}trust`}
+                    label={TRUST_TIERS[provider][one].label}
+                    checked={tier === one}
+                    onChoose={() => setTier(one)}
+                  />
+                ))}
+              </div>
+            </fieldset>
+            <p id={`${id}tier`} className="new-note">
+              {TRUST_TIERS[provider][tier].explanation}
             </p>
-            {!read.hasNone && (
-              <button
-                type="button"
-                className="button"
-                onClick={() => {
-                  folderRef.current?.focus();
-                  lookInto(read.path);
-                }}
-              >
-                Read It Again
-              </button>
-            )}
           </div>
-        )}
-        {read !== undefined && read.root !== null && (
-          <fieldset>
-            <legend>Where It Works</legend>
-            <Choice
-              name={`${id}where`}
-              label="New Worktree"
-              checked={where === "worktree"}
-              onChoose={() => setWhere("worktree")}
-            />
-            <Choice
-              name={`${id}where`}
-              label="This Checkout"
-              checked={where === "checkout"}
-              onChoose={() => setWhere("checkout")}
-            />
-          </fieldset>
-        )}
+        </div>
 
-        <label>
-          Model
-          <input
-            value={model}
-            placeholder={MODEL_PLACEHOLDER[provider]}
-            spellCheck={false}
-            autoCapitalize="off"
-            autoComplete="off"
-            onChange={({ currentTarget: { value } }) =>
-              setModels((all) => ({ ...all, [provider]: value }))
-            }
-          />
-        </label>
-
-        <fieldset aria-describedby={`${id}tier`}>
-          <legend>Trust</legend>
-          {TIERS.map((one) => (
-            <Choice
-              key={one}
-              name={`${id}trust`}
-              label={TRUST_TIERS[provider][one].label}
-              checked={tier === one}
-              onChoose={() => setTier(one)}
-            />
-          ))}
-        </fieldset>
-        <p id={`${id}tier`} className="new-note">
-          {TRUST_TIERS[provider][tier].explanation}
-        </p>
-
+        {/* Drawn in the foot of the box, and reached after what it starts with. */}
         <button
           type="submit"
-          className="button main tall"
+          className="button main"
           aria-disabled={!ready}
           aria-describedby={`${id}found`}
         >
