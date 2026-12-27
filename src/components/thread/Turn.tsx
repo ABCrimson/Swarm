@@ -12,6 +12,7 @@ import { escapeForDisplay, settledStreamText, spellInvisibleInCode } from "#lib/
 import { pluralize } from "#lib/format";
 import { clock, clockSeconds, elapsed } from "#lib/recorder/clock";
 import { askedOf } from "#lib/recorder/evidence";
+import { spokenLabel } from "#lib/recorder/marks";
 import { isRetry } from "#lib/recorder/payload";
 import { isBeforeWriting, isUnacknowledged, mayHaveRun, neverRan } from "#lib/recorder/recording";
 import { cutWords, dollars } from "#lib/recorder/words";
@@ -140,8 +141,10 @@ function standsAlone(item: TurnItem, items: readonly TurnItem[]): boolean {
   return items.every((one) => one.kind !== "step" || one.seq !== callSeq);
 }
 
+const hasWords = (items: readonly TurnItem[]): boolean => items.some(({ kind }) => kind === "say");
+
 /** What a settled turn did, in one line; null when nothing of it was recorded. */
-function didLine({ receipt, items }: ThreadTurn): string | null {
+function didLine({ receipt, items, turn }: ThreadTurn): string | null {
   const line = receiptLine(receipt);
   if (line !== "") return line;
   // What was done, and what may have been.
@@ -150,7 +153,7 @@ function didLine({ receipt, items }: ThreadTurn): string | null {
   ).length;
   if (steps > 0) return pluralize("Step", steps);
   if (items.some(({ kind }) => kind === "think")) return "Thought";
-  return items.some(({ kind }) => kind === "say") ? "Answered" : null;
+  return hasWords(items) ? spokenLabel(turn) : null;
 }
 
 /** How long a settled turn took and what it cost, as far as each is known. */
@@ -373,12 +376,15 @@ function Ending({
   words,
   limited,
   error,
+  spoke,
   files,
 }: {
   readonly words: string;
   /** Of a failure: whether it is only a provider's limit, which waits and is not broken. */
   readonly limited: boolean | null;
   readonly error: string | null;
+  /** Whether the agent said anything in the turn. */
+  readonly spoke: boolean;
   /** What is left of what the turn wrote; may be empty. */
   readonly files: string;
 }): React.ReactElement {
@@ -387,7 +393,7 @@ function Ending({
     <div className="ending" data-tone={limited === null ? undefined : limited ? "wait" : "fail"}>
       <p>
         <strong>{words}</strong> {files}
-        {silent && " The Agent Left No Message."}
+        {silent && !spoke && " The Agent Left No Message."}
       </p>
       {error !== null && !silent && (
         <details>
@@ -658,6 +664,7 @@ export function Turn({
           words={ending}
           limited={failed && !stopped ? limited : null}
           error={message !== null ? message.error : failed ? error : null}
+          spoke={hasWords(turn.items)}
           files={message !== null || never ? "" : filesLine(turn, partial)}
         />
       )}

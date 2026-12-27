@@ -5,7 +5,8 @@ import { escapeForDisplay } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
 import { clock, elapsed } from "#lib/recorder/clock";
 import { appLog } from "#lib/recorder/feed";
-import type { ToolCall } from "#lib/recorder/recording";
+import { spokenLabel } from "#lib/recorder/marks";
+import type { ToolCall, Turn } from "#lib/recorder/recording";
 import { callName, callRow, dollars } from "#lib/recorder/words";
 import { heardKind, lastHeard, type StatusKind } from "#lib/thread/status";
 import type { ThreadRow } from "#lib/thread/threads";
@@ -117,15 +118,22 @@ function RowNote({
 }): React.ReactElement | null {
   const { recording } = useRecorderFeed(appLog).state;
   const lane = recording?.lanes.get(row.id);
-  const last = lane?.turns.findLast(({ calls }) => calls.length > 0)?.calls.at(-1);
-  const call = asked ? undefined : last;
+  /** What a turn did last: its call, or the word for one that only spoke. */
+  const didIn = ({ calls, said, ...turn }: Turn): ToolCall | string | null =>
+    calls.at(-1) ?? (said.length > 0 ? spokenLabel(turn) : null);
+  const last = lane?.turns.findLast((turn) => didIn(turn) !== null);
+  const did = asked || last === undefined ? null : didIn(last);
   const spent = lane?.money.at(-1)?.dollars ?? 0;
   // What was spent before the part that is loaded is not in the sum.
   const more = lane?.spawn === null ? "+" : "";
-  if (call === undefined && row.branch === null && spent === 0) return null;
+  if (did === null && row.branch === null && spent === 0) return null;
   return (
     <span className="row-note">
-      {call !== undefined && <Did call={call} root={lane?.root ?? null} />}
+      {typeof did === "string" ? (
+        <span>{did}</span>
+      ) : (
+        did !== null && <Did call={did} root={lane?.root ?? null} />
+      )}
       {row.branch !== null && (
         <span dir="auto">{escapeForDisplay(row.branch.replace(OWN_BRANCH, ""))}</span>
       )}

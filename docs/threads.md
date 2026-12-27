@@ -242,6 +242,10 @@ A press counts only when all that applies to it holds. The cases named here are 
   What is proven unsent stands in the box "Not Sent" unless the transcript has it. An older log ends such a message with
   a receipt that is a whole turn and names nobody (`onlyReceipt`), so `unheardReceipts` gives those out in order. A
   server that dies says no end at all: there a newer list of sessions that leaves the worker out is the end (`isGone`).
+- **Only a turn that finished is headed "Answered".** The words of any other may be a part of an answer, or the error
+  itself, so its line says how it ended: "Turn Failed", "Cut Off", "Interrupted" or "Stopped", as its mark in the Recorder
+  does. The second line of a row in the list has the same word where such a turn is the last (`spokenLabel` in
+  `marks.ts`). Without an end in the log the line is left out.
 - **Words that a stop cut short stand once, as "Cut Off Here".** `agent_block.partial` marks them. Claude Code can write
   an interrupted answer as a block without that mark; then only the end of the turn says that it was stopped.
 - **Of a call the thread says only what was recorded, or what follows from it.** A provider names all the calls of a

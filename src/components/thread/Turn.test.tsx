@@ -199,7 +199,7 @@ describe("Turn", () => {
   it("says that a process which died left no message, and has no report to open then", () => {
     const report = (error: string) => {
       const turn = { ...done.turn, outcome: "cut" as const, error };
-      const { container, unmount } = show({ ...done, turn });
+      const { container, unmount } = show({ ...done, turn, items: [] });
       const said = container.querySelector(".ending")?.textContent ?? "";
       unmount();
       return said;
@@ -210,6 +210,42 @@ describe("Turn", () => {
     const told = report("Process Exited Without A Receipt (Stderr: out of memory)");
     expect(told).toContain("What It Reported");
     expect(told).not.toContain("Left No Message");
+  });
+
+  it.each([
+    ["finished", false, "Answered"],
+    ["failed", false, "Turn Failed"],
+    ["cut", false, "Cut Off"],
+    ["cut", true, "Stopped"],
+    ["interrupted", true, "Stopped"],
+    ["interrupted", false, "Interrupted"],
+    ["lost", false, null],
+  ] as const)(
+    "heads words of a turn that is %s, cancelled: %s, with %s",
+    (outcome, cancelled, head) => {
+      const items = [{ kind: "say", seq: 1, at: NOW, text: "One" }] as const;
+      const turn = { ...done.turn, outcome, cancelled, error: null, dollars: null };
+      const { container } = show({
+        ...done,
+        items,
+        turn,
+        receipt: { ...receiptOf(turn, items), durationMs: null, dollars: null, tokens: null },
+      });
+      if (head === null) expect(container.querySelector(".fold")).toBeNull();
+      else expect(container.querySelector(".fold")).toHaveTextContent(new RegExp(`^${head}$`));
+    },
+  );
+
+  it("says that the agent left no message only where it left none", () => {
+    const error = "Process Exited Without A Receipt (No Stderr Output)";
+    const turn = { ...done.turn, outcome: "cut" as const, error };
+    const { container } = show({
+      ...done,
+      items: [{ kind: "say", seq: 1, at: NOW, text: "Half Of It" }],
+      turn,
+    });
+    expect(container.querySelector(".ending")).toHaveTextContent(/In The Middle Of This Turn\./);
+    expect(container).not.toHaveTextContent("Left No Message");
   });
 
   it("calls a message queued that waits", () => {

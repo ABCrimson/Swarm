@@ -462,6 +462,25 @@ describe("Rail", () => {
     expect(note(THREADS.backfill.id)[0]).toHaveTextContent(/^backfill-/);
   });
 
+  it.each([
+    [{ status: "ok", error: null }, "Answered"],
+    [{ status: "error", error: "API Error: 500" }, "Turn Failed"],
+    [{ status: "error", error: "Process Exited Without A Receipt (No Stderr Output)" }, "Cut Off"],
+  ])("says in the second line what a turn that only spoke came to: %o", (end, words) => {
+    store.set(frameAtom, { dense: true, byProject: false });
+    const { id } = THREADS.tides;
+    const newest = threadEvents.at(-1);
+    if (newest === undefined) throw new Error("No event");
+    const of = { workerId: id, turnId: "only-spoke" };
+    const said = { blockIndex: 0, content: { type: "text", text: "So Far" }, kind: "text" };
+    feed.recording = threadRecording([
+      { ...newest, seq: newest.seq + 1, type: "agent_block", payload: { ...of, ...said } },
+      { ...newest, seq: newest.seq + 2, type: "agent_turn_settled", payload: { ...of, ...end } },
+    ]);
+    show();
+    expect(rowOf(id).querySelector(".row-note")?.firstElementChild).toHaveTextContent(words);
+  });
+
   it("says in the second line which line of a script runs something, and how many others there are", () => {
     store.set(frameAtom, { dense: true, byProject: false });
     const { id } = THREADS.tides;
