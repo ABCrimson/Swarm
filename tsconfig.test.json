@@ -11,5 +11,5 @@
     "src/vite-env.d.ts",
     "src/react-css.d.ts"
   ],
-  "exclude": ["src/**/*.browser.test.tsx"]
+  "exclude": ["src/**/*.browser.test.tsx", "src/test/*.browser.ts"]
 }

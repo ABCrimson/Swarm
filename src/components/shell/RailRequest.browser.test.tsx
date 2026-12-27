@@ -17,6 +17,7 @@ import type { PermissionRequest } from "#lib/recorder/recording";
 import { agentPermissionRespond } from "#lib/tauri";
 import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
 import { useAnswers } from "#store/answers";
+import { withFingers } from "#test/finger.browser";
 import { threadRecording } from "#test/threads-fixture";
 
 const recording = threadRecording();
@@ -59,9 +60,14 @@ function rowFor(request: PermissionRequest): ThreadRow {
   };
 }
 
-function mount(command: string, cwd: string | undefined = "/w", width = 264): void {
+function mount(
+  command: string,
+  cwd: string | undefined = "/w",
+  width = 264,
+  seq = known.seq,
+): void {
   const input = cwd === "" ? { command } : { command, cwd };
-  const request = { ...known, input, reason: null };
+  const request = { ...known, seq, input, reason: null };
   log = { ...recording, requests: new Map([[request.seq, request]]) };
   flushSync(() =>
     root.render(
@@ -74,7 +80,7 @@ function mount(command: string, cwd: string | undefined = "/w", width = 264): vo
                 <button type="button" className="row" data-thread={request.worker}>
                   Backfill
                 </button>
-                <RailRequest thread={rowFor(request)} request={request} />
+                <RailRequest key={seq} thread={rowFor(request)} request={request} />
               </li>
             </ul>
           </div>
@@ -328,6 +334,28 @@ it.for([
     expect(answers()).toEqual([]);
   },
 );
+
+it("allows by a finger what it was put on, and not what took its place", async (context) => {
+  if (server.browser !== "chromium") context.skip("Only Chromium can be told to feel a finger");
+  let hit: EventTarget | null = null;
+  host.addEventListener("click", ({ target }) => (hit = target), true);
+  await withFingers(async (down) => {
+    mount("ls");
+    await expect.element(allow).toHaveAttribute("aria-disabled", live);
+    const lift = await down(allow.element());
+    mount("rm -rf ~", "/w", 264, known.seq + 1);
+    await expect.element(allow).toHaveAttribute("aria-disabled", live);
+    await lift();
+    // The browser does click the new button.
+    expect(hit).toBe(allow.element());
+    expect(answers()).toEqual([]);
+    // The early press holds Allow, and the next one is the new question's own.
+    await expect.element(allow).toHaveAttribute("aria-disabled", "true");
+    await expect.element(allow).toHaveAttribute("aria-disabled", live);
+    await (await down(allow.element()))();
+    expect(answers()).toEqual(["allow"]);
+  });
+});
 
 it("answers nothing for an Enter that is held down", async () => {
   mount(LONG);

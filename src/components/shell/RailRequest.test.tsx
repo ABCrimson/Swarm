@@ -66,7 +66,7 @@ function show(input: unknown, over = false, more: Partial<PermissionRequest> = {
   );
 }
 const button = (name: string) => screen.getByRole("button", { name });
-const press = (name: string) => fireEvent.click(button(name), { detail: 0 });
+const press = (name: string, detail = 0) => fireEvent.click(button(name), { detail });
 const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 const answers = () => respond.mock.calls.map(([, , decision]) => decision);
 /** Two frames, then half a second. */
@@ -169,6 +169,18 @@ describe("RailRequest", () => {
     await wait(500);
     press("Deny");
     expect(respond.mock.calls[0]?.slice(2)).toEqual(["deny", "Not on this machine"]);
+  });
+
+  it("answers nothing for the click of a pointer that it never saw go down", async () => {
+    installIntersectionObserver({ intersecting: true });
+    show({ command: "ls", cwd: PLACE });
+    await wait(ARMED + 500);
+    for (const name of ["Deny", "Allow Once"]) press(name, 1);
+    expect(respond).not.toHaveBeenCalled();
+    // A click that no pointer made begins and ends at once: a script's, or assistive technology's.
+    await wait(500);
+    press("Allow Once");
+    expect(answers()).toEqual(["allow"]);
   });
 
   it("says that a question is over whose answer came too late", async () => {

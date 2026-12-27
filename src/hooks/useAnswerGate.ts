@@ -139,8 +139,9 @@ export interface AnswerGate {
   readonly startRef: RefObject<HTMLDivElement | null>;
   /** Over the last line, with two corners in it (`useShownToEnd`). */
   readonly endRef: RefObject<HTMLDivElement | null>;
-  readonly onDeny: () => void;
-  readonly onAllow: () => void;
+  /** Both ask the click whether a pointer made it. */
+  readonly onDeny: (click: React.MouseEvent) => void;
+  readonly onAllow: (click: React.MouseEvent) => void;
   /** Both go on the block, for the way down: they note what a press could have answered when it began. */
   readonly onPointerDownCapture: () => void;
   readonly onKeyDownCapture: (event: React.KeyboardEvent) => void;
@@ -153,7 +154,8 @@ export interface AnswerGate {
  * screen: a press counts only when the block stood where it is for
  * `ARMING_DELAY_MS` before the press began and until it ended, and Allow only
  * when the last line of what it allows was on the glass for as long, and is
- * there when the press begins and when it ends. The first line, which names the
+ * there when the press begins and when it ends. A pointer's click counts only
+ * for the block that it went down on. The first line, which names the
  * tool or begins the command, must have been there for as long once. A press on
  * a held Allow reads on instead, from the first row that was not shown yet.
  * Whoever scrolls past lines may allow, and is told how many. A request that
@@ -227,7 +229,7 @@ export function useAnswerGate(
   /** After an answer that failed: both wait. */
   const rest = usePause();
   const [told, setTold] = useState(false);
-  /** What a press could have answered at the moment it began; null for a click that nothing began. */
+  /** What a press could have answered at the moment it began; null for a click whose beginning this block never saw. */
   const beganRef = useRef<{
     readonly deny: boolean;
     readonly allow: boolean;
@@ -304,19 +306,21 @@ export function useAnswerGate(
     if (key === "End") readToEnd(well, body, last);
     else readFromStart(well, body);
   };
-  /** Whether a press that ends now may answer at all. Each press is asked once. */
-  const press = (): { readonly deny: boolean; readonly allow: boolean } => {
+  /** Whether a press that ends now, with `click`, may answer at all. Each press is asked once. */
+  const press = (click: React.MouseEvent): { readonly deny: boolean; readonly allow: boolean } => {
     const began = beganRef.current;
     beganRef.current = null;
-    const stood = began === null || began.round === round.current;
+    // A finger that went down on another question lifts on this one, and the browser clicks what stands there then.
+    // Only what no pointer made (its `detail` is 0) begins and ends at once: a script, or assistive technology.
+    const stood = began === null ? click.detail === 0 : began.round === round.current;
     const now = open && stood && armedNow.current && !rest.pausedNow.current;
     return { deny: now && began?.deny !== false, allow: now && began?.allow !== false };
   };
-  const onDeny = (): void => {
-    if (press().deny) send("deny");
+  const onDeny = (click: React.MouseEvent): void => {
+    if (press(click).deny) send("deny");
   };
-  const onAllow = (): void => {
-    const { deny: fair, allow } = press();
+  const onAllow = (click: React.MouseEvent): void => {
+    const { deny: fair, allow } = press(click);
     // Every press that comes too early begins the pause again, so no run of quick presses gets through.
     const early = !fair || held.pausedNow.current;
     const read = isRead();

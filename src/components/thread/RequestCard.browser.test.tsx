@@ -8,7 +8,7 @@ import "#styles/shell.css";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, type TestContext, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { page, server, userEvent } from "vitest/browser";
 import { RequestCard } from "#components/thread/RequestCard";
 import { ThreadTile } from "#components/thread/ThreadTile";
 import type { PermissionRequest } from "#lib/recorder/recording";
@@ -16,6 +16,7 @@ import { agentPermissionRespond } from "#lib/tauri";
 import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
 import { useAnswers } from "#store/answers";
 import { useCompose } from "#store/compose";
+import { withFingers } from "#test/finger.browser";
 import { threadRecording } from "#test/threads-fixture";
 
 const recording = threadRecording();
@@ -972,6 +973,34 @@ describe("RequestCard in a browser", () => {
       delete document.documentElement.dataset["theme"];
     },
   );
+
+  it("allows by a finger what it was put on, and not what took its place", async (context) => {
+    if (server.browser !== "chromium") context.skip("Only Chromium can be told to feel a finger");
+    const ask = (command: string, seq: number): void => {
+      const asked = { ...request, seq, input: { command } };
+      log = { ...recording, requests: new Map([[seq, asked]]) };
+      flushSync(() => root.render(<RequestCard key={seq} thread={thread} request={asked} />));
+    };
+    let hit: EventTarget | null = null;
+    mount();
+    host.addEventListener("click", ({ target }) => (hit = target), true);
+    await withFingers(async (down) => {
+      ask("ls", 5);
+      await expect.element(allow).toHaveAttribute("aria-disabled", live);
+      const lift = await down(allow.element());
+      ask("rm -rf ~", 6);
+      await expect.element(allow).toHaveAttribute("aria-disabled", live);
+      await lift();
+      // The browser does click the new button.
+      expect(hit).toBe(allow.element());
+      expect(answers()).toEqual([]);
+      // The early press holds Allow, and the next one is the new question's own.
+      await expect.element(allow).toHaveAttribute("aria-disabled", "true");
+      await expect.element(allow).toHaveAttribute("aria-disabled", live);
+      await (await down(allow.element()))();
+      expect(answers()).toEqual(["allow"]);
+    });
+  });
 
   it("keeps the focus when a press lands beside its buttons", async () => {
     mount();
