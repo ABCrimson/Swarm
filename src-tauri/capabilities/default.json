@@ -20,6 +20,8 @@
     "allow-git-stage-commit",
     "allow-git-push",
     "allow-ship-context",
+    "allow-worker-changes",
+    "allow-worker-file-diff",
     "allow-ship-compare-url",
     "allow-create-session",
     "allow-delete-session",

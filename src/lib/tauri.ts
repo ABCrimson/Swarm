@@ -112,7 +112,11 @@ export async function listen<T>(event: string, handler: (payload: T) => void): P
 }
 
 /** Validates a command response, throwing `message` (with the zod error as `cause`) on a mismatch. */
-function parseResponse<S extends z.ZodType>(schema: S, raw: unknown, message: string): z.output<S> {
+export function parseResponse<S extends z.ZodType>(
+  schema: S,
+  raw: unknown,
+  message: string,
+): z.output<S> {
   const parsed = schema.safeParse(raw);
   if (!parsed.success) throw new Error(message, { cause: parsed.error });
   return parsed.data;
