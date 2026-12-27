@@ -1207,6 +1207,38 @@ describe("the tile while its thread lives", () => {
         ]);
         expect(files).toBe(UNKNOWN);
       });
+
+      // As the real Codex did (0.181.0-alpha.18 on Linux, 2026-12-26): the second one was on the disk.
+      it.each(
+        WAYS.flatMap((way) => [
+          ["stopped", way, CANCELLED] as const,
+          ["killed", way, { ...CUT, cancelled: true }] as const,
+          ["crashed", way, CUT] as const,
+        ]),
+      )(
+        "was applied unasked while another one under its id was declined: %s, %s",
+        (_, way, end) => {
+          const other = { changes: [{ path: "/w/b.txt", kind: { type: "add" }, diff: "B\n" }] };
+          const { changes: _changes, ...bare } = { ...retryOf("own", "A"), reason: null };
+          const { files } = seen(
+            way,
+            [
+              called,
+              row(5, "agent_tool_call", { name: "fileChange", input: other }),
+              row(6, "agent_permission_request", { tool: "fileChange", input: bare }),
+              row(7, "agent_permission_resolved", { by: "provider", note: "Two Patches Differ" }),
+              row(8, "agent_tool_result", { isError: true, content: DECLINED }),
+            ],
+            end,
+          );
+          expect(turns()[0]?.steps.slice(0, 2)).toEqual([
+            "Not Run a.txt, d/old.txt",
+            expect.stringMatching(/^Requested b\.txt/),
+          ]);
+          expect(files).toBe(UNKNOWN);
+          expect(document.body).not.toHaveTextContent(NOTHING);
+        },
+      );
     });
 
     describe("two calls of a turn that a model service gave one id", () => {

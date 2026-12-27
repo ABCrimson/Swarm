@@ -99,7 +99,9 @@ inferred one.
   turn, ship), and it always says which. An inferred link must never be drawn like a recorded one. Several
   calls of a turn can share an id, so the rules for joining by one stand in two functions of `payload.ts`: `openCall` for
   a result, and `namedCall` for a question or a refusal. Where a call comes after its question or is not loaded, `#adopt`
-  and `#askedUnloaded` in the fold, `calledSo` in `evidence.ts` and `callOfResult` in the store apply them.
+  and `#askedUnloaded` in the fold, `calledSo` in `evidence.ts` and `callOfResult` in the store apply them. Where the
+  tie of a question to one patch is a guess, `asksOf` in `evidence.ts` says so of each that it may be about, for the
+  whole log and for the swarm at an instant (`as-of.ts`) alike.
   They say what became of a call, and never what a question asks for: that is in its own `input`, the patch included.
   Everything after them goes by the call's seq (`PermissionRequest.callSeq`, `callAt`).
 - **Codex reports no price,** and its token usage is a running total over the thread. Take the last value;

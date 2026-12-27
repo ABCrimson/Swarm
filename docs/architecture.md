@@ -793,14 +793,16 @@ provider can ask again under the same id in the same turn. A tool call is not kn
 model service can give one id to several calls, also in one turn. A result belongs to a call of its own turn that has
 the id and no result yet: the newest that names the same command or the same whole changes, else the newest that names
 no other command and no other files (a Codex result names its own), else one that is not here. A question belongs to
-the call it names among those that had begun: one that still waited when it was asked before one that was over, then
-one with the command it names, then one that no earlier question was about (a retry outside the sandbox asks about the
-same one again), then the newest. A Codex question is never about a later call; Claude Code can ask before its call is
-in the log, so there a call that comes later stands before one that was over. The threads, the Recorder and the chat join them in the same way (`namedCall` and `openCall`
-in `src/lib/recorder/payload.ts`, `callOfResult` in the store). None of that decides what stands
-beside Allow: a Codex question about a patch names only the id, so the adapter, which knows what runs under it at that
-moment, puts the changes into the question (`asked_patch` in `crates/swarm-core/src/agent/codex/reader.rs`), and
-declines it when patches that differ run there. A question that has no changes keeps Allow off.
+the call it names among those that had begun, of which one about a patch means no command, nor the other way round:
+one that still waited when it was asked before one that was over, and one that was not denied before one that was,
+then one with the command it names, then one that no earlier question was about (a retry outside the sandbox asks
+about the same one again), then the newest. A Codex question is never about a later call; Claude Code can ask before
+its call is in the log, so there a call that comes later stands before one that was over. The threads, the Recorder
+and the chat join them in the same way (`namedCall` and `openCall` in `src/lib/recorder/payload.ts`, `callOfResult` in
+the store). None of that decides what stands beside Allow: a Codex question about a patch names only the id, so the
+adapter, which knows what runs under it at that moment, puts the changes into the question (`asked_patch` in
+`crates/swarm-core/src/agent/codex/reader.rs`), and declines it when patches that differ run there, or may run
+(`lingering` in `state.rs`). A question that has no changes keeps Allow off.
 
 `useSettingsBridge` only starts and stops `src/lib/settings-sync.ts`, which subscribes to the jotai store with
 `store.sub` (a settings change re-renders no component), pushes persisted settings into the zustand stores and the backend,

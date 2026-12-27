@@ -535,6 +535,25 @@ describe("a tool call", () => {
       expect(card()).toBe(`Tool Call: fileChange, ${words}`);
     });
 
+    it("may have run where another patch under its id was asked about, and Swarm declined that", () => {
+      render(<Harness />);
+      start("codex");
+      const other = { changes: [{ path: "/w/b.txt", kind: { type: "add" }, diff: "B\n" }] };
+      for (const input of [PATCH, other]) {
+        fire("agent_tool_call", { ...of, name: "fileChange", input });
+      }
+      const { changes: _, ...input } = { ...retryOf(W, "t1"), reason: null };
+      fire("agent_permission_request", { ...of, requestId: "0", tool: "fileChange", input });
+      resolved("0", "provider", { note: "Two Patches Differ" });
+      result("call_0", DECLINED);
+      settled({});
+      const cards = screen.getAllByLabelText(/^Tool Call/);
+      expect(cards.map((one) => one.getAttribute("aria-label"))).toEqual([
+        "Tool Call: fileChange, Not Run",
+        "Tool Call: fileChange, Requested",
+      ]);
+    });
+
     it("did not run where the question gives no reason, as the first one does", () => {
       asked(null);
       resolved("0", "user", { decision: "deny" });

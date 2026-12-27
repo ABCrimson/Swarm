@@ -189,8 +189,16 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
   patch the question gives a reason. A patch that is denied then comes back as `declined`, the word that Codex also has
   for a call that never began: it ran and failed. After any other question `declined` is "Not Run". Where the turn is
   stopped or the worker killed at the question, no result comes: the call is "Began", and the turn says "What It Changed
-  Is Not Wholly Known.". Where two patches under one id may be meant, one that comes back as `declined` is "Requested"
-  (`maybeRetried`).
+  Is Not Wholly Known.". A command that is denied then comes back as `failed`, so a `declined` there is the result of
+  another call with its id, and the command is "Requested".
+- **A question that may be about several patches says nothing for sure of any** (`noteAsk` in `evidence.ts`). It is one
+  without `changes`, whose id several open patches have. Codex may apply one of them unasked while Swarm declines the
+  question about another, so without a result each that was not denied before is "Requested" and never "Not Run", and
+  the turn says "What It Changed Is Not Wholly Known." (`maybeAsked`). What comes back decides: `declined` is "Not Run"
+  there, but after a question to try outside the sandbox it is "Requested" (`maybeRetried`). A question about a patch
+  says nothing of a command with its id.
+- **A `declined` that may belong to either of two equal calls under one id proves nothing of the one it is given to**
+  (`declined` in `evidence.ts`): that one is "Requested", unless it was denied itself.
 - **Swarm declines a question by itself where Codex could give its answer to another one,** or where it could be about
   either of two patches that differ. Its row reads "Declined" with the reason, "Declined By Swarm" once it is open, and
   never "Withdrawn", which is what a provider does.

@@ -138,6 +138,7 @@ export const askedCall = (ask: {
 /** A call that a question may name, wherever it is read from. */
 interface Nameable {
   readonly id: string;
+  readonly name: string;
   readonly seq: number;
   /** The seq of its result; null while it has none. */
   readonly endSeq: number | null;
@@ -158,6 +159,7 @@ export function openCall(calls: readonly Nameable[], id: string, content: unknow
 /** A question that names a call by its id. */
 interface Naming {
   readonly seq: number;
+  readonly tool: string;
   readonly input: unknown;
 }
 
@@ -178,41 +180,47 @@ export function isRetry(tool: string, input: unknown): boolean {
   return tool === "commandExecution" && text(approvalId)?.startsWith("sandbox-retry:") === true;
 }
 
-/**
- * Those of `calls` that the retry `ask` of a patch may be about, where they are several: they have the id that it names
- * and had begun, and no result had come. What failed in the sandbox is one of them, and a result that says `declined`
- * does not tell it from one that never began.
- */
-export function maybeRetried<T extends Nameable>(
-  calls: readonly T[],
-  id: string,
-  { seq, tool, input }: Naming & { readonly tool: string },
-): readonly T[] {
-  if (tool !== "fileChange" || !isRetry(tool, input)) return [];
-  const open = calls.filter(
-    (call) => call.id === id && call.seq < seq && (call.endSeq === null || call.endSeq > seq),
-  );
-  return open.length > 1 ? open : [];
-}
+/** The two kinds of call that Codex asks about by an item id. */
+const KINDS: ReadonlySet<string> = new Set(["commandExecution", "fileChange"]);
+/** Whether a question about `tool` can be about `call`: one about a patch is never about a command, nor the other way round. */
+const isOfKind = ({ name }: Nameable, tool: string): boolean =>
+  name === tool || !KINDS.has(tool) || !KINDS.has(name);
 
 /**
- * The one of `calls` that the question `ask` is about, which names it by `id`; undefined where that is
- * not here. `calls` are those of the turn that asks, in their order. A model service can give one id to
- * several of them. A provider asks about one that waits, so it is one that had no result when it was
- * asked, if there is any, names no other command than the question, and is not among those that an earlier
- * question was about (`taken`, by seq), unless this one asks again; of several the newest. One that began later
- * is never it. Where several are left this is a guess, so it only says what became of a call: what Allow would
- * allow is in the question itself.
+ * Those of `calls`, by seq, that the question `ask` about a patch, which names it by `id`, may be about: the patches with
+ * that id that were listed before it and had no result. None for a question about anything else, which says what it is
+ * about.
+ */
+export const patchesMeant = (
+  calls: readonly Nameable[],
+  id: string,
+  { seq, tool }: Naming,
+): number[] =>
+  calls
+    .filter((call) => tool === "fileChange" && call.name === tool && call.id === id)
+    .filter((call) => call.seq < seq && (call.endSeq === null || call.endSeq > seq))
+    .map((call) => call.seq);
+
+/**
+ * The one of `calls` that the question `ask` is about, which names it by `id`; undefined where that is not here.
+ * `calls` are those of the turn that asks, in their order. A model service can give one id to several of them. A
+ * provider asks about one that waits, so it is one that had no result when it was asked, if there is any, is of the
+ * kind that is asked about, names no other command than the question, and is not among those that an earlier question
+ * was about (`taken`, by seq), unless this one asks again; of several the newest. One that began later is never it,
+ * nor is one that was `denied` where another is left: it never began, and nobody asks about it again. Where several
+ * are left this is a guess, so it only says what became of a call: what Allow would allow is in the question itself.
  */
 export function namedCall<T extends Nameable>(
   calls: readonly T[],
   id: string,
-  { seq, input }: Naming,
+  { seq, tool, input }: Naming,
   taken: Pick<ReadonlySet<number>, "has">,
+  denied: Pick<ReadonlySet<number>, "has">,
 ): T | undefined {
-  const before = calls.filter((call) => call.id === id && call.seq < seq);
+  const before = calls.filter((call) => call.id === id && call.seq < seq && isOfKind(call, tool));
   const open = before.filter(({ endSeq }) => endSeq === null || endSeq > seq);
-  const among = open.length > 0 ? open : before;
+  const left = open.filter((call) => !denied.has(call.seq));
+  const among = [left, open, before].find((some) => some.length > 0) ?? [];
   const alike = among.filter((call) => mayBeResultOf(call.input, input));
   const fits = alike.length > 0 ? alike : among;
   const again = isAgain(input);

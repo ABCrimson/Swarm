@@ -9,6 +9,7 @@ import {
   heardCalls,
   type KnownCall,
   type QuestionState,
+  recordedCalls,
   recordedStates,
 } from "#lib/recorder/evidence";
 import { foldLog, LogFold, type PermissionRequest } from "#lib/recorder/recording";
@@ -158,6 +159,7 @@ describe("what became of a call that has a result", () => {
     for (const asked of [null, "allowed", "begun", "denied", "untold"] as const) {
       expect(declined(asked)).toEqual(["notRun"]);
     }
+    expect(declined("maybeAsked")).toEqual(["notRun"]);
     // It says the same of one that failed in its sandbox and was not tried again.
     expect(declined("retried")).toEqual(["ran"]);
     expect(declined("maybeRetried")).toEqual(["requested"]);
@@ -320,6 +322,9 @@ describe("what the log says of the calls of a turn", () => {
     expect(said(asks(5, "r"))).toEqual([1, 4]);
     // A patch that failed in its sandbox is asked about again, with the reason.
     expect(said(asks(5, "r", "Retry Without Sandbox?"))).toEqual([1, 1]);
+    // But not one that was denied, which never began.
+    rows[2] = ends(3, "q", "deny");
+    expect(said(asks(5, "r", "Retry Without Sandbox?"))).toEqual([1, 4]);
   });
 });
 
@@ -383,11 +388,34 @@ describe("what the log and a chat say of a question to try outside the sandbox",
       ]) {
         expect(states(...asked, end)).toEqual(["began"]);
         expect(states(...asked, end, back({ status: "failed", exitCode: null }))).toEqual(["ran"]);
-        expect(states(...asked, end, back({ status: "declined" }))).toEqual(["ran"]);
       }
-      // Its result is here before the end of its question, or that end was never recorded.
-      expect(states(...asked, back({ status: "declined" }))).toEqual(["ran"]);
     }
+    // Codex says `declined` of a patch that was not tried again, and `failed` of a command: of that, `declined` is
+    // the result of another call with its id.
+    for (const [asked, state] of [
+      [patch, "ran"],
+      [command, "requested"],
+    ] as const) {
+      expect(states(...asked, ends("user", "deny"), back({ status: "declined" }))).toEqual([state]);
+      // Its result is here before the end of its question, or that end was never recorded.
+      expect(states(...asked, back({ status: "declined" }))).toEqual([state]);
+    }
+  });
+
+  it("is of a patch, and not of a command with its id that never began", () => {
+    const denied = [asks(COMMAND, LS), ends("user", "deny")];
+    const both = [calls(PATCHES, PATCH), calls(COMMAND, LS), ...denied];
+    const never = back({ ...LS, status: "declined", exitCode: null });
+    for (const input of [retryOf("s", "t"), bare]) {
+      const asked = [...both, asks(PATCHES, input, "1")];
+      expect(states(...asked)).toEqual(["held", "notRun"]);
+      const stopped = [...asked, ends("turn_cancelled", undefined, "1")];
+      expect(states(...stopped)).toEqual(["began", "notRun"]);
+      expect(states(...stopped, never, declined(PATCH))).toEqual(["ran", "notRun"]);
+    }
+    // Nor the other way round.
+    const command = [calls(COMMAND, LS), calls(PATCHES, PATCH), asks(COMMAND, { reason: "Why" })];
+    expect(states(...command, ends("user", "deny"))).toEqual(["notRun", "began"]);
   });
 
   it("is none about a part of a command, nor the first one about a patch", () => {
@@ -422,6 +450,24 @@ describe("what the log and a chat say of a question to try outside the sandbox",
     expect(states(...later, declined(PATCH), declined(other))).toEqual(["ran", "notRun"]);
   });
 
+  it("is not about a patch that was denied before, which never began", () => {
+    const first = [calls(PATCHES, PATCH), asks(PATCHES, { ...retryOf("s", "t"), reason: null })];
+    const denied = [...first, ends("user", "deny"), calls(PATCHES, other)];
+    const bySwarm: Row = [
+      "agent_permission_resolved",
+      { requestId: "1", by: "provider", note: "One Id" },
+    ];
+    for (const [reason, state, came] of [
+      [null, "requested", "notRun"],
+      ["Retry?", "began", "requested"],
+    ] as const) {
+      const asked = [...denied, asks(PATCHES, { ...bare, reason }, "1")];
+      expect(states(...asked)).toEqual(["notRun", "held"]);
+      expect(states(...asked, bySwarm)).toEqual(["notRun", state]);
+      expect(states(...asked, bySwarm, declined(other))).toEqual(["notRun", came]);
+    }
+  });
+
   it("is of one of two that make the same patch, which nobody can tell apart", () => {
     const both = [calls(PATCHES, PATCH), calls(PATCHES, PATCH)];
     const asked = asks(PATCHES, retryOf("s", "t"));
@@ -433,6 +479,131 @@ describe("what the log and a chat say of a question to try outside the sandbox",
     expect(
       states(...both, asked, ends("provider"), ...again, declined(PATCH), declined(PATCH)),
     ).toEqual(["requested", "ran"]);
+  });
+});
+
+describe("what the log and a chat say where one id names several calls", () => {
+  type Row = readonly [type: string, payload: object];
+  const A = { changes: [{ path: "/w/a.txt", kind: { type: "add" }, diff: "A" }] };
+  const B = { changes: [{ path: "/w/b.txt", kind: { type: "add" }, diff: "B" }] };
+  const LS = { command: "ls" };
+  const toolOf = (what: object) => ("command" in what ? "commandExecution" : "fileChange");
+  const calls = (input: object): Row => ["agent_tool_call", { name: toolOf(input), input }];
+  const asks = (requestId: string, tool: string, input: object = {}): Row => [
+    "agent_permission_request",
+    { requestId, tool, input: { itemId: "c", reason: null, ...input } },
+  ];
+  const ends = (requestId: string, by: string, more: object = {}): Row => [
+    "agent_permission_resolved",
+    { requestId, by, ...more },
+  ];
+  const [deny, allow] = (["deny", "allow"] as const).map(
+    (decision) => (requestId: string) => ends(requestId, "user", { decision }),
+  ) as [(id: string) => Row, (id: string) => Row];
+  const refused = (requestId: string) => ends(requestId, "provider", { note: "One Id" });
+  const back = (what: object, status: string): Row => [
+    "agent_tool_result",
+    { isError: status !== "completed", content: { ...what, status } },
+  ];
+  const states = (...rows: readonly Row[]): CallState[] => {
+    const events = [["agent_turn_dispatched", {}] as const, ...rows].map(
+      ([type, payload], index): DomainEvent => ({
+        seq: index + 1,
+        ts: index,
+        type,
+        payload: { workerId: "w", turnId: "t", toolUseId: "c", ...payload },
+      }),
+    );
+    const recording = foldLog(events);
+    const turn = recording.turns.get("t");
+    if (turn === undefined) throw new Error("No turn");
+    useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
+    const chat = useAgentSessionStore.getState();
+    for (const event of events) chat.applyEvent(event as unknown as AgentTranscriptEvent);
+    const items = useAgentSessionStore.getState().transcripts.get("w")?.items ?? [];
+    const said = callStates(heardCalls(items, null).get("t") ?? [], "codex");
+    expect(said).toEqual(recordedStates(recording, turn));
+    return said;
+  };
+
+  // The real Codex (0.181.0-alpha.18 on Linux, 2026-12-26) asked about the first, which Swarm declined, while the
+  // second wrote its files unasked. Then the turn was stopped.
+  it("does not say that a patch never ran because another one was asked about", () => {
+    const asked = [calls(A), calls(B), asks("0", "fileChange")];
+    expect(states(...asked)).toEqual(["began", "held"]);
+    for (const end of [
+      refused("0"),
+      deny("0"),
+      allow("0"),
+      ends("0", "timeout"),
+      ends("0", "turn_cancelled"),
+      ends("0", "provider"),
+    ]) {
+      expect(states(...asked, end)).toEqual(["requested", "requested"]);
+      expect(states(...asked, end, back(A, "declined"))).toEqual(["notRun", "requested"]);
+      expect(
+        states(...asked, end, back(B, "completed"), back(A, "declined")),
+        "what came back decides",
+      ).toEqual(["notRun", "ran"]);
+      expect(states(...asked, end, back(B, "failed"))).toEqual(["requested", "ran"]);
+    }
+    const elsewhere: Row = ["agent_tool_call", { name: "fileChange", input: B, toolUseId: "d" }];
+    const alone = [calls(A), elsewhere, asks("0", "fileChange"), refused("0")];
+    expect(states(...alone)).toEqual(["notRun", "began"]);
+  });
+
+  it("lets a question that holds its patch say nothing of another call that makes the same", () => {
+    const asked = [calls(A), calls(A), asks("0", "fileChange", A)];
+    expect(states(...asked)).toEqual(["began", "held"]);
+    expect(states(...asked, deny("0"))).toEqual(["began", "notRun"]);
+  });
+
+  it("knows a patch by its own question, whatever one said before that may have been about it", () => {
+    const [first, second] = ["0", "1"].map((id) => asks(id, "fileChange")) as [Row, Row];
+    const either = [calls(A), calls(B), first, refused("0")];
+    const alone = [...either, back(A, "declined"), asks("1", "fileChange", B)];
+    expect(states(...alone, deny("1"))).toEqual(["notRun", "notRun"]);
+    expect(states(...alone, allow("1"))).toEqual(["notRun", "began"]);
+    // One of them asks again to run outside the sandbox.
+    const again = [asks("1", "fileChange", { reason: "Retry?" }), refused("1")];
+    expect(states(...either, ...again)).toEqual(["began", "began"]);
+    expect(states(...either, second, refused("1"))).toEqual(["requested", "requested"]);
+  });
+
+  it("knows that two patches that do the same both failed in the sandbox", () => {
+    const retry = (id: string) => asks(id, "fileChange", { ...A, reason: "Retry?" });
+    const both = [calls(A), retry("0"), deny("0"), calls(A), retry("1"), deny("1")];
+    expect(states(...both)).toEqual(["began", "began"]);
+    expect(states(...both, back(A, "declined"), back(A, "declined"))).toEqual(["ran", "ran"]);
+  });
+
+  it("counts a patch that was denied among those that a question may be about", () => {
+    // Its result was given to the second, which makes the same and is the one that is asked about.
+    const denied = [calls(A), asks("0", "fileChange", A), deny("0"), calls(A), calls(B)];
+    const asked = [...denied, back(A, "declined"), asks("1", "fileChange"), refused("1")];
+    expect(states(...asked)).toEqual(["notRun", "requested", "requested"]);
+  });
+
+  it("does not know which of two that do the same was declined, unless one of them was denied", () => {
+    for (const what of [LS, A]) {
+      const ask = (id: string) => asks(id, toolOf(what), what);
+      const both = [calls(what), ask("0"), deny("0"), calls(what), ask("1")];
+      const declined = back(what, "declined");
+      // The result that is the first one's is given to the second, which was allowed.
+      expect(states(...both, declined)).toEqual(["notRun", "requested"]);
+      expect(states(...both, allow("1"), declined)).toEqual(["notRun", "requested"]);
+      expect(states(...both, allow("1"), declined, back(what, "completed"))).toEqual([
+        "ran",
+        "requested",
+      ]);
+      expect(states(...both, deny("1"), declined, declined)).toEqual(["notRun", "notRun"]);
+      const more = "command" in what ? { approvalId: "sandbox-retry:1" } : { reason: "Retry?" };
+      const again = [allow("1"), asks("2", toolOf(what), { ...what, ...more }), allow("2")];
+      expect(states(...both, ...again, declined, back(what, "completed"))).toEqual([
+        "ran",
+        "requested",
+      ]);
+    }
   });
 });
 
@@ -605,6 +776,34 @@ describe("what a chat has heard of a question before the recording has it", () =
     const listed = { seq: null };
     expect(says(log(), row("listed:t:q", "pending", listed))).toEqual([["t", [2, "open"]]]);
     expect(says(log(asked), row("listed:t:q", "deny", listed))).toEqual([]);
+  });
+
+  it("is of every patch that it may be about", () => {
+    const files = (path: string) => ({ changes: [{ path, kind: { type: "add" }, diff: "x" }] });
+    const patch = (path: string) =>
+      ["agent_tool_call", { toolUseId: "c", name: "fileChange", input: files(path) }] as const;
+    const either = { toolUseId: undefined, tool: "fileChange", input: { itemId: "c" } };
+    const over = row("5", "gone", { by: "provider", why: "One Id" }, either);
+    const recording = log(patch("/a"), patch("/b"));
+    expect(says(recording, over)).toEqual([["t", [3, "maybeAsked"], [4, "maybeAsked"]]]);
+    // What the log knows for sure of one of them stands.
+    const about = { requestId: "q", tool: "fileChange", input: { itemId: "c", ...files("/a") } };
+    for (const [decision, state] of [
+      ["allow", "requested"],
+      ["deny", "notRun"],
+    ] as const) {
+      const known = log(
+        patch("/a"),
+        ["agent_permission_request", { ...about, toolUseId: undefined }],
+        ["agent_permission_resolved", { requestId: "q", by: "user", decision }],
+        patch("/b"),
+      );
+      const turn = known.turns.get("t");
+      if (turn === undefined) throw new Error("No turn");
+      const heard = new Map([3, 6].map((seq) => [seq, "maybeAsked"] as const));
+      const calls = recordedCalls(known, turn, new Map(), [], heard);
+      expect(callStates(calls, "codex").slice(1)).toEqual([state, "requested"]);
+    }
   });
 
   it("ties one that names no call to the one that waits, though the chat never had them", () => {

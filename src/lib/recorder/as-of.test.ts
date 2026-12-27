@@ -146,6 +146,36 @@ describe("asOf", () => {
     }
   });
 
+  it("names a patch that Codex asked to try again outside its sandbox until its result comes", () => {
+    const patch = (path: string) => ({ changes: [{ path, kind: { type: "add" }, diff: "x" }] });
+    const [a, b] = [patch("/w/a"), patch("/w/b")];
+    const tool = "fileChange";
+    const calledAt = (last: number, ...rows: readonly (readonly [string, object])[]) => {
+      const log = foldLog(
+        rows.map(([type, payload], index) => ({
+          seq: index + 1,
+          ts: index * 1000,
+          type: `agent_${type}`,
+          payload: { workerId: "a", turnId: "t", toolUseId: "c", requestId: "q", ...payload },
+        })),
+      );
+      const [lane] = asOf(log, { seq: last }).lanes;
+      return lane?.state === "working" ? (lane.call?.seq ?? null) : lane?.state;
+    };
+    const asks = (reason: string | null, input: object = {}) =>
+      ["permission_request", { tool, input: { itemId: "c", reason, ...input } }] as const;
+    const denied = ["permission_resolved", { by: "user", decision: "deny" }] as const;
+    const called = (input: object) => ["tool_call", { name: tool, input }] as const;
+    const back = ["tool_result", { isError: true, content: { ...a, status: "declined" } }] as const;
+    const again = [called(a), asks("Retry?", a), denied, back] as const;
+    expect([1, 2, 3, 4].map((seq) => calledAt(seq, ...again))).toEqual([1, "waiting", 1, null]);
+    // One that was denied at its first question never began.
+    expect(calledAt(3, called(a), asks(null, a), denied, back)).toBeNull();
+    // Nobody knows which of two that differ was asked about: one that was asked to be tried again had begun.
+    expect(calledAt(4, called(a), called(b), asks(null), denied)).toBeNull();
+    expect(calledAt(4, called(a), called(b), asks("Retry?"), denied)).toBe(2);
+  });
+
   it("tells apart events that share a time when asked by seq", () => {
     expect(worker("Rate Limiter", seqOf("killed") - 1).state).toBe("agentGone");
     expect(worker("Rate Limiter", seqOf("killed")).state).toBe("ended");

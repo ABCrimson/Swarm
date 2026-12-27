@@ -950,6 +950,12 @@ function resolvedOutcome(by: EndedBy, decision: unknown): RequestOutcome | null 
   return decision === "deny" ? "denied" : decision === "allow" ? "allowed" : null;
 }
 
+/** Whether the log says that nobody allowed what `request` asks. Swarm says why where it declined by itself. */
+export function isDenied({ by, outcome, note }: PermissionRequest): boolean {
+  if (outcome === "denied" || outcome === "timedOut") return true;
+  return outcome === "abandoned" && by !== null && (by !== "provider" || note !== null);
+}
+
 /** What tells a request apart: Codex uses an id again in the next turn. */
 function askKey(worker: string, turnId: unknown, requestId: unknown): string {
   return JSON.stringify([worker, turnId, requestId]);
@@ -1576,10 +1582,12 @@ class Folding {
     // that names none is tied only by asking for the same tool with the same input (`sameInput`).
     // Claude Code can ask before it lists a call, so one that is over is not it (`#adopt`).
     const calls = turn?.calls.filter(({ end }) => end === null || CODEX_ASKS.has(tool)) ?? [];
-    const taken = new Set(turn?.requests.map((one) => this.#requests.get(one)?.callSeq ?? -1));
+    const earlier = turn?.requests.flatMap((one) => this.#requests.get(one) ?? []) ?? [];
+    const taken = new Set(earlier.map((one) => one.callSeq ?? -1));
+    const denied = new Set(earlier.filter(isDenied).map((one) => one.callSeq ?? -1));
     const held =
       named !== null
-        ? namedCall(calls, named, { seq, input: p.input }, taken)
+        ? namedCall(calls, named, { seq, tool, input: p.input }, taken, denied)
         : turn?.calls.find(
             (called) =>
               called.end === null &&
