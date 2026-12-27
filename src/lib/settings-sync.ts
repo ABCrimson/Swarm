@@ -87,10 +87,11 @@ function createAgentConcurrencySync(store: Store) {
 
     /**
      * Once per launch, when a backend is reachable: shows the cap the
-     * backend actually runs with (the disk copy outlives the webview's
-     * settings, and a swarmd page starts from defaults every load). A
-     * backend value the field cannot show (11 to 16) is overwritten by
-     * pushing the field's value, so the two never silently disagree.
+     * backend actually runs with. It is saved there for every window, and
+     * what this one kept may be older: the webview's settings file, or the
+     * storage of the browser that shows a swarmd page. A backend value the
+     * field cannot show (11 to 16) is overwritten by pushing the field's
+     * value, so the two never silently disagree.
      */
     async reconcile(): Promise<void> {
       if (reconciling || !hasTransport()) return;

@@ -51,6 +51,8 @@ describe("what is kept", () => {
   it.each([
     ["a focus on no tile", { open: [home], focus: 1, sizes: [1] }],
     ["a tile without a width", { open: [home, a], focus: 0, sizes: [1] }],
+    ["a tile of no width", { open: [home], focus: 0, sizes: [0] }],
+    ["more than four tiles", { open: Array(5).fill(home), focus: 0, sizes: Array(5).fill(1) }],
     ["no tile", { open: [], focus: 0, sizes: [] }],
     ["a place of a later version", { open: [{ kind: "board" }], focus: 0, sizes: [1] }],
   ])("opens Home for %s", (_, stored) => {
