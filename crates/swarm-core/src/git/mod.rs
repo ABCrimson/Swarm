@@ -33,6 +33,8 @@ pub mod cli;
 mod inside;
 pub mod remote;
 pub mod repo;
+#[cfg_attr(not(test), expect(dead_code, reason = "Tasks 6 and 7 use it"))]
+mod sealed;
 pub mod ship;
 #[cfg(test)]
 pub(crate) mod test_support;

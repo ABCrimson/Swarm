@@ -3,6 +3,7 @@
 //! [`TempRepo`], so the setup (identity, default branch, hermetic
 //! config) lives in one place.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use uuid::Uuid;
@@ -171,6 +172,71 @@ pub(crate) fn install_hook(repo: &TempRepo, name: &str, script: &str) -> PathBuf
     }
     repo.git(&["config", "core.hooksPath", &hooks.display().to_string()]);
     hook
+}
+
+/// Fills `repo`'s configuration with programs, each of which writes its name
+/// into the returned file, and marks every path of `worktree` for them.
+///
+/// None of them runs while this configures them. `core.pager` runs only for a
+/// terminal, which no test has.
+#[track_caller]
+pub(crate) fn arm(repo: &TempRepo, worktree: &Path) -> PathBuf {
+    let marker = repo.base().join("ran.txt");
+    let says = |name: &str| {
+        let file = marker.display().to_string().replace('\\', "/");
+        format!("echo {name} >> '{file}'")
+    };
+    let included = repo.base().join("included.cfg");
+    std::fs::write(&included, "[core]\n\tpager = false\n")
+        .expect("write the included configuration");
+    install_hook(
+        repo,
+        "post-index-change",
+        &format!("#!/bin/sh\n{}\n", says("hook")),
+    );
+    for (key, value) in [
+        ("core.fsmonitor", format!("{}; false", says("fsmonitor"))),
+        ("core.pager", format!("{}; cat", says("pager"))),
+        ("credential.helper", format!("!{}", says("credential"))),
+        ("diff.external", format!("{}; true", says("external"))),
+        ("diff.evil.textconv", format!("{}; cat", says("textconv"))),
+        ("diff.evil.command", format!("{}; true", says("command"))),
+        ("filter.evil.clean", format!("{}; cat", says("clean"))),
+        ("filter.evil.smudge", format!("{}; cat", says("smudge"))),
+        ("filter.evil.required", "true".to_owned()),
+        ("include.path", included.display().to_string()),
+    ] {
+        repo.git(&["config", key, &value]);
+    }
+    write_file(
+        worktree,
+        ".gitattributes",
+        "* diff=evil\n*.lfs filter=evil\n",
+    );
+    marker
+}
+
+/// Every file below `dir` with its bytes; a link counts as its target's text.
+#[track_caller]
+pub(crate) fn bytes_below(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut below = BTreeMap::new();
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).expect("list a directory") {
+            let path = entry.expect("read a directory entry").path();
+            let meta = std::fs::symlink_metadata(&path).expect("look at an entry");
+            if meta.is_symlink() {
+                let target = std::fs::read_link(&path).expect("read a link");
+                below.insert(path, target.into_os_string().into_encoded_bytes());
+            } else if meta.is_dir() {
+                dirs.push(path);
+            } else {
+                let bytes = std::fs::read(&path).expect("read a file");
+                below.insert(path, bytes);
+            }
+        }
+    }
+    below
 }
 
 /// Makes `link` a link to the directory `target`: a symbolic link, or on
