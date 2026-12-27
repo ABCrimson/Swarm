@@ -47,8 +47,8 @@
   :root {
     color-scheme: light dark;
 
-    /* Ground and surfaces: the indigo-navy of the favicon tile in dark mode,
-       a cool paper in light mode. */
+    /* Ground and surfaces: an indigo-navy in dark mode, a cool paper in light
+       mode. */
     --bg: light-dark(oklch(0.975 0.007 266), oklch(0.165 0.028 266));
     --surface: light-dark(oklch(0.995 0.002 266), oklch(0.215 0.03 266));
     --sunken: light-dark(oklch(0.945 0.01 266), oklch(0.135 0.024 266));
@@ -213,8 +213,9 @@
     text-decoration: none;
 
     & img {
-      inline-size: 1.75rem;
-      block-size: 1.75rem;
+      /* The 24 px cut of the mark, on whole pixels. */
+      inline-size: 24px;
+      block-size: 24px;
     }
   }
 

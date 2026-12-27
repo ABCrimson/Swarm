@@ -71,7 +71,9 @@ const LATEST_RELEASE = "<!-- LATEST_RELEASE -->";
 
 /** Copied into dist-site/ beside the pages; each must exist. */
 const ASSETS = [
+  "favicon.ico",
   "favicon.svg",
+  "mark-24.svg",
   "apple-touch-icon.png",
   "og.png",
   ".nojekyll",
@@ -868,7 +870,7 @@ if (pages.length === 0) throw new Error("docs/: no pages found");
 
 const missingAssets = ASSETS.filter((asset) => !existsSync(join(siteDir, asset)));
 if (missingAssets.length > 0) throw new Error(`site/: missing ${missingAssets.join(", ")}`);
-for (const asset of ["site.css", "site.js", "favicon.svg"]) {
+for (const asset of ["site.css", "site.js", "favicon.svg", "mark-24.svg"]) {
   checkNoExternalResources(read(join(siteDir, asset)), `site/${asset}`);
 }
 checkNoExternalScript(read(join(siteDir, "site.js")), "site/site.js");

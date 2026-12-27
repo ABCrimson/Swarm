@@ -159,6 +159,27 @@ The raw-OKLCH gate is two Biome GritQL plugins, `biome-plugins/no-raw-oklch.grit
 
 Every user-facing UI string is Title Case.
 
+### The Mark
+
+`src/assets/mark.svg` is the only drawing of the mark: five strokes, drawn again on whole pixels for 16, 20, 24 and 32 px and for macOS's 16, with the outlines of the word and of the link preview's two lines (Hanken Grotesk 500). Every other file that shows it is written from there by `scripts/make-mark.ts`; never edit or optimize one by hand.
+
+```bash
+pnpm mark         # writes the files that are not current
+pnpm check:mark   # writes nothing; names each file that is not what the source draws
+```
+
+| Files | For |
+|-------|-----|
+| `src-tauri/icons/icon.ico` | Windows: the app, the window and both installers. 16 to 48 px are the cuts for those sizes |
+| `src-tauri/icons/icon.icns` | macOS: the rounded body of Apple's app icon template, 824 of 1024 |
+| `src-tauri/icons/macos-layer.png` | The full square for Icon Composer, because macOS 26 and later round an icon themselves. No build uses it yet |
+| `src-tauri/icons/*.png` | Linux: the desktop entry's icons and the window |
+| `src/assets/`, `site/` | The browser tab (`favicon.svg` follows the system's scheme; the PNG and the ICO have a plate of their own for a browser that takes no SVG), the touch icon, the site's header and link preview |
+| `.github/readme/hero-*.svg` | The README's banner |
+| `src/components/shell/Rail.tsx` | The path of the sign at the top of the thread list |
+
+The script draws with the pinned Playwright's Chromium (`pnpm exec playwright install --only-shell chromium`), so CI does not run `check:mark`; `src/assets/mark.test.ts` holds the sizes, the small cuts and the favicon's two inks to the source there.
+
 ### Rust
 
 **Formatter:** `cargo fmt`
@@ -410,6 +431,7 @@ Tests are **colocated**: `X.test.ts(x)` sits next to the `X.ts(x)` it covers, an
 
 | Location | Focus |
 |----------|-------|
+| `src/assets/mark.test.ts` | The icon files against the source of the mark: sizes, small cuts, the two inks |
 | `src/boot.test.ts`, `src/App.test.tsx` | The entry point (zod runs jitless before the app module loads) and the root component's event-bus failure toast (a refused token's stays up, on the first connect or on a reconnect) |
 | `src/components/**/*.test.{ts,tsx}` | UI primitives, the graph and causality surfaces, layout, logs, metrics charts, sessions, and the agent/ship surfaces |
 | `src/hooks/*.test.tsx` | `useWorker`, `useElkLayout`, `useTerminal`, `useWebGPU`, `useSettingsBridge`, `useShip`, and the event-stream hooks |

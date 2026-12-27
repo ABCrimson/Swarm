@@ -470,7 +470,12 @@ export function Rail({
           onClick={onHome}
         >
           <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M5 2.5h8.5M2.5 5.25h5M4 8h8M8.5 10.75h5M2.5 13.5H11" />
+            {/* The mark: `pnpm mark` writes its path from src/assets/mark.svg. */}
+            <path
+              fill="currentColor"
+              stroke="none"
+              d="M5 1h9v2h-9zM2 4h5v2h-5zM4 7h8v2h-8zM9 10h5v2h-5zM2 13h9v2h-9z"
+            />
           </svg>
           Swarm
         </button>
