@@ -1,19 +1,19 @@
-// The causal thread of every labelled moment of the recorded night.
+// The causal chain of every labelled moment of the recorded night.
 
 import { describe, expect, it } from "vitest";
 import type { DomainEvent } from "#lib/event-bus";
+import { chain, momentAt, type Step } from "#lib/recorder/chain";
 import { foldLog } from "#lib/recorder/recording";
-import { momentAt, type Step, thread } from "#lib/recorder/thread";
 import { type NightMoment, recordedNight } from "#test/recorded-night";
 
 const night = recordedNight();
 const recording = foldLog(night.events);
 
 const words = ({ moment, link }: Step) => `${moment.kind} by ${link}`;
-function threadOf(label: NightMoment) {
+function chainOf(label: NightMoment) {
   const moment = momentAt(recording, night.seqOf(label));
   if (moment === null) throw new Error(`no moment for ${label}`);
-  const { before, after, missing } = thread(recording, moment);
+  const { before, after, missing } = chain(recording, moment);
   expect(missing).toBeNull();
   return { kind: moment.kind, before: before.map(words), after: after.map(words) };
 }
@@ -22,7 +22,7 @@ const began = "running by sameTurn";
 const called = "called by sameCall";
 const chat = "chat by recordedCause";
 
-describe("thread", () => {
+describe("chain", () => {
   it.each<[NightMoment, string, string[], string[]]>([
     [
       "chatStarted",
@@ -59,7 +59,7 @@ describe("thread", () => {
     ["alreadyDenied", "refused", [began], []],
     ["stillWaiting", "asked", [began, called], []],
   ])("%s is %s", (label, kind, before, after) => {
-    expect(threadOf(label)).toEqual({ kind, before, after });
+    expect(chainOf(label)).toEqual({ kind, before, after });
   });
 
   const A = "00000000-0000-4000-8000-00000000000a";
@@ -74,7 +74,7 @@ describe("thread", () => {
     const folded = foldLog(rows);
     const moment = momentAt(folded, seq);
     if (moment === null) throw new Error("not loaded");
-    return thread(folded, moment);
+    return chain(folded, moment);
   };
 
   it("says which cause is not loaded instead of passing for the root", () => {
@@ -95,7 +95,7 @@ describe("thread", () => {
       row(3, "agent_turn_settled", { turnId: "t", status: "ok", durationMs: 1 }),
     ];
     const folded = foldLog(rows);
-    const start = thread(folded, {
+    const start = chain(folded, {
       kind: "running",
       turn: "t",
       worker: A,

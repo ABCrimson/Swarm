@@ -221,7 +221,7 @@ const KEYS = [
   ["Space", "Play Or Pause"],
   ["Plus, Minus, 0", "Stretch, Squeeze, Show All"],
   ["F", "Fold Or Open All Quiet"],
-  ["T", "Stretch To The Selected Thread"],
+  ["T", "Stretch To The Selected Chain"],
   ["W", "Next Request Waiting On You"],
   ["Enter", "Into The Details"],
   ["Escape", "Clear The Selection, Then The Kept Worker"],

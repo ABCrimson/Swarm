@@ -30,7 +30,7 @@ import { dollars, spanWords, stamp } from "#lib/recorder/words";
 
 /** A press that travels less than this is a click. */
 const DRAG_FROM_PX = 4;
-const THREAD_MS = 180;
+const CHAIN_MS = 180;
 
 function foldWords({ kind, from, to }: Fold): string {
   return kind === "tear" ? "Not Loaded" : elapsed(to - from);
@@ -119,7 +119,7 @@ export function Stage({
   const width = useDeck(deck, (state) => state.width);
   const left = useDeck(deck, (state) => state.left);
   const lit = useDeck(deck, (state) => state.lit);
-  const thread = useDeck(deck, (state) => state.thread);
+  const chain = useDeck(deck, (state) => state.chain);
   const { rows, ruler, height, crowded } = layout;
 
   const window = { from: scale.at(offset - 40), to: scale.at(offset + width + 40), present };
@@ -152,14 +152,14 @@ export function Stage({
     if (ctx) writtenRef.current = paintStrip(ctx, view);
   }, [view]);
 
-  const sewn = useRef(thread);
+  const sewn = useRef(chain);
   useLayoutEffect(() => {
     const ctx = view && sized(overRef.current, view.width, view.height);
     if (!ctx) return;
     const paint = (drawn: number) =>
-      paintSelection(ctx, view, writtenRef.current, lit === null ? null : { lit, thread, drawn });
-    const fresh = thread !== null && sewn.current !== thread;
-    sewn.current = thread;
+      paintSelection(ctx, view, writtenRef.current, lit === null ? null : { lit, chain, drawn });
+    const fresh = chain !== null && sewn.current !== chain;
+    sewn.current = chain;
     if (!fresh || matchMedia("(prefers-reduced-motion: reduce)").matches) {
       paint(1);
       return;
@@ -168,12 +168,12 @@ export function Stage({
     let began: number | null = null;
     let frame = requestAnimationFrame(function draw(time) {
       began ??= time;
-      const drawn = Math.min(1, (time - began) / THREAD_MS);
+      const drawn = Math.min(1, (time - began) / CHAIN_MS);
       paint(drawn);
       if (drawn < 1) frame = requestAnimationFrame(draw);
     });
     return () => cancelAnimationFrame(frame);
-  }, [view, lit, thread]);
+  }, [view, lit, chain]);
 
   // React listens for `wheel` passively, and the page must not scroll or zoom under the strip.
   useEffect(() => {
@@ -398,7 +398,7 @@ function pressKey(deck: Deck, key: string, shift: boolean, onEnter: () => void):
       deck.toggleAllFolds();
       return true;
     case "t":
-      deck.zoomToThread();
+      deck.zoomToChain();
       return true;
     case "w":
       deck.nextWaiting();

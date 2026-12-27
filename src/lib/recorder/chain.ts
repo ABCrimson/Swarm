@@ -17,7 +17,7 @@ export interface Step {
   readonly link: Link;
 }
 
-export interface Thread {
+export interface Chain {
   /** What led to the moment, root first; each step's link leads to the next one. */
   readonly before: readonly Step[];
   readonly moment: Moment;
@@ -170,8 +170,8 @@ function joinedAfter(recording: Recording, moment: Moment): Step[] {
   return steps;
 }
 
-/** The causal thread through `moment`, over the loaded log. */
-export function thread(recording: Recording, moment: Moment): Thread {
+/** The causal chain through `moment`, over the loaded log. */
+export function chain(recording: Recording, moment: Moment): Chain {
   const key = ({ kind, seq }: Moment) => `${kind}:${seq}`;
   const seen = new Set([key(moment)]);
   const before: Step[] = [];

@@ -8,10 +8,10 @@ import { Details, InsideTurn } from "#components/recorder/Details";
 import { StepRow } from "#components/thread/StepRow";
 import type { DomainEvent } from "#lib/event-bus";
 import { turnStart } from "#lib/recorder/as-of";
+import { momentAt } from "#lib/recorder/chain";
 import { Deck } from "#lib/recorder/deck";
 import type { LogSource } from "#lib/recorder/feed";
 import { foldLog, LogFold, type Moment, type Recording } from "#lib/recorder/recording";
-import { momentAt } from "#lib/recorder/thread";
 import { spoken, tell } from "#lib/recorder/words";
 import { turnsOf } from "#lib/thread/turns";
 import { DENIED_EDIT, DENIED_PATH, MOVED_AWAY, SHELL_LOST } from "#test/claude-refusals";
@@ -626,9 +626,9 @@ describe("the card of a moment", () => {
     }
   });
 
-  it("zooms to its thread", () => {
+  it("zooms to its chain", () => {
     const { deck } = card(named("pushRejected"), { from: nightTime("23:00:00") });
-    fireEvent.click(screen.getByRole("button", { name: "Zoom To Thread" }));
-    expect(deck.store.getState().said).toMatch(/In View, The Whole Thread$/);
+    fireEvent.click(screen.getByRole("button", { name: "Zoom To Chain" }));
+    expect(deck.store.getState().said).toMatch(/In View, The Whole Chain$/);
   });
 });

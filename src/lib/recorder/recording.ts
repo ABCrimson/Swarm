@@ -1,6 +1,6 @@
 // The recording: the persisted event log folded into lanes, turns, requests
 // and marks. Pure: no DOM, no React, no clock of its own. `#lib/recorder/feed`
-// brings the events; `as-of`, `digest` and `thread` answer from the result.
+// brings the events; `as-of`, `digest` and `chain` answer from the result.
 //
 // What the adapters record since they record messages, and what the fold does
 // for a log without it. A recorded word is never overruled by an inferred one:

@@ -2,11 +2,11 @@
 
 import { describe, expect, it } from "vitest";
 import { asOf } from "#lib/recorder/as-of";
+import { momentAt } from "#lib/recorder/chain";
 import { clock, day, elapsed } from "#lib/recorder/clock";
 import { needs } from "#lib/recorder/digest";
 import { keyOf, markOf } from "#lib/recorder/marks";
 import { foldLog } from "#lib/recorder/recording";
-import { momentAt } from "#lib/recorder/thread";
 import {
   answerWords,
   callRow,
@@ -287,7 +287,7 @@ describe("tell, for events the night does not have", () => {
     ).toEqual(["Could Not Ship", "Turn Failed"]);
   });
 
-  it("tells the steps of a thread that the strip does not mark", () => {
+  it("tells the steps of a chain that the strip does not mark", () => {
     const { calls } = [...recording.turns.values()].find((turn) => turn.calls.length > 1) ?? {};
     const [call] = calls ?? [];
     const called = call && momentAt(recording, call.seq);

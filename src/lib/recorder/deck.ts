@@ -7,6 +7,7 @@
 
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { asOf, type LiveWorkers, type SwarmAt } from "#lib/recorder/as-of";
+import { type Chain, chain } from "#lib/recorder/chain";
 import { DAY_MS, day, elapsed } from "#lib/recorder/clock";
 import { type Needs, needs } from "#lib/recorder/digest";
 import {
@@ -21,7 +22,6 @@ import { keyOf } from "#lib/recorder/marks";
 import type { Lit } from "#lib/recorder/paint";
 import { type Moment, type Recording, search, tornAfter } from "#lib/recorder/recording";
 import { fitScale, foldsOf, Scale, type Tape } from "#lib/recorder/scale";
-import { type Thread, thread } from "#lib/recorder/thread";
 import { spoken, stamp, stateLine, tell, workerName } from "#lib/recorder/words";
 
 /** Playing covers this much recorded time a second, and a fold in this long. */
@@ -70,7 +70,7 @@ export interface DeckState {
   readonly desk: Head;
   readonly playing: boolean;
   readonly picked: Moment | null;
-  readonly thread: Thread | null;
+  readonly chain: Chain | null;
   /** The time the playhead had when an unfinished turn was selected: it says "still running" as of then. */
   readonly pickedFrom: number | null;
   readonly walk: Walk | null;
@@ -135,8 +135,8 @@ function tapeOf(recording: Recording, now: number, open: Tape["open"]): Tape {
   return { from: recording.from, to: now, folds: foldsOf(recording, now), open };
 }
 
-/** What a selected moment lights besides its thread: the turn it happened in. */
-function litBy(recording: Recording, found: Thread): Lit {
+/** What a selected moment lights besides its chain: the turn it happened in. */
+function litBy(recording: Recording, found: Chain): Lit {
   const moments = [
     ...found.before.map(({ moment }) => moment),
     found.moment,
@@ -188,7 +188,7 @@ export class Deck {
       desk: { at: now, seq: null },
       playing: false,
       picked: null,
-      thread: null,
+      chain: null,
       pickedFrom: null,
       walk: null,
       lit: null,
@@ -244,7 +244,7 @@ export class Deck {
         ? (recording.moments.find((moment) => keyOf(moment) === keyOf(before.picked ?? moment)) ??
           before.picked)
         : before.picked;
-    const found = picked === null ? null : changed ? thread(recording, picked) : before.thread;
+    const found = picked === null ? null : changed ? chain(recording, picked) : before.chain;
     this.store.setState({
       recording,
       live,
@@ -253,7 +253,7 @@ export class Deck {
       ...(changed && { marks: marksByLane(recording) }),
       scale: new Scale(tape, scale.ppm),
       picked,
-      thread: found,
+      chain: found,
       ...(changed && before.walk === null && { lit: found && litBy(recording, found) }),
       ...(atNow && { head: { at: now, seq: null }, desk: { at: now, seq: null } }),
     });
@@ -397,15 +397,15 @@ export class Deck {
     this.#say(`${day(from)}, ${elapsed(to - from)} In View`);
   }
 
-  zoomToThread(): void {
-    const { thread: found } = this.#state;
+  zoomToChain(): void {
+    const { chain: found } = this.#state;
     if (found === null) {
       this.#say("Select A Mark First");
       return;
     }
     const times = [...found.before, found, ...found.after].map(({ moment }) => moment.at);
     this.show(Math.min(...times), Math.max(...times), 0.14);
-    this.#say(`${elapsed(Math.max(...times) - Math.min(...times))} In View, The Whole Thread`);
+    this.#say(`${elapsed(Math.max(...times) - Math.min(...times))} In View, The Whole Chain`);
   }
 
   // ── Folds ──
@@ -560,12 +560,12 @@ export class Deck {
   #select(moment: Moment, walk: Walk | null): void {
     this.pause();
     const { recording, head, picked, pickedFrom } = this.#state;
-    const found = thread(recording, moment);
+    const found = chain(recording, moment);
     // A turn's inferred start and a silence are not at the time of the event they name.
     const seq = recording.log.timeOf(moment.seq) === moment.at ? moment.seq : null;
     this.store.setState({
       picked: moment,
-      thread: found,
+      chain: found,
       pickedFrom: picked !== null && keyOf(picked) === keyOf(moment) ? pickedFrom : head.at,
       walk,
       lit: walk === null ? litBy(recording, found) : litAll(recording, walk.list),
@@ -580,7 +580,7 @@ export class Deck {
 
   #release(): void {
     if (this.#state.picked === null && this.#state.lit === null) return;
-    this.store.setState({ picked: null, thread: null, pickedFrom: null, walk: null, lit: null });
+    this.store.setState({ picked: null, chain: null, pickedFrom: null, walk: null, lit: null });
   }
 
   /** Escape: the selection goes first, then the kept lane. */

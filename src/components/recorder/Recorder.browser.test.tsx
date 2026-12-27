@@ -260,7 +260,7 @@ describe("two fingers", () => {
 });
 
 describe("the keyboard", () => {
-  it("opens and folds all quiet, and stretches to the selected thread", async () => {
+  it("opens and folds all quiet, and stretches to the selected chain", async () => {
     await mount(1160, 820);
     await focusGrip();
     const folds = page.getByRole("button", { name: "Fold Quiet" });
@@ -273,7 +273,7 @@ describe("the keyboard", () => {
     await userEvent.keyboard("t");
     await expect.poll(said).toBe("Select A Mark First");
     await userEvent.keyboard("wt");
-    await expect.poll(said).toMatch(/ In View, The Whole Thread$/);
+    await expect.poll(said).toMatch(/ In View, The Whole Chain$/);
     await expect.poll(() => host?.querySelector(".rec-reel")).not.toBeNull();
   });
 

@@ -3,12 +3,12 @@
 import { describe, expect, it } from "vitest";
 import type { DomainEvent } from "#lib/event-bus";
 import { asOf } from "#lib/recorder/as-of";
+import { chain } from "#lib/recorder/chain";
 import { answered, digest, named, narrow, needs } from "#lib/recorder/digest";
 import { turnReach, waitEnd } from "#lib/recorder/layout";
 import { markOf } from "#lib/recorder/marks";
 import { foldLog, LogFold, waitedUntil } from "#lib/recorder/recording";
 import { foldsOf } from "#lib/recorder/scale";
-import { thread } from "#lib/recorder/thread";
 import { needLine } from "#lib/recorder/words";
 import { nightTime, recordedNight } from "#test/recorded-night";
 
@@ -642,7 +642,7 @@ describe("narrow", () => {
   it("still follows a cause to a worker that is not shown", () => {
     const killed = part.moments.find(({ kind }) => kind === "killed");
     if (killed === undefined) throw new Error("no kill");
-    expect(thread(part, killed).before.map(({ moment }) => moment.worker)).toEqual([
+    expect(chain(part, killed).before.map(({ moment }) => moment.worker)).toEqual([
       workers["Night Desk"],
     ]);
   });

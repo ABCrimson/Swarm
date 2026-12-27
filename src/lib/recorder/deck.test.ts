@@ -295,15 +295,15 @@ describe("stepping", () => {
 });
 
 describe("selecting", () => {
-  it("puts the playhead on the mark and lights its thread", () => {
+  it("puts the playhead on the mark and lights its chain", () => {
     deck.pick(momentOf("pushRejected"));
     expect(state().head).toEqual({
       at: momentOf("pushRejected").at,
       seq: night.seqOf("pushRejected"),
     });
     expect(state().lit?.moments.size).toBeGreaterThan(1);
-    deck.zoomToThread();
-    expect(state().said).toMatch(/ In View, The Whole Thread$/);
+    deck.zoomToChain();
+    expect(state().said).toMatch(/ In View, The Whole Chain$/);
     deck.drag(100);
     expect(state()).toMatchObject({ picked: null, lit: null, atNow: false });
   });
@@ -406,7 +406,7 @@ describe("the window by keys and wheel", () => {
     expect(state().said).toMatch(/ In View, Squeezed$/);
     deck.stretchStep(-1);
     expect(state().said).toBe("All Of The Recording Is In View");
-    deck.zoomToThread();
+    deck.zoomToChain();
     expect(state().said).toBe("Select A Mark First");
   });
 
@@ -459,7 +459,7 @@ describe("all folds at once", () => {
 });
 
 describe("a log that grows under a selection", () => {
-  it("keeps the mark, and lights the thread of the newer recording", () => {
+  it("keeps the mark, and lights the chain of the newer recording", () => {
     const upTo = night.events.filter(({ seq }) => seq <= night.seqOf("pushRejected"));
     const early = foldLog(upTo);
     deck = new Deck({ ...input, recording: early, now: early.to }, { from: null });
@@ -470,7 +470,7 @@ describe("a log that grows under a selection", () => {
     deck.load(input);
     expect(state().picked).toMatchObject({ kind: "commit", seq: picked.seq });
     expect(state().picked).not.toBe(picked);
-    expect(state().thread?.moment).toBe(state().picked);
+    expect(state().chain?.moment).toBe(state().picked);
   });
 
   it("steps within a count, and keeps counting", () => {

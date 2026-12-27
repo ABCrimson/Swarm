@@ -3,6 +3,7 @@
 // what belongs to the selection drawn again on top of it. So selecting never
 // redraws the base, and dragging the playhead redraws neither.
 
+import type { Chain, Step } from "#lib/recorder/chain";
 import { clock, clockSeconds, DAY_MS, day, nextStep, onStep } from "#lib/recorder/clock";
 import {
   EDGE_GAP,
@@ -28,7 +29,6 @@ import {
   type Turn,
 } from "#lib/recorder/recording";
 import type { Scale } from "#lib/recorder/scale";
-import type { Step, Thread } from "#lib/recorder/thread";
 import { callName } from "#lib/recorder/words";
 
 const MINUTE = 60_000;
@@ -764,8 +764,8 @@ export interface Lit {
 
 export interface Selection {
   readonly lit: Lit;
-  readonly thread: Thread | null;
-  /** How much of the thread is drawn, from its root on: 0 to 1. */
+  readonly chain: Chain | null;
+  /** How much of the chain is drawn, from its root on: 0 to 1. */
   readonly drawn: number;
 }
 
@@ -779,7 +779,7 @@ export function paintSelection(
   const { ink, rows, spots, width, height } = view;
   ctx.clearRect(0, 0, width, height);
   if (selection === null) return;
-  const { lit, thread, drawn } = selection;
+  const { lit, chain, drawn } = selection;
   const pen = new Pen(ctx, view);
   ctx.save();
   pen.outline();
@@ -797,13 +797,13 @@ export function paintSelection(
     }
   }
   ctx.restore();
-  const at = thread === null ? null : placeOf(pen, thread.moment);
-  const name = thread !== null && at?.row.roomy ? nameFor(pen, at, thread.moment, written) : null;
-  if (thread !== null) paintThread(pen, thread, drawn);
+  const at = chain === null ? null : placeOf(pen, chain.moment);
+  const name = chain !== null && at?.row.roomy ? nameFor(pen, at, chain.moment, written) : null;
+  if (chain !== null) paintChain(pen, chain, drawn);
   for (const spot of spots) {
     if (spot.moments.some((moment) => lit.moments.has(keyOf(moment)))) pen.spot(spot);
   }
-  if (thread === null || at === null) return;
+  if (chain === null || at === null) return;
   ctx.beginPath();
   ctx.arc(at.x, at.row.cy, at.row.radius + 4, 0, 2 * Math.PI);
   ctx.strokeStyle = ink.thread;
@@ -814,8 +814,8 @@ export function paintSelection(
     ctx.fillText(name.words, name.left, name.y);
   }
   // The seq is the only part of a cause that is not loaded that is known.
-  if (thread.missing === null) return;
-  const root = placeOf(pen, thread.before[0]?.moment ?? thread.moment) ?? at;
+  if (chain.missing === null) return;
+  const root = placeOf(pen, chain.before[0]?.moment ?? chain.moment) ?? at;
   ctx.setLineDash([2, 4]);
   ctx.beginPath();
   ctx.moveTo(Math.max(0, pen.start), root.row.cy);
@@ -874,15 +874,15 @@ function nameFor(
 }
 
 /** Sewn from the root to the selected moment: solid where the log records the cause, dashed where both only share an id. */
-function paintThread(pen: Pen, thread: Thread, drawn: number): void {
+function paintChain(pen: Pen, chain: Chain, drawn: number): void {
   const { ctx } = pen;
   const { ink, width, height } = pen.view;
-  const chain = [...thread.before.map(({ moment }) => moment), thread.moment];
-  const root = Math.min(...chain.map(({ at }) => pen.x(at)));
+  const way = [...chain.before.map(({ moment }) => moment), chain.moment];
+  const root = Math.min(...way.map(({ at }) => pen.x(at)));
   ctx.save();
   if (drawn < 1) {
     const reach = Math.max(
-      ...[...chain, ...thread.after.map(({ moment }) => moment)].map(({ at }) => pen.x(at)),
+      ...[...way, ...chain.after.map(({ moment }) => moment)].map(({ at }) => pen.x(at)),
     );
     ctx.beginPath();
     ctx.rect(root - 50, 0, (reach - root + 100) * drawn, height);
@@ -892,12 +892,12 @@ function paintThread(pen: Pen, thread: Thread, drawn: number): void {
   ctx.strokeStyle = ink.thread;
   ctx.lineCap = "round";
   ctx.lineWidth = 2;
-  for (const [i, step] of thread.before.entries()) {
-    const next = chain[i + 1];
+  for (const [i, step] of chain.before.entries()) {
+    const next = way[i + 1];
     if (next !== undefined) sew(pen, step.moment, next, step.link);
   }
-  for (const step of thread.after) sew(pen, thread.moment, step.moment, step.link);
-  for (const moment of [...chain, ...thread.after.map((step) => step.moment)]) {
+  for (const step of chain.after) sew(pen, chain.moment, step.moment, step.link);
+  for (const moment of [...way, ...chain.after.map((step) => step.moment)]) {
     const at = placeOf(pen, moment);
     if (at === null || at.row.h < 9) continue;
     ctx.beginPath();

@@ -158,7 +158,7 @@ more is an absence. Do not reduce this to `visibilitychange`.
 
 - The lower canvas is drawn again only when the view changes, never when the playhead moves. The playhead,
   the veil and the grip are elements that move by `transform`. The upper canvas holds the selection and its
-  thread.
+  chain.
 - **The ruler's height follows from the view, never from the playhead** (`rulerOf`). The grip has a row of its
   own above the folds' tabs; a tab that made way for it in the same row would have to move under a drag.
 - While dragging, the lane headers follow on every frame, and what stands under the strip at most every

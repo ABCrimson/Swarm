@@ -5,6 +5,7 @@ import { useDeck } from "#hooks/useDeck";
 import type { CausalityWalkResult } from "#lib/causality-walk";
 import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
+import type { Step } from "#lib/recorder/chain";
 import { clock, clockSeconds, day, elapsed } from "#lib/recorder/clock";
 import type { Deck } from "#lib/recorder/deck";
 import { recordedStates } from "#lib/recorder/evidence";
@@ -24,7 +25,6 @@ import {
   tornIn,
   WHOSE_WORDS,
 } from "#lib/recorder/recording";
-import type { Step } from "#lib/recorder/thread";
 import {
   answerWords,
   askLine,
@@ -69,7 +69,7 @@ export function Details({
   const recording = useDeck(deck, (state) => state.recording);
   const live = useDeck(deck, (state) => state.live);
   const from = useDeck(deck, (state) => state.pickedFrom);
-  const found = useDeck(deck, (state) => state.thread);
+  const found = useDeck(deck, (state) => state.chain);
   const { worker } = moment;
   const name = workerName(recording, worker);
   const line = tell(recording, moment);
@@ -113,8 +113,8 @@ export function Details({
             <OpenWorker name={name} onOpen={() => onOpenWorker(worker)} />
           )}
           {found !== null && found.before.length + found.after.length > 0 && (
-            <button type="button" className="rec-btn" onClick={() => deck.zoomToThread()}>
-              Zoom To Thread
+            <button type="button" className="rec-btn" onClick={() => deck.zoomToChain()}>
+              Zoom To Chain
             </button>
           )}
           <button
@@ -327,7 +327,7 @@ function Chain({
 }): React.ReactElement | null {
   const recording = useDeck(deck, (state) => state.recording);
   const present = useDeck(deck, (state) => state.present);
-  const found = useDeck(deck, (state) => state.thread);
+  const found = useDeck(deck, (state) => state.chain);
   const causes = useCauses(source, found?.missing ?? null);
   if (found === null) return null;
   const { before, moment, after, missing } = found;
