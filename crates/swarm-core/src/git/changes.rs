@@ -26,6 +26,11 @@ const NOT_HERE: &str =
     "Some Of This Thread's First Files Are Not On This Machine, So Its Files Cannot Be Compared.";
 const NO_BASE: &str = "The Commit This Thread Began At Is No Longer In The Repository, So Its Files Cannot Be Compared.";
 
+/// Why there is no patch, where nothing is withheld.
+const UNCHANGED: &str = "This File Does Not Differ From Where The Thread Began.";
+const NOT_FOUND: &str = "Not Shown: Too Many Files Changed To Find It.";
+const NO_FILE: &str = "Not Shown: It Is No Longer A File Of This Worktree.";
+
 /// Why a file is named and not shown, beside Ship's own reasons.
 const INEXACT_NAME: &str = "Its Name Cannot Be Shown Exactly";
 const BEHIND_LINK: &str = "Behind A Link, Which Is Not Followed";
@@ -43,11 +48,15 @@ const MAX_COUNTED: u64 = 32 * 1024 * 1024;
 const MAX_ATTRIBUTES: usize = 4 * MAX_LISTING;
 /// The most that git may write where it has nothing to say.
 const MAX_SILENCE: usize = 1024;
+/// The most of a patch that is shown.
+const MAX_PATCH: usize = 1024 * 1024;
+const MAX_PATCH_LINES: usize = 20_000;
 /// A file with a NUL in its first bytes is binary, as for git.
 const LOOKED_AT_FOR_NUL: usize = 8000;
 
 /// The modes of git that a plain file, a link and a submodule have.
 const PLAIN: &str = "100644";
+const LINK: &str = "120000";
 const SUBMODULE_MODE: &str = "160000";
 
 /// What a worktree holds now, beside the commit it began at.
@@ -102,6 +111,17 @@ pub enum ChangeStatus {
     Renamed,
 }
 
+/// What a thread changed in one file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDiff {
+    /// Git's unified patch of the one file, three lines of context; lossy UTF-8.
+    /// Empty when the file is as it was.
+    pub patch: String,
+    /// Whether the patch goes on after its last line here.
+    pub truncated: bool,
+}
+
 /// The limits of one read; tests set smaller ones.
 #[derive(Clone, Copy)]
 struct Caps {
@@ -114,6 +134,9 @@ struct Caps {
     renames: u32,
     /// For the listing of untracked files.
     untracked: Duration,
+    /// Bytes of a patch.
+    patch: usize,
+    patch_lines: usize,
 }
 
 const CAPS: Caps = Caps {
@@ -122,6 +145,8 @@ const CAPS: Caps = Caps {
     counted: MAX_COUNTED,
     renames: 1000,
     untracked: READ_TIMEOUT,
+    patch: MAX_PATCH,
+    patch_lines: MAX_PATCH_LINES,
 };
 
 /// What `worktree` holds now, beside `base`, the full id of the commit it began at.
@@ -162,6 +187,40 @@ fn changes_within(worktree: &Path, base: &str, caps: Caps) -> Result<WorkerChang
         files,
         truncated,
     })
+}
+
+/// What a thread that began at `base` changed in `path`, a path that
+/// [`changes`] lists, or would list if its list had no end. Nothing else is
+/// opened, and no other spelling of the path finds it.
+///
+/// Blocks for up to a minute, like [`changes`].
+///
+/// # Errors
+///
+/// As [`changes`]; and [`AppError::ThreadRead`] says why a file is not shown:
+/// it does not differ, or it is withheld.
+pub fn file_diff(worktree: &Path, base: &str, path: &Path) -> Result<FileDiff, AppError> {
+    // What the list shows is UTF-8.
+    let path = path.to_str().ok_or_else(|| said(UNCHANGED))?;
+    file_diff_within(worktree, base, path, CAPS)
+}
+
+fn file_diff_within(
+    worktree: &Path,
+    base: &str,
+    path: &str,
+    caps: Caps,
+) -> Result<FileDiff, AppError> {
+    let mut read = ThreadRead::open(worktree, base, caps)?;
+    let (entry, unsure) = read.entry(path)?;
+    let facts = read.facts(std::slice::from_ref(&entry))?.pop();
+    let facts = facts.ok_or_else(unanswered)?;
+    let (why, now) = read.describe(&entry, &facts, unsure);
+    if let Some(why) = why {
+        return Err(not_shown(why));
+    }
+    let after = after(&entry, now)?;
+    read.patch(&entry, after, facts.is_called_binary)
 }
 
 /// A file as it is at the base.
@@ -262,6 +321,12 @@ enum Now {
     Unknown,
     /// It was not looked at.
     Unseen,
+}
+
+/// The new side of a patch.
+struct After {
+    mode: String,
+    text: Vec<u8>,
 }
 
 /// One read of a thread's worktree.
@@ -464,6 +529,132 @@ impl ThreadRead {
                 .is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_STAGED_FILE_BYTES)
     }
 
+    /// The entry that the list has, or would have, for `path`, and whether an
+    /// added file could be a renamed credential. `path` is a client's: it is
+    /// compared with what git found, and git is never asked for it.
+    fn entry(&mut self, path: &str) -> Result<(Entry, bool), AppError> {
+        let mut comparison = self.compare(false)?;
+        let lacks_credential = comparison
+            .entries
+            .iter()
+            .any(|entry| is_lost_credential(entry, &BTreeSet::new()));
+        let found = comparison.entries.iter().position(|entry| {
+            entry.path == path
+                && match entry.status {
+                    ChangeStatus::Modified | ChangeStatus::Renamed => true,
+                    ChangeStatus::Added => !lacks_credential,
+                    // It may only have left the index.
+                    ChangeStatus::Deleted => false,
+                }
+        });
+        if let Some(index) = found {
+            return Ok((comparison.entries.swap_remove(index), comparison.cut));
+        }
+        let untracked = self.untracked()?;
+        let moved = self.moved(&comparison, &untracked.paths)?;
+        joined(comparison.entries, untracked.paths, &moved.pairs)
+            .into_iter()
+            .find(|entry| entry.path == path)
+            .map(|entry| (entry, moved.unsure))
+            .ok_or_else(|| {
+                said(if comparison.cut || untracked.cut {
+                    NOT_FOUND
+                } else {
+                    UNCHANGED
+                })
+            })
+    }
+
+    /// The patch between what `entry` was at the base and `after`; `None` when it
+    /// is gone. Both sides are put into the private directory, and git compares
+    /// these two and nothing else: with a path to compare it would also show
+    /// what is below that path.
+    fn patch(
+        &self,
+        entry: &Entry,
+        after: Option<After>,
+        is_called_binary: bool,
+    ) -> Result<FileDiff, AppError> {
+        let is_text = is_called_binary
+            && !after.as_ref().is_some_and(|after| has_nul(&after.text))
+            && !self.had_nul(entry)?;
+        let after = match after {
+            Some(After { mode, text }) => {
+                let as_it_is = mode == LINK;
+                if !as_it_is && self.leaves_line_ends(&entry.path)? {
+                    self.sealed.keep_line_ends()?;
+                }
+                let path = format!("--path={}", entry.path);
+                let how = if as_it_is { "--no-filters" } else { &path };
+                let store = ["hash-object", "-w", "--stdin", how];
+                let stored = self.whole(&store, Some(&text), MAX_SILENCE)?;
+                Some((mode, stored.stdout_trimmed()))
+            }
+            None => None,
+        };
+
+        self.sealed.forget_index()?;
+        if let Some(Original { mode, oid }) = &entry.original {
+            let path = entry.previous_path.as_ref().unwrap_or(&entry.path);
+            self.add_to_index(mode, oid, path)?;
+        }
+        // The file at the base is an object of the repository, which this run
+        // does not see.
+        let tree = self
+            .whole(&["write-tree", "--missing-ok"], None, MAX_SILENCE)?
+            .stdout_trimmed();
+        self.sealed.forget_index()?;
+        if let Some((mode, oid)) = &after {
+            self.add_to_index(mode, oid, &entry.path)?;
+        }
+
+        let mut args = vec!["diff", "--cached", "--no-ext-diff", "--no-textconv"];
+        args.extend(["--no-color", "--find-renames"]);
+        if is_text {
+            args.push("--text");
+        }
+        args.extend([&tree, "--"]);
+        let ran = self.git(&args, None, self.caps.patch)?;
+        Ok(shown(&ran.output.stdout, ran.cut, self.caps.patch_lines))
+    }
+
+    fn add_to_index(&self, mode: &str, oid: &str, path: &str) -> Result<(), AppError> {
+        let what = format!("{mode},{oid},{path}");
+        let add = ["update-index", "--add", "--cacheinfo", &what];
+        self.whole(&add, None, MAX_SILENCE)?;
+        Ok(())
+    }
+
+    /// Whether `entry` was binary at the base, by what it began with.
+    fn had_nul(&self, entry: &Entry) -> Result<bool, AppError> {
+        let Some(original) = &entry.original else {
+            return Ok(false);
+        };
+        let read = ["cat-file", "blob", &original.oid];
+        let ran = self.git(&read, None, LOOKED_AT_FOR_NUL)?;
+        Ok(has_nul(&ran.output.stdout))
+    }
+
+    /// Whether git leaves the line ends of the file at `path` alone although it
+    /// would convert those of a new one: it has CRLF in the index, and no
+    /// attribute says that it is text. `hash-object` does not look there.
+    fn leaves_line_ends(&self, path: &str) -> Result<bool, AppError> {
+        let ask = ["ls-files", "--eol", "-z", "--", path];
+        let output = self.whole(&ask, None, self.caps.listing.max(MAX_LISTING))?;
+        // `i/<in the index> w/<on the disk> attr/<attributes> TAB <path> NUL`. A
+        // path is also the name of everything below it.
+        Ok(ended_by_nul(&output.stdout).any(|record| {
+            let record = String::from_utf8_lossy(record);
+            let Some((says, of)) = record.split_once('\t') else {
+                return false;
+            };
+            let attributes = says.split_once("attr/").map_or("", |(_, rest)| rest.trim());
+            of == path
+                && (says.starts_with("i/crlf") || says.starts_with("i/mixed"))
+                && (attributes.is_empty() || attributes.starts_with("text=auto"))
+        }))
+    }
+
     /// What git knows of each of `entries`, in their order.
     fn facts(&self, entries: &[Entry]) -> Result<Vec<Facts>, AppError> {
         let sizes = self.original_sizes(entries)?;
@@ -494,9 +685,7 @@ impl ThreadRead {
         let fields: Vec<&[u8]> = ended_by_nul(&output.stdout).collect();
         let (answers, rest) = fields.as_chunks::<6>();
         if answers.len() != paths.len() || !rest.is_empty() {
-            return Err(AppError::Git(
-                "`git check-attr` did not answer for every path".to_owned(),
-            ));
+            return Err(unanswered());
         }
         let text = |field: &[u8]| String::from_utf8_lossy(field).into_owned();
         Ok(answers
@@ -674,6 +863,62 @@ fn joined(
         .collect();
     entries.extend(untracked.into_iter().map(Entry::untracked));
     entries
+}
+
+/// The new side of `entry`, made of what stood there when it was opened; `None`
+/// when nothing did.
+fn after(entry: &Entry, now: Now) -> Result<Option<After>, AppError> {
+    let known = entry.original.as_ref().map(|original| &original.mode);
+    let mode = entry
+        .mode
+        .as_ref()
+        .or(known.filter(|mode| mode.starts_with("100")))
+        .map_or(PLAIN, String::as_str);
+    match now {
+        Now::File { mut file, .. } => {
+            let Some(text) = read_at_most(&mut file, MAX_STAGED_FILE_BYTES)? else {
+                // It grew after it was opened.
+                let bytes = Some(MAX_STAGED_FILE_BYTES + 1);
+                let why = withheld(&entry.path, entry.untracked, bytes);
+                return Err(why.map_or_else(|| said(NO_FILE), not_shown));
+            };
+            let mode = mode.to_owned();
+            Ok(Some(After { mode, text }))
+        }
+        Now::Link { target } => Ok(Some(After {
+            mode: LINK.to_owned(),
+            // As git keeps it.
+            text: if cfg!(windows) {
+                target.replace('\\', "/").into_bytes()
+            } else {
+                target.into_bytes()
+            },
+        })),
+        Now::Nothing => Ok(None),
+        Now::Unknown => Err(said(NO_FILE)),
+        Now::Unseen => Err(AppError::GitTimeout {
+            command: "diff".to_owned(),
+            timeout: SCAN_TIMEOUT,
+        }),
+    }
+}
+
+/// The lines of a patch that are shown: whole ones, and at most `max_lines`.
+fn shown(patch: &[u8], cut: bool, max_lines: usize) -> FileDiff {
+    let ends = || (1..=patch.len()).filter(|&end| patch[end - 1] == b'\n');
+    let whole = if cut {
+        ends().next_back().unwrap_or(0)
+    } else {
+        patch.len()
+    };
+    let end = ends()
+        .take(max_lines)
+        .last()
+        .map_or(0, |end| end.min(whole));
+    FileDiff {
+        patch: String::from_utf8_lossy(&patch[..end]).into_owned(),
+        truncated: cut || end < whole,
+    }
 }
 
 /// The lines of an untracked file, all of them new. `None` when it is too long
@@ -881,6 +1126,14 @@ fn is_absent(error: &io::Error) -> bool {
 
 fn said(sentence: &str) -> AppError {
     AppError::ThreadRead(sentence.to_owned())
+}
+
+fn unanswered() -> AppError {
+    AppError::Git("`git check-attr` did not answer for every path".to_owned())
+}
+
+fn not_shown(why: &str) -> AppError {
+    AppError::ThreadRead(format!("Not Shown: {why}."))
 }
 
 #[cfg(test)]
@@ -1469,6 +1722,10 @@ mod tests {
                 ],
                 "fscache {fscache}"
             );
+            for path in ["ENV~1", "MY-SEC~1/api.yaml"] {
+                assert_eq!(body(&t.patch(path)), ["-old"], "{path}, fscache {fscache}");
+            }
+            assert_eq!(body(&t.patch("a~1.txt")), ["-one", "+two"]);
         }
     }
 
@@ -1557,5 +1814,356 @@ mod tests {
                 "Added nested/ +? -? (Nested Git Repository)",
             ]
         );
+    }
+
+    impl Thread {
+        fn patch(&self, path: &str) -> String {
+            let diff = file_diff(&self.wt, &self.base, Path::new(path)).unwrap();
+            assert!(!diff.truncated);
+            diff.patch
+        }
+        fn refusal(&self, path: &str) -> String {
+            file_diff(&self.wt, &self.base, Path::new(path))
+                .unwrap_err()
+                .to_string()
+        }
+    }
+    /// The changed lines of a patch, without its header.
+    fn body(patch: &str) -> Vec<&str> {
+        patch
+            .lines()
+            .skip_while(|line| !line.starts_with("@@"))
+            .skip(1)
+            .collect()
+    }
+
+    #[test]
+    fn test_a_patch_for_each_kind_of_change() {
+        let t = thread(
+            "patch",
+            &[
+                ("a.txt", "one\ntwo\n"),
+                ("gone.txt", "x\n"),
+                ("old.txt", TEN),
+            ],
+        );
+        t.write("a.txt", "one\n2\n");
+        std::fs::rename(t.wt.join("old.txt"), t.wt.join("new.txt")).unwrap();
+        write_file(&t.wt, "new.txt", &format!("{TEN}11\n"));
+        t.commit();
+        std::fs::remove_file(t.wt.join("gone.txt")).unwrap();
+        t.write("--output=x", "dash\n");
+        t.write("[x].txt", "glob\n");
+        assert_eq!(body(&t.patch("a.txt")), [" one", "-two", "+2"]);
+        assert_eq!(body(&t.patch("gone.txt")), ["-x"]);
+        let renamed = t.patch("new.txt");
+        assert!(
+            renamed.contains("rename from old.txt\nrename to new.txt\n"),
+            "{renamed}"
+        );
+        assert!(renamed.ends_with("+11\n"));
+        assert_eq!(body(&t.patch("--output=x")), ["+dash"]);
+        assert_eq!(body(&t.patch("[x].txt")), ["+glob"]);
+        assert!(!t.wt.join("x").exists(), "a name is never an option");
+        assert_eq!(t.refusal("README.md"), UNCHANGED);
+        assert_eq!(t.refusal("none.txt"), UNCHANGED);
+        assert_eq!(
+            t.refusal("old.txt"),
+            UNCHANGED,
+            "the old name is part of the new one's patch"
+        );
+    }
+
+    #[test]
+    fn test_a_denied_file_gives_no_text_from_either_side() {
+        let t = thread(
+            "denied-patch",
+            &[
+                (".env", "KEY=hunter2\n"),
+                ("id_rsa", &format!("{TEN}hunter2\n")),
+                ("x.pem", "hunter2\n"),
+            ],
+        );
+        t.write(".env", "KEY=hunter3\n");
+        std::fs::rename(t.wt.join("id_rsa"), t.wt.join("notes.txt")).unwrap();
+        std::fs::remove_file(t.wt.join("x.pem")).unwrap();
+        t.commit();
+        for path in [".env", "notes.txt", "x.pem"] {
+            assert_eq!(
+                t.refusal(path),
+                "Not Shown: Looks Like A Credential.",
+                "{path}"
+            );
+        }
+
+        let t = thread("moved-patch", &[("id_rsa", TEN)]);
+        std::fs::rename(t.wt.join("id_rsa"), t.wt.join("notes.txt")).unwrap();
+        t.write("notes.txt", &format!("{TEN}hunter2\n"));
+        t.write("new.txt", "new\n");
+        assert_eq!(
+            t.refusal("notes.txt"),
+            "Not Shown: Looks Like A Credential.",
+            "moved and not committed"
+        );
+        let unsure =
+            file_diff_within(&t.wt, &t.base, "notes.txt", Caps { renames: 1, ..CAPS }).unwrap_err();
+        assert_eq!(
+            unsure.to_string(),
+            "Not Shown: Too Many Files Changed To Rule Out A Renamed Credential."
+        );
+        assert_eq!(body(&t.patch("new.txt")), ["+new"]);
+    }
+
+    /// Windows finds a file under its short name and in any case. The list names it in one way.
+    #[test]
+    fn test_another_spelling_of_a_name_finds_nothing() {
+        let t = thread("spelled", &[]);
+        for name in [
+            ".cargo/credentials",
+            "my-secrets-dir/api.yaml",
+            "Dir/a.txt",
+            "ignored-dir/a.txt",
+        ] {
+            t.write(name, "token=hunter2\n");
+        }
+        t.write(".gitignore", "ignored-dir\n");
+        for path in [
+            "CARGO~1/credentials",
+            "MY-SEC~1/api.yaml",
+            "MY-SECRETS-DIR/api.yaml",
+            "dir/a.txt",
+            "IGNORE~1/a.txt",
+            "ignored-dir/a.txt",
+        ] {
+            assert_eq!(t.refusal(path), UNCHANGED, "{path}");
+        }
+        assert_eq!(body(&t.patch("Dir/a.txt")), ["+token=hunter2"]);
+    }
+
+    /// What stands there now is not in the list, so it is not in the patch.
+    #[test]
+    fn test_the_patch_of_a_deleted_file_is_its_old_text_whatever_took_its_place() {
+        let t = thread("replaced", &[("util", "one\n"), ("local.cfg", "old\n")]);
+        std::fs::remove_file(t.wt.join("util")).unwrap();
+        t.write("util/x", "two\n");
+        git_in(&t.wt, &["rm", "--cached", "local.cfg"]);
+        t.write(".gitignore", "local.cfg\n");
+        t.write("local.cfg", "new\n");
+        assert_eq!(
+            t.lines(),
+            [
+                "Added .gitignore +1 -0",
+                "Deleted local.cfg +0 -1",
+                "Deleted util +0 -1",
+                "Added util/x +1 -0",
+            ]
+        );
+        assert_eq!(body(&t.patch("util")), ["-one"]);
+        assert_eq!(body(&t.patch("local.cfg")), ["-old"]);
+        assert_eq!(body(&t.patch("util/x")), ["+two"]);
+    }
+
+    #[test]
+    fn test_a_file_in_the_place_of_a_directory_shows_nothing_of_what_was_in_it() {
+        let t = thread(
+            "took-place",
+            &[("conf/.env", "KEY=hunter2\n"), ("conf/a.txt", "one\n")],
+        );
+        std::fs::remove_dir_all(t.wt.join("conf")).unwrap();
+        t.write("conf", "plain\n");
+        let patch = t.patch("conf");
+        assert_eq!(patch.matches("diff --git").count(), 1, "{patch}");
+        assert_eq!(body(&patch), ["+plain"]);
+        t.commit();
+        assert_eq!(t.patch("conf"), patch);
+    }
+
+    #[test]
+    fn test_a_file_behind_the_end_of_the_listing_is_not_called_unchanged() {
+        let t = thread("past-the-cut", &[]);
+        for n in 0..50 {
+            t.write(&format!("new/{n:02}.txt"), "x\n");
+        }
+        let ask = |path: &str, listing| {
+            file_diff_within(&t.wt, &t.base, path, Caps { listing, ..CAPS })
+                .map_or_else(|error| error.to_string(), |diff| diff.patch)
+        };
+        assert_eq!(ask("new/49.txt", 200), NOT_FOUND);
+        assert!(ask("new/00.txt", 200).ends_with("+x\n"));
+        assert!(ask("new/49.txt", MAX_LISTING).ends_with("+x\n"));
+        assert_eq!(ask("none.txt", MAX_LISTING), UNCHANGED);
+    }
+
+    #[test]
+    fn test_no_path_leads_out_of_the_worktree() {
+        let t = thread("no-way-out", &[("dir/in.txt", "in\n")]);
+        let out = t.repo.base().join("out");
+        write_file(&out, "in.txt", "outside\n");
+        write_file(&out, "s.txt", "outside\n");
+        link_dir(&out, &t.wt.join("away"));
+        std::fs::remove_dir_all(t.wt.join("dir")).unwrap();
+        link_dir(&out, &t.wt.join("dir"));
+        let absolute = out.join("s.txt").display().to_string();
+        for path in [
+            "../out/s.txt",
+            "away/s.txt",
+            "away/../../out/s.txt",
+            ".git",
+            ".git/config",
+            "",
+            ".",
+            absolute.as_str(),
+        ] {
+            assert_eq!(
+                t.refusal(path),
+                UNCHANGED,
+                "{path:?}: git is not asked, so its own words are not here"
+            );
+        }
+        assert_eq!(
+            t.refusal("dir/in.txt"),
+            "Not Shown: Behind A Link, Which Is Not Followed."
+        );
+    }
+
+    /// Listed as a file, then swapped for a link before it was asked for.
+    #[cfg(unix)]
+    #[test]
+    fn test_a_file_that_became_a_link_shows_where_it_points_and_not_what_is_there() {
+        let t = thread("swapped", &[("a.txt", "one\n")]);
+        t.write("a.txt", "two\n");
+        assert_eq!(t.lines(), ["Modified a.txt +1 -1"]);
+        write_file(t.repo.base(), "out/s.txt", "outside\n");
+        std::fs::remove_file(t.wt.join("a.txt")).unwrap();
+        std::os::unix::fs::symlink("../out/s.txt", t.wt.join("a.txt")).unwrap();
+        let patch = t.patch("a.txt");
+        assert!(
+            patch.contains("+../out/s.txt") && !patch.contains("outside"),
+            "{patch}"
+        );
+    }
+
+    #[test]
+    fn test_a_patch_runs_nothing_and_leaves_nothing() {
+        let t = thread("hostile-patch", &[("a.txt", "one\n")]);
+        let marker = arm(&t.repo, &t.wt);
+        t.write("a.txt", "control\n");
+        cli::run(&args_in(&t.wt, &["diff", &t.base]), SCAN_TIMEOUT).unwrap();
+        assert!(marker.exists(), "the traps are armed");
+        std::fs::remove_file(&marker).unwrap();
+        t.write("a.txt", "two\n");
+        let before = bytes_below(t.repo.base());
+        assert_eq!(body(&t.patch("a.txt")), ["-one", "+two"]);
+        assert!(
+            !marker.exists(),
+            "{}",
+            std::fs::read_to_string(&marker).unwrap_or_default()
+        );
+        assert_eq!(
+            bytes_below(t.repo.base()),
+            before,
+            "no object was written into the repository"
+        );
+    }
+
+    #[test]
+    fn test_line_ends_and_attributes_say_no_more_than_the_list() {
+        let t = thread("patch-attributes", &[("a.txt", "one\ntwo\n")]);
+        t.repo.git(&["config", "core.autocrlf", "true"]);
+        t.write("a.txt", "one\r\ntwo\r\nthree\r\n");
+        assert_eq!(body(&t.patch("a.txt")), [" one", " two", "+three"]);
+        t.write(".gitattributes", "*.txt -diff\n");
+        assert_eq!(
+            body(&t.patch("a.txt")),
+            [" one", " two", "+three"],
+            "an attribute hides no text"
+        );
+        t.write("b.txt", "\0\u{1}\n");
+        assert!(t.patch("b.txt").contains("Binary files"));
+
+        // Committed with CRLF: git leaves such a file's line ends alone, unless an attribute says `text`.
+        let t = thread("patch-crlf", &[("a.txt", "one\r\ntwo\r\n")]);
+        t.repo.git(&["config", "core.autocrlf", "true"]);
+        t.write("a.txt", "one\r\n2\r\n");
+        assert_eq!(t.lines(), ["Modified a.txt +1 -1"]);
+        assert_eq!(body(&t.patch("a.txt")), [" one", "-two", "+2"]);
+        t.write(".gitattributes", "* text=auto\n");
+        assert_eq!(body(&t.patch("a.txt")), [" one", "-two", "+2"]);
+        t.write(".gitattributes", "* text\n");
+        assert_eq!(
+            body(&t.patch("a.txt")),
+            ["-one", "-two", "+one", "+2"],
+            "as the list counts it: +2 -2"
+        );
+    }
+
+    #[test]
+    fn test_a_long_patch_is_cut_after_a_line_and_says_so() {
+        let t = thread("long-patch", &[]);
+        t.write("a.txt", &"€€€€\n".repeat(1000));
+        let whole = t.patch("a.txt");
+        for (bytes, lines) in [
+            (500, usize::MAX),
+            (usize::MAX, 20),
+            (whole.len() - 1, usize::MAX),
+        ] {
+            let caps = Caps {
+                patch: bytes,
+                patch_lines: lines,
+                ..CAPS
+            };
+            let cut = file_diff_within(&t.wt, &t.base, "a.txt", caps).unwrap();
+            assert!(
+                cut.truncated && cut.patch.ends_with('\n'),
+                "{bytes} {lines}"
+            );
+            assert!(whole.starts_with(&cut.patch) && cut.patch.len() <= bytes);
+            assert!(cut.patch.lines().count() <= lines);
+        }
+        t.write("b.txt", &"x".repeat(MAX_PATCH + 1));
+        let one_line = file_diff(&t.wt, &t.base, Path::new("b.txt")).unwrap();
+        assert!(one_line.truncated && one_line.patch.starts_with("diff --git"));
+    }
+
+    /// The rest of what the list calls modified.
+    #[test]
+    fn test_a_patch_of_what_the_index_does_not_agree_with() {
+        let t = thread("patch-index", &[("a.txt", "one\n"), ("b.txt", "one\n")]);
+        git_in(&t.wt, &["rm", "--cached", "a.txt"]);
+        t.write("a.txt", "two\n");
+        assert_eq!(
+            body(&t.patch("a.txt")),
+            ["-one", "+two"],
+            "it left the index"
+        );
+        t.repo.write("b.txt", "theirs\n");
+        t.repo.git(&["commit", "-am", "theirs"]);
+        t.write("b.txt", "ours\n");
+        git_in(&t.wt, &["commit", "-am", "ours"]);
+        assert!(
+            !cli::run(&args_in(&t.wt, &["merge", "main"]), SCAN_TIMEOUT)
+                .unwrap()
+                .success()
+        );
+        let unmerged = t.patch("b.txt");
+        assert!(
+            unmerged.contains("+ours\n") && unmerged.contains("+theirs\n"),
+            "{unmerged}"
+        );
+    }
+
+    #[test]
+    fn test_what_is_no_file_or_not_ours_to_show_says_so() {
+        let t = thread("patch-refused", &[("a.txt", "one\n"), ("b.lfs", "one\n")]);
+        t.write(".gitattributes", "*.lfs filter=big\n");
+        t.write("b.lfs", "two\n");
+        assert_eq!(
+            t.refusal("b.lfs"),
+            "Not Shown: Kept By A Git Filter, Which Is Not Run Here."
+        );
+        std::fs::create_dir(t.wt.join("nested")).unwrap();
+        git_in(&t.wt.join("nested"), &["init"]);
+        assert_eq!(t.refusal("nested/"), "Not Shown: Nested Git Repository.");
+        assert_eq!(t.refusal("nested"), UNCHANGED);
     }
 }

@@ -41,7 +41,6 @@ pub mod cli;
 mod inside;
 pub mod remote;
 pub mod repo;
-#[cfg_attr(not(test), expect(dead_code, reason = "Task 7 uses the rest of it"))]
 mod sealed;
 pub mod ship;
 #[cfg(test)]
