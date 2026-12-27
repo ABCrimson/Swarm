@@ -271,6 +271,10 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
   (`payload.ts`) knows a POSIX login shell, and on Windows `pwsh.exe`, `powershell.exe` and `cmd.exe`, by the bare name
   or where an installer puts them: a program of that name in any other place is shown with its path. What stands in a
   shell of Windows is no POSIX line, so none of these forms can read it: it is always a command.
+- **A row never lets one line stand for a whole script.** It shows the first line that runs something and says how many
+  others there are (`callRow` in `words.ts`), and that number keeps its room where the command is cut. A line is passed
+  over only when nothing in it can run (`RUNS_NOTHING`): blank, a remark, shell options, a variable's plain value. They
+  are counted with the others. All lines are in what the row opens to.
 - **A call counts as tests only when a shell would run a test runner there.** `spokenLine` leaves out what stands in
   quotes, comments and here-documents, and stops where it cannot be sure: tests that ran and are called a command are
   a loss, and a search for the word "vitest" that is called tests is a lie.

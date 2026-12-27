@@ -128,6 +128,35 @@ export function callLine(name: string, input: unknown, root: string | null): Lin
   );
 }
 
+/**
+ * A line of a script that runs nothing: blank, a remark, a shell option, or a variable's plain
+ * value. One that may run something besides, by a `;` or a `$(`, is none, nor is one with a break
+ * in it that is not a newline.
+ */
+const RUNS_NOTHING =
+  /^[ \t]*(?:\\|#.*|set(?:[ \t]+[-+]?\w+)+|export[ \t]+\w+=[\w./:@%+,-]*)?[ \t]*\r?$/;
+
+/**
+ * What a tool call does, for a row of one line: of a command of several the first that runs
+ * something, and how many others there are, before it and after it. A row that shows the one says
+ * the other, and all of them stand in what it opens to.
+ */
+export function callRow(
+  name: string,
+  input: unknown,
+  root: string | null,
+): Line & { readonly more: number } {
+  const { verb, object } = describeCall(name, input, root);
+  const lines = verb === "Running" ? object.replace(/\n$/, "").split("\n") : [];
+  const first = lines.find((one) => !RUNS_NOTHING.test(one)) ?? lines.find((one) => one.trim());
+  if (first === undefined) return { ...callLine(name, input, root), more: 0 };
+  const more = lines.length - 1;
+  // Without the end of a line of Windows', and the backslash that goes on on the next line.
+  const whole = first.replace(/\r$/, "");
+  const shown = more === 0 ? whole : whole.replace(/[ \t]+\\$/, "");
+  return { ...line(verb, escapeForDisplay(shown), true), more };
+}
+
 const TO_DO: Readonly<Record<string, string>> = {
   Editing: "To Edit",
   Reading: "To Read",

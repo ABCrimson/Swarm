@@ -15,7 +15,7 @@ import {
   type PermissionRequest,
   type ToolCall,
 } from "#lib/recorder/recording";
-import { callLine } from "#lib/recorder/words";
+import { callLine, callRow } from "#lib/recorder/words";
 import { exactOf } from "#lib/thread/ask";
 import { holdLine } from "#lib/thread/hold";
 import { readTarget, type StepKind, type TurnItem } from "#lib/thread/turns";
@@ -29,6 +29,8 @@ interface Words {
   readonly code: boolean;
   /** What stands behind the target and gives way first. */
   readonly note: string | null;
+  /** How many lines the command has besides the one that is shown. */
+  readonly more?: number;
 }
 
 /** What it does, what it did, and what it is where the target alone does not tell. */
@@ -71,7 +73,8 @@ function taskWords(input: unknown): Omit<Words, "verb"> {
 function objectOf(call: ToolCall, step: StepKind, root: string | null): Omit<Words, "verb"> {
   const { name, input } = call;
   const { name: called, description } = fields(input);
-  const line = callLine(name, input, root);
+  const line = callRow(name, input, root);
+  const { more } = line;
   switch (step) {
     case "read":
       return code(callLine("Read", { file_path: readTarget(call) }, root).quote ?? "");
@@ -84,9 +87,9 @@ function objectOf(call: ToolCall, step: StepKind, root: string | null): Omit<Wor
     case "tool":
       if (name === "WebFetch") return code(line.quote ?? "");
       // It is named, and what it was given stands beside it: its fields mean what that tool says.
-      return code(escapeForDisplay(name), line.words === "Using" ? null : line.quote);
+      return { ...code(escapeForDisplay(name), line.words === "Using" ? null : line.quote), more };
     default:
-      return code(line.quote ?? escapeForDisplay(name));
+      return { ...code(line.quote ?? escapeForDisplay(name)), more };
   }
 }
 
@@ -170,9 +173,9 @@ function wordsOf(item: TurnItem, root: string | null, live: boolean, next: boole
       return callWords(item, root, live);
     case "ask": {
       const { tool, input } = item.request;
-      const { quote } = callLine(tool, input, root);
+      const { quote, more } = callRow(tool, input, root);
       const [verb, note] = next ? ["Asks", NEXT] : askWords(item);
-      return { verb, ...code(quote ?? escapeForDisplay(tool), note) };
+      return { verb, ...code(quote ?? escapeForDisplay(tool), note), more };
     }
     case "refused": {
       const { tool, reason } = item;
@@ -336,11 +339,12 @@ export function StepRow({
 }): React.ReactElement {
   const [open, setOpen] = useState(wasOpen);
   const { kind, seq, at } = item;
-  const { verb, target, code: isCode, note } = wordsOf(item, root, live, next);
+  const { verb, target, code: isCode, note, more = 0 } = wordsOf(item, root, live, next);
   // One that is not known to have run is not said to have failed, or to have taken time.
   const call = kind === "step" && item.ran === true ? item.call : null;
   const failed = kind === "step" && call?.failed === true;
   const lost = kind === "step" && item.ran !== false && item.call.end === null && !live;
+  const rest = more > 0 && <span className="rest">{pluralize("More Line", more)}</span>;
   const lasted = call === null || call.end === null ? 0 : call.end - call.at;
   return (
     <div className="step" data-seq={seq} data-kind={kind} data-open={open ? "" : undefined}>
@@ -359,11 +363,13 @@ export function StepRow({
           <span className="target" dir={isCode ? "ltr" : "auto"}>
             {isCode ? <code>{begin(target)}</code> : begin(target)}
           </span>
+          {kind === "ask" && rest}
           {note !== null && note !== "" && (
             <span className="note" dir="auto">
               {begin(note)}
             </span>
           )}
+          {kind !== "ask" && rest}
           {failed && (
             <span className="failed">{isStoppedRunning(item.result()) ? "Stopped" : "Failed"}</span>
           )}

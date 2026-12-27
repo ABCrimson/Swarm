@@ -918,7 +918,8 @@
     white-space: nowrap;
   }
 
-  /* On one line: the note gives its letters first, then the target, and a failure none. */
+  /* On one line: the note gives its letters first, then the target. A failure gives none, nor does the
+     number of the lines that a command has besides the one that is shown. */
   .what {
     display: flex;
     flex: 1;
@@ -969,7 +970,7 @@
       color: inherit;
     }
 
-    > :is(.failed, .lost) {
+    > :is(.failed, .lost, .rest) {
       flex: none;
     }
 
@@ -977,7 +978,7 @@
       color: var(--color-rose);
     }
 
-    > .lost {
+    > :is(.lost, .rest) {
       color: var(--color-fg-muted);
     }
   }
@@ -1094,6 +1095,12 @@
   @container tile (width < 600px) {
     .step-line > time {
       display: none;
+    }
+
+    /* The command, the number of its other lines and how the question ended have no room side by side. */
+    [data-kind="ask"] .what:has(> .rest) {
+      flex-wrap: wrap;
+      gap: 0 10px;
     }
 
     .detail {
