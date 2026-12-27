@@ -63,7 +63,10 @@ function applyEditsToSnapshot(
  * snapshot instead of being undone by it. Events after hydration are applied
  * immediately and recorded nowhere. A restore that failed is tried again when
  * the stream next attaches; one that worked is not, since the replay brings
- * every later change.
+ * every later change. It brings none to a page whose `lastSeq` is still 0
+ * when its socket drops (before the first replay ended, or while the log is
+ * empty): what happens to the sessions until it is back is missed until a
+ * reload. That is rare, and the way out would weigh on the first screen.
  * Unmounting before the snapshot resolves discards it.
  *
  * Payloads arrive already validated by `#lib/event-bus`. All listeners

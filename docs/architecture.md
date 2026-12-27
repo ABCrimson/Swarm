@@ -750,7 +750,9 @@ A list that is read before the event listener stands misses what is made between
 for `onAttached` in `src/lib/event-bus.ts`: once connected, and after every daemon replay. `useSessionEvents`
 restores sessions from `list_sessions` once, recording `session_deleted` and worker-membership events that arrive
 before the answer and replaying them over it before `hydrateSessions`, so a late snapshot never undoes them;
-unmounting discards it, and a restore that failed is tried again at the next attach. `useWorkerEvents` reads
+unmounting discards it, and a restore that failed is tried again at the next attach. One that worked is not, so a
+page whose `lastSeq` is still 0 when its socket drops (before the first replay ended, or while the log is empty)
+misses what happens to the sessions until it is back. `useWorkerEvents` reads
 `list_workers` at every attach. The list adds the workers the store lacks, but none whose `worker_killed` was heard,
 and takes away each one that the store held when the list was asked for and the list lacks: a daemon that was killed
 took its workers with it and logged no `worker_killed`. Worktrees have no list of their own (a worker's row names its
