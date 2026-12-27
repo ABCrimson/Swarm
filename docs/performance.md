@@ -118,6 +118,29 @@ TMPDIR=/path/on/the/disk/under/test \
   cargo test -p swarm-core measure_append_throughput_by_synchronous_level -- --ignored --nocapture
 ```
 
+### Reading One Thread
+
+[`worker_events`](api.md#worker_events) pages one worker's events from the newest down. `events` has no index on the worker (its indexes are the seq and `(type, seq)`), so a page reads every row between its two ends and takes the worker from each payload. It ends at 5000 events, at 1 MiB of payload, or after 1 s. `worker_spawned` is found through the type index, so nothing below a thread's first event is read.
+
+Measured 2026-12-26 with `measure_worker_events_page_on_a_long_log`: 300,000 events of 30 workers, most of them 640 characters of text and every 500th a tool result of 100 KiB, in a file of 316 MB. The least and the most of 15 reads (three runs of five), with the file in the system's cache and other builds running on the host:
+
+| Read | NTFS (`C:\`, NVMe) | ext4 on a WSL2 VHD |
+|------|--------------------|--------------------|
+| The newest page of a thread with a third of all events (1358 events, ended by the bytes) | 5.0-13.1 ms | 2.4-6.1 ms |
+| From the newest event down to the first event of the log's oldest thread | 270-550 ms, 1 call | 141-169 ms, 1 call |
+| An id that the log does not know | 315-566 ms, 1 call | 140-162 ms, 1 call |
+
+What follows: opening a thread that spoke lately costs milliseconds, and one that lies at the bottom of the log costs a read of the whole log, in as many calls of about 1 s as that takes. That is right for one thread that somebody opened, and too much for each row of a list.
+
+The host is the one of the WSL2 rows above (Intel Core Ultra 9 290HX Plus; WSL2 kernel `6.18.58.1-microsoft-standard-WSL2`, Ubuntu 26.10), with Windows 11 10.0.26300, `rusqlite` 0.44.0 with `libsqlite3-sys` 0.41.0, and rustc 1.103.0-nightly of 2026-12-26 in the release profile.
+
+Reproduce (it prints and asserts nothing; the file goes to the temp directory, `TMPDIR` on Unix and `TEMP` on Windows):
+
+```bash
+TMPDIR=/path/on/the/disk/under/test \
+  cargo test --release -p swarm-core measure_worker_events_page_on_a_long_log -- --ignored --nocapture
+```
+
 ### Memory
 
 - **Log store:** Capped at `maxEntries` (`src/store/logs.ts`), which follows the Log Retention setting (`logMaxEntries` in `src/store/ui.ts`: 10,000 by default, clamped to 100-100,000); the oldest entries are dropped on overflow
