@@ -11,6 +11,7 @@
   }
 
   .row-project,
+  .row-away,
   .row-note {
     overflow: hidden;
     color: var(--color-fg-muted);
@@ -23,6 +24,10 @@
     /* The title gives way: a project cut to a letter or two names none. */
     flex: none;
     max-width: 40%;
+  }
+
+  .row-away {
+    flex: none;
   }
 
   .row-pin {

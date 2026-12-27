@@ -1,12 +1,12 @@
 # Threads
 
-> What decides a thread's state, when a question may be answered, who sends a message that waits, and what the thread view must not claim.
+> What decides a thread's state, when a question may be answered, who sends what waits, and what the view must not claim.
 
 ---
 
 Threads shows every worker as one thread: a rail with all of them, where a question can be answered under its row, and
-the one that is open with its turns, its open question and a message box. It reads the same event log as [the Recorder](recorder.md), whose list of
-what the log does not say holds here too.
+the one that is open with its turns, its open question and a message box. It reads the same event log as [the
+Recorder](recorder.md), whose list of what the log does not say holds here too.
 
 | Where | What it owns |
 | --- | --- |
@@ -19,10 +19,10 @@ what the log does not say holds here too.
 ## One State For Each Thread
 
 `threadStatus` (`status.ts`) returns the first of these that holds: a question that a person can answer; a turn that
-runs here and is in no log yet, as working; the last turn failed or reached a limit; a turn that is open, as working, waiting or silent; a message in the queue; a
-finished turn nobody has seen; stopped; ended; new or idle. `URGENCY` is another order, the one that sorts the
-rail and gives a family its one mark: needs you, failed, limited, working, waiting, queued, finished, silent,
-stopped, new, idle, ended. A new state needs a place in both.
+runs here and is in no log yet, as working; the last turn failed or reached a limit; a turn that is open, as working,
+waiting or silent; a message in the queue; a finished turn nobody has seen; stopped; ended; new or idle. `URGENCY` is
+another order, the one that sorts the rail and gives a family its one mark: needs you, failed, limited, working,
+waiting, queued, finished, silent, stopped, new, idle, ended. A new state needs a place in both.
 
 - **`Worker.state` is never asked.** It is the state of the worker's shell. A shell can exit while its agent
   works on, and an agent can wait for an answer in a shell that calls itself running.
@@ -43,9 +43,9 @@ stopped, new, idle, ended. A new state needs a place in both.
 - **A parent stands where its most urgent child puts it** (`family` in `threads.ts`). A start names the worker that made
   it, and only that makes a child. A child that was put away, or that is not heard of, counts for nothing, and one whose
   turn ended before its parent was put away does not bring the parent back. What a child asks is known also where a part
-  of its parent's log is missing. A parent that needs you only for a child comes in behind whoever needs you as urgently,
-  has a hollow mark with a dot in it, and is not counted among those who need you (`needing`): nobody can do anything
-  there. A row that is on screen keeps its place (`railOrder`).
+  of its parent's log is missing. A parent that needs you only for a child comes in behind whoever needs you as
+  urgently, has a hollow mark with a dot in it, and is not counted among those who need you (`needing`): nobody can do
+  anything there. A row that is on screen keeps its place (`railOrder`).
 - **"Waiting" is said only of a parent whose open call names its children** (`waitedFor`), by id or by name, in a tool
   called `wait_for_workers` of any MCP server. Swarm has no such tool itself. Every other open call is work.
 - **A turn that a person stopped is "Stopped", also when its process had to be ended for that.** `cancelled` on its
@@ -67,9 +67,11 @@ their own, because a key names no button that somebody saw (`Rail.browser.test.t
 - **On a row that got the focus by itself they answer nothing for 500 ms** (`cameAt`), and a press that comes too early
   begins that again. A row that leaves hands its focus to the next one that asks, whose question has stood there long
   enough for every other rule.
-- **A question that is not whole in the list is brought there first,** and the press answers nothing. So Deny too refuses
-  only what is on the screen.
-A press counts only when all that applies to it holds. The cases named here are the card's; those of the list are in `RailRequest.browser.test.tsx`:
+- **A question that is not whole in the list is brought there first,** and the press answers nothing. So Deny too
+  refuses only what is on the screen.
+
+A press counts only when all that applies to it holds. The cases named here are the card's; those of the list are in
+`RailRequest.browser.test.tsx`:
 
 | Rule | Where | What holds it |
 | --- | --- | --- |
@@ -87,9 +89,9 @@ A press counts only when all that applies to it holds. The cases named here are 
 - **Whatever may have lain over a question starts a pause when it goes.** A popover that begins to close starts the
   500 ms of the card again (`beforetoggle` in `useArmed`), and a notice that goes holds both answers for 500 ms: the
   second press of a double one on Undo falls on the question under it.
-- **In the list nothing is allowed that one line does not show.** The block shows one line of the text. When that is all of
-  it, it can be allowed at once; a longer text, or a line that is cut, is opened by the first press on Allow, and has to
-  be read to its end there. Closed, the text does not scroll, so that nobody comes to the end of what they have not
+- **In the list nothing is allowed that one line does not show.** The block shows one line of the text. When that is all
+  of it, it can be allowed at once; a longer text, or a line that is cut, is opened by the first press on Allow, and has
+  to be read to its end there. Closed, the text does not scroll, so that nobody comes to the end of what they have not
   opened.
 - **The list has no room for the card's words, so what the card says beside the lines is a line there**
   (`exactInRail`): why it is asked, a directory that is not the thread's own, and `cwd: Not Stated` for a command of
@@ -98,8 +100,8 @@ A press counts only when all that applies to it holds. The cases named here are 
 - **What stands under the text in the list is allowed with it,** and can lie under the edge of the list while the text
   does not. So `isClear` is asked in every frame, and those words and the buttons need their own 500 ms on the glass. A
   key that presses Allow while they are out of sight brings them back and allows nothing.
-- **A reason that was written in the card holds Allow in the list too,** and Deny sends it from there: the words are kept
-  by the question and not by the card. The list says so, because the box is not there.
+- **A reason that was written in the card holds Allow in the list too,** and Deny sends it from there: the words are
+  kept by the question and not by the card. The list says so, because the box is not there.
 - **The question of the open thread is not in the list.** It stands once, in its thread, and A on that row leads there.
 - **The classic chat asks for the same, with the same hooks, and reads nothing on by itself** (`PermissionRow` in
   `AgentChat.tsx`). Its Allow and Deny start their 500 ms again when their row moves, because a question that comes
@@ -120,8 +122,8 @@ A press counts only when all that applies to it holds. The cases named here are 
   Allow is `disabled` only until what it would run has been read.
   A transcript lower than about 105 px at a phone's width, or 90 px in a wide window, can leave the last line a few
   pixels under its upper edge at the very end: Allow then waits, and is live after a short scroll back up.
-- **A held button of the card is `aria-disabled`, never `disabled`.** A disabled button loses the focus and hears no press, and
-  a press on a held Allow has work to do.
+- **A held button of the card is `aria-disabled`, never `disabled`.** A disabled button loses the focus and hears no
+  press, and a press on a held Allow has work to do.
 - **An answer belongs to the `seq` of the question's event.** The provider's request id does not name a question:
   Codex counts its ids from 0 again in every process. An answer sent for a request that is over would reach the
   newer one with the same id, so `whyOver` looks for a newer one before anything is sent.
@@ -197,19 +199,20 @@ A press counts only when all that applies to it holds. The cases named here are 
 - **A message that no turn answers is a row and not a turn** (`unstarted`). While it waits it stands last. One that was
   not sent stands where it was sent, with the reason and without a number, and says nothing about files. "Not Sent"
   needs proof: a receipt that says so, a send that was refused, or a turn that ran ahead of the message when the session
-  went. Of every other one the thread says "Swarm Does Not Know Whether The Agent Received This Message.": a reply was lost, Swarm
-  died, the server of an idle thread died before the first word (`unknown` in `heard-turns.ts`), or Codex never
-  acknowledged it (`isUnacknowledged`). Whoever reads "Not Sent" sends it again, and work would be done twice, so
+  went. Of every other one the thread says "Swarm Does Not Know Whether The Agent Received This Message.": a reply was
+  lost, Swarm died, the server of an idle thread died before the first word (`unknown` in `heard-turns.ts`), or Codex
+  never acknowledged it (`isUnacknowledged`). Whoever reads "Not Sent" sends it again, and work would be done twice, so
   under those words it says to look for the work first.
 - **A message stands in one place: the box, the queue over it, or the transcript.** Nothing but the queue may send one
   by itself, and never one that may have gone out. That one is "Sent?" in the queue, where a person sends it again or
   removes it, and the transcript leaves it out (`withoutQueued` in `ThreadTile.tsx`); under a question, and once the
-  thread has ended, it is the other way round. Of a message that went past the queue only the window that sent it
-  knows, so `compose.ts` keeps a note of it until the answer comes: a window that opens after that one is gone lists it as "Sent?".
+  thread has ended, it is the other way round. Of a message that went past the queue only the window that sent it knows,
+  so `compose.ts` keeps a note of it until the answer comes: a window that opens after that one is gone lists it as
+  "Sent?".
 - **What was typed for a worker that is gone is shown once.** Its chat goes with it, so `heard-turns.ts` keeps the text.
-  What is proven unsent stands in the box "Not Sent" unless the transcript has it. An older log ends such a message with a receipt that is
-  a whole turn and names nobody (`onlyReceipt`), so `unheardReceipts` gives those out in order. A server that dies says
-  no end at all: there a newer list of sessions that leaves the worker out is the end (`isGone`).
+  What is proven unsent stands in the box "Not Sent" unless the transcript has it. An older log ends such a message with
+  a receipt that is a whole turn and names nobody (`onlyReceipt`), so `unheardReceipts` gives those out in order. A
+  server that dies says no end at all: there a newer list of sessions that leaves the worker out is the end (`isGone`).
 - **Words that a stop cut short stand once, as "Cut Off Here".** `agent_block.partial` marks them. Claude Code can write
   an interrupted answer as a block without that mark; then only the end of the turn says that it was stopped.
 - **Of a call the thread says only what was recorded, or what follows from it.** A provider names all the calls of a
@@ -244,12 +247,11 @@ A press counts only when all that applies to it holds. The cases named here are 
   is never about one that began after it (`namedCall` in `payload.ts`). That tie only says what became of the call.
   **What Allow would allow is in the question alone:** the adapter puts the patch into it as `changes`, and no screen
   looks for it in a call. A question about a patch that has none (a sub-agent's, or one of an older build) says so, and
-  Allow is held.
-  A log without the id ties them by the tool and the same input (`sameInput` in `payload.ts`), where a path is compared
-  whole: Claude Code asks with the full path of a file that its call names as it was typed, from the worker's folder or with
-  `~/`. No log names the home folder, so any whole path that ends as such a one does is the same file. There, a call
-  that had its result before the question came is not the one that is asked about. While the question is open it alone
-  stands there, and also where neither an answer nor a result was recorded.
+  Allow is held. A log without the id ties them by the tool and the same input (`sameInput` in `payload.ts`), where a
+  path is compared whole: Claude Code asks with the full path of a file that its call names as it was typed, from the
+  worker's folder or with `~/`. No log names the home folder, so any whole path that ends as such a one does is the same
+  file. There, a call that had its result before the question came is not the one that is asked about. While the
+  question is open it alone stands there, and also where neither an answer nor a result was recorded.
 - **A call that is asked about again has begun, and no answer takes that back** (`askedAgain` in `evidence.ts`). Codex
   runs an allowed command in its sandbox and, when that fails, asks for the same call without one. Whatever became of
   the second question, "Not Run" and "Nothing Was Changed." would be lies. Each question keeps its own row.
@@ -277,8 +279,8 @@ A press counts only when all that applies to it holds. The cases named here are 
   belongs to the last turn, where the card is.
 - **A change of the model within a turn is a row, "Moved To",** with both models and the provider's reason. It is
   no step, and nothing is counted for it.
-- **One question is asked at a time, and each other open one is named in its turn:** "Asks", what it asks for, and "Answer
-  The Question Below First". It does not fold away while it waits.
+- **One question is asked at a time, and each other open one is named in its turn:** "Asks", what it asks for, and
+  "Answer The Question Below First". It does not fold away while it waits.
 - **What a provider did itself has a row, "Recorded",** with its kind and what it was about: a search of the web, a
   picture, a message to a sub-agent. It is any `agent_block` that is no text, no thought and no call (`blockItem` in
   `turns.ts`), so "No Step Recorded" is said only where nothing was recorded.
@@ -318,7 +320,8 @@ A press counts only when all that applies to it holds. The cases named here are 
 - **A row never lets one line stand for a whole script.** It shows the first line that runs something and says how many
   others there are (`callRow` in `words.ts`), and that number keeps its room where the command is cut. A line is passed
   over only when nothing in it can run (`RUNS_NOTHING`): blank, a remark, shell options, a variable's plain value. They
-  are counted with the others. All lines are in what the row opens to.
+  are counted with the others. All lines are in what the row opens to. The second line of a row in the list says the
+  same line, with "+3" for the others (`Did` in `RailRow.tsx`).
 - **A call counts as tests only when a shell would run a test runner there.** `spokenLine` leaves out what stands in
   quotes, comments and here-documents, and stops where it cannot be sure: tests that ran and are called a command are
   a loss, and a search for the word "vitest" that is called tests is a lie.
@@ -348,8 +351,8 @@ that was done twice cannot.
    `swarm-queue-<thread>`, while the thread runs nothing, asks nothing and is not paused.
 2. **The next message goes out after a turn that ended `ok`.** After any other end the queue is held. Whoever stopped a
    turn has not asked for the next message.
-3. **A message is marked `sending` in the storage before it is handed over.** If its window dies then, it is "Sent?", and
-   only a person sends it again or removes it. `release` refuses while such a one stands first.
+3. **A message is marked `sending` in the storage before it is handed over.** If its window dies then, it is "Sent?",
+   and only a person sends it again or removes it. `release` refuses while such a one stands first.
 4. **A message that was refused goes back to the head, with the reason, and the queue is held.** One whose answer never
    came stays "Sent?" until the log names it or a person decides (`mayHaveArrived`), also when a later message is
    refused meanwhile. Sent again, it has a new id.
@@ -360,13 +363,16 @@ that was done twice cannot.
 6. **"Send Now" stops the turn that runs and goes first** (`stopAndSend`). What was held behind it stays held.
 7. **A message that is being changed does not go out** (`rewrite`).
 8. **An undo brings a message back as it was held.** One that went out meanwhile does not come back.
-9. **Two windows can hold one draft.** The one that did not touch it follows the other. The one that did keeps its words.
-   A window that is about to write over words it never read puts them aside first (`swarm.aside.<box>.<id>`). By that the
-   window that shows them knows not to follow, and the next page that opens has all of them in the box.
+9. **Two windows can hold one draft.** The one that did not touch it follows the other. The one that did keeps its
+   words. A window that is about to write over words it never read puts them aside first (`swarm.aside.<box>.<id>`). By
+   that the window that shows them knows not to follow, and the next page that opens has all of them in the box. While
+   nobody touches it there, each part leaves that box again once another window has sent it (`follow`).
 
 - **The storage can be full or refuse to be written.** The queue then lasts as long as its window and says so
   (`unkept`). The mark that a message was handed over is written even then, or the stored queue goes (`amend`).
 - **A stored queue that this version cannot read whole is copied before it is written over** (`swarm.unread.`).
+- **Two windows that change one queue in the same moment can lose what one of them added:** the storage has no
+  transaction, and the later of the two writes stands (`change` in `compose.ts`).
 - **A question has the room first.** While one is open, the queue and the line about Enter and Ctrl+Enter are not drawn,
   except for a message that is being changed, and the empty box says how many wait.
 
@@ -374,21 +380,22 @@ that was done twice cannot.
 
 - **What a person did to a thread is the server's.** Titles, pins, and what is settled, snoozed or seen rest under
   `thread_facts` in `swarm-config.json`, and not in a browser. A window reads them when it starts and each time it is
-  shown again, so another one that stays in view does not follow at once. It writes only the fields that it changed, over
-  what the server holds then.
+  shown again, so another one that stays in view does not follow at once. It writes only the fields that it changed,
+  over what the server holds then.
 - **Settling ends no process.** It changes where a row stands. A thread that works, asks or has a message in its queue
   cannot be settled, and the notice says why. A turn that begins or ends later in it, or in one that it started, brings
   it back. A snoozed thread wakes for less: a question, or a turn that failed since, and else when its time comes.
 - **A sub-agent that a person put away goes into the line "N More" of its parent,** also when there is room for it, and
-  comes out when it asks or fails anew. It has no place under Settled or Snoozed, which hold whole families.
+  comes out when it asks or fails anew. It has no place under Settled or Snoozed, which hold whole families, so in a
+  family that is open its row says "Settled" or "Snoozed" itself, and is as quiet as one that rests.
 - **A thread is seen when it is left,** or when the window is hidden, and not when it is opened: a row that changed its
   place at the press would move the next one under the pointer.
 - **The list stands still while a pointer is at work in it** (`useSteadyList`): 1.5 s after a move, 0.5 s after a press,
   and for as long as a button is down, a menu is open, a title is changed or the digits show. A question that was
   answered keeps its room meanwhile, and only a thread that is gone leaves. What the rows say goes on. A test that
   hovers sees the old order, and has to move the pointer out first.
-- **A question keeps its height while a menu is open.** The menu hangs on a row under it and may lie over it: a line that
-  said so would push the row and the menu away, and go again (`still` in `RailRequest`).
+- **A question keeps its height while a menu is open.** The menu hangs on a row under it and may lie over it: a line
+  that said so would push the row and the menu away, and go again (`still` in `RailRequest`).
 - **What a person did to the list ends that hold at once** (`letGo`), so a row that was settled goes.
 - **Settling, snoozing, pinning and renaming each have an undo,** in the notice and with Ctrl+Z. The notice stands for
   5 s, and for as long as the pointer or the focus is on it. A newer one takes its place, and the older undo is gone.
@@ -412,15 +419,16 @@ digit types a character, so in a text field Alt+N and the digits are the text's.
 
 - **It is the first page of an app that has no thread,** and stays when that first thread comes into the list from
   elsewhere, until somebody goes anywhere (`begins` in `ThreadShell.tsx`).
-- **The start outlives the page** (`starts.ts`). Whoever leaves meanwhile is told by a notice and stays where they are, and
-  whoever comes back finds it starting and cannot start it twice. When no answer comes, the page says that the thread
-  may still start, and nothing starts it again by itself. So it does after a reload in the middle of a start: a note
-  beside the draft (`swarm.start.<box>`) outlives the window that asked, for as long as that text stands in the box.
+- **The start outlives the page** (`starts.ts`). Whoever leaves meanwhile is told by a notice and stays where they are,
+  and whoever comes back finds it starting and cannot start it twice. When no answer comes, the page says that the
+  thread may still start, and nothing starts it again by itself. So it does after a reload in the middle of a start: a
+  note beside the draft (`swarm.start.<box>`) outlives the window that asked, for as long as that text stands in the
+  box.
 - **"No Repository Was Found There" is said only where git said so** (`hasNone`). After any other failure the page says
   that it could not be read, and offers to read it again. Without a repository there is no worktree, and the page says
   that the agent works in the folder itself.
-- **A thread that goes on from an ended one has not read it.** The page says so. It puts the last message, what was never
-  sent and the name of the branch into the box, where all of it can be read and changed first.
+- **A thread that goes on from an ended one has not read it.** The page says so. It puts the last message, what was
+  never sent and the name of the branch into the box, where all of it can be read and changed first.
 
 ## Two Frames
 
@@ -435,13 +443,13 @@ their stylesheet are a chunk of their own that loads with the first visit.
   `shell.css` that reaches outside `[data-frame="threads"]` changes the classic view. The hook also gives the command
   palette its theme commands (`frameCommandsAtom`) while the threads are on screen: they load with the threads.
 - **The palette has the commands of the threads from a second atom,** `shellCommandsAtom`, which holds a function and no
-  list. They follow what is open and what each thread does, and a list that is written again with every event would
-  draw the palette anew each time. It is read each time the palette opens. A command that turns something round has one name
+  list. They follow what is open and what each thread does, and a list that is written again with every event would draw
+  the palette anew each time. It is read each time the palette opens. A command that turns something round has one name
   and one id for each way, so that one that was done meanwhile is not undone.
 - **The focus must never rest on `<body>`,** where no key of the frame is heard. `useKeptFocus` gives it back after a
-  press on nothing and after a resize that hides what had it, `useHandOff` after a part of a tile that goes, and `Rail` after a
-  row that moves or leaves: a thread's new row has it, else the next one down that is still there, else the next one up. A question
-  under a row gives it to the row, and a notice to the list. WebKit gives a pressed button no focus
+  press on nothing and after a resize that hides what had it, `useHandOff` after a part of a tile that goes, and `Rail`
+  after a row that moves or leaves: a thread's new row has it, else the next one down that is still there, else the next
+  one up. A question under a row gives it to the row, and a notice to the list. WebKit gives a pressed button no focus
   and takes it from the one that had it, so `useKeptFocus` focuses a pressed button of the rail itself. A thread that
   has ended has no message box, so its transcript gets the focus and the keys scroll it. A line at its side marks that,
   because a ring there would frame the whole window.
@@ -451,11 +459,10 @@ their stylesheet are a chunk of their own that loads with the first visit.
   which has its own alerts.
 - **A transcript keeps a reader's place while the window lives:** the turn at its top edge and how far away it was,
   not a scroll offset, because what is above and below may have grown (`Scroller` in `ThreadTile.tsx`).
-- **A sent message brings the end of the transcript into sight,** wherever its reader was, because its turn begins there.
-  Nothing else moves a reader. Whoever is 80 px or more from the end has a way back (`ToLatest.tsx`): in the row
+- **A sent message brings the end of the transcript into sight,** wherever its reader was, because its turn begins
+  there. Nothing else moves a reader. Whoever is 80 px or more from the end has a way back (`ToLatest.tsx`): in the row
   of the cost, under the button that sends. Where a question takes that row in a low window, or no message box is there,
-  it stands over the foot of the transcript, and never on the card or on the last line
-  (`ToLatest.browser.test.tsx`).
+  it stands over the foot of the transcript, and never on the card or on the last line (`ToLatest.browser.test.tsx`).
 - **A question leaves 100 px of its thread in sight, two lines of its command with a part of the third, and both
   answers.** Nothing lies over what scrolls: what is asked is one part of the card and the answers are another, and
   only the first gives way (`.ask-body` and `.ask-foot` in `shell.css`). A draft gives way before the command does, down

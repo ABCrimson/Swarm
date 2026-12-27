@@ -640,8 +640,13 @@ function flush(): void {
         if (words === was || gathered.has(name)) pageWrite(name, null);
       }
     }
-    if (text === null) kept.delete(key);
-    else if (pageStoreTakes()) kept.set(key, text);
+    if (text === null) {
+      kept.delete(key);
+      given.delete(key);
+    } else if (pageStoreTakes()) {
+      kept.set(key, text);
+      given.set(key, text);
+    }
   }
   if (unwritten.size > 0) useCompose.setState({ keeps: keepsAll() });
   unwritten.clear();
@@ -661,18 +666,32 @@ const kept = new Map(storedDrafts());
 /** The words put aside that the boxes of this window began with, by their names in the storage. */
 const gathered = new Set<string>();
 
+/** The box that words were put aside for as `name`; null for what is none of this version's. */
+function boxOf(name: string): DraftKey | null {
+  const key = name.slice(ASIDE.length, name.lastIndexOf("."));
+  return name.startsWith(ASIDE) && isDraftKey(key) ? key : null;
+}
+
+/** The box `key` when nobody has touched it: `draft`, under the words that it began with and that are still put aside. */
+const untouched = (key: DraftKey, draft: string): string =>
+  asideOf(key)
+    .filter(({ name }) => gathered.has(name))
+    .reduce((text, { text: words }) => (holds(text, words) ? text : stacked(words, text)), draft);
+
 /** What the boxes begin with: the stored drafts, each under the words that were put aside for it. */
 function firstDrafts(): ReadonlyMap<DraftKey, string> {
-  const drafts = new Map(kept);
+  const keys = new Set(kept.keys());
   for (const name of pageKeys(ASIDE)) {
-    const key = name.slice(ASIDE.length, name.lastIndexOf("."));
-    if (!isDraftKey(key)) continue;
-    const [text, draft] = [pageRead(name) ?? "", drafts.get(key) ?? ""];
-    drafts.set(key, holds(draft, text) ? draft : stacked(text, draft));
+    const key = boxOf(name);
+    if (key === null) continue;
+    keys.add(key);
     gathered.add(name);
   }
-  return drafts;
+  return new Map([...keys].map((key) => [key, untouched(key, kept.get(key) ?? "")]));
 }
+
+/** Each box as this window last took it from the storage or wrote it there: one that says something else was touched. */
+const given = new Map(firstDrafts());
 
 /** Puts `text` in a box; the reason why a message came back goes with the words it speaks of. */
 function put(key: DraftKey, text: string): void {
@@ -689,20 +708,26 @@ function put(key: DraftKey, text: string): void {
 }
 
 /**
- * Takes what another window did to a draft that nobody changed here since it was read. A window that had not read
- * what stands here put it aside before it wrote: then each box keeps its own words.
+ * Takes what another window did to a box that nobody touched here since it was read. A window that had not read the
+ * draft that stands here put it aside before it wrote: then each box keeps its own. What this one began with besides
+ * goes from it once it is put aside no more: it was sent, or stands in the draft.
  */
 function follow(key: DraftKey): void {
   const mine = useCompose.getState().drafts.get(key);
-  if (mine !== kept.get(key) || asideOf(key).some(({ text }) => text === mine)) return;
-  const text = pageRead(DRAFT + key) ?? "";
-  if (text === "") kept.delete(key);
-  else kept.set(key, text);
-  put(key, text);
+  if (mine !== given.get(key)) return;
+  const own = kept.get(key);
+  const isOwn = asideOf(key).some(({ name, text }) => !gathered.has(name) && text === own);
+  const draft = (isOwn ? own : pageRead(DRAFT + key)) ?? "";
+  if (draft === "") kept.delete(key);
+  else kept.set(key, draft);
+  const text = untouched(key, draft);
+  if (text === "") given.delete(key);
+  else given.set(key, text);
+  if (text !== (mine ?? "")) put(key, text);
 }
 
 export const useCompose = create<Compose>()((set, get) => ({
-  drafts: firstDrafts(),
+  drafts: new Map(given),
   refusals: new Map(),
   queues: new Map(),
   keeps: true,
@@ -893,8 +918,8 @@ export function runQueues(): () => void {
         for (const thread of useCompose.getState().queues.keys()) read(thread);
         return;
       }
-      const draft = key.startsWith(DRAFT) ? key.slice(DRAFT.length) : "";
-      if (isDraftKey(draft)) follow(draft);
+      const box = key.startsWith(DRAFT) ? key.slice(DRAFT.length) : boxOf(key);
+      if (box !== null && isDraftKey(box)) follow(box);
       if (!key.startsWith(QUEUE)) return;
       read(key.slice(QUEUE.length));
       void judge();

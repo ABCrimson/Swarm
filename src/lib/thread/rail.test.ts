@@ -113,9 +113,15 @@ describe("railGroups", () => {
       groupsOf(rows, view)[0]?.families[0];
     expect(family()).toMatchObject({ under: ["c"], more: ["b", "a"] });
     expect(family({ onScreen: new Set(["a"]) })).toMatchObject({ under: ["c", "a"], more: ["b"] });
-    expect(family({ opened: new Set(["p"]) })).toMatchObject({ more: [], fewer: true });
+    expect(family()).not.toHaveProperty("away");
+    // What a person did to them shows also where they stand.
+    const open = family({ opened: new Set(["p"]) });
+    expect(open).toMatchObject({ more: [], fewer: true });
+    expect(open?.away).toEqual({ a: "Settled", b: "Snoozed" });
+    expect(family({ onScreen: new Set(["a"]) })?.away).toEqual({ a: "Settled" });
     const asks = all.map((row) => (row.id === "a" ? rowOf("a", "needs_you", under, settled) : row));
     expect(family({}, asks)).toMatchObject({ under: ["a", "c"], more: ["b"] });
+    expect(family({}, asks)).not.toHaveProperty("away");
   });
 
   it("puts a pinned thread first in its group, and never before one that needs you", () => {

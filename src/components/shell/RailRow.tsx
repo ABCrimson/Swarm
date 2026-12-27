@@ -144,6 +144,7 @@ export function RailRow({
   asked = false,
   digit = null,
   hasMenu = false,
+  away = null,
   onOpen,
   onMenu,
   onRenamed,
@@ -168,6 +169,8 @@ export function RailRow({
   readonly digit?: number | null;
   /** Whether its menu is open. */
   readonly hasMenu?: boolean;
+  /** What a person did to it, where no group says that: "Settled". It is as quiet then as one that rests. */
+  readonly away?: string | null;
   readonly onOpen: (id: string) => void;
   /** Asks for its menu at `source`; `held` while the button that asks for it is still down. A row without it has none. */
   readonly onMenu?: ((source: HTMLElement, held: boolean) => void) | undefined;
@@ -191,7 +194,7 @@ export function RailRow({
             type="button"
             className="row"
             data-thread={id}
-            data-tone={known ? TONES[family] : undefined}
+            data-tone={known && away === null ? TONES[family] : undefined}
             aria-current={current ? "page" : undefined}
             tabIndex={tab}
             onClick={() => onOpen(id)}
@@ -215,6 +218,7 @@ export function RailRow({
                 {project}
               </span>
             )}
+            {away !== null && <span className="row-away">{away}</span>}
             <span className="row-age">{age}</span>
             {/* Not heard: a digit on every row would drown the list. */}
             {digit !== null && (

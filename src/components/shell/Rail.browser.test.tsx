@@ -222,6 +222,29 @@ it("stands still under a pointer that moves in it, and follows once it has left"
 });
 
 it.each([1000, 390])(
+  "says that a sub-agent was put away beside its title, in the ink of what is put away, %i px wide",
+  async (width) => {
+    await page.viewport(width, 844);
+    const parent = rowOf(THREADS.columnar.id).closest("li");
+    parent?.querySelector<HTMLElement>(".rail-more")?.click();
+    const { id } = THREADS.plans;
+    await expect.poll(() => host.querySelector(`[data-thread="${id}"]`)).not.toBeNull();
+    change(id, { facts: { ...NO_FACTS, settledAt: NOW } });
+    const word = () => rowOf(id).querySelector<HTMLElement>(".row-away");
+    await expect.poll(() => word()?.textContent).toBe("Settled");
+    // It stays where the button takes the place of the age.
+    rowOf(id).focus();
+    const [row, said] = [rowOf(id), word()];
+    if (said === null) throw new Error("Nothing says it");
+    expect(said.checkVisibility({ opacityProperty: true })).toBe(true);
+    expect(said.scrollWidth).toBeLessThanOrEqual(said.offsetWidth);
+    expect(row.scrollWidth).toBeLessThanOrEqual(row.offsetWidth);
+    const quiet = getComputedStyle(host.querySelector(".rail-more") ?? host).color;
+    expect([getComputedStyle(row).color, getComputedStyle(said).color]).toEqual([quiet, quiet]);
+  },
+);
+
+it.each([1000, 390])(
   "fits a second line into a row of the same height, %i px wide",
   async (width) => {
     await page.viewport(width, 844);

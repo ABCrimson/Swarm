@@ -177,6 +177,8 @@ export interface RailFamily {
   readonly more: readonly string[];
   /** Whether a person opened it and fewer of `under` would stand there if it was closed. */
   readonly fewer?: true;
+  /** What a person did to those of `under` that are put away, in the word that their rows say, by id. */
+  readonly away?: Readonly<Record<string, string>>;
   /** The questions that stand open under these rows, each by its `worker`. */
   readonly asks: readonly PermissionRequest[];
 }
@@ -230,10 +232,14 @@ export function railGroups(
   const familyOf = (id: string): RailFamily => {
     const members = (families.get(id) ?? []).filter((one) => one !== id);
     const all = opened.has(id);
-    const isAway = (one: string): boolean => {
-      const row = rows.get(one);
-      return row !== undefined && awayAs(row, withAllUnder(one, rows), now) !== null;
-    };
+    const away = new Map(
+      members.flatMap((one) => {
+        const row = rows.get(one);
+        const how = row === undefined ? null : awayAs(row, withAllUnder(one, rows), now);
+        return how === null ? [] : [[one, how === "snoozed" ? SNOOZED : NAMES.settled]];
+      }),
+    );
+    const isAway = (one: string): boolean => away.has(one);
     const loud = (one: string): boolean =>
       onScreen.has(one) || (LOUD.has(rows.get(one)?.status.kind ?? "") && !isAway(one));
     // The first quiet ones fill what the loud ones leave of three. One that a person put away fills nothing.
@@ -241,11 +247,13 @@ export function railGroups(
     const fill = new Set(members.filter((one) => !loud(one) && !isAway(one)).slice(0, room));
     const shows = (one: string): boolean => all || loud(one) || fill.has(one);
     const under = members.filter(shows);
+    const seenAway = [...away].filter(([one]) => shows(one));
     return {
       id,
       under,
       more: members.filter((one) => !shows(one)),
       ...(members.some((one) => all && !loud(one) && !fill.has(one)) ? { fewer: true } : {}),
+      ...(seenAway.length > 0 ? { away: Object.fromEntries(seenAway) } : {}),
       asks: [id, ...under].flatMap((one) =>
         onScreen.has(one) ? [] : (askOf(rows.get(one)) ?? []),
       ),
@@ -349,6 +357,7 @@ export function stillThere(
         under: [],
         more: shown === under && at === shown.length - 1 ? more : [],
         asks: asks.filter(({ worker }) => worker === id),
+        ...(family.away === undefined ? {} : { away: family.away }),
       }));
     });
     if (families.length === 0) return [];

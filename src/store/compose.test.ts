@@ -1499,6 +1499,85 @@ describe("one draft in two windows that both hold words", () => {
     expect(words(await openWindow())).toBeUndefined();
   });
 
+  describe("whose box began with what was put aside", () => {
+    /** Every window hears of `name`; without one, of the draft and of what was put aside. */
+    const hear = (name?: string) => {
+      const names = name === undefined ? [`swarm.draft.${key}`, ...aside] : [name];
+      for (const one of names) {
+        window.dispatchEvent(new StorageEvent("storage", { key: one }));
+      }
+    };
+    /** The names of what was put aside, also once it is gone. */
+    let aside: string[] = [];
+    /** As `apart`, and then `a`, `b` or both go, and another window opens for each. */
+    async function again(...which: readonly ("a" | "b")[]) {
+      const { a, b, words } = await apart();
+      aside = kept();
+      expect(aside).toHaveLength(1);
+      if (which.includes("a")) a.stop();
+      if (which.includes("b")) b.stop();
+      const c = which.includes("a") ? await openWindow() : a;
+      const d = which.includes("b") ? await openWindow() : b;
+      return { c, d, words };
+    }
+    // What `a` holds was put aside, and what `b` holds is the draft.
+    const BOTH = "Refused\n\nAnother thought";
+
+    it("lets go of the draft once another window has sent it", async () => {
+      const { c, d, words } = await again("a");
+      expect(words(c)).toBe(BOTH);
+      d.setDraft(key, "");
+      hear();
+      expect(words(c)).toBe("Refused");
+    });
+
+    it("lets go of what was put aside once the window that shows it has sent it", async () => {
+      const { c, d, words } = await again("b");
+      expect(words(d)).toBe(BOTH);
+      c.setDraft(key, "");
+      // Of the draft nothing is told: it stands as it did.
+      hear(aside[0]);
+      expect(words(d)).toBe("Another thought");
+    });
+
+    it.each(["the draft", "what was put aside"])(
+      "holds nothing that the other one sent, which began with all of it too, told first of %s",
+      async (first) => {
+        const { c, d, words } = await again("a", "b");
+        expect([words(c), words(d)]).toEqual([BOTH, BOTH]);
+        c.setDraft(key, "");
+        if (first === "the draft") hear();
+        else for (const name of [...aside, `swarm.draft.${key}`]) hear(name);
+        expect(words(d)).toBeUndefined();
+      },
+    );
+
+    it("follows what is typed on in another one, and keeps all of it once somebody typed here", async () => {
+      const { c, d, words } = await again("a", "b");
+      c.setDraft(key, `${BOTH}, and more`);
+      window.dispatchEvent(new Event("pagehide"));
+      hear();
+      expect(words(d)).toBe(`${BOTH}, and more`);
+      d.setDraft(key, `${BOTH}, and mine`);
+      c.setDraft(key, "");
+      hear();
+      expect(words(d)).toBe(`${BOTH}, and mine`);
+    });
+
+    it("keeps its draft where a third window wrote over that, and lets go of the rest all the same", async () => {
+      const { c, d, words } = await again("b");
+      const third = `swarm.aside.${key}.third`;
+      localStorage.setItem(third, "Another thought");
+      hear(third);
+      localStorage.setItem(`swarm.draft.${key}`, "Third");
+      hear(`swarm.draft.${key}`);
+      expect(words(d)).toBe(BOTH);
+      c.setDraft(key, "");
+      hear(aside[0]);
+      expect(words(d)).toBe("Another thought");
+    });
+  });
+
   it("writes over nothing that it could not put aside first", async () => {
     const [a, b] = [await openWindow(), await openWindow()];
     b.setDraft(key, "B");

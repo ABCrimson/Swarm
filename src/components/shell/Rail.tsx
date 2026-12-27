@@ -183,6 +183,8 @@ interface RowView {
   readonly digit: number | null;
   readonly hasMenu: boolean;
   readonly isRenamed: boolean;
+  /** Of a sub-agent that a person put away, in an open family: "Settled" or "Snoozed". */
+  readonly away: string | null;
 }
 
 /** One thread of the list, with its question under it: here, so that only its age hangs on the clock. */
@@ -387,7 +389,7 @@ export function Rail({
   };
   const thread = (
     id: string,
-    { asks }: RailFamily,
+    { asks, away }: RailFamily,
     project: string | null,
     under?: React.ReactNode,
   ): React.ReactNode => {
@@ -407,6 +409,7 @@ export function Rail({
           digit: numbered && at < DIGITS ? at + 1 : null,
           hasMenu: menu?.id === id,
           isRenamed: renaming === id,
+          away: away?.[id] ?? null,
         }}
         ask={asks.find(({ worker }) => worker === id)}
         still={menu !== null}

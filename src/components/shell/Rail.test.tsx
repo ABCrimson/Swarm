@@ -500,6 +500,23 @@ describe("Rail", () => {
     expect(rowsShown()).toHaveLength(24);
   });
 
+  it("says of a sub-agent in an open family that a person put it away, and lets its title go quiet", async () => {
+    const user = userEvent.setup();
+    const { rerender } = show();
+    const under = () => within(rowOf(THREADS.columnar.id).closest("li") ?? rail());
+    await user.click(under().getByRole("button", { name: "1 More" }));
+    const { id } = THREADS.plans;
+    const finished = { family: "finished" as const };
+    rerender(view(changed({ [id]: finished })));
+    expect(rowOf(id)).toHaveAttribute("data-tone", "bright");
+    const settled = { ...finished, facts: { ...NO_FACTS, settledAt: NOW } };
+    rerender(view(changed({ [id]: settled })));
+    expect(rowOf(id)).toHaveAccessibleName(/Settled/);
+    expect(rowOf(id)).not.toHaveAttribute("data-tone");
+    rerender(view(changed({ [id]: finished })));
+    expect(rowOf(id)).not.toHaveAccessibleName(/Settled/);
+  });
+
   it("makes the row whose menu was opened the Tab stop, and says which keys open the search", async () => {
     const user = userEvent.setup();
     show();
