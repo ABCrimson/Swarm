@@ -43,7 +43,12 @@ export type ClassicPage =
   | "settings";
 
 const classicPlaceAtom = atom<ClassicPage>("dashboard");
-const threadsOpenAtom = atom(false);
+/** Kept, so that a reload opens the frame that was open. */
+const threadsOpenAtom = atomWithSettings("swarm:ui:threads", false, {
+  label: "Threads On Screen",
+  schema: z.boolean(),
+  ofWindow: true,
+});
 
 /** The classic view's page. It keeps its place while the threads are on screen. */
 export const classicPageAtom = atom((get) => get(classicPlaceAtom));

@@ -200,7 +200,8 @@ function wordsOf(item: TurnItem, root: string | null, live: boolean, next: boole
     }
     default: {
       const line = begin(item.text.trim().replaceAll(/\s+/g, " "));
-      const note = item.cut === true ? CUT_OFF : null;
+      const missing = item.breaks === undefined ? null : "Words May Be Missing";
+      const note = item.cut === true ? CUT_OFF : missing;
       return { verb: "Thought", ...prose(escapeForDisplay(unmarked(line)), note) };
     }
   }

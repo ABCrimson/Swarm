@@ -13,16 +13,18 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "re
 import { Home } from "#components/home/Home";
 import { NoticeLine } from "#components/shell/NoticeLine";
 import { focusRail, Rail } from "#components/shell/Rail";
+import { ServerLine } from "#components/shell/ServerLine";
+import { ShellColors } from "#components/shell/ShellColors";
 import { ThreadDetails } from "#components/shell/ThreadDetails";
 import type { ThreadAct } from "#components/shell/ThreadMenu";
 import { NewThread } from "#components/thread/NewThread";
 import { ThreadTile } from "#components/thread/ThreadTile";
-import { useColorTheme } from "#hooks/useColorTheme";
 import { enterTile } from "#hooks/useHandOff";
 import { useKeptFocus } from "#hooks/useKeptFocus";
 import { useNavigate } from "#hooks/useNavigate";
 import { useRecorderFeed } from "#hooks/useRecorderFeed";
 import { useShellKeys } from "#hooks/useShellKeys";
+import { useThemeCommands } from "#hooks/useThemeCommands";
 import { useThreads } from "#hooks/useThreads";
 import { escapeForDisplay } from "#lib/display-escape";
 import { appLog } from "#lib/recorder/feed";
@@ -46,7 +48,7 @@ const NEW = { kind: "new", project: null, from: null } as const satisfies Place;
  * with this chunk. `App` keeps it mounted and hidden once it was visited.
  */
 export function ThreadShell(): React.ReactElement {
-  useColorTheme();
+  useThemeCommands();
   const threads = useThreads();
   const classicPage = useAtomValue(classicPageAtom);
   const navigate = useNavigate();
@@ -290,10 +292,12 @@ export function ThreadShell(): React.ReactElement {
         heldRef.current = document.activeElement === target;
       }}
     >
+      <ShellColors />
       {/* The rail is not heard, and one column hides it: a thread that comes to wait is said here. */}
       <p role="status" className="sr-only">
         {waiting > 0 && needYou(waiting, focused === null ? "" : "Other ")}
       </p>
+      <ServerLine />
       <Rail
         threads={threads}
         focused={focused}

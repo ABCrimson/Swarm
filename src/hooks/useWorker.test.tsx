@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useWorker } from "#hooks/useWorker";
 import { killWorker, pauseWorker, resumeWorker } from "#lib/tauri";
+import { RpcConnectionLostError } from "#lib/transport";
 import type { Worker } from "#store/types";
 import { useWorkerAgentStore } from "#store/worker-agents";
 import { useWorkerStore } from "#store/workers";
@@ -129,6 +130,18 @@ describe("useWorker", () => {
     expect(result.current.optimisticState).toBe("running");
     expect(toast.error).toHaveBeenCalledExactlyOnceWith("Could Not Kill Worker", {
       description: "Worker Not Found",
+    });
+  });
+
+  it("does not claim that a kill without a reply failed", async () => {
+    const worker = seed();
+    vi.mocked(killWorker).mockRejectedValue(new RpcConnectionLostError("kill_worker"));
+    const { result } = renderHook(() => useWorker(worker.id));
+
+    await act(async () => result.current.kill());
+
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith("No Reply To Kill Worker", {
+      description: "WebSocket Connection Closed.",
     });
   });
 

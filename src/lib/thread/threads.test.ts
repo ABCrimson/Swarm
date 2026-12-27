@@ -32,6 +32,7 @@ const sources: ThreadSources = {
   sessions: new Map(),
   sessionsListed: false,
   facts,
+  begun: new Map(),
   queued: new Map(),
   running: new Map(),
   streamedAt: new Map(),

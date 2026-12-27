@@ -130,7 +130,7 @@ Measured 2026-12-26 with `measure_worker_events_page_on_a_long_log`: 300,000 eve
 | From the newest event down to the first event of the log's oldest thread | 270-550 ms, 1 call | 141-169 ms, 1 call |
 | An id that the log does not know | 315-566 ms, 1 call | 140-162 ms, 1 call |
 
-What follows: opening a thread that spoke lately costs milliseconds, and one that lies at the bottom of the log costs a read of the whole log, in as many calls of about 1 s as that takes. That is right for one thread that somebody opened, and too much for each row of a list.
+What follows: opening a thread that spoke lately costs milliseconds, and one that lies at the bottom of the log costs a read of the whole log, in as many calls of about 1 s as that takes. Whoever opens a thread that its first page does not hold whole pays for that way down once, also without asking for the earlier turns: the thread view reads the types that say what the thread is (`tell` in `src/lib/thread/history.ts`). That is right for one thread that somebody opened, and too much for each row of a list.
 
 The host is the one of the WSL2 rows above (Intel Core Ultra 9 290HX Plus; WSL2 kernel `6.18.58.1-microsoft-standard-WSL2`, Ubuntu 26.10), with Windows 11 10.0.26300, `rusqlite` 0.44.0 with `libsqlite3-sys` 0.41.0, and rustc 1.103.0-nightly of 2026-12-26 in the release profile.
 

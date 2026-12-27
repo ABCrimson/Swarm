@@ -12,11 +12,12 @@ import { escapeForDisplay, settledStreamText, spellInvisibleInCode } from "#lib/
 import { pluralize } from "#lib/format";
 import { clock, clockSeconds, elapsed } from "#lib/recorder/clock";
 import { askedOf } from "#lib/recorder/evidence";
+import { spokenLabel } from "#lib/recorder/marks";
 import { isRetry } from "#lib/recorder/payload";
 import { isBeforeWriting, isUnacknowledged, mayHaveRun, neverRan } from "#lib/recorder/recording";
 import { cutWords, dollars } from "#lib/recorder/words";
 import { holdLine } from "#lib/thread/hold";
-import { isLimit, type ThreadStatus } from "#lib/thread/status";
+import { isLimit, lastHeard, type ThreadStatus } from "#lib/thread/status";
 import {
   receiptLine,
   receiptOf,
@@ -26,6 +27,7 @@ import {
   type TurnItem,
 } from "#lib/thread/turns";
 import { remaining, took } from "#lib/thread/words";
+import { useLostAt } from "#store/link";
 
 export interface TurnProps {
   readonly turn: ThreadTurn;
@@ -139,8 +141,10 @@ function standsAlone(item: TurnItem, items: readonly TurnItem[]): boolean {
   return items.every((one) => one.kind !== "step" || one.seq !== callSeq);
 }
 
+const hasWords = (items: readonly TurnItem[]): boolean => items.some(({ kind }) => kind === "say");
+
 /** What a settled turn did, in one line; null when nothing of it was recorded. */
-function didLine({ receipt, items }: ThreadTurn): string | null {
+function didLine({ receipt, items, turn }: ThreadTurn): string | null {
   const line = receiptLine(receipt);
   if (line !== "") return line;
   // What was done, and what may have been.
@@ -149,7 +153,7 @@ function didLine({ receipt, items }: ThreadTurn): string | null {
   ).length;
   if (steps > 0) return pluralize("Step", steps);
   if (items.some(({ kind }) => kind === "think")) return "Thought";
-  return items.some(({ kind }) => kind === "say") ? "Answered" : null;
+  return hasWords(items) ? spokenLabel(turn) : null;
 }
 
 /** How long a settled turn took and what it cost, as far as each is known. */
@@ -276,7 +280,16 @@ const QUEUED = (
 );
 
 /** What an open turn is doing, in the words of the thread's state. */
-function Now({ status }: { readonly status: ThreadStatus }): React.ReactElement | null {
+function Now({
+  ended,
+  ...props
+}: {
+  readonly status: ThreadStatus;
+  /** Whether the thread has no session any more: only a server that died leaves a turn open then. */
+  readonly ended: boolean;
+}): React.ReactElement | null {
+  const heardAt = useLostAt();
+  const status = lastHeard(props.status, heardAt);
   const { kind, since } = status;
   const words =
     kind === "working" ? (
@@ -285,6 +298,8 @@ function Now({ status }: { readonly status: ThreadStatus }): React.ReactElement 
       ) : (
         <span>Working</span>
       )
+    ) : kind === "needs_you" && heardAt !== null ? (
+      <span>{`Last Heard ${clock(heardAt || since)}, Waiting For Your Answer.`}</span>
     ) : kind === "needs_you" ? (
       <Since since={since} words="Waiting For Your Answer" form={elapsed} />
     ) : kind === "waiting" ? (
@@ -294,7 +309,10 @@ function Now({ status }: { readonly status: ThreadStatus }): React.ReactElement 
         form={elapsed}
       />
     ) : kind === "silent" ? (
-      <span>{`Last Heard ${clock(since)}, In The Middle Of This Turn.`}</span>
+      <span>
+        {`Last Heard ${clock(since)}, In The Middle Of This Turn.`}
+        {ended && " What It Was Writing Then, If Anything, Was Not Saved."}
+      </span>
     ) : null;
   if (words === null) return null;
   return (
@@ -368,12 +386,15 @@ function Ending({
   words,
   limited,
   error,
+  spoke,
   files,
 }: {
   readonly words: string;
   /** Of a failure: whether it is only a provider's limit, which waits and is not broken. */
   readonly limited: boolean | null;
   readonly error: string | null;
+  /** Whether the agent said anything in the turn. */
+  readonly spoke: boolean;
   /** What is left of what the turn wrote; may be empty. */
   readonly files: string;
 }): React.ReactElement {
@@ -382,7 +403,7 @@ function Ending({
     <div className="ending" data-tone={limited === null ? undefined : limited ? "wait" : "fail"}>
       <p>
         <strong>{words}</strong> {files}
-        {silent && " The Agent Left No Message."}
+        {silent && !spoke && " The Agent Left No Message."}
       </p>
       {error !== null && !silent && (
         <details>
@@ -397,15 +418,35 @@ function Ending({
   );
 }
 
-/** What the agent said, and that it was stopped in the middle of it. */
+/** What the agent said, where words of it may be missing, and that it was stopped in the middle of it. */
 function Says({
   item,
+  ended,
 }: {
   readonly item: Extract<TurnItem, { kind: "say" | "think" }>;
+  /** Whether nothing completes it any more. */
+  readonly ended: boolean;
 }): React.ReactElement {
+  const { text, breaks = [] } = item;
   return (
     <>
-      <Markdown text={item.text} />
+      {breaks[0] !== 0 && <Markdown text={text.slice(0, breaks[0])} />}
+      {breaks.map((from, i) => (
+        <Fragment key={from}>
+          {i < breaks.length - 1 ? (
+            // On a line that comes and goes the last place says it for all of them.
+            <p className="said">
+              <span aria-hidden="true">… </span>
+              <span className="sr-only">Words May Be Missing Here.</span>
+            </p>
+          ) : (
+            <p className="said">
+              Words May Be Missing Here.{!ended && " The Whole Text Comes When This Part Is Done."}
+            </p>
+          )}
+          <Markdown text={text.slice(from, breaks[i + 1])} />
+        </Fragment>
+      ))}
       {item.cut === true && <p className="said">Cut Off Here</p>}
     </>
   );
@@ -561,7 +602,7 @@ export function Turn({
         {!partial && <Quiet from={after} to={item.at} />}
         {item.kind === "say" ? (
           <div className="says" data-seq={item.seq} data-kind="say">
-            <Says item={item} />
+            <Says item={item} ended={ended} />
           </div>
         ) : (
           <StepRow
@@ -584,7 +625,9 @@ export function Turn({
   const never = neverRan(turn.turn);
   const did = live ? receiptLine(receiptOf(turn.turn, itemsOf(folded))) : (didLine(turn) ?? "");
   const facts = live ? (did === "" ? [] : [early]) : never || !isTurn ? [] : costOf(turn.receipt);
-  const words = did === "" ? (live ? early : "No Step Recorded") : did;
+  // Of a turn that is not all here nobody can say that it had no step.
+  const none = partial ? (folded.length > 0 ? "What Is Loaded" : "") : "No Step Recorded";
+  const words = did === "" ? (live ? early : none) : did;
   // A person ends a turn by a cancel or by a kill, and neither is a fault.
   const limited = isLimit(error);
   const cut = outcome === "cut" && (killed || cancelled);
@@ -642,17 +685,18 @@ export function Turn({
       {answer.length > 0 && (
         <div className="answer">
           {answer.map(({ item, key }) =>
-            item.kind === "say" ? <Says key={key} item={item} /> : null,
+            item.kind === "say" ? <Says key={key} item={item} ended={ended} /> : null,
           )}
         </div>
       )}
       {turn.unstarted === "waiting" && !ended && QUEUED}
-      {live && status !== null && <Now status={status} />}
+      {live && status !== null && <Now status={status} ended={ended} />}
       {ending !== null && (
         <Ending
           words={ending}
           limited={failed && !stopped ? limited : null}
           error={message !== null ? message.error : failed ? error : null}
+          spoke={hasWords(turn.items)}
           files={message !== null || never ? "" : filesLine(turn, partial)}
         />
       )}

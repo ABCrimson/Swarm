@@ -124,7 +124,6 @@ test.describe("The queue", () => {
     await box.press("Enter");
     await page.reload();
     await shell.app.waitUntilReady();
-    await shell.enter();
     await shell.open(TIDES);
     await emitEvents(page, attached(shell));
     await expect(queue).toContainText("Held. The Window That Would Send It Is Gone");
@@ -153,7 +152,6 @@ test.describe("The list", () => {
     await expect.poll(() => ipcCalls(page, "write_config")).not.toEqual([]);
     await page.reload();
     await shell.app.waitUntilReady();
-    await shell.enter();
     await expect(shell.rail.getByRole("button", { name: /^Settled, / })).toBeVisible();
     await expect(rowOf(shell, FINISHED)).toHaveCount(0);
   });

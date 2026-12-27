@@ -68,6 +68,8 @@ export type TurnItem =
       readonly text: string;
       /** The turn ended before it was all said. */
       readonly cut?: true;
+      /** Where in `text`, which still streams, words may be missing: this window did not hear them. */
+      readonly breaks?: readonly number[];
     }
   | {
       readonly kind: "step";
@@ -750,7 +752,7 @@ function tailTurns(
   // Its start alone was heard: nothing of it is drawn yet but its message.
   if (currentTurnId !== null) turnOf(currentTurnId).fresh = true;
   let index = 0;
-  for (const { turnId, kind, text: words } of streaming.values()) {
+  for (const { turnId, kind, text: words, breaks = [] } of streaming.values()) {
     // After everything that has a seq of its own.
     const seq = Number.MAX_SAFE_INTEGER - streaming.size + index;
     index += 1;
@@ -760,7 +762,8 @@ function tailTurns(
     const at = timeOf(turnId);
     turn.fresh = true;
     if (isSaid(words)) {
-      turn.items.push({ kind: kind === "thinking" ? "think" : "say", seq, at, text: words });
+      const item = { kind: kind === "thinking" ? "think" : "say", seq, at, text: words } as const;
+      turn.items.push(breaks.length === 0 ? item : { ...item, breaks });
     }
   }
   const waiting = new Set(paired.waiting.map(({ id }) => id));

@@ -6,9 +6,10 @@ import "#test/browser-styles";
 import { createStore, Provider } from "jotai";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { ThreadShell } from "#components/shell/ThreadShell";
+import { useLink } from "#store/link";
 import { useNotices } from "#store/notices";
 import { tilesAtom } from "#store/places";
 import { useThreadFacts } from "#store/thread-facts";
@@ -154,5 +155,70 @@ it.each([1280, 390, 320])(
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
     // Chromium gives it back to the menu's button. WebKit gave that none when it was pressed.
     expect(document.activeElement?.closest(".tile")).not.toBeNull();
+  },
+);
+
+it.each([320, 390, 760, 1440])(
+  "moves nothing when it says that the server is away or back, and lies on no word, at %i px",
+  async (width) => {
+    onTestFinished(() => useLink.setState(useLink.getInitialState()));
+    // A day before this one makes the longest words.
+    const heardAt = new Date(2025, 8, 30, 23, 59).getTime();
+    const links = [
+      [{ kind: "away", heardAt, refused: false }, /Last Heard Sep 30, 23:59\./],
+      [{ kind: "away", heardAt: 0, refused: false }, /Trying Again/],
+      [{ kind: "away", heardAt, refused: true }, /Open The Link That swarmd Printed/],
+      [{ kind: "back" }, /The Server Is Back/],
+      [{ kind: "here" }, null],
+    ] as const;
+    for (const place of [
+      { kind: "home" },
+      { kind: "thread", id: backfill.id },
+      { kind: "new", project: null, from: null },
+    ] as const) {
+      store.set(tilesAtom, { open: [place], focus: 0, sizes: [1] });
+      await show(width, null);
+      // New Thread says a moment later what became of the agent's program and of the folder.
+      await expect.element(page.getByText(/^Looking For|^Reading$/)).not.toBeInTheDocument();
+      const drawn = [...host.querySelectorAll(".shell :is(button, a, input, h1, h2, textarea)")];
+      const places = () => drawn.map((part) => JSON.stringify(part.getBoundingClientRect()));
+      const before = places();
+      const shown = [
+        ...host.querySelectorAll(
+          ".rail-head *, .tile-line > *, .back *, .new-head h1, .rail-list h2",
+        ),
+      ]
+        .filter((part) => {
+          // A fact that has no room in the header stands in a second line, which is cut.
+          const { bottom } = part.closest(".tile-line")?.getBoundingClientRect() ?? { bottom: 844 };
+          const { top } = part.getBoundingClientRect();
+          return part.children.length === 0 && part.checkVisibility() && top < bottom;
+        })
+        .map((part) => {
+          const words = document.createRange();
+          words.selectNodeContents(part);
+          return words.getBoundingClientRect();
+        });
+      for (const [link, words] of links) {
+        flushSync(() => useLink.setState({ link }));
+        expect(places()).toEqual(before);
+        if (words === null) continue;
+        const line = host.querySelector(".server")?.getBoundingClientRect() ?? new DOMRect();
+        const read = [...host.querySelectorAll(".server :is(strong, span)")]
+          .filter((part) => {
+            const { top, right, bottom } = part.getBoundingClientRect();
+            return top >= line.top && bottom <= line.bottom && right <= line.right;
+          })
+          .map((part) => part.textContent);
+        expect(read.join(" ")).toMatch(words);
+        expect(line.right).toBeLessThanOrEqual(width);
+        for (const { left, right, top, bottom } of shown) {
+          const apart =
+            right <= line.left || left >= line.right || bottom <= line.top || top >= line.bottom;
+          // A line of words is higher than its letters.
+          if (!apart) expect(line.top - top).toBeGreaterThanOrEqual(12);
+        }
+      }
+    }
   },
 );

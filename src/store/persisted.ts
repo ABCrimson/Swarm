@@ -22,7 +22,8 @@
 //
 // A page outside the desktop shell has no such file: there each setting stands
 // under its key in the browser's own storage, as JSON, and lasts as long as the
-// page where storage is blocked or full.
+// page where storage is blocked or full. Its tabs share that storage, so what is
+// open in a tab (`ofWindow`) stands in the tab's own as well, which a reload keeps.
 
 import { atom, type WritableAtom } from "jotai";
 import type * as z from "zod";
@@ -40,6 +41,8 @@ export interface SettingsOptions<T> {
   readonly schema: z.ZodType<T>;
   /** Converts the atom value to its persisted JSON form. Defaults to the value itself. */
   readonly serialize?: (value: T) => unknown;
+  /** In a browser each tab keeps its own value, and a new tab begins with the one that was set last in any. */
+  readonly ofWindow?: boolean;
   /**
    * Called when the key has never been written, e.g. to carry a value
    * over from a legacy key. `readRaw` returns another key's persisted,
@@ -80,7 +83,7 @@ export async function preloadSettings(): Promise<void> {
 /** What the browser build kept of `key`. */
 function fromPage(key: string): unknown {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = sessionStorage.getItem(key) ?? localStorage.getItem(key);
     return raw === null ? undefined : JSON.parse(raw);
   } catch {
     // Storage that is blocked, or that holds something else, keeps nothing.
@@ -105,7 +108,10 @@ export function removePersistedSetting(key: string): Promise<void> {
   cache.delete(key);
   if (!isTauri()) {
     // Throws where storage is blocked: the caller then says that the key is still there.
-    return Promise.try(() => localStorage.removeItem(key));
+    return Promise.try(() => {
+      sessionStorage.removeItem(key);
+      localStorage.removeItem(key);
+    });
   }
   const deleted = writeQueue.then(async () => {
     await settingsStore.delete(key);
@@ -117,10 +123,12 @@ export function removePersistedSetting(key: string): Promise<void> {
 }
 
 /** Records `raw` as the persisted value of `key` and queues the settings-store write. */
-function persist(key: string, raw: unknown): void {
+function persist(key: string, raw: unknown, ofWindow = false): void {
   if (!isTauri()) {
     try {
-      localStorage.setItem(key, JSON.stringify(raw));
+      const json = JSON.stringify(raw);
+      if (ofWindow) sessionStorage.setItem(key, json);
+      localStorage.setItem(key, json);
     } catch {
       // Full or blocked: the setting lasts as long as the page.
     }
@@ -180,7 +188,7 @@ export function atomWithSettings<T>(
       const value =
         typeof update === "function" ? (update as (current: T) => T)(get(setting)) : update;
       set(written, { value });
-      persist(key, serialize(value));
+      persist(key, serialize(value), options.ofWindow);
     },
   );
   setting.debugLabel = key;

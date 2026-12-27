@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DomainEvent } from "#lib/event-bus";
-import { foldLog, type Recording } from "#lib/recorder/recording";
+import { foldLog, LogFold, type Recording } from "#lib/recorder/recording";
 import {
   type HistorySource,
   type HistoryState,
@@ -49,6 +49,7 @@ function server(log: DomainEvent[], size = 2) {
       return () => listeners.delete(listener);
     },
     head: () => log.at(-1)?.seq ?? 0,
+    reachOf: () => null,
   };
   const tell = (event: DomainEvent) => {
     for (const listener of listeners) listener(event);
@@ -412,6 +413,93 @@ describe("ThreadHistory", () => {
     expect(place()).toBe("being read");
     await go(false);
     expect(place()).toBe("whole");
+  });
+
+  it("calls no place lost that the shared log still reads, and takes it from there", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const log = [1, 2, 3].map((seq) => block(seq));
+    const { source, read, tell } = server(log, 9);
+    let reach = { to: 3, isBehind: false };
+    const history = new ThreadHistory(ME, { ...source, reachOf: () => reach });
+    let shared = sharedFrom(log, 2);
+    history.over(shared);
+    history.subscribe(() => {});
+    await settle();
+    const place = () => {
+      const { recording, closing } = history.over(shared);
+      return (recording?.tears.length ?? 0) === 0 ? "whole" : closing ? "being read" : "lost";
+    };
+    expect(place()).toBe("whole");
+
+    // 4 is lost on the wire, and this reader cannot read it.
+    read.mockRejectedValue("Event Log: disk I/O error");
+    log.push(block(4), block(5));
+    reach = { to: 3, isBehind: true };
+    tell(block(5));
+    await settle();
+    expect(place()).toBe("being read");
+    // The shared log has it.
+    shared = sharedFrom(log, 2);
+    reach = { to: 5, isBehind: false };
+    expect(place()).toBe("whole");
+    expect(said(history.over(shared))).toEqual([1, 2, 3, 4, 5]);
+
+    // The next one neither of them can read.
+    log.push(block(6, OTHER), block(7));
+    reach = { to: 5, isBehind: true };
+    tell(block(7));
+    await settle();
+    expect(place()).toBe("being read");
+    reach = { to: 7, isBehind: false };
+    const torn = new LogFold();
+    torn.append(log.slice(1, 5));
+    torn.append(log.slice(6), true);
+    shared = torn.snapshot(0, { earlier: true });
+    expect(place()).toBe("lost");
+  });
+
+  it("calls a place lost once the shared log has given it up, though that recorded nothing since", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const log = [1, 2, 3].map((seq) => block(seq));
+    const { source, read, tell } = server(log, 9);
+    let reach = { to: 3, isBehind: true };
+    const history = new ThreadHistory(ME, { ...source, reachOf: () => reach });
+    const shared = sharedFrom(log, 2);
+    history.over(shared);
+    history.subscribe(() => {});
+    await settle();
+    read.mockRejectedValue("Event Log: disk I/O error");
+    tell(block(5));
+    await settle();
+    expect(history.over(shared)).toMatchObject({ closing: true });
+    // It reads no more, and its recording is the same one.
+    reach = { to: 3, isBehind: false };
+    expect(history.over(shared)).toMatchObject({ closing: false });
+  });
+
+  it("knows from the shared log that a jump hid nothing, though that recorded nothing since", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const log = [1, 2, 3].map((seq) => block(seq));
+    const { source, read, tell } = server(log, 9);
+    let reach = { to: 3, isBehind: false };
+    const history = new ThreadHistory(ME, { ...source, reachOf: () => reach });
+    const shared = sharedFrom(log, 2);
+    history.over(shared);
+    history.subscribe(() => {});
+    await settle();
+    read.mockRejectedValue("Event Log: disk I/O error");
+    // The heartbeats 4 to 8 were lost on the wire, and 9 came.
+    tell({ ...block(9, OTHER), type: "system_metrics" });
+    await settle();
+    expect(history.over(shared).recording?.tears).toHaveLength(1);
+    reach = { to: 9, isBehind: false };
+    const { recording, closing } = history.over(shared);
+    expect(recording?.tears ?? []).toEqual([]);
+    expect(closing).toBe(true);
+    // The heartbeat goes on, and so does the answer.
+    const seen = history.over(shared);
+    reach = { to: 12, isBehind: false };
+    expect(history.over(shared)).toBe(seen);
   });
 
   it("shows what it heard at once when the shared log begins after it", async () => {

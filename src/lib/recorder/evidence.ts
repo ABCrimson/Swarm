@@ -359,7 +359,7 @@ function heardAsked(row: PermissionItem, answers: Answers): QuestionState {
   const now = sent ?? state;
   if (now === "allow") return "allowed";
   if (now === "deny") return "denied";
-  if (now === "pending" || now === "answering") return "open";
+  if (now === "pending" || now === "answering" || now === "unknown") return "open";
   return by === undefined || by === "provider" ? "untold" : "denied";
 }
 

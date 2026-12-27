@@ -124,6 +124,21 @@ export function agentSessions(asOfSeq: number, sessions: readonly unknown[]): un
   return { asOfSeq, turns: { limit: 3, running: sessions.length, queued: 0 }, sessions };
 }
 
+/** Rust's `AgentSessionSnapshot` of the session that `started` announced, while it runs `turnId`. */
+export function listedSession(
+  started: DomainEventFrame | undefined,
+  openPermissions: readonly unknown[],
+  turnId = "t1",
+): unknown {
+  return {
+    ...started?.payload,
+    trustTier: "standard",
+    startedAtMs: started?.ts,
+    turn: { turnId, startedAtMs: started?.ts, cancelling: false },
+    openPermissions,
+  };
+}
+
 /** One accepted socket. */
 interface Connection {
   readonly route: WebSocketRoute;
@@ -156,6 +171,7 @@ export class FakeSwarmd {
   private readonly script: SwarmdScript;
   /** The token a `hello` must carry: the script's, until {@link rotateToken}. */
   private token: string;
+  private isAway = false;
   /** The `system_metrics` heartbeat, running from the first accepted socket until {@link stop}. */
   private heartbeat: ReturnType<typeof setInterval> | null = null;
 
@@ -223,6 +239,20 @@ export class FakeSwarmd {
     await conn.route.close({ code, reason });
   }
 
+  /** The daemon is gone: its live sockets close, and no later one is answered until {@link comeBack}. */
+  async goAway(): Promise<void> {
+    this.isAway = true;
+    for (const conn of this.connections) {
+      if (!conn.open) continue;
+      conn.open = false;
+      await conn.route.close({ code: 1001, reason: "Going Away" });
+    }
+  }
+
+  comeBack(): void {
+    this.isAway = false;
+  }
+
   /**
    * The daemon restarted with a new token (its `daemon-token` file was
    * deleted, so it minted another): every later `hello` must carry `token`,
@@ -246,6 +276,10 @@ export class FakeSwarmd {
 
   /** The `WebSocketRoute` handler: one call per socket the page opens. */
   accept(route: WebSocketRoute): void {
+    if (this.isAway) {
+      void route.close({ code: 1001, reason: "Going Away" });
+      return;
+    }
     let conn: Connection | null = null;
     route.onMessage((message) => {
       const frame: unknown = JSON.parse(String(message));
@@ -326,12 +360,15 @@ export class FakeSwarmd {
       return this.log.filter((e) => e.seq > Number(afterSeq)).slice(0, pageSize);
     }
     if (cmd === "worker_events") {
-      const { workerId, beforeSeq, afterSeq, limit = CAPS.replayPageSize } = args;
+      const { workerId, beforeSeq, afterSeq, types, limit = CAPS.replayPageSize } = args;
       const before = typeof beforeSeq === "number" ? beforeSeq : Number.POSITIVE_INFINITY;
       const after = typeof afterSeq === "number" ? afterSeq : 0;
       const mine = this.log.filter(
-        ({ seq, payload }) =>
-          seq < before && seq > after && Reflect.get(Object(payload), "workerId") === workerId,
+        ({ seq, type, payload }) =>
+          seq < before &&
+          seq > after &&
+          (!Array.isArray(types) || types.includes(type)) &&
+          Reflect.get(Object(payload), "workerId") === workerId,
       );
       const size = Math.min(Number(limit), this.script.threadPage ?? CAPS.replayPageSize);
       const events = mine.slice(-Math.max(1, size));

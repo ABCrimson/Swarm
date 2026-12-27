@@ -19,12 +19,14 @@ const rowOf = (id: string): unknown => Reflect.get(Object(server), id);
 async function openWindow() {
   vi.resetModules();
   const { loadThreadFacts, useThreadFacts } = await import("#store/thread-facts");
+  (await import("#lib/page-lock")).announcePage();
   await loadThreadFacts();
   return { load: loadThreadFacts, now: useThreadFacts.getState, ...useThreadFacts.getState() };
 }
 const written = () => vi.advanceTimersByTimeAsync(400);
 
 beforeEach(() => {
+  localStorage.clear();
   vi.useFakeTimers({ now: NOW });
   server = null;
   vi.mocked(readConfig)
@@ -142,6 +144,26 @@ describe("useThreadFacts", () => {
     await written();
     expect(server).toBe("from a later version");
     expect(now().facts.get(A)?.pinned).toBe(true);
+  });
+
+  it("does not call a write lost whose reply was, and writes it once more when it is asked", async () => {
+    const { load, now, update } = await openWindow();
+    // Of the same modules as the window that was opened.
+    const { RpcConnectionLostError } = await import("#lib/transport");
+    vi.mocked(writeConfig).mockImplementationOnce(async (_, value) => {
+      server = structuredClone(value);
+      throw new RpcConnectionLostError("write_config");
+    });
+    update(A, { pinned: true });
+    await written();
+    expect(now().status).toBe("unknown");
+    // A read whose answer is lost has saved nothing, and is in no doubt.
+    vi.mocked(readConfig).mockRejectedValueOnce(new RpcConnectionLostError("read_config"));
+    await load();
+    expect(now().status).toBe("failed");
+    await load();
+    expect(now().status).toBe("ready");
+    expect(rowOf(A)).toMatchObject({ pinned: true });
   });
 
   it("keeps what the server did not take, and saves it the next time it is asked", async () => {
@@ -286,6 +308,85 @@ describe("useThreadFacts", () => {
     markSeen(A, 25, NOW);
     await written();
     expect(rowOf(A)).toMatchObject({ seenSeq: 30 });
+  });
+});
+
+describe("what a window changed that was closed while the server was away", () => {
+  const away = new Error("No Connection");
+  /** Changes a thread while the server is away, and closes. */
+  const leave = async (change: (window: Awaited<ReturnType<typeof openWindow>>) => void) => {
+    installPageLocks();
+    const window = await openWindow();
+    vi.mocked(readConfig).mockRejectedValueOnce(away);
+    change(window);
+    await written();
+    expect(window.now()).toMatchObject({ status: "failed", keeps: true });
+    expect(localStorage).toHaveLength(1);
+    // The lock that says that it lives goes with it.
+    installPageLocks();
+  };
+
+  it("is saved by the next window of this browser, once", async () => {
+    await leave(({ update }) => {
+      update(A, { settledAt: NOW, title: "Tides" });
+      update(A, { title: "Tide Tables" });
+    });
+    const { load, now } = await openWindow();
+    expect(rowOf(A)).toMatchObject({ settledAt: NOW, title: "Tide Tables" });
+    expect(now().facts.get(A)?.settledAt).toBe(NOW);
+    expect(localStorage).toHaveLength(0);
+    await load();
+    expect(writeConfig).toHaveBeenCalledTimes(1);
+  });
+
+  it("is saved by a window that was open all the time, and waits while that cannot save either", async () => {
+    installPageLocks();
+    const other = await openWindow();
+    await leave(({ update }) => update(A, { pinned: true }));
+    vi.mocked(writeConfig).mockRejectedValueOnce(away);
+    await other.load();
+    expect(rowOf(A)).toBeUndefined();
+    await other.load();
+    expect(rowOf(A)).toMatchObject({ pinned: true });
+    expect(other.now().facts.get(A)?.pinned).toBe(true);
+  });
+
+  it("is not laid over what somebody changed since, and the rest of it is saved", async () => {
+    server = { [A]: { title: "Tides", later: 1 } };
+    await leave(({ update }) => update(A, { title: "Mine", settledAt: NOW }));
+    server = { [A]: { title: "Theirs", later: 1 } };
+    await openWindow();
+    expect(rowOf(A)).toMatchObject({ title: "Theirs", settledAt: NOW, later: 1 });
+    expect(localStorage).toHaveLength(0);
+  });
+
+  it("takes back what was undone, and is left alone while its window lives", async () => {
+    server = { [A]: { title: "Tides" } };
+    installPageLocks();
+    const first = await openWindow();
+    const undo = first.update(A, { pinned: true, title: "Mine" });
+    await written();
+    vi.mocked(readConfig).mockRejectedValueOnce(away);
+    undo();
+    await written();
+    await openWindow();
+    expect(rowOf(A)).toMatchObject({ pinned: true, title: "Mine" });
+    installPageLocks();
+    const { now } = await openWindow();
+    expect(rowOf(A)).toMatchObject({ title: "Tides" });
+    expect(now().facts.get(A)?.pinned).toBe(false);
+  });
+
+  it("is told apart where the storage takes nothing", async () => {
+    const { now, update } = await openWindow();
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Full", "QuotaExceededError");
+    });
+    update(A, { pinned: true });
+    expect(now().keeps).toBe(false);
+    vi.mocked(Storage.prototype.setItem).mockRestore();
+    await written();
+    expect(now()).toMatchObject({ status: "ready", keeps: true });
   });
 });
 

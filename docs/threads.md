@@ -14,6 +14,7 @@ Recorder](recorder.md), whose list of what the log does not say holds here too.
 | `src/components/thread/`, `shell/`, `home/` | What is on screen: the open thread, the frame with its rail, what stands there while nothing is open, and the page that starts a thread. `shell.css` and `rail.css` style all three. |
 | `src/store/answers.ts` | The one place of this view that sends an answer to a provider. |
 | `src/store/compose.ts` | Drafts, the queue of each thread, and the one way a message goes out (`sendNow`). |
+| `src/store/beginnings.ts` | What a thread's own read told of its beginning. |
 | `src/store/thread-facts.ts` | What a person did to a thread: its title, pinned, settled, snoozed, and how far it was read. |
 
 ## One State For Each Thread
@@ -56,6 +57,47 @@ waiting, queued, finished, silent, stopped, new, idle, ended. A new state needs 
   `agent_permission_resolved` comes a moment later, and from an older daemon never: there the thread would go on asking
   until the result of the held call is recorded, which can take an hour. An answer that came too late, to which the
   daemon replies `applied: false`, closes the question too, and decides nothing.
+- **An answer whose reply was lost has neither gone out nor failed** (`mayHaveArrived`). The daemon finishes a command
+  after its connection is gone, so the question stays, says "It May Have Gone Out Already" as the queue does, and takes
+  no second answer. The row of the chat holds that doubt for both frames (`unknown` in `PermissionState`, read by
+  `standingOf`). The log ends it with `agent_permission_resolved`, whoever answered and also when the time ran out. A
+  list of the sessions that still names the question says that the answer never arrived, and it can be answered again;
+  one that does not closes it, as after a daemon that was started anew. The list is read after every attach, and at
+  once where the connection stands and only the reply is missing (`listAfterLoss`).
+
+## When The Server Is Away
+
+Only a page that `swarmd` serves has a connection to lose. The transport reports it on `swarm://link` (`LINK_CHANNEL`),
+which Tauri never serves, so the desktop app draws none of this. `src/store/link.ts` holds what the frame says of it.
+
+- **One line says it, in the head of the list,** and of the thread where one column hides the list (`ServerLine`). It
+  stands under the name there, in 14 px that the head always has, and takes no press. Nothing may move when it comes or
+  goes: a line that took a row's height would put the next row under a pointer that is about to press
+  (`ThreadShell.browser.test.tsx`). So its words have to fit at 320 px, and what has no room is gone and not cut. Its box
+  is a `role="status"` that stands before its words, so they are read out once, and they name the time of the last frame
+  and never a count that runs.
+- **A loss shorter than 2 s is not said** (`GRACE_MS`): the first attempts come after about half a second and a second.
+  A dead link that nobody closed is noticed 5 to 10 s after its last frame (`IDLE_SILENCE_MS`), and until then the page
+  still says what it said. A refused token is said at once, because no attempt mends it.
+- **"The Server Is Back" comes with the end of the replay,** not with the socket: by then this window has what it
+  missed. It stands for 5 s, or until the connection is lost again: then nothing is said until that loss is worth a word.
+- **What only the server can know is said as it was last heard** (`lastHeard` and `heardKind` in `status.ts`). A turn
+  that ran is "Last Heard ..., In The Middle Of This Turn", its row has the mark of a silent thread and a time in place
+  of a length, its section is "Was Working", an automatic denial says for when it is set, and a queue "Waits. The Server
+  Is Away".
+- **Those are words and marks alone.** `threadStatus` does not know of the connection, so no row changes its place, and
+  Stop and the answers work by the same rules as before. Only the queue tries nothing meanwhile
+  ([Who Sends What Waits](#who-sends-what-waits)).
+- **Words that streamed meanwhile are gone until their part is done,** because no log holds them. `breakStreams` marks
+  each stream when the page attaches, and the next piece of it stands after "Words May Be Missing Here". Of several such
+  places in one text the last alone says so, and the others are "…". A page that is
+  opened in the middle of a turn says so above the first words it hears (`turnInSight`), until something of that turn
+  that the log keeps shows that the next part began in sight. Which words are missing nobody can tell, so it says "May".
+- **What an agent was writing when its server died is in no log.** The window that heard those words keeps them, and the
+  turn says there and in every other window that they were not saved. After any other ending, a stop, a crash of the
+  agent or an orderly end of the server, they are saved as a partial block.
+- **What could not be read meanwhile is read once more** when the stream attaches (`onAttached`): the list of the
+  sessions, what a person did to the threads, and on New Thread the agent's program and the folder.
 
 ## When A Question May Be Answered
 
@@ -213,6 +255,10 @@ A press counts only when all that applies to it holds. The cases named here are 
   What is proven unsent stands in the box "Not Sent" unless the transcript has it. An older log ends such a message with
   a receipt that is a whole turn and names nobody (`onlyReceipt`), so `unheardReceipts` gives those out in order. A
   server that dies says no end at all: there a newer list of sessions that leaves the worker out is the end (`isGone`).
+- **Only a turn that finished is headed "Answered".** The words of any other may be a part of an answer, or the error
+  itself, so its line says how it ended: "Turn Failed", "Cut Off", "Interrupted" or "Stopped", as its mark in the Recorder
+  does. The second line of a row in the list has the same word where such a turn is the last (`spokenLabel` in
+  `marks.ts`). Without an end in the log the line is left out.
 - **Words that a stop cut short stand once, as "Cut Off Here".** `agent_block.partial` marks them. Claude Code can write
   an interrupted answer as a block without that mark; then only the end of the turn says that it was stopped.
 - **Of a call the thread says only what was recorded, or what follows from it.** A provider names all the calls of a
@@ -283,7 +329,8 @@ A press counts only when all that applies to it holds. The cases named here are 
   "Answer The Question Below First". It does not fold away while it waits.
 - **What a provider did itself has a row, "Recorded",** with its kind and what it was about: a search of the web, a
   picture, a message to a sub-agent. It is any `agent_block` that is no text, no thought and no call (`blockItem` in
-  `turns.ts`), so "No Step Recorded" is said only where nothing was recorded.
+  `turns.ts`), so "No Step Recorded" is said only where nothing was recorded. A turn that is loaded in part says nothing
+  of steps that are not here.
 - **What ended a question is read from its own row and never guessed** (`by` of `agent_permission_resolved`), and it
   says who answered. "You" is whoever uses this Swarm, in any window. Only of a question that the provider withdrew
   does the row not tell what came of its call: there the call's result does, or nothing.
@@ -350,10 +397,14 @@ own (`ThreadHistory` in `history.ts`), which pages back through `worker_events` 
   this one call looked through and no others; live events that follow each other without a jump; and what the shared
   log has loaded. What lies between two spans is a gap, and a tear in the recording. The next read asks for it, so nothing
   has to remember that a jump was heard while a read was under way.
-- **A gap is called lost only after a read of it failed.** Until then the page says "Part Of This Thread Is Still Being
-  Read." (`closing`): a thread that is opened again can have one when the shared log was read anew and begins after what
-  was held. After a failure the alert stands until the gap is closed, also while the next jump has it read again; the
-  next visit and "Read It Again" start over. "Load Earlier Turns" asks for it too.
+- **A gap is called lost only when a read of it failed and the shared log cannot bring it either.** Until then the page
+  says "Part Of This Thread Is Still Being Read." (`closing`): a thread that is opened again can have one when the shared
+  log was read anew and begins after what was held. Then the alert stands until the gap is closed, also while the next
+  jump has it read again; the next visit and "Read It Again" start over. "Load Earlier Turns" asks for it too.
+- **The shared log says how far it was read, not only what it holds** (`reachOf` in `feed.ts`). It hears the same jumps
+  and reads after them by `events_since`, which can work where `worker_events` fails. A gap after that place is still for
+  it to bring. One before it that held nothing recorded, only a heartbeat, is closed by it: no new event would ever come
+  to say so.
 - **What was heard after many jumps is taken in at once** (`#settle`). One such step goes through all the spans, and the
   replay after a reconnect can jump thousands of times, because deltas are never logged.
 - **A page answers only for its own call.** `asOfSeq` counts for the call without `beforeSeq` that brought it. Taken from
@@ -375,8 +426,20 @@ own (`ThreadHistory` in `history.ts`), which pages back through `worker_events` 
   while a fold is under way. A failure names its case, and the same number makes the same case again. It replaces the
   event bus and the reader of the shared log, and it judges neither the words of the page nor its cost: those have
   cases of their own beside the code.
-- **The list is made of the shared log alone.** A row whose state that log cannot tell says "Not Read" (`unheard` in
-  `threads.ts`), also while its thread is open and was read whole by its own reader.
+- **What a thread does now is told by the shared log alone.** A row whose state that log cannot tell says "Not Read"
+  (`unheard` in `threads.ts`), also while its thread is open and was read whole by its own reader.
+- **What a thread is, its own reader may know better** (`beginning.ts`): its name, whether it is a plain terminal, its
+  worktree, repository, branch and first commit, its agent, model and tier, and who started it. The shared log lacks all
+  of that when the thread began before it, and the list of workers forgets a worker that has ended. So what the reader
+  learned is a source of the rows, and the head, the list, the palette and the page that starts a thread say the same.
+  It never outweighs a title that a person gave, the listed worker, the live session or a later model, and it says
+  nothing of the state.
+- **Nobody has to load every turn for that** (`tell` in `history.ts`). A thread that is open and read only in part has
+  the few events that say it asked for by their types, once, and again at the next visit or the next page when that read
+  failed. Without them the thread would turn into its id when its worker is killed. They fill no gap and show no turn.
+- **What was learned is kept for as long as the window lives** (`beginnings.ts`), also when the pages of the thread were
+  let go, for the 1,000 threads that were open last. A thread that was never open since the window began, or whose
+  beginning could not be read, has it only from the shared log, its worker and the live session.
 
 ## Who Sends What Waits
 
@@ -386,7 +449,8 @@ holds the nine rules that follow. Their one aim is that nothing is sent twice: a
 that was done twice cannot.
 
 1. **One window sends a queue,** the one that wrote it (`owner`): one message at a time, under the lock
-   `swarm-queue-<thread>`, while the thread runs nothing, asks nothing and is not paused.
+   `swarm-queue-<thread>`, while the thread runs nothing, asks nothing and is not paused, and while there is a
+   connection (`up` in `link.ts`). A message that found none never left: nobody refused it, and it waits for no word.
 2. **The next message goes out after a turn that ended `ok`.** After any other end the queue is held. Whoever stopped a
    turn has not asked for the next message.
 3. **A message is marked `sending` in the storage before it is handed over.** If its window dies then, it is "Sent?",
@@ -398,7 +462,9 @@ that was done twice cannot.
    lives by a Web Lock of its own (`announcePage`). A page that is no secure context, as over plain http from another
    machine, has no Web Locks. There nobody can say whether the other window lives, so each window sends its own queue
    and holds every other one. The line under the queue says which of the two it is (`senderAway`).
-6. **"Send Now" stops the turn that runs and goes first** (`stopAndSend`). What was held behind it stays held.
+6. **"Send Now" stops the turn that runs and goes first** (`stopAndSend`). What was held behind it stays held. A Stop
+   whose reply was lost may have arrived: the page says so and offers "Stop Again", which does no harm, until the next
+   list of the sessions says whether the turn is being stopped.
 7. **A message that is being changed does not go out** (`rewrite`).
 8. **An undo brings a message back as it was held.** One that went out meanwhile does not come back.
 9. **Two windows can hold one draft.** The one that did not touch it follows the other. The one that did keeps its
@@ -418,8 +484,14 @@ that was done twice cannot.
 
 - **What a person did to a thread is the server's.** Titles, pins, and what is settled, snoozed or seen rest under
   `thread_facts` in `swarm-config.json`, and not in a browser. A window reads them when Threads first opens in it and
-  each time it is shown again, so another one that stays in view does not follow at once. It writes only the fields
-  that it changed, over what the server holds then.
+  each time it is shown again or its stream attaches anew, so another one that stays in view does not follow at once.
+  It writes only the fields that it changed, over what the server holds then. A write whose reply was lost may be saved
+  already: the list says that, and writes the same fields once more at the next read.
+- **What the server has not taken yet this browser keeps** (`swarm.facts.<window>`), with what the server held in those
+  fields before. A window that is closed while the server is away saves nothing more, so the next window that reads the
+  facts does it, field by field, and leaves out each one whose value there is no longer the one from before
+  (`takeOver`). It compares values and not times: a settle that another browser made and undid meanwhile is made again.
+  Only where the storage takes nothing does a change last as long as its window, and the list says that.
 - **Settling ends no process.** It changes where a row stands. A thread that works, asks or has a message in its queue
   cannot be settled, and the notice says why. A turn that begins or ends later in it, or in one that it started, brings
   it back. A snoozed thread wakes for less: a question, or a turn that failed since, and else when its time comes.
@@ -468,6 +540,10 @@ digit types a character, so in a text field Alt+N and the digits are the text's.
 - **The home folder never stands in for a folder that could not be read.** The page begins with the folder of the
   thread that was heard last, or else with the saved project root. Where neither is known because the log or the
   settings could not be read, it says why, and Start waits until a person chooses a folder; Home Folder is one of them.
+- **The saved root and the home folder give way only to a thread that was there before the page.** A thread says where it
+  works a moment after it began, so a page that was opened in that moment takes the folder once it is known, within 5 s
+  (`FOLDER_WAIT_MS`) and before anybody did anything on the page. Any other thread that is heard changes nothing: the
+  agent would run in a folder that nobody chose.
 - **A thread that goes on from an ended one has not read it.** The page says so. It puts the last message, what was
   never sent and the name of the branch into the box, where all of it can be read and changed first.
 
@@ -479,10 +555,14 @@ their stylesheet are a chunk of their own that loads with the first visit.
 - **A hidden frame keeps its state and its DOM, and runs no effects.** Its subscriptions, timers and observers stop,
   and its cleanups run as if it were unmounted. So everything that must go on whichever frame is on screen stays in
   `App`: the event bus, the worker and session events, the alerts, the settings, the toaster, the command palette.
-- **`useColorTheme` sets `data-shell` and `data-theme` on `<html>`, and its cleanup takes them off.** They stand on the
+- **A reload opens the frame that was open.** Which one it is and what the threads show are settings `ofWindow`
+  (`store/persisted.ts`): in a browser each tab keeps its own in `sessionStorage`, and a new tab begins with what was set
+  last in any. The classic view begins with its Dashboard. Until the chunk of the threads is there the window is empty,
+  on the ground of the threads' own theme.
+- **`ShellColors` sets `data-shell` and `data-theme` on `<html>`, and its cleanup takes them off.** They stand on the
   root because dialogs and toasts are drawn outside both frames and need the colours of the one on screen. A rule of
-  `shell.css` that reaches outside `[data-frame="threads"]` changes the classic view. The hook also gives the command
-  palette its theme commands (`frameCommandsAtom`) while the threads are on screen: they load with the threads.
+  `shell.css` that reaches outside `[data-frame="threads"]` changes the classic view. `useThemeCommands` gives the
+  command palette its theme commands (`frameCommandsAtom`) while the threads are on screen: they load with the threads.
 - **The palette has the commands of the threads from a second atom,** `shellCommandsAtom`, which holds a function and no
   list. They follow what is open and what each thread does, and a list that is written again with every event would draw
   the palette anew each time. It is read each time the palette opens. A command that turns something round has one name

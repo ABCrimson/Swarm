@@ -39,6 +39,7 @@ import {
   spawnWorker,
   validateRepoRoot,
 } from "#lib/tauri";
+import { RpcTimeoutError } from "#lib/transport";
 import { useWorkerStore } from "#store/workers";
 
 const AVAILABLE: ProbeReport = { available: true, version: "1.0.0", detail: null };
@@ -504,6 +505,17 @@ describe("SpawnWorkerDialog", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Spawn Failed: boom");
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("does not claim that a spawn without a reply failed", async () => {
+    vi.mocked(spawnWorker).mockRejectedValue(new RpcTimeoutError("spawn_worker", 9000));
+    const user = userEvent.setup();
+    await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} />);
+    await waitForSavedRoot();
+    await user.click(screen.getByRole("button", { name: "Spawn Worker" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      'No Reply To Spawn: RPC "spawn_worker" Timed Out After 9000ms.',
+    );
   });
 
   it("keeps the chosen provider and trust tier checked after a failed spawn", async () => {

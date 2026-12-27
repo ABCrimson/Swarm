@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createStore, Provider } from "jotai";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { Rail } from "#components/shell/Rail";
 import type { Threads } from "#hooks/useThreads";
 import { DEFAULT_KEYBINDINGS } from "#lib/keybindings";
@@ -15,6 +15,7 @@ import type { Worker } from "#store/types";
 import { commandPaletteOpenAtom, keybindingsAtom } from "#store/ui";
 import { installIntersectionObserver } from "#test/intersection-observer";
 import "#test/top-layer-shim";
+import { loseServer, serverIsBack } from "#test/server-link";
 import { NOW, THREADS, threadEvents, threadRecording } from "#test/threads-fixture";
 
 const recording = threadRecording();
@@ -38,6 +39,7 @@ const input: Parameters<typeof threadsOf>[0] = {
   sessions: new Map(),
   sessionsListed: false,
   facts: new Map(),
+  begun: new Map(),
   queued: new Map(),
   running: new Map(),
   streamedAt: new Map(),
@@ -461,6 +463,25 @@ describe("Rail", () => {
     expect(note(THREADS.backfill.id)[0]).toHaveTextContent(/^backfill-/);
   });
 
+  it.each([
+    [{ status: "ok", error: null }, "Answered"],
+    [{ status: "error", error: "API Error: 500" }, "Turn Failed"],
+    [{ status: "error", error: "Process Exited Without A Receipt (No Stderr Output)" }, "Cut Off"],
+  ])("says in the second line what a turn that only spoke came to: %o", (end, words) => {
+    store.set(frameAtom, { dense: true, byProject: false });
+    const { id } = THREADS.tides;
+    const newest = threadEvents.at(-1);
+    if (newest === undefined) throw new Error("No event");
+    const of = { workerId: id, turnId: "only-spoke" };
+    const said = { blockIndex: 0, content: { type: "text", text: "So Far" }, kind: "text" };
+    feed.recording = threadRecording([
+      { ...newest, seq: newest.seq + 1, type: "agent_block", payload: { ...of, ...said } },
+      { ...newest, seq: newest.seq + 2, type: "agent_turn_settled", payload: { ...of, ...end } },
+    ]);
+    show();
+    expect(rowOf(id).querySelector(".row-note")?.firstElementChild).toHaveTextContent(words);
+  });
+
   it("says in the second line which line of a script runs something, and how many others there are", () => {
     store.set(frameAtom, { dense: true, byProject: false });
     const { id } = THREADS.tides;
@@ -553,13 +574,56 @@ describe("Rail", () => {
     expect(rail()).not.toHaveTextContent("Turns In Use");
     rerender(view({ ...waiting, slots: full }));
     expect(rail()).toHaveTextContent("All 3 Turns In Use, 2 Wait For You");
+    loseServer(NOW);
+    expect(rail()).not.toHaveTextContent("Turns In Use");
+  });
+
+  it("claims of no thread that it works while the server is away, and moves none", () => {
+    vi.useFakeTimers({ now: NOW });
+    show();
+    const work = screen.getByRole("region", { name: "Working" });
+    const [first] = work.querySelectorAll<HTMLElement>("[data-thread]");
+    const before = rowsShown().map(({ dataset: { thread } }) => thread);
+    expect(within(work).getAllByRole("img", { name: "Working" }).length).toBeGreaterThan(0);
+    loseServer(NOW - 60_000);
+    const was = screen.getByRole("region", { name: "Was Working" });
+    expect(was).toContainElement(first ?? null);
+    expect(within(rail()).queryByRole("img", { name: /Working|Waiting/ })).toBeNull();
+    expect(within(was).getAllByText(/^Since \d\d:\d\d$/).length).toBeGreaterThan(0);
+    expect(rowsShown().map(({ dataset: { thread } }) => thread)).toEqual(before);
+    // No clock runs on for what only the server knows.
+    const ages = () => [...rail().querySelectorAll(".row-age")].map((age) => age.textContent);
+    const [asks] = ages();
+    expect(asks).toMatch(/^Since /);
+    act(() => vi.advanceTimersByTime(120_000));
+    expect(ages()[0]).toBe(asks);
+    serverIsBack();
+    expect(screen.getByRole("region", { name: "Working" })).toBeVisible();
+  });
+
+  it("does not say that what was put away is not saved when only the reply is missing", () => {
+    useThreadFacts.setState({ status: "unknown" });
+    show();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /^No Answer Came. What You Named, Pinned Or Settled Last May Be Saved Already.$/,
+    );
   });
 
   it("says when what was put away could not be read, and not that nothing was", () => {
+    onTestFinished(() => useThreadFacts.setState({ status: "ready", keeps: true }));
     useThreadFacts.setState({ status: "failed" });
     show();
+    const words = "Titles, Pins And What You Settled Could Not Be Read Or Saved.";
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "Titles, Pins And What You Settled Could Not Be Read Or Saved.",
+      `${words} What You Change Is Kept Here Until It Can Be Saved.`,
+    );
+    // The line about the server says why, and nothing is lost.
+    loseServer(NOW);
+    expect(screen.queryByRole("alert")).toBeNull();
+    // Unless this window alone holds it.
+    act(() => useThreadFacts.setState({ keeps: false }));
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      `${words} What You Change Lasts As Long As This Window.`,
     );
   });
 });

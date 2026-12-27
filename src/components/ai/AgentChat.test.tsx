@@ -157,6 +157,22 @@ describe("AgentChat", () => {
     expect(screen.getByText("Hello World")).toBeInTheDocument();
   });
 
+  it("says over a bubble that words of it may be missing, where the stream was lost or begun before", () => {
+    render(<Harness />);
+    const note = () => screen.queryByText(/^Words May Be Missing Below\. The Whole Text Comes/);
+    const block = { turnId: "t1", blockIndex: 0, kind: "text" };
+
+    fire("agent_turn_dispatched", { turnId: "t1" });
+    fire("agent_turn_delta", { ...block, text: "One. " });
+    expect(note()).toBeNull();
+    act(() => useAgentSessionStore.getState().breakStreams());
+    expect(note()).toBeNull();
+    fire("agent_turn_delta", { ...block, text: "Four." });
+    expect(note()).toBeInTheDocument();
+    fire("agent_block", { ...block, content: { text: "One. Two. Three. Four." } });
+    expect(note()).toBeNull();
+  });
+
   it("drops a settled turn's unfinalized streaming bubble", () => {
     render(<Harness />);
 
@@ -1222,6 +1238,53 @@ describe("AgentChat", () => {
     fire("agent_turn_dispatched", { requestId: "r1", turnId: "t1" });
     expect(screen.queryByText("Outcome Unknown")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel Turn" })).toBeInTheDocument();
+  });
+
+  it("does not claim that an answer without a reply failed, and follows the log", async () => {
+    vi.mocked(agentPermissionRespond).mockRejectedValueOnce(
+      new RpcTimeoutError("agent_permission_respond", 9000),
+    );
+    const user = userEvent.setup();
+    render(<Harness />);
+    startSession("codex", { interactivePermissions: true });
+    fire("agent_permission_request", {
+      turnId: "t1",
+      requestId: "r",
+      tool: "commandExecution",
+      input: { threadId: WORKER_ID, command: "ls" },
+    });
+    await arm();
+    await user.click(screen.getByRole("button", { name: "Deny" }));
+    expect(await screen.findByText("Outcome Unknown")).toBeInTheDocument();
+    expect(screen.getByText("No Answer Came. It May Have Gone Out Already.")).toBeInTheDocument();
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      'No Reply To Permission Answer: RPC "agent_permission_respond" Timed Out After 9000ms.',
+    );
+    for (const name of ["Allow", "Deny"]) {
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+    }
+    fire("agent_permission_resolved", {
+      turnId: "t1",
+      requestId: "r",
+      by: "user",
+      decision: "deny",
+    });
+    expect(screen.getByText("Denied")).toBeInTheDocument();
+    expect(screen.queryByText(/No Answer Came/)).not.toBeInTheDocument();
+  });
+
+  it("does not claim that a Cancel without a reply failed", async () => {
+    vi.mocked(agentCancel).mockRejectedValueOnce(new RpcTimeoutError("agent_cancel", 9000));
+    const user = userEvent.setup();
+    render(<Harness />);
+    startSession("codex");
+    fire("agent_turn_dispatched", { requestId: "r1", turnId: "t1" });
+    await user.click(screen.getByRole("button", { name: "Cancel Turn" }));
+    await vi.waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        'No Reply To Cancel: RPC "agent_cancel" Timed Out After 9000ms.',
+      ),
+    );
   });
 
   it("says that the agent withdrew its question", () => {

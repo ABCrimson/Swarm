@@ -5,10 +5,12 @@ import { escapeForDisplay } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
 import { clock, elapsed } from "#lib/recorder/clock";
 import { appLog } from "#lib/recorder/feed";
-import type { ToolCall } from "#lib/recorder/recording";
+import { spokenLabel } from "#lib/recorder/marks";
+import type { ToolCall, Turn } from "#lib/recorder/recording";
 import { callName, callRow, dollars } from "#lib/recorder/words";
-import type { StatusKind } from "#lib/thread/status";
+import { heardKind, lastHeard, type StatusKind } from "#lib/thread/status";
 import type { ThreadRow } from "#lib/thread/threads";
+import { useLostAt } from "#store/link";
 
 /** How loud a row is: whose turn it is. The states that are not here rest. */
 const TONES: Partial<Record<StatusKind, "bright" | "mid">> = {
@@ -21,17 +23,22 @@ const TONES: Partial<Record<StatusKind, "bright" | "mid">> = {
   queued: "mid",
 };
 
+/** The states that end by what only the server can say. */
+const GOES_ON: ReadonlySet<StatusKind> = new Set(["needs_you", "queued"]);
+
 /**
  * How long a state has lasted, in the words of its row; empty where nothing says since when.
+ * `heardAt`: when the server was heard last, while it is away (`useLostAt`).
  * `unread`: the log is not read yet, and only it knows this thread's state.
  */
-export function ageOf({ status, unheard }: ThreadRow, now: number, unread = false): string {
+export function ageOf(row: ThreadRow, now: number, heardAt: number | null, unread = false): string {
   if (unread) return "Not Read Yet";
-  if (unheard) return "Not Read";
+  if (row.unheard) return "Not Read";
+  const status = lastHeard(row.status, heardAt);
   const { kind, since } = status;
   // A length would read as work.
-  if (kind === "silent") return `Since ${clock(since)}`;
-  return kind === "working" && !status.sinceKnown ? "" : elapsed(now - since);
+  if (kind === "silent" || (heardAt !== null && GOES_ON.has(kind))) return `Since ${clock(since)}`;
+  return status.kind === "working" && !status.sinceKnown ? "" : elapsed(now - since);
 }
 
 /** One function for every render: another one would select what is typed again. */
@@ -111,15 +118,22 @@ function RowNote({
 }): React.ReactElement | null {
   const { recording } = useRecorderFeed(appLog).state;
   const lane = recording?.lanes.get(row.id);
-  const last = lane?.turns.findLast(({ calls }) => calls.length > 0)?.calls.at(-1);
-  const call = asked ? undefined : last;
+  /** What a turn did last: its call, or the word for one that only spoke. */
+  const didIn = ({ calls, said, ...turn }: Turn): ToolCall | string | null =>
+    calls.at(-1) ?? (said.length > 0 ? spokenLabel(turn) : null);
+  const last = lane?.turns.findLast((turn) => didIn(turn) !== null);
+  const did = asked || last === undefined ? null : didIn(last);
   const spent = lane?.money.at(-1)?.dollars ?? 0;
   // What was spent before the part that is loaded is not in the sum.
   const more = lane?.spawn === null ? "+" : "";
-  if (call === undefined && row.branch === null && spent === 0) return null;
+  if (did === null && row.branch === null && spent === 0) return null;
   return (
     <span className="row-note">
-      {call !== undefined && <Did call={call} root={lane?.root ?? null} />}
+      {typeof did === "string" ? (
+        <span>{did}</span>
+      ) : (
+        did !== null && <Did call={did} root={lane?.root ?? null} />
+      )}
       {row.branch !== null && (
         <span dir="auto">{escapeForDisplay(row.branch.replace(OWN_BRANCH, ""))}</span>
       )}
@@ -178,10 +192,13 @@ export function RailRow({
   readonly onRenamed?: ((typed: string | null, stay: boolean) => void) | undefined;
   readonly children?: React.ReactNode;
 }): React.ReactElement {
-  const { id, family, status, unheard } = row;
+  const { id, status, unheard } = row;
+  const isAway = useLostAt() !== null;
+  const family = heardKind(row.family, isAway);
+  const own = heardKind(status.kind, isAway);
   const title = escapeForDisplay(row.title);
   // What a child of it asks is known, whatever is not known of the thread itself.
-  const known = !unread && (!unheard || family !== status.kind);
+  const known = !unread && (!unheard || row.family !== status.kind);
   const tab = tabbable ? 0 : -1;
   return (
     // The field of a title is no row, and the digits count it as one.
@@ -204,7 +221,7 @@ export function RailRow({
               onMenu(event.currentTarget, event.buttons !== 0);
             }}
           >
-            {known && <StatusMark kind={family} child={family !== status.kind} tip />}
+            {known && <StatusMark kind={family} child={family !== own} tip />}
             <span className="row-title" dir="auto" title={title}>
               {title}
             </span>

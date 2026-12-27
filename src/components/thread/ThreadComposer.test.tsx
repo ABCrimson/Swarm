@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThreadComposer } from "#components/thread/ThreadComposer";
+import type { AgentSessionList } from "#lib/agent-events";
 import { agentCancel, agentSendTurn } from "#lib/tauri";
 import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
 import { RpcConnectionLostError } from "#lib/transport";
@@ -144,6 +145,53 @@ describe("ThreadComposer", () => {
     await user.click(await screen.findByRole("button", { name: "Stop" }));
     expect(vi.mocked(agentCancel).mock.calls).toEqual([[ID, "turn-7"]]);
     expect(screen.getByRole("button", { name: "Queue This Message" })).toBeVisible();
+  });
+
+  it("does not say that a turn was not stopped whose Stop got no reply, and follows the server's list", async () => {
+    vi.mocked(agentCancel).mockRejectedValueOnce(new RpcConnectionLostError("agent_cancel"));
+    const user = userEvent.setup();
+    const session: Omit<AgentSessionList["sessions"][number], "turn"> = {
+      workerId: ID,
+      provider: "claude_code",
+      sessionKey: "key",
+      model: "",
+      cwd: "/w",
+      capabilities: {
+        partialDeltas: true,
+        resume: true,
+        nativeCost: true,
+        permissionModes: [],
+        cancelGranularity: "graceful",
+        interruptMidturn: false,
+        worktreeAware: true,
+        interactivePermissions: true,
+      },
+      trustTier: "standard",
+      startedAtMs: 0,
+      openPermissions: [],
+    };
+    const listed = (cancelling: boolean) =>
+      act(() =>
+        useAgentSessionStore.getState().hydrate({
+          asOfSeq: 9,
+          turns: { limit: 4, running: 1, queued: 0 },
+          sessions: [{ ...session, turn: { turnId: "turn-7", startedAtMs: 0, cancelling } }],
+        }),
+      );
+    listed(false);
+    render(view());
+    await user.click(await screen.findByRole("button", { name: "Stop" }));
+    expect(
+      await screen.findByText("No Answer Came. The Stop May Have Gone Out Already"),
+    ).toBeVisible();
+    expect(screen.queryByText(/Was Not Stopped/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Stop Again" })).toBeVisible();
+    listed(false);
+    expect(screen.getByText("The Turn Was Not Stopped. The Stop Did Not Arrive")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeVisible();
+    listed(true);
+    expect(screen.queryByText(/The Stop/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Stopping" })).toBeVisible();
   });
 
   it("says when a turn was not stopped, and hands the focus on when it ends", async () => {

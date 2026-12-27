@@ -3,8 +3,11 @@
 // build never does in so many words.
 
 import { create } from "zustand";
+import { listAfterLoss } from "#lib/agent-attach";
 import type { PermissionDecision } from "#lib/agent-events";
+import { escapeForDisplay } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
+import { LOST, mayHaveArrived } from "#lib/lost-reply";
 import type { PermissionRequest } from "#lib/recorder/recording";
 import { agentPermissionRespond } from "#lib/tauri";
 import { isAsk, replaces } from "#lib/thread/live";
@@ -12,6 +15,7 @@ import {
   type AgentTranscript,
   type AgentTranscriptItem,
   askSeq,
+  isWaiting,
   type PermissionItem,
   type PermissionState,
   useAgentSessionStore,
@@ -23,7 +27,10 @@ export type AnswerState =
   | { readonly state: "sent"; readonly decision: PermissionDecision; readonly at: number }
   /** The question was over before this answer reached it: it counted for nothing. */
   | { readonly state: "late"; readonly at: number }
-  | { readonly state: "failed"; readonly message: string };
+  /** Its reply was lost: nobody can say whether it arrived. Without a decision the agent chat gave it. */
+  | { readonly state: "unknown"; readonly decision?: PermissionDecision }
+  /** Without a message it was lost on the way: the server still asks. */
+  | { readonly state: "failed"; readonly message?: string };
 
 const isQuestion = (item: AgentTranscriptItem): item is PermissionItem =>
   item.kind === "permission";
@@ -67,13 +74,55 @@ function moveChatRow(
   setPermissionState(worker, requestId, state, from);
 }
 
+const UNTOLD: AnswerState = { state: "unknown" };
+const ASTRAY: AnswerState = { state: "failed" };
+
+/**
+ * What became of the answer to `request`, as far as it is known; undefined while
+ * none was given. The chat's row says it where a reply was lost, whichever frame
+ * gave the answer: the log closes that row, and a list that still names the
+ * question opens it again.
+ */
+export function standingOf(
+  answers: ReadonlyMap<number, AnswerState>,
+  transcripts: ReadonlyMap<string, AgentTranscript>,
+  request: PermissionRequest,
+): AnswerState | undefined {
+  const own = answers.get(request.seq);
+  const row = rowOf(transcripts.get(request.worker), request)?.state;
+  if (own?.state === "unknown") return row === "pending" ? ASTRAY : own;
+  return row === "unknown" ? UNTOLD : own;
+}
+
+/** {@link standingOf}, for a component. */
+export function useStanding(request: PermissionRequest): AnswerState | undefined {
+  const answers = useAnswers((s) => s.answers);
+  return useAgentSessionStore((s) => standingOf(answers, s.transcripts, request));
+}
+
+/** What the answer buttons are called. */
+const PRESSED = { allow: "Allow Once", deny: "Deny" } as const;
+
+/** Why an answer that was given does not count, or not for certain, safe to draw; null when there is nothing to say. */
+export function faultOf(answer: AnswerState | undefined): string | null {
+  if (answer?.state === "unknown") {
+    const { decision } = answer;
+    return decision === undefined ? LOST : `You Pressed ${PRESSED[decision]}. ${LOST}`;
+  }
+  if (answer?.state !== "failed") return null;
+  const { message } = answer;
+  return message === undefined
+    ? "Your Answer Did Not Arrive. It Is Still Asked"
+    : `Your Answer Was Not Sent. ${escapeForDisplay(message)}`;
+}
+
 /** Whether the agent chat already sent an answer to `request`. */
 function chatAnswered(
   transcript: AgentTranscript | undefined,
   request: PermissionRequest,
 ): boolean {
   const state = rowOf(transcript, request)?.state;
-  return state === "answering" || state === "allow" || state === "deny";
+  return state === "answering" || state === "unknown" || state === "allow" || state === "deny";
 }
 
 /**
@@ -90,7 +139,7 @@ function whyOver(
   const replaced = transcript?.items.filter(isQuestion).some((row) => {
     const name = nameOf(row);
     // A row that closed before the log had its event may be the older one.
-    const counts = name.seq !== null || row.state === "pending" || row.state === "answering";
+    const counts = name.seq !== null || isWaiting(row);
     return counts && replaces(name, request);
   });
   const closed = outcome !== "waiting" && outcome !== "unanswered";
@@ -115,7 +164,7 @@ export const nameOfQuestion = ({ worker, turn, requestId }: PermissionRequest): 
 interface AnswersStore {
   /** By the seq of the request, which stays unique when Codex numbers its requests again. */
   readonly answers: ReadonlyMap<number, AnswerState>;
-  /** Sends one answer, a denial with the words in `note`. The first press wins; a request that failed to send can be answered again. */
+  /** Sends one answer, a denial with the words in `note`. The first press wins; one that did not arrive can be given again. */
   readonly answer: (
     request: PermissionRequest,
     decision: PermissionDecision,
@@ -155,9 +204,10 @@ export const useAnswers = create<AnswersStore>()((set, get) => {
     },
     async answer(request, decision, note) {
       const { seq, worker, requestId } = request;
-      const known = get().answers.get(seq);
+      const { transcripts } = useAgentSessionStore.getState();
+      const known = standingOf(get().answers, transcripts, request);
       if (known !== undefined && known.state !== "failed") return;
-      const transcript = useAgentSessionStore.getState().transcripts.get(worker);
+      const transcript = transcripts.get(worker);
       if (chatAnswered(transcript, request)) return;
       const over = whyOver(request, transcript);
       if (over !== null) {
@@ -182,9 +232,14 @@ export const useAnswers = create<AnswersStore>()((set, get) => {
         get().write(request, null);
         moveChatRow(request, applied ? decision : "gone");
       } catch (error) {
-        put(seq, { state: "failed", message: errorMessage(error) });
+        const lost = mayHaveArrived(error);
         // Only a row that this answer holds: the chat may have sent one of its own since.
-        moveChatRow(request, "pending", "answering");
+        moveChatRow(request, lost ? "unknown" : "pending", "answering");
+        put(
+          seq,
+          lost ? { state: "unknown", decision } : { state: "failed", message: errorMessage(error) },
+        );
+        if (lost) listAfterLoss(error);
       }
     },
   };
@@ -217,7 +272,9 @@ export function decisionsIn(
   }
   for (const [seq, answer] of answers) {
     if (answer.state === "late") decisions.delete(seq);
-    else if (answer.state !== "failed") decisions.set(seq, answer.decision);
+    else if (answer.state === "sending" || answer.state === "sent") {
+      decisions.set(seq, answer.decision);
+    }
   }
   return decisions;
 }

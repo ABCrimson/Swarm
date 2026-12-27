@@ -2,17 +2,12 @@ import { act, render } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
 import { Activity } from "react";
 import { describe, expect, it } from "vitest";
-import { useColorTheme } from "#hooks/useColorTheme";
+import { ShellColors } from "#components/shell/ShellColors";
 import { type ColorTheme, colorThemeAtom, lightSchemeAtom } from "#store/color-theme";
-
-function Frame(): null {
-  useColorTheme();
-  return null;
-}
 
 const { documentElement: root } = document;
 
-describe("useColorTheme", () => {
+describe("ShellColors", () => {
   it.each<[ColorTheme, boolean, string]>([
     ["system", false, "dark"],
     ["system", true, "light"],
@@ -23,7 +18,7 @@ describe("useColorTheme", () => {
     store.set(colorThemeAtom, theme);
     render(
       <Provider store={store}>
-        <Frame />
+        <ShellColors />
       </Provider>,
     );
     act(() => store.set(lightSchemeAtom, light));
@@ -35,7 +30,7 @@ describe("useColorTheme", () => {
     const frame = (mode: "visible" | "hidden") => (
       <Provider store={createStore()}>
         <Activity mode={mode}>
-          <Frame />
+          <ShellColors />
         </Activity>
       </Provider>
     );

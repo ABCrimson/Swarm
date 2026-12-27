@@ -41,12 +41,12 @@ export interface DomainEventFrame {
 }
 
 /**
- * A fresh backend: no workers, no sessions, no startup notices, and empty
- * store files (`store_entries`; `store_get` falls through to `null`, a
- * missing key). `events_since` answers from {@link IpcScript.log}.
+ * A fresh backend: no workers, no sessions and no startup notices. The store
+ * files (`store_set`, `store_delete`, `store_entries`) begin empty and keep
+ * what the page writes, also after a reload; `store_get` falls through to
+ * `null`, a missing key. `events_since` answers from {@link IpcScript.log}.
  */
 const FRESH_BACKEND: Readonly<Record<string, unknown>> = {
-  store_entries: [],
   list_workers: [],
   list_sessions: [],
   startup_notices: [],
@@ -80,6 +80,10 @@ export async function installTauriIpc(page: Page, script: IpcScript = {}): Promi
       const written = [...log];
       const KEPT = "swarm-e2e-config";
       const kept: Record<string, unknown> = JSON.parse(sessionStorage.getItem(KEPT) ?? "{}");
+      const STORES = "swarm-e2e-stores";
+      const stores: Record<string, Record<string, unknown>> = JSON.parse(
+        sessionStorage.getItem(STORES) ?? "{}",
+      );
       const spawned = new Map<unknown, unknown>();
       let nextId = 1;
 
@@ -113,6 +117,19 @@ export async function installTauriIpc(page: Page, script: IpcScript = {}): Promi
             kept[String(key)] = structuredClone(value);
             sessionStorage.setItem(KEPT, JSON.stringify(kept));
             return null;
+          }
+          case "store_entries": {
+            const { store } = args;
+            return structuredClone(Object.entries(stores[String(store)] ?? {}));
+          }
+          case "store_set":
+          case "store_delete": {
+            const { store, key, value } = args;
+            const { [String(key)]: _, ...rest } = stores[String(store)] ?? {};
+            stores[String(store)] =
+              cmd === "store_set" ? { ...rest, [String(key)]: structuredClone(value) } : rest;
+            sessionStorage.setItem(STORES, JSON.stringify(stores));
+            return cmd === "store_set" ? null : true;
           }
           case "events_since": {
             const { afterSeq = 0, limit = pageLimit } = args;

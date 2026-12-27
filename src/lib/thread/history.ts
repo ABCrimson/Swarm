@@ -12,7 +12,7 @@ import * as z from "zod";
 import { type DomainEvent, DomainEventSchema } from "#lib/event-bus";
 import { getLastSeq } from "#lib/event-cursor";
 import { errorMessage } from "#lib/is-error";
-import { appLog, isPersisted } from "#lib/recorder/feed";
+import { appLog, isPersisted, type Reach, reachOf } from "#lib/recorder/feed";
 import { fields } from "#lib/recorder/payload";
 import { LogFold, type Recording, search } from "#lib/recorder/recording";
 import { invoke } from "#lib/tauri";
@@ -21,6 +21,13 @@ import { invoke } from "#lib/tauri";
 const PUBLISH_EVERY_MS = 250;
 /** Events folded between two breaths. */
 const SLICE_EVENTS = 2000;
+/** The events that say what a thread is: its name, its place, and its agent with the model. */
+const TELLING = [
+  "worker_spawned",
+  "worktree_created",
+  "agent_session_started",
+  "agent_model_changed",
+];
 
 const PageSchema = z.object({
   events: z.array(z.unknown()),
@@ -38,17 +45,18 @@ export interface WorkerEventsPage {
 }
 
 /**
- * The newest events of `workerId` before `beforeSeq` and after `afterSeq`. Null
- * from a server that cannot say: one too old for the command, or none at all.
+ * The newest events of `workerId` before `beforeSeq` and after `afterSeq`, of `types` if any are
+ * given. Null from a server that cannot say: one too old for the command, or none at all.
  */
 export async function workerEvents(
   workerId: string,
   beforeSeq?: number,
   afterSeq?: number,
+  types?: readonly string[],
 ): Promise<WorkerEventsPage | null> {
   let raw: unknown;
   try {
-    raw = await invoke("worker_events", { workerId, beforeSeq, afterSeq });
+    raw = await invoke("worker_events", { workerId, beforeSeq, afterSeq, types });
   } catch (err) {
     if (typeof err === "string" && err.startsWith("Unknown Command:")) return null;
     throw err;
@@ -66,22 +74,26 @@ export async function workerEvents(
 
 export interface HistorySource {
   /**
-   * The thread's newest page before `beforeSeq`, of what came after `afterSeq`;
+   * The thread's newest page before `beforeSeq`, of what came after `afterSeq` and is of `types`;
    * null from a server that cannot give one.
    */
   readonly read: (
     thread: string,
     beforeSeq?: number,
     afterSeq?: number,
+    types?: readonly string[],
   ) => Promise<WorkerEventsPage | null>;
   readonly subscribe: (listener: (event: DomainEvent) => void) => () => void;
   readonly head: () => number;
+  /** How far the reader of the shared log has come with a recording of it; null for an old one. */
+  readonly reachOf: (shared: Recording) => Reach | null;
 }
 
 const appHistory: HistorySource = {
   read: workerEvents,
   subscribe: appLog.subscribe,
   head: getLastSeq,
+  reachOf,
 };
 
 export interface HistoryState {
@@ -104,7 +116,8 @@ export interface HistoryState {
 export interface HistoryView extends HistoryState {
   /**
    * Whether what is missing between the events here is being read, or will be once somebody reads
-   * on. False from the moment a read of it fails until it is here, or asked for anew.
+   * on. False when a read of it has failed and the shared log, which reads by itself, does not have
+   * it either, until it is here or asked for anew.
    */
   readonly closing: boolean;
 }
@@ -158,13 +171,13 @@ function without(span: Span, spans: readonly Span[]): Span[] {
   return left.filter(({ after, to }) => to > after);
 }
 
-/** Where `recording` holds everything that the log holds. */
-function spansOf({ log, earlier, tears }: Recording): Span[] {
+/** Where `recording` holds everything that the log holds, which was read up to the seq `read`. */
+function spansOf({ log, earlier, tears }: Recording, read: number): Span[] {
   const [first] = log;
   if (first === undefined) return [];
   const whole = {
     after: earlier ? first.seq - 1 : -1,
-    to: log.seqAt(Number.POSITIVE_INFINITY),
+    to: Math.max(read, log.seqAt(Number.POSITIVE_INFINITY)),
   };
   return without(
     whole,
@@ -208,10 +221,10 @@ class Held {
     return this.#spans.at(-1)?.to ?? -1;
   }
 
-  /** Whether the first of the gaps begins before `seq`. */
-  lacksBefore(seq: number): boolean {
+  /** Whether the first of the gaps begins before `seq`, and ends by `to`. */
+  lacksBefore(seq: number, to = Number.POSITIVE_INFINITY): boolean {
     const [first, second] = this.#spans;
-    return first !== undefined && second !== undefined && first.to < seq;
+    return first !== undefined && second !== undefined && first.to < seq && second.after <= to;
   }
 
   /** The seq of the last event. */
@@ -335,6 +348,7 @@ interface Run {
 interface View {
   readonly shared: Recording | null;
   readonly state: HistoryState;
+  readonly closing: boolean;
   readonly held: Held;
   readonly version: number;
   readonly seen: HistoryView;
@@ -353,6 +367,8 @@ export class ThreadHistory {
   /** Where the shared recording is whole, and where one that was here before it was. */
   #shared: readonly Span[] = [];
   #joined: readonly Span[] = [];
+  /** Up to where the shared recording was read when it was taken in. */
+  #read = -1;
   #view: View | null = null;
   /** What was heard and is not among what is held yet. The last one goes on. */
   #runs: Run[] = [];
@@ -365,6 +381,8 @@ export class ThreadHistory {
   #failedTo = -1;
   /** Whether events before the first one here are asked for. */
   #isWanted = false;
+  /** Whether {@link tell} has answered, or is about to. */
+  #isTold = false;
 
   constructor(thread: string, source: HistorySource = appHistory, slice: number = SLICE_EVENTS) {
     this.#thread = thread;
@@ -385,7 +403,12 @@ export class ThreadHistory {
    * until something changes, so a render may ask.
    */
   readonly over = (shared: Recording | null): HistoryView => {
-    if (shared !== null && shared !== this.#view?.shared) this.#join(shared);
+    const reach = shared === null ? null : this.#source.reachOf(shared);
+    const read = reach?.to ?? -1;
+    // What is heard and never recorded brings no new recording, but closes a gap that held no more.
+    const isFurther = read > this.#read && this.#held.lacksBefore(Number.POSITIVE_INFINITY);
+    if (shared !== null && (shared !== this.#view?.shared || isFurther)) this.#join(shared, read);
+    const closing = this.#closes(reach?.isBehind === true ? read : Number.POSITIVE_INFINITY);
     const state = this.#state;
     const held = this.#held;
     const { version } = held;
@@ -393,11 +416,11 @@ export class ThreadHistory {
     if (
       was?.shared === shared &&
       was.state === state &&
+      was.closing === closing &&
       was.held === held &&
       was.version === version
     )
       return was.seen;
-    const closing = this.#isReading;
     const isOwn = shared === null ? this.#hasPages || !held.isEmpty : this.#adds(shared);
     const seen = isOwn
       ? {
@@ -408,7 +431,7 @@ export class ThreadHistory {
           earlier: held.from !== null,
         }
       : { ...state, closing, recording: shared };
-    this.#view = { shared, state, held, version, seen };
+    this.#view = { shared, state, closing, held, version, seen };
     return seen;
   };
 
@@ -459,10 +482,47 @@ export class ThreadHistory {
     this.#want();
   };
 
-  /** Whether what is missing is being read or about to be, as all of it is until a read of it fails. */
-  get #isReading(): boolean {
+  /**
+   * The thread as it is here, with what the log says before that of what the thread is
+   * ({@link TELLING}): its turns can fill many pages, and those are read only when somebody wants
+   * them. Answers once, and null from then on; after a read of it failed it may be asked again.
+   */
+  readonly tell = async (): Promise<Recording | null> => {
+    if (this.#isTold) return null;
+    this.#isTold = true;
+    const events: DomainEvent[] = [];
+    try {
+      for (let before = this.#held.from; before !== null; ) {
+        const page = await this.#source.read(this.#thread, before, undefined, TELLING);
+        // Nobody waits for it any more, or the server is too old.
+        if (page === null || this.#listeners.size === 0) {
+          this.#isTold = false;
+          return null;
+        }
+        events.unshift(...page.events);
+        before = page.nextBefore;
+      }
+    } catch (error) {
+      console.error("thread history: could not read what the thread is", error);
+      this.#isTold = false;
+      return null;
+    }
+    const [first] = events;
+    if (first === undefined) return null;
+    // Only the first of them is a proof of what lies there: a break after it says that more is missing.
+    const whole = this.#held.copy();
+    whole.take(events, [{ after: first.seq - 1, to: first.seq }]);
+    return whole.snapshot(this.#clock);
+  };
+
+  /**
+   * Whether what is missing is being read or about to be, as all of it is until a read of it fails.
+   * What then lies after `judged` is still for the shared log to bring.
+   */
+  #closes(judged: number): boolean {
     if (this.#run === null) return this.#hasPages;
-    return !this.#run.signal.aborted && !this.#held.lacksBefore(this.#failedTo);
+    const failedTo = this.#run.signal.aborted ? Number.POSITIVE_INFINITY : this.#failedTo;
+    return !this.#held.lacksBefore(failedTo, judged);
   }
 
   #want(): void {
@@ -537,8 +597,9 @@ export class ThreadHistory {
   }
 
   /** Takes in what `shared` holds of the thread and was not looked at before. */
-  #join(shared: Recording): void {
-    this.#shared = spansOf(shared);
+  #join(shared: Recording, read: number): void {
+    this.#read = read;
+    this.#shared = spansOf(shared, read);
     const spans = this.#shared.flatMap((span) => without(span, this.#joined));
     if (spans.length === 0) return;
     // A recording that was read anew may begin after what was heard since the last fold.

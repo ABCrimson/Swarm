@@ -722,7 +722,6 @@ describe("a message and its turn", () => {
       pendingTurns: 1,
       unmappedBubbles: ["sending"],
       currentTurnId: null,
-      streaming: new Map(),
     });
     // The endings were only late.
     play(finished(5, "t1", R1), settled(6, "fresh", R2));

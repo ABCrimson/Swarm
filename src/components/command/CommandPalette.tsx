@@ -9,6 +9,7 @@ import { useRequestKill } from "#hooks/useRequestKill";
 import { escapeForDisplay } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
 import { matchesBinding } from "#lib/keybindings";
+import { failureLine } from "#lib/lost-reply";
 import { createSnapshot } from "#lib/snapshots";
 import { hasCapability, killWorker } from "#lib/tauri";
 import { nextWorkerName } from "#lib/worker-name";
@@ -189,7 +190,7 @@ function PaletteBody({
       });
       if (id === null) toast.error("Spawning Workers Needs The Desktop App");
     } catch (err) {
-      toast.error(`Spawn Failed: ${escapeForDisplay(errorMessage(err))}`);
+      toast.error(failureLine("Spawn", err));
     }
   };
 
@@ -199,7 +200,7 @@ function PaletteBody({
       useWorkerStore.getState().removeWorker(id);
       useWorkerAgentStore.getState().removeAgentMetadata(id);
     } catch (err) {
-      toast.error(`Kill Failed: ${escapeForDisplay(errorMessage(err))}`);
+      toast.error(failureLine("Kill", err));
     }
   };
 

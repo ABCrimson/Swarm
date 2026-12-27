@@ -8,6 +8,7 @@ import {
   isUnacknowledged,
   type Moment,
   type Recording,
+  type Turn,
   tornAfter,
   waitedUntil,
   wasStopped,
@@ -164,11 +165,10 @@ export function markOf(
       return plain("exited", ended || lane?.kind === "chat" ? LABELS.exited : "Shell Exited");
     }
     case "interrupted":
-    case "cut":
-      return plain(
-        moment.kind,
-        recording.turns.get(moment.turn)?.cancelled ? STOPPED : LABELS[moment.kind],
-      );
+    case "cut": {
+      const { cancelled = false } = recording.turns.get(moment.turn) ?? {};
+      return plain(moment.kind, endLabel({ outcome: moment.kind, cancelled }));
+    }
     case "unsent": {
       const { cancelled = false, error = null } = recording.prompts.get(moment.prompt) ?? {};
       if (isUnacknowledged(error)) return plain("interrupted", "Message Outcome Unknown");
@@ -188,6 +188,36 @@ export function markOf(
 
 /** What a person ended. */
 const STOPPED = "Stopped";
+
+/** How a turn ended that did not finish. */
+const endLabel = ({
+  outcome,
+  cancelled,
+}: {
+  readonly outcome: "failed" | "interrupted" | "cut";
+  readonly cancelled: boolean;
+}): string => (cancelled && outcome !== "failed" ? STOPPED : LABELS[outcome]);
+
+/**
+ * What a turn that only spoke came to, for the thread and its row in the list. A turn that did not finish
+ * has the word of its mark here: its words may be a part of an answer, or the error itself. Null where the
+ * log says no end.
+ */
+export function spokenLabel({
+  outcome,
+  cancelled,
+}: Pick<Turn, "outcome" | "cancelled">): string | null {
+  switch (outcome) {
+    case "finished":
+      return "Answered";
+    case "failed":
+    case "interrupted":
+    case "cut":
+      return endLabel({ outcome, cancelled });
+    default:
+      return null;
+  }
+}
 
 const LABELS = {
   spawned: "Started",

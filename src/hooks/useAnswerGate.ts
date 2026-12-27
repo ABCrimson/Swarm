@@ -20,7 +20,7 @@ import {
 } from "#lib/thread/ask";
 import { isLogged } from "#lib/thread/live";
 import { isInView, readFromStart, readOn, readStart, readToEnd } from "#lib/thread/read-on";
-import { type AnswerState, nameOfQuestion, useAnswers } from "#store/answers";
+import { type AnswerState, nameOfQuestion, useAnswers, useStanding } from "#store/answers";
 import { useNotices } from "#store/notices";
 
 /** Why Allow is held although all of the request is here, by where the line is that has to be seen. */
@@ -289,7 +289,7 @@ export function useAnswerGate(
     readonly allow: boolean;
     readonly round: number;
   } | null>(null);
-  const answered = useAnswers((s) => s.answers.get(request.seq));
+  const answered = useStanding(request);
   const open = !over && (answered === undefined || answered.state === "failed");
   const question = nameOfQuestion(request);
   const whyNot = useAnswers((s) => s.reasons.get(question)) ?? null;
@@ -399,6 +399,8 @@ export function useAnswerGate(
 
   const isPartHidden = seen && beside === "hidden" && unsaid === null && !isWritten;
   const holds = (): string => {
+    // A second answer would count where the first was lost, and nobody knows that yet.
+    if (answered?.state === "unknown") return "Held Until The Server Says What Arrived";
     if (unsaid !== null) return `It Does Not Say What It Would ${unsaid}`;
     if (evidence === null && failure !== null) return "";
     if (isWritten) return "Empty The Box To Allow";

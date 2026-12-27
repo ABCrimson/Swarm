@@ -938,8 +938,8 @@ Read-only: the patch of one file that [`worker_changes`](#worker_changes) lists,
 
 | Error | When |
 |-------|------|
-| `This File Does Not Differ From Where The Thread Began.` | The list has no such path |
-| `Not Shown: <reason>.` | The file is withheld, with a reason of the table above, or `notCompared` names the path or a folder above it |
+| `This File Does Not Differ From Where The Thread Began.` | The list has no such path, and names no folder above it |
+| `Not Shown: <reason>.` | The file is withheld, with a reason of the table above, or it is in a folder that is, as everything in a `Nested Git Repository` is, or `notCompared` names the path or a folder above it |
 | `Not Shown: Not Every File Could Be Listed, And This One Was Not Found.` | The path was not found, and the listing is `truncated` |
 | `Not Shown: It Is No Longer A File Of This Worktree.` | What stands at the path now is no file that can be opened |
 
@@ -1835,7 +1835,7 @@ A field marked `?` is left out when it has no value. These fields are always sen
 
 ### Persistence Policy
 
-`worker_output`, `system_metrics`, `system_log` and `agent_turn_delta` are high-frequency telemetry: they still flow through the ordered stream and each consumes a `seq`, but they are **never written to the log**. They cannot be backfilled after a gap and will not appear in [`events_since`](#events_since) -- treat them as best-effort, live-only. What a provider agent had streamed when its turn ended is saved all the same, as an `agent_block` that says `partial`. These words are lost: those of a block that still streams when SWARM itself crashes; those of a try that Claude Code gives up to make its request again (an `agent_turn_delta` with `restart` says so); and what goes past the bounds of one session, 1 MiB for all its open blocks together and, for Codex, 64 open items.
+`worker_output`, `system_metrics`, `system_log` and `agent_turn_delta` are high-frequency telemetry: they still flow through the ordered stream and each consumes a `seq`, but they are **never written to the log**. They cannot be backfilled after a gap and will not appear in [`events_since`](#events_since) -- treat them as best-effort, live-only. What a provider agent had streamed when its turn ended is saved all the same, as an `agent_block` that says `partial`. While the turn runs only the server has them, and nothing gives them to a client that attaches in the middle of it: the replay and [`list_agent_sessions`](#list_agent_sessions) hold none, so such a client has an incomplete text until the block is written. These words are lost: those of a block that still streams when SWARM itself crashes; those of a try that Claude Code gives up to make its request again (an `agent_turn_delta` with `restart` says so); and what goes past the bounds of one session, 1 MiB for all its open blocks together and, for Codex, 64 open items.
 
 **`worker_input` has a field-level carve-out on top of the variant-level rule above:** `source == "terminal"` rows (raw human keystrokes) are also excluded from persistence, even though the `worker_input` type itself persists for `source ∈ {tool, automation}`. A per-keystroke durable row would both flood the log and archive whatever the user typed into a shell -- including secrets -- so terminal input is deliberately ephemeral: it reaches the wire (and consumes a `seq`) but is never written to `swarm-events.db`.
 

@@ -1,12 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { AgentSessionList } from "#lib/agent-events";
 import type { PermissionRequest } from "#lib/recorder/recording";
-import { agentPermissionRespond } from "#lib/tauri";
+import { agentPermissionRespond, listAgentSessions } from "#lib/tauri";
+import { RpcConnectionLostError, RpcTimeoutError } from "#lib/transport";
 import { type AgentTranscript, useAgentSessionStore } from "#store/agent-sessions";
-import { answeredHere, askedInChats, decisionsIn, openInChats, useAnswers } from "#store/answers";
+import {
+  answeredHere,
+  askedInChats,
+  decisionsIn,
+  faultOf,
+  openInChats,
+  standingOf,
+  useAnswers,
+} from "#store/answers";
 
 vi.mock("#lib/tauri", async (original) => ({
   ...(await original<typeof import("#lib/tauri")>()),
   agentPermissionRespond: vi.fn(),
+  listAgentSessions: vi.fn(),
 }));
 
 const respond = vi.mocked(agentPermissionRespond);
@@ -61,7 +72,7 @@ const known = (seq = REQUEST.seq) => useAnswers.getState().answers.get(seq);
 describe("useAnswers", () => {
   beforeEach(() => {
     useAnswers.setState({ answers: new Map(), reasons: new Map() });
-    useAgentSessionStore.setState({ transcripts: new Map() });
+    useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
     useAgentSessionStore.getState().setSession(WORKER, {
       workerId: WORKER,
       provider: "codex",
@@ -252,6 +263,131 @@ describe("useAnswers", () => {
     await answer(REQUEST, "deny");
     expect(respond).toHaveBeenLastCalledWith(WORKER, "0", "deny");
     expect(known()).toMatchObject({ state: "sent", decision: "deny" });
+  });
+
+  describe("when the reply was lost", () => {
+    const LOST = new RpcConnectionLostError("agent_permission_respond");
+    const standing = () =>
+      standingOf(
+        useAnswers.getState().answers,
+        useAgentSessionStore.getState().transcripts,
+        REQUEST,
+      );
+    /** The server's list, read again: it still asks, or it does not. */
+    const list = (isOpen: boolean, asOfSeq = 41): AgentSessionList => ({
+      asOfSeq,
+      turns: { limit: 4, running: 1, queued: 0 },
+      sessions: [
+        {
+          workerId: WORKER,
+          provider: "codex",
+          sessionKey: "key",
+          model: "gpt-6-astra",
+          cwd: "/w",
+          capabilities: {
+            partialDeltas: true,
+            resume: true,
+            nativeCost: false,
+            permissionModes: [],
+            cancelGranularity: "graceful",
+            interruptMidturn: false,
+            worktreeAware: true,
+            interactivePermissions: true,
+          },
+          trustTier: "standard",
+          startedAtMs: 0,
+          turn: { turnId: "t-1", startedAtMs: 0, cancelling: false },
+          openPermissions: isOpen
+            ? [
+                {
+                  requestId: "0",
+                  seq: 40,
+                  turnId: "t-1",
+                  toolUseId: null,
+                  tool: "commandExecution",
+                  input: { command: "pnpm migrate" },
+                  inputTruncated: false,
+                  message: null,
+                  askedAtMs: 0,
+                  expiresAtMs: null,
+                },
+              ]
+            : [],
+        },
+      ],
+    });
+
+    beforeEach(() => {
+      vi.mocked(listAgentSessions).mockReset().mockResolvedValue(null);
+      chatAsks(40);
+    });
+
+    it("says that nobody knows whether it arrived, and takes no second one", async () => {
+      respond.mockRejectedValueOnce(LOST);
+      await answer(REQUEST, "deny");
+      expect(standing()).toEqual({ state: "unknown", decision: "deny" });
+      expect(faultOf(standing())).toBe(
+        "You Pressed Deny. No Answer Came. It May Have Gone Out Already",
+      );
+      expect(rowState(40)).toBe("unknown");
+      await answer();
+      expect(respond).toHaveBeenCalledTimes(1);
+      // It is neither decided nor closed: the thread goes on waiting for a person.
+      const { answers } = useAnswers.getState();
+      const { transcripts } = useAgentSessionStore.getState();
+      expect(decisionsIn(answers, chat()?.items ?? []).size).toBe(0);
+      expect(answeredHere(answers, askedInChats(transcripts)).size).toBe(0);
+      expect(chat()?.waitingApprovals).toBe(1);
+    });
+
+    it("can be given again once the server's list still asks it, and says that it did not arrive", async () => {
+      respond.mockRejectedValueOnce(LOST);
+      await answer();
+      useAgentSessionStore.getState().hydrate(list(true));
+      expect(rowState(40)).toBe("pending");
+      expect(faultOf(standing())).toBe("Your Answer Did Not Arrive. It Is Still Asked");
+      await answer(REQUEST, "deny");
+      expect(respond.mock.lastCall?.[2]).toBe("deny");
+      expect(known()).toMatchObject({ state: "sent", decision: "deny" });
+    });
+
+    it.each([
+      ["user", "allow", "allow"],
+      ["user", "deny", "deny"],
+      ["timeout", null, "expired"],
+    ] as const)("follows the log that %s ended it (%s)", async (by, decision, state) => {
+      respond.mockRejectedValueOnce(LOST);
+      await answer();
+      useAgentSessionStore.getState().applyEvent({
+        type: "agent_permission_resolved",
+        seq: 41,
+        payload: { workerId: WORKER, turnId: "t-1", requestId: "0", by, decision },
+      });
+      expect(rowState(40)).toBe(state);
+      expect(chat()?.waitingApprovals).toBe(0);
+    });
+
+    it("closes what the list of a daemon that was started anew does not name", async () => {
+      respond.mockRejectedValueOnce(LOST);
+      await answer();
+      useAgentSessionStore.getState().hydrate({ ...list(false), sessions: [] });
+      expect(rowState(40)).toBe("gone");
+      await answer();
+      expect(respond).toHaveBeenCalledTimes(1);
+    });
+
+    it("asks the list by itself when only the reply is missing and the connection stands", async () => {
+      vi.mocked(listAgentSessions).mockResolvedValue(list(true));
+      respond.mockRejectedValueOnce(new RpcTimeoutError("agent_permission_respond", 9000));
+      await answer();
+      await vi.waitFor(() => expect(rowState(40)).toBe("pending"));
+    });
+
+    it("holds a question whose answer the agent chat has lost", () => {
+      useAgentSessionStore.getState().setPermissionState(WORKER, "0", "unknown");
+      expect(standing()).toEqual({ state: "unknown" });
+      expect(faultOf(standing())).toBe("No Answer Came. It May Have Gone Out Already");
+    });
   });
 
   it("does not bring back a row of the agent chat whose turn is over", async () => {

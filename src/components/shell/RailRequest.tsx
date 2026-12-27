@@ -6,23 +6,32 @@ import { useNow } from "#hooks/useNow";
 import { fitsWell, isClearAt, isWhole } from "#hooks/useShownToEnd";
 import { escapeForDisplay } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
+import { clock } from "#lib/recorder/clock";
 import { fields } from "#lib/recorder/payload";
 import type { PermissionRequest } from "#lib/recorder/recording";
 import { exactInRail } from "#lib/thread/ask";
 import { countdown } from "#lib/thread/rail";
 import type { ThreadRow } from "#lib/thread/threads";
 import { remaining } from "#lib/thread/words";
+import { faultOf } from "#store/answers";
+import { useLostAt } from "#store/link";
 
 /** When the provider answers by itself. A component of its own: it alone renders every second. */
 function Countdown({ at }: { readonly at: number }): React.ReactElement {
   const now = useNow(1000);
   // The clock runs on while the machine sleeps, and the provider's timer does not.
   const left = at - now;
-  const words = left > 0 ? `Auto-Denies In ${remaining(left)}` : "Auto-Denies Soon";
+  const isAway = useLostAt() !== null;
+  // While the server is away nobody knows whether the agent that counts is still there.
+  const [seen, words] = isAway
+    ? [`At ${clock(at)}`, `Set To Auto-Deny At ${clock(at)}`]
+    : left > 0
+      ? [countdown(left), `Auto-Denies In ${remaining(left)}`]
+      : ["Soon", "Auto-Denies Soon"];
   return (
     <span className="rail-ask-expiry">
       <span aria-hidden="true" title={words}>
-        {left > 0 ? countdown(left) : "Soon"}
+        {seen}
       </span>
       <span className="sr-only">{words}</span>
     </span>
@@ -152,14 +161,19 @@ export function RailRequest({
     if (opened) blockRef.current?.scrollIntoView({ block: "nearest" });
   }, [opened]);
   const count = lines.length === 1 ? "1 Line" : `${lines.length} Lines`;
+  /** Nobody can say whether the answer arrived. */
+  const isUntold = answered?.state === "unknown";
+  const fault = isUntold && over ? null : faultOf(answered);
   /** It ended before an answer from here counted. */
   const gone =
-    answered?.state === "late" || (over && (answered === undefined || answered.state === "failed"));
+    answered?.state === "late" ||
+    (over && (answered === undefined || answered.state === "failed" || isUntold));
   const unread = evidence === null && failure !== null ? escapeForDisplay(failure) : null;
   const isToOpen = toRead && !opened;
   const words = (): string => {
     if (gone) return "This Request Is Over";
     if (unread !== null) return unread;
+    if (isUntold) return hold;
     // The box is in the thread, where the reason was written.
     if (isWritten) return "Deny Sends The Reason You Wrote. Empty It In The Thread To Allow";
     return isToOpen ? `Read ${count} To Allow` : hold;
@@ -223,9 +237,9 @@ export function RailRequest({
           </div>
         </div>
       </section>
-      {answered?.state === "failed" && (
-        <p role="alert" className="rail-ask-failed">
-          Your Answer Was Not Sent. {escapeForDisplay(answered.message)}
+      {fault !== null && (
+        <p role="alert" className="rail-ask-failed" data-doubt={isUntold ? "" : undefined}>
+          {fault}
         </p>
       )}
       <div ref={footRef}>
