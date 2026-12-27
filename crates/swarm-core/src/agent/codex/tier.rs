@@ -247,7 +247,7 @@ pub(super) async fn verify_folder(
         ""
     };
     Err(AppError::PermissionDenied(format!(
-        "Codex Works In {found:?} And Not In {wanted:?}, The Folder Of This Session, So It Is \
+        "Codex Works In {found} And Not In {wanted}, The Folder Of This Session, So It Is \
          Refused{why}.{hint}"
     )))
 }

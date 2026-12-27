@@ -561,7 +561,7 @@ impl AgentAdapter for CodexAdapter {
     }
 
     /// Runs `codex --version`, `codex login status` and a server of its own
-    /// ([`Self::server_version`]) concurrently. Unavailable when `--version` fails or
+    /// (`server_version`) concurrently. Unavailable when `--version` fails or
     /// times out, when the server does not start or states a version that gets no
     /// session (`floor`), or when `login status` exits non-zero; when `login status`
     /// cannot run or times out, the CLI counts as available with a "Sign-In State
