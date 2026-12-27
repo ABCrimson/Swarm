@@ -33,8 +33,9 @@ stopped, new, idle, ended. A new state needs a place in both.
 - **A clock never runs back, and claims no start that nobody knows.** A turn begins with its `agent_turn_dispatched`. In
   a log without that row its start is its first event, which is later than the first word this window heard: the earlier
   of the two stands, and without either the thread is "Working", with no time.
-- **The queue holds the messages of every window** (`queueOf` in `threads.ts`): those that the log leaves waiting, and
-  what this window sent that the log does not hold yet.
+- **The queue holds the messages of every window** (`queueOf` in `threads.ts`): those that the log leaves waiting,
+  what this window sent that the log does not hold yet, and what this browser still holds back (`withQueues` in
+  `useThreads.ts`). A queue that waits for a word is not counted, because nothing of it goes out by itself.
 - **A turn that a person stopped is "Stopped", also when its process had to be ended for that.** `cancelled` on its
   settlement says so. Only without it is a process that ended in the middle of a turn a failure.
 - **The state is said at the turn it speaks of,** which is not always the last one: a message that waits stands behind

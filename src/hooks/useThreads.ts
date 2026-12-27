@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { shallow, useShallow } from "zustand/shallow";
 import { useRecorderFeed } from "#hooks/useRecorderFeed";
+import type { TurnSlots } from "#lib/agent-events";
 import { appLog, type FeedState } from "#lib/recorder/feed";
+import { nextWake } from "#lib/thread/rail";
 import { nextChange } from "#lib/thread/status";
 import {
   railOrder,
@@ -19,7 +21,9 @@ import {
   openInChats,
   useAnswers,
 } from "#store/answers";
+import { type ThreadQueue, useCompose } from "#store/compose";
 import { useHeardTurns } from "#store/heard-turns";
+import { useThreadFacts } from "#store/thread-facts";
 import { useWorkerStore } from "#store/workers";
 
 export interface Threads {
@@ -29,15 +33,22 @@ export interface Threads {
   readonly rows: ReadonlyMap<string, ThreadRow>;
   /** Every section, most urgent first; one without a thread is empty. */
   readonly order: ReadonlyMap<Section, readonly string[]>;
+  /** The time the rows were made for: it moves with the log, and when time alone changes a row. */
+  readonly now: number;
+  /** As the server counted them last; null when it never did. */
+  readonly slots: TurnSlots | null;
 }
 
 /** What the rows are made of. Each part keeps its identity until it changes. */
 interface Known
   extends Pick<
     ThreadSources,
-    "recording" | "workers" | "listed" | "sessions" | "streamedAt" | "now"
+    "recording" | "workers" | "listed" | "sessions" | "facts" | "streamedAt" | "now"
   > {
   readonly heard: ReturnType<typeof useHeardTurns.getState>["threads"];
+  readonly queues: ReadonlyMap<string, ThreadQueue>;
+  /** The threads whose agent session is over. */
+  readonly ended: ReadonlyMap<string, unknown>;
   readonly answers: ReadonlyMap<number, AnswerState>;
   readonly inChats: ReadonlyMap<number, number | null>;
 }
@@ -63,19 +74,41 @@ function liveOf(heard: Known["heard"]): Pick<ThreadSources, "running" | "queued"
   return { running, queued };
 }
 
+/**
+ * The messages that wait at the server, and those that this browser still holds back. Only what goes out by
+ * itself is work that a thread has before it: not a queue that waits for a word, nor one whose agent has ended.
+ */
+function withQueues(
+  waiting: ThreadSources["queued"],
+  { queues, ended }: Pick<Known, "queues" | "ended">,
+): ThreadSources["queued"] {
+  const all = new Map(waiting);
+  for (const [id, { messages, held }] of queues) {
+    if (held !== null || ended.has(id)) continue;
+    // One that goes out now is a message of the chat already.
+    const kept = messages.filter(({ sending }) => !sending);
+    const [first] = kept;
+    if (first === undefined) continue;
+    const { count, since } = all.get(id) ?? { count: 0, since: first.at };
+    all.set(id, { count: count + kept.length, since: Math.min(since, first.at) });
+  }
+  return all;
+}
+
 const NOTHING: ReadonlyMap<string, never> = new Map<string, never>();
 
 /** The rows of `from`, and their order: a row that keeps its section keeps its place in it. */
 function join(from: Known, before?: Joined): Joined {
-  const { answers, inChats, heard, ...known } = from;
+  const { answers, inChats, heard, queues, ended, ...known } = from;
+  const { running, queued } = liveOf(heard);
   const rows = threadsOf(
     {
       ...known,
       answered: answeredHere(answers, inChats),
       openInChats: openInChats(inChats),
       sessionsListed: false,
-      facts: NOTHING,
-      ...liveOf(heard),
+      running,
+      queued: withQueues(queued, { queues, ended }),
     },
     before?.rows,
   );
@@ -133,7 +166,10 @@ export function useThreads(): Threads {
     workers: useWorkerStore((s) => s.workers),
     listed: useWorkerStore((s) => s.listed),
     sessions: useAgentSessionStore((s) => s.sessions),
+    facts: useThreadFacts((s) => s.facts),
     heard: useHeardTurns((s) => s.threads),
+    queues: useCompose((s) => s.queues),
+    ended: useAgentSessionStore((s) => s.ended),
     answers: useAnswers((s) => s.answers),
     inChats: useAgentSessionStore(useShallow((s) => askedInChats(s.transcripts))),
     streamedAt: useStreamedAt(),
@@ -147,13 +183,16 @@ export function useThreads(): Threads {
   const { now } = from;
   useEffect(() => {
     const statuses = [...rows.values()].map((row) => row.status);
-    const change = nextChange(statuses, now);
-    if (change === null) return;
-    const at = Math.min(change, now + FURTHEST_MS);
+    const changes = [nextChange(statuses, now), nextWake(rows.values(), now)].filter(
+      (change) => change !== null,
+    );
+    if (changes.length === 0) return;
+    const at = Math.min(...changes, now + FURTHEST_MS);
     // A timer may fire a moment early, and `at` is what it was set for.
     const id = setTimeout(() => setClock(Math.max(at, Date.now())), at - Date.now());
     return () => clearTimeout(id);
   }, [rows, now]);
 
-  return { status, error, retry, rows, order };
+  const slots = useAgentSessionStore((s) => s.slots);
+  return { status, error, retry, rows, order, now, slots };
 }

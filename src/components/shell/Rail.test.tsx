@@ -34,6 +34,8 @@ const ready: Threads = {
   retry: vi.fn(),
   rows,
   order: railOrder(rows, []),
+  now: NOW,
+  slots: null,
 };
 
 const onOpen = vi.fn();

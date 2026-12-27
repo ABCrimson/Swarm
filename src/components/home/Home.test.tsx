@@ -31,6 +31,8 @@ const threads: Threads = {
   retry: vi.fn(),
   rows,
   order: railOrder(rows, []),
+  now: NOW,
+  slots: null,
 };
 
 describe("Home", () => {

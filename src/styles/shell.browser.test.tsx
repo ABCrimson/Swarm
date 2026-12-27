@@ -329,6 +329,8 @@ describe("Home", () => {
           retry: () => {},
           rows: new Map(),
           order: railOrder(new Map(), []),
+          now: 0,
+          slots: null,
         }}
         onOpen={() => {}}
       />

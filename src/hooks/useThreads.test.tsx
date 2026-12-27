@@ -5,9 +5,11 @@ import type { AgentPermissionRequestPayload, AgentSessionStartedPayload } from "
 import type { DomainEvent } from "#lib/event-bus";
 import type { FeedState } from "#lib/recorder/feed";
 import { LogFold, SILENT_AFTER_MS } from "#lib/recorder/recording";
-import { railOrder } from "#lib/thread/threads";
+import { NO_FACTS, railOrder, type ThreadFacts } from "#lib/thread/threads";
 import { useAgentSessionStore } from "#store/agent-sessions";
 import { type AnswerState, useAnswers } from "#store/answers";
+import { type ThreadQueue, useCompose } from "#store/compose";
+import { useThreadFacts } from "#store/thread-facts";
 import { useWorkerStore } from "#store/workers";
 import { NOW, THREADS, threadEvents } from "#test/threads-fixture";
 
@@ -51,7 +53,14 @@ describe("useThreads", () => {
     fold = new LogFold();
     feed.state = heard(threadEvents);
     useAnswers.setState({ answers: new Map() });
-    useAgentSessionStore.setState({ sessions: new Map(), transcripts: new Map() });
+    useAgentSessionStore.setState({
+      sessions: new Map(),
+      transcripts: new Map(),
+      ended: new Map(),
+      slots: null,
+    });
+    useThreadFacts.setState({ facts: new Map() });
+    useCompose.setState({ queues: new Map() });
     useWorkerStore.setState({
       listed: true,
       workers: new Map(
@@ -135,6 +144,85 @@ describe("useThreads", () => {
     expect(kindOf(result.current, TIDES)).toBe("working");
     minutes(SILENT_AFTER_MS / 60_000);
     expect(kindOf(result.current, TIDES)).toBe("silent");
+  });
+
+  it("puts what a person put away into its section, and wakes a thread when its time has come", () => {
+    const { result } = show();
+    const row = result.current.rows.get(THREADS.hebrew.id);
+    const until = { ...NO_FACTS, snoozedUntil: NOW + 5000 };
+    act(() =>
+      useThreadFacts.setState({
+        facts: new Map<string, ThreadFacts>([
+          [THREADS.hebrew.id, { ...NO_FACTS, settledAt: NOW }],
+          [THREADS.fresh.id, until],
+        ]),
+      }),
+    );
+    expect(row?.facts).toEqual(NO_FACTS);
+    expect(result.current.order.get("settled")).toEqual([THREADS.hebrew.id]);
+    expect(result.current.now).toBe(NOW);
+    act(() => vi.advanceTimersByTime(5000));
+    expect(result.current.now).toBeGreaterThanOrEqual(NOW + 5000);
+  });
+
+  it("says how many turns may run, as the server counted them last", () => {
+    const { result } = show();
+    expect(result.current.slots).toBeNull();
+    const slots = { limit: 4, running: 2, queued: 1 };
+    act(() => useAgentSessionStore.setState({ slots }));
+    expect(result.current.slots).toBe(slots);
+  });
+
+  it("counts the messages that go out by themselves, and no others", () => {
+    const { result } = show();
+    const message = { id: "m", text: "Next", at: NOW - 9, sending: false, now: false };
+    const queue = { messages: [message], held: null, why: null };
+    const say = (held: ThreadQueue["held"]) =>
+      act(() =>
+        useCompose.setState({ queues: new Map([[THREADS.hebrew.id, { ...queue, held }]]) }),
+      );
+    say(null);
+    expect(result.current.rows.get(THREADS.hebrew.id)?.status).toEqual({
+      kind: "queued",
+      count: 1,
+      since: NOW - 9,
+    });
+    say("restored");
+    expect(kindOf(result.current, THREADS.hebrew.id)).toBe("finished");
+  });
+
+  it("counts no message behind an agent that has ended: it goes out no more", () => {
+    const { result } = show();
+    const { id } = THREADS.hebrew;
+    const message = { id: "m", text: "Next", at: NOW - 9, sending: false, now: false };
+    act(() =>
+      useCompose.setState({
+        queues: new Map([[id, { messages: [message], held: null, why: null }]]),
+      }),
+    );
+    expect(kindOf(result.current, id)).toBe("queued");
+    act(() =>
+      useAgentSessionStore.setState({ ended: new Map([[id, { seq: 900_000, provider: null }]]) }),
+    );
+    expect(kindOf(result.current, id)).toBe("finished");
+  });
+
+  it("counts a message that goes out now once, with those behind it", () => {
+    const { result } = show();
+    const { id } = THREADS.hebrew;
+    const message = { id: "m1", text: "Next", at: NOW - 9, sending: true, now: false };
+    const behind = { ...message, id: "m2", at: NOW + 5, sending: false };
+    act(() => {
+      useAgentSessionStore.getState().addUserTurn(id, "m1", "Next");
+      useCompose.setState({
+        queues: new Map([[id, { messages: [message, behind], held: null, why: null }]]),
+      });
+    });
+    expect(result.current.rows.get(id)?.status).toEqual({
+      kind: "queued",
+      count: 2,
+      since: NOW,
+    });
   });
 
   it("puts the newest first once the log is read, wherever the rows stood before", () => {
