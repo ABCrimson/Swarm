@@ -170,9 +170,16 @@ const CUT_OFF = "Cut Off";
 /** As much of a text as one line can hold. The rest is there when the step is opened. */
 const LINE_LETTERS = 240;
 export const begin = (line: string): string => line.slice(0, LINE_LETTERS).toWellFormed();
-/** A thought's line without the marks of its strong words and its code, which have no look on it. */
+/** Code, strong words, stressed words: a star in code, in a path or between numbers is none of them. */
+const MARKED =
+  /(`+)([^`]+)\1|\*\*(?=\S)([^*]+)(?<=\S)\*\*|(?<![\p{L}\p{N}*/.])\*(?=[\p{L}\p{N}])([^*]+)(?<=\S)\*(?![\p{L}\p{N}*/.])/gu;
+/** A line without the marks of its strong words and its code, which have no look on it. */
 const unmarked = (line: string): string =>
-  line.replaceAll(/\*\*(?=\S)([^*]+)(?<=\S)\*\*/g, "$1").replaceAll(/`([^`]+)`/g, "$1");
+  line.replaceAll(
+    MARKED,
+    (_, _ticks: string, code?: string, strong?: string, stressed?: string) =>
+      code ?? (strong ?? stressed ?? "").replaceAll(/`([^`]+)`/g, "$1"),
+  );
 
 /** `next`: it is a question that waits behind the one that is asked. */
 export function wordsOf(item: TurnItem, root: string | null, live: boolean, next = false): Words {
@@ -322,16 +329,26 @@ export function endingOf(one: ThreadTurn, { killed, foreign, ended }: Over): Tur
   return { words, error: failed ? error : null, tone, ran: !never };
 }
 
-/** Marks of Markdown, which say nothing on one line. */
-const MARKUP = /[#*`|>]+/g;
+/** A line of marks alone: a rule across the page, the one under the head of a table, the fence of a block of code. */
+const RULE = /^(?:[-*_|: \t]{3,}|[ \t]*`{3,}[^`\n]*)$/gm;
+/** What a heading, a quote or an item of a list begins with. */
+const LEAD = /^[ \t]*(?:>[ \t]?|#{1,6}[ \t]+|\*[ \t]+)+/gm;
+/** The row of a table. A command that goes on in a pipe has no bar at its end. */
+const ROW = /^[ \t]*\|.*\|[ \t]*$/gm;
 /** Letters of a text that one line is made of. */
 const READ = 400;
 
+/** A text on one line, without the marks of Markdown: only where they are marks, for "C#" and a pipe are words. */
 function line(value: string): string {
   const read = value.trimStart().slice(0, READ).toWellFormed();
-  const said = read.replaceAll(MARKUP, " ").trim();
+  const said = read
+    .replaceAll(RULE, "")
+    .replaceAll(LEAD, "")
+    .replaceAll(ROW, (row) => row.replaceAll("|", " "))
+    .trim();
   // A text of nothing but such marks, as a rule across the page, still has a line.
-  return begin(escapeForDisplay((said === "" ? read.trim() : said).replaceAll(/\s+/g, " ")));
+  const words = (said === "" ? read.trim() : said).replaceAll(/\s+/g, " ");
+  return begin(escapeForDisplay(unmarked(words)));
 }
 
 /** What became of a turn or a message at its last event. */

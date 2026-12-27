@@ -29,8 +29,29 @@ describe("eventWords", () => {
 
   it("leaves out the marks of Markdown, and spells what cannot be seen", () => {
     expect(eventWords(said("## Done\n\n- **One** `two`\u202E"), 7, null)).toBe(
-      "Done - One two \\u202E",
+      "Done - One two\\u202E",
     );
+  });
+
+  it.each([
+    ["Look at `formatMoney`.", "Look at formatMoney."],
+    [
+      "It works offline (`public/sw.js` caches it), **always**.",
+      "It works offline (public/sw.js caches it), always.",
+    ],
+    ["Write it in C# 13, not F#.", "Write it in C# 13, not F#."],
+    ["Run `ls | wc -l > out.txt` and *read* it", "Run ls | wc -l > out.txt and read it"],
+    ["cat a.txt \\\n  | sort > b.txt", String.raw`cat a.txt \\ | sort > b.txt`],
+    ["2 * 3 * 4, src/*.ts, lib/*.ts and #12", "2 * 3 * 4, src/*.ts, lib/*.ts and #12"],
+    ["Spread `f(**a)` into `g(**b)`", "Spread f(**a) into g(**b)"],
+    ["**Read `a.ts` first**, then go", "Read a.ts first, then go"],
+    ["# Plan\n> ## Quoted\n* One\n\n---\n\n```ts\nlet a = 1;\n```", "Plan Quoted One let a = 1;"],
+    ["| Page | Reads |\n|---|---:|\n| One | 1,204 |", "Page Reads One 1,204"],
+  ])("takes the marks of Markdown away and nothing that was meant: %j", (text, words) => {
+    expect(eventWords(said(text), 7, null)).toBe(words);
+    if (turn.prompt === null) throw new Error("No message");
+    const asked = { ...turn, prompt: { ...turn.prompt, seq: 7, text } };
+    expect(eventWords(asked, 7, null)).toBe(words);
   });
 
   it("has a line for a text that is nothing but marks, or that begins far down", () => {
