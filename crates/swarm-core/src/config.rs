@@ -34,10 +34,12 @@
 //!
 //! # A damaged file is never overwritten blindly
 //!
-//! A missing file is an empty config. [`read_value`] is lenient: a file
-//! that cannot be read or parsed reads as "not configured" (and is
-//! logged). [`read_value_checked`] (`read_config`) reports an unreadable file as
-//! an error. [`write_value`] rewrites the whole file, so it is strict: it
+//! A missing file is an empty config. [`read_value_checked`]
+//! (`read_config`) reports a file that cannot be read or parsed as an
+//! error, never as an unset key. [`read_value`] reads it as "not
+//! configured", for the backend's own reads, which go on without the value;
+//! `unread_notice` then tells the user, at startup and at a ship commit.
+//! [`write_value`] rewrites the whole file, so it is strict: it
 //! refuses when the file exists but cannot be read, and it moves a
 //! malformed file aside (`swarm-config.json.corrupt-<unix ms>`) before
 //! writing, so a hand-edit typo can never silently cost every other key.
@@ -57,6 +59,7 @@ use serde_json::{Map, Value};
 
 use crate::Paths;
 use crate::error::AppError;
+use crate::events::SystemLogPayload;
 use crate::secrets::{self, FileStore, SecretStore, SecretString};
 use crate::state_file::{self, StoredObject};
 
@@ -278,66 +281,73 @@ fn write_secret(
     }
 }
 
-/// Reads one config value.
+/// Reads one config value for a caller that goes on without it.
 ///
-/// `None` when the key is absent, the file does not exist yet, or the
-/// file (for a secret, its store) cannot be read or parsed (logged,
-/// without its contents).
+/// `None` when the key is absent, the file does not exist yet, or
+/// [`read_value_checked`] fails (logged, without its contents).
 pub fn read_value(paths: &Paths, key: &str) -> Option<Value> {
-    if is_secret(key) {
-        return secrets::with_store(paths, |store| {
-            read_secret(paths, store, process_keychain(), key)
-        })
-        .inspect_err(|e| {
-            tracing::warn!(error = %e, "the API key is unreadable; reading it as not configured");
-        })
+    read_value_checked(paths, key)
+        .inspect_err(
+            |e| tracing::warn!(key, error = %e, "reading a config value as not configured"),
+        )
         .ok()
-        .flatten();
-    }
-    let _guard = CONFIG_LOCK.lock();
-    match state_file::read_object(&config_path(paths)) {
-        Ok(StoredObject::Object(mut map)) => map.remove(key),
-        Ok(StoredObject::Missing) => None,
-        Ok(StoredObject::Malformed) => {
-            tracing::warn!("swarm-config.json is malformed; reading it as not configured");
-            None
-        }
-        Err(e) => {
-            tracing::warn!(error = %e, "swarm-config.json is unreadable; reading it as not configured");
-            None
-        }
-    }
+        .flatten()
 }
 
 /// Like [`read_value`], for the `read_config` command.
 ///
-/// A malformed file reads as `None` (logged), exactly as in
-/// [`read_value`]; an unreadable one is an error, so the caller does not
-/// take a locked or permission-denied file for an unset key.
+/// A file that cannot be read or parsed is an error, so the caller does
+/// not take a locked, permission-denied or damaged file for an unset key.
 ///
 /// # Errors
 ///
-/// [`AppError::Config`] when the file exists but cannot be read, or a
-/// secret's store cannot be read.
+/// [`AppError::Config`] when the file exists but cannot be read or is no
+/// JSON object, or a secret's store cannot be read. A secret that its
+/// store holds is read whatever the file is; the file decides only when
+/// the store has none, since an older build may have left the key there.
 pub fn read_value_checked(paths: &Paths, key: &str) -> Result<Option<Value>, AppError> {
     if is_secret(key) {
-        return secrets::with_store(paths, |store| {
+        let stored = secrets::with_store(paths, |store| {
             read_secret(paths, store, process_keychain(), key)
-        });
+        })?;
+        if stored.is_none() {
+            check(paths)?;
+        }
+        return Ok(stored);
     }
+    Ok(read_file(paths)?.remove(key))
+}
+
+/// Whether the file can be read: [`read_value_checked`]'s error for a
+/// file that exists and cannot be read or parsed.
+pub(crate) fn check(paths: &Paths) -> Result<(), AppError> {
+    read_file(paths).map(drop)
+}
+
+/// Every value the file holds; none when there is no file yet.
+fn read_file(paths: &Paths) -> Result<Map<String, Value>, AppError> {
     let _guard = CONFIG_LOCK.lock();
     let path = config_path(paths);
-    match state_file::read_object(&path) {
-        Ok(StoredObject::Object(mut map)) => Ok(map.remove(key)),
-        Ok(StoredObject::Missing) => Ok(None),
-        Ok(StoredObject::Malformed) => {
-            tracing::warn!("swarm-config.json is malformed; reading it as not configured");
-            Ok(None)
-        }
-        Err(e) => Err(AppError::Config(format!(
-            "Failed To Read {}: {e}",
-            path.display()
-        ))),
+    let why = match state_file::read_object(&path) {
+        Ok(StoredObject::Object(map)) => return Ok(map),
+        Ok(StoredObject::Missing) => return Ok(Map::new()),
+        Ok(StoredObject::Malformed) => "It Is Not A JSON Object".to_owned(),
+        Err(e) => e.to_string(),
+    };
+    Err(AppError::Config(format!(
+        "Failed To Read {}: {why}",
+        path.display()
+    )))
+}
+
+/// The error-level notice for settings that the backend itself could not
+/// read, with what it did without them.
+pub(crate) fn unread_notice(error: &AppError, instead: &str) -> SystemLogPayload {
+    SystemLogPayload {
+        level: "error".to_owned(),
+        message: format!("Saved Settings Could Not Be Read, So {instead}: {error}"),
+        target: "swarm_core::config".to_owned(),
+        timestamp: crate::clock::unix_millis(),
     }
 }
 
@@ -466,9 +476,9 @@ mod tests {
         assert!(positions.is_sorted(), "{text}");
     }
 
-    /// A malformed file reads as not configured, and a write moves it
-    /// aside intact (`swarm-config.json.corrupt-<unix ms>`) before
-    /// writing, so its keys are never silently dropped.
+    /// A malformed file reads as not configured to a lenient reader, and a
+    /// write moves it aside intact (`swarm-config.json.corrupt-<unix ms>`)
+    /// before writing, so its keys are never silently dropped.
     #[test]
     fn test_writing_over_a_malformed_file_quarantines_it_instead_of_dropping_keys() {
         let (dir, _cleanup) = temp_dir("config");
@@ -492,6 +502,32 @@ mod tests {
             .collect();
         assert_eq!(quarantined.len(), 1);
         assert_eq!(fs::read_to_string(&quarantined[0]).unwrap(), damaged);
+    }
+
+    /// A file that is no JSON object is an error for every key, the API key
+    /// included while its store has none (an older build kept it in this
+    /// file), and one that the store has is still read.
+    #[test]
+    fn test_a_malformed_file_is_an_error_and_not_an_unset_key() {
+        let (dir, _cleanup) = temp_dir("config");
+        let paths = paths(&dir);
+        for damaged in [r#"{"max_workers": 8,}"#, "[1, 2]"] {
+            fs::write(config_path(&paths), damaged).unwrap();
+            for key in ["max_workers", API_KEY] {
+                assert_matches!(
+                    read_value_checked(&paths, key),
+                    Err(AppError::Config(msg)) if msg.starts_with("Failed To Read")
+                        && msg.ends_with("It Is Not A JSON Object")
+                );
+            }
+        }
+
+        write_value(&paths, API_KEY, json!("sk-ant-stored")).unwrap();
+        assert_eq!(
+            read_value_checked(&paths, API_KEY).unwrap(),
+            Some(json!("sk-ant-stored"))
+        );
+        assert_eq!(config_text(&paths), "[1, 2]", "the file is untouched");
     }
 
     /// A non-object top level (e.g. `[]`) is malformed too, never

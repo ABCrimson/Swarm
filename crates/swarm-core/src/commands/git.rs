@@ -63,11 +63,20 @@ const CO_AUTHOR_CONFIG_KEY: &str = "shipCoAuthoredBy";
 
 /// The configured `Co-Authored-By` identity (`null` counts as unset). A
 /// value `stage_and_commit` drops (not a string, or multi-line) is
-/// logged, so a config mistake does not silently cost the commit its
-/// trailer. Blocks on the config file.
-fn configured_co_author(paths: &crate::Paths) -> Option<String> {
-    let value =
-        crate::config::read_value(paths, CO_AUTHOR_CONFIG_KEY).filter(|value| !value.is_null())?;
+/// logged, and a config file that cannot be read is reported as an
+/// error-level `system_log` event, so a config mistake does not silently
+/// cost the commit its trailer. Blocks on the config file.
+fn configured_co_author(paths: &crate::Paths, sink: &EventSink) -> Option<String> {
+    let value = crate::config::read_value_checked(paths, CO_AUTHOR_CONFIG_KEY)
+        .unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "ship: committing without the configured trailer");
+            let instead = "The Commit Has No Configured Co-Author";
+            sink.emit(SwarmEvent::SystemLog(crate::config::unread_notice(
+                &e, instead,
+            )));
+            None
+        })
+        .filter(|value| !value.is_null())?;
     let Some(co_author) = value.as_str() else {
         tracing::warn!(
             key = CO_AUTHOR_CONFIG_KEY,
@@ -344,7 +353,7 @@ pub async fn git_stage_commit(ctx: Ctx, args: Value) -> Result<Value, Value> {
             mode,
             seq_from,
             seq_to,
-            co_authored_by: configured_co_author(&paths),
+            co_authored_by: configured_co_author(&paths, &blocking_sink),
         };
         let reporter = ShipReporter {
             sink: &blocking_sink,
@@ -1179,6 +1188,50 @@ mod tests {
         assert_eq!(
             git::repo::rev_parse(repo.root(), "refs/heads/feature/foo").unwrap(),
             created[0].sha
+        );
+    }
+
+    /// A config file that cannot be parsed costs the commit its
+    /// `Co-Authored-By` trailer, and says so as an error.
+    #[tokio::test]
+    async fn test_git_stage_commit_tells_a_damaged_config_file() {
+        let (ctx, _dir, events) = test_ctx();
+        let repo = TempRepo::new("cmd-damaged-config");
+        let branch = "swarm/cmd-damaged-abcd1234";
+        let worktree = repo.add_worktree("wt", branch);
+        let id = register_worker(&ctx, &repo, &worktree, branch);
+        write_file(&worktree, "a.txt", "a");
+        let config = ctx.paths.data_dir.join(crate::config::CONFIG_FILE);
+        std::fs::write(&config, r#"{"shipCoAuthoredBy": "A <a@example.com>",}"#).unwrap();
+
+        git_stage_commit(
+            ctx.clone(),
+            serde_json::json!({
+                "workerId": id.to_string(), "shipId": Uuid::new_v4().to_string(),
+                "message": "feat: a", "mode": "all", "finalStep": false
+            }),
+        )
+        .await
+        .unwrap();
+
+        ctx.engine.flush().await.unwrap();
+        let told: Vec<_> = events
+            .try_iter()
+            .filter_map(|envelope| match envelope.event {
+                SwarmEvent::SystemLog(log) => Some((log.level, log.message)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            told,
+            [(
+                "error".to_owned(),
+                format!(
+                    "Saved Settings Could Not Be Read, So The Commit Has No Configured Co-Author: \
+                     Config Error: Failed To Read {}: It Is Not A JSON Object",
+                    config.display()
+                )
+            )]
         );
     }
 
