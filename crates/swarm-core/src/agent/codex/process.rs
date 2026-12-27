@@ -14,16 +14,15 @@ use uuid::Uuid;
 
 use super::home::PrivateHomes;
 use super::protocol::{
-    ApprovalsReviewer, ClientInfo, InitializeCapabilities, InitializeParams, InitializeResponse,
-    OPTED_OUT_NOTIFICATIONS, ThreadOpened, ThreadResumeParams, ThreadStartParams,
-    VERIFIED_CODEX_VERSION, method,
+    ApprovalsReviewer, AskForApproval, ClientInfo, InitializeCapabilities, InitializeParams,
+    InitializeResponse, OPTED_OUT_NOTIFICATIONS, SandboxMode, ThreadOpened, ThreadResumeParams,
+    ThreadStartParams, VERIFIED_CODEX_VERSION, method,
 };
 use super::state::{RequestFailure, Shared};
-use super::tier::{NO_CWD_EXE_LOOKUP_ENV, child_env, policy, verify_effective_policy};
+use super::tier::{NO_CWD_EXE_LOOKUP_ENV, child_env, verify_effective_policy, verify_folder};
 use super::{CLIENT_NAME, CLIENT_TITLE};
 
-use crate::agent::WorkFolder;
-use crate::agent::adapter::{AgentSpawnSpec, TrustTier};
+use crate::agent::adapter::AgentSpawnSpec;
 use crate::agent::child_leases::ChildLease;
 use crate::agent::delivery::{self, Delivery};
 use crate::agent::is_executable_file;
@@ -188,8 +187,8 @@ pub(super) fn start_stdin_writer(
 /// while still armed, it stops the child: see [`stop_unclaimed`].
 pub(super) type StartedChild = DropGuard<(PipedHandle, ChildLease), fn((PipedHandle, ChildLease))>;
 
-/// Prepares `worker_id`'s private home and starts `program argv...` in
-/// `folder` under it, on the blocking pool (file I/O and process creation
+/// Prepares `worker_id`'s private home for a session under `approval` and starts
+/// `program argv...` in `cwd` under it, on the blocking pool (file I/O and process creation
 /// are blocking syscalls). A dropped caller leaves that blocking task
 /// running, so the child is guarded on its thread before it is sent: a
 /// send that fails, or that succeeds into a receiver dropped before it is
@@ -200,12 +199,13 @@ pub(super) async fn start_child(
     worker_id: Uuid,
     program: String,
     argv: Vec<String>,
-    folder: WorkFolder,
+    cwd: String,
+    approval: AskForApproval,
 ) -> Result<StartedChild, AppError> {
     let lease = homes.children.lease(worker_id);
     let (sent, received) = oneshot::channel();
     drop(tokio::task::spawn_blocking(move || {
-        let started = start_in_home(&homes, worker_id, &program, &argv, &folder)
+        let started = start_in_home(&homes, worker_id, &program, &argv, &cwd, approval)
             .map(|piped| DropGuard::new((piped, lease), stop_unclaimed as fn(_)));
         sent.send(started).ok();
     }));
@@ -221,12 +221,13 @@ fn start_in_home(
     worker_id: Uuid,
     program: &str,
     argv: &[String],
-    folder: &WorkFolder,
+    cwd: &str,
+    approval: AskForApproval,
 ) -> anyhow::Result<PipedHandle> {
     let home = homes
-        .prepare(worker_id, folder)
+        .prepare(worker_id, approval)
         .with_context(|| format!("preparing the private CODEX_HOME for worker {worker_id}"))?;
-    spawn_piped(program, argv, folder.path(), &child_env(&home)?)
+    spawn_piped(program, argv, cwd, &child_env(&home)?)
 }
 
 /// The [`StartedChild`] guard's drop action, for a spawn future dropped
@@ -467,12 +468,13 @@ async fn handshake_failure(shared: &Shared, failure: RequestFailure, what: &str)
 }
 
 /// The handshake: `initialize`, `initialized`, then `thread/start` — or
-/// `thread/resume` when `spec.resume` names a thread — under the tier's
-/// policy, verified against what the server applied.
+/// `thread/resume` when `spec.resume` names a thread — under `policy`. What the
+/// server applied is verified against it, and the folder it works in against
+/// `spec.folder`.
 pub(super) async fn open_thread(
     shared: &Shared,
     spec: &AgentSpawnSpec,
-    tier: TrustTier,
+    (approval_policy, sandbox): (AskForApproval, SandboxMode),
     model: Option<&str>,
 ) -> Result<ThreadOpened, AppError> {
     let initialized = match shared
@@ -512,7 +514,6 @@ pub(super) async fn open_thread(
     }
     shared.notify(method::INITIALIZED);
 
-    let (approval_policy, sandbox) = policy(tier, &spec.folder);
     let opened = match spec.resume.as_deref() {
         Some(thread_id) => match shared
             .request(
@@ -538,7 +539,6 @@ pub(super) async fn open_thread(
             .request(
                 method::THREAD_START,
                 ThreadStartParams {
-                    cwd: spec.folder.path(),
                     model,
                     approval_policy,
                     approvals_reviewer: ApprovalsReviewer::User,
@@ -559,6 +559,7 @@ pub(super) async fn open_thread(
         ))
     })?;
     verify_effective_policy(&opened, approval_policy, sandbox)?;
+    verify_folder(&opened, &spec.folder).await?;
     Ok(opened)
 }
 

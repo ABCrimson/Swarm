@@ -302,9 +302,10 @@ pub struct InitializeResponse {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum AskForApproval {
-    /// Ask before any command outside the trusted read-only set.
+    /// Ask before every command and every patch.
     Untrusted,
-    /// The model decides when to ask.
+    /// Ask when a command wants out of the sandbox or looks dangerous, and about
+    /// every command and patch where there is no sandbox (on Windows).
     OnRequest,
 }
 
@@ -315,6 +316,13 @@ impl AskForApproval {
             Self::Untrusted => "untrusted",
             Self::OnRequest => "on-request",
         }
+    }
+
+    /// Whether Codex may start a command in a terminal. What the model types into
+    /// one that runs is not asked about, so a policy that asks about every command
+    /// gives none (`super::tier::policy`).
+    pub(super) fn gives_terminals(self) -> bool {
+        self == Self::OnRequest
     }
 }
 
@@ -354,12 +362,12 @@ pub enum ApprovalsReviewer {
 
 /// `thread/start` parameters. The sandbox key is `sandbox` — a
 /// `sandboxPolicy` key here would be silently ignored by the server,
-/// leaving the user's configured default sandbox in force.
+/// leaving the user's configured default sandbox in force. `cwd` is left out:
+/// the thread works where the server runs, and naming the folder would make Codex
+/// trust its `.codex/` (`super::tier::policy`).
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadStartParams<'a> {
-    /// Working directory for the thread.
-    pub cwd: &'a str,
     /// Model override; omitted to use the server's configured default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<&'a str>,
@@ -401,6 +409,8 @@ pub struct ThreadResumeParams<'a> {
 pub struct ThreadOpened {
     /// The thread.
     pub thread: ThreadRef,
+    /// The folder the thread works in.
+    pub cwd: String,
     /// The model the thread will use.
     pub model: String,
     /// The approval policy the server actually applied: a string token,

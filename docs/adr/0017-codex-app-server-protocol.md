@@ -29,10 +29,12 @@ against a live 0.156.1 server (no model turns):
 - `initialize {clientInfo, capabilities}` must be the connection's first request (anything else is
   answered `-32600 Not initialized`), followed by the `initialized` notification. Unused notifications
   are opted out of.
-- `thread/start`, or `thread/resume` for `AgentSpawnSpec::resume`, carries `cwd`, the tier's
+- `thread/start`, or `thread/resume` for `AgentSpawnSpec::resume`, carries the tier's
   `approvalPolicy`, the sandbox under the key **`sandbox`**, and `model` only when one was asked for
-  (a Claude alias is never forwarded). The response reports the applied policy; anything more
-  permissive than requested refuses the session. The thread id is the `SessionKey`.
+  (a Claude alias is never forwarded). Only the resume carries `cwd`: a `thread/start` that names a
+  folder makes Codex trust it as a project ([ADR-0038](0038-agent-provider-trust-model.md)), and the
+  server runs there anyway. The response reports the applied policy and the folder; anything more
+  permissive than requested, or another folder, refuses the session. The thread id is the `SessionKey`.
 - `turn/start {threadId, input}` is acknowledged with the turn, whose id is the `TurnId`. Items stream
   as `item/started`, deltas, `item/completed`; `turn/completed` carries the terminal status
   (`completed` settles ok; `failed` and `interrupted` settle error). A completion that overtakes its

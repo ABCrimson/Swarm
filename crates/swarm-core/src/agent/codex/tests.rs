@@ -433,7 +433,6 @@ fn unknown_trust_tiers_are_refused() {
 #[test]
 fn thread_start_serializes_the_sandbox_key_and_omits_a_missing_model() {
     let params = serde_json::to_value(ThreadStartParams {
-        cwd: "/work",
         model: None,
         approval_policy: AskForApproval::Untrusted,
         approvals_reviewer: ApprovalsReviewer::User,
@@ -443,7 +442,6 @@ fn thread_start_serializes_the_sandbox_key_and_omits_a_missing_model() {
     assert_eq!(
         params,
         json!({
-            "cwd": "/work",
             "approvalPolicy": "untrusted",
             "approvalsReviewer": "user",
             "sandbox": "read-only",
@@ -493,6 +491,7 @@ fn claude_model_names_and_blanks_fall_back_to_the_codex_default() {
 fn opened(sandbox: &str, approval: Value) -> ThreadOpened {
     serde_json::from_value(json!({
         "thread": { "id": THREAD },
+        "cwd": "/work",
         "model": "gpt-6-astra",
         "approvalPolicy": approval,
         "approvalsReviewer": "user",
@@ -506,6 +505,7 @@ fn a_sandbox_widened_by_user_config_is_refused() {
     let opened_with = |sandbox: Value| -> ThreadOpened {
         serde_json::from_value(json!({
             "thread": { "id": THREAD },
+            "cwd": "/work",
             "model": "gpt-6-astra",
             "approvalPolicy": "on-request",
             "approvalsReviewer": "user",
@@ -550,6 +550,7 @@ fn a_thread_whose_approvals_bypass_swarm_is_refused() {
     for reviewer in [Some("auto_review"), Some("guardian_subagent"), None] {
         let mut response = json!({
             "thread": { "id": THREAD },
+            "cwd": "/work",
             "model": "gpt-6-astra",
             "approvalPolicy": "on-request",
             "sandbox": { "type": "workspaceWrite" },
@@ -846,7 +847,26 @@ async fn handshake_is_initialize_then_initialized_then_thread_start_with_the_tie
         assert_eq!(params["sandbox"], sandbox, "{tier:?}");
         assert_eq!(params["approvalPolicy"], approval, "{tier:?}");
         assert_eq!(params["approvalsReviewer"], "user", "{tier:?}");
-        assert_eq!(params["cwd"], h.scratch.path().display().to_string());
+        assert_eq!(
+            params.get("cwd"),
+            None,
+            "with a folder here Codex trusts what its `.codex/` says"
+        );
+        assert_eq!(
+            h.record()[0]["cwd"]
+                .as_str()
+                .map(std::fs::canonicalize)
+                .expect("the fake says where it runs")
+                .expect("a folder"),
+            h.scratch.path().canonicalize().expect("a folder")
+        );
+        let homes = h.adapter.homes.as_ref().expect("the harness has homes");
+        let config = config_of(&homes.home(h.worker_id));
+        assert_eq!(
+            turns_off(&config, "unified_exec_tty"),
+            params["approvalPolicy"] == "untrusted",
+            "{tier:?}: {config}"
+        );
         assert!(
             params.get("sandboxPolicy").is_none(),
             "the ignored legacy key must not be sent"
@@ -904,6 +924,7 @@ async fn resume_opens_the_thread_with_thread_resume() {
     assert_eq!(wire[2]["method"], "thread/resume");
     let params = &wire[2]["params"];
     assert_eq!(params["threadId"], old_thread);
+    assert_eq!(params["cwd"], h.scratch.path().display().to_string());
     assert_eq!(params["sandbox"], "read-only");
     assert_eq!(params["approvalPolicy"], "untrusted");
     assert_eq!(params["approvalsReviewer"], "user");
@@ -989,6 +1010,25 @@ async fn a_looser_applied_sandbox_refuses_the_session() {
         panic!("expected AppError::PermissionDenied, got {error:?}");
     };
     assert!(message.contains("dangerFullAccess"), "{message}");
+    h.flush().await;
+    assert!(h.events().is_empty());
+    assert_eq!(h.record().last(), Some(&json!({ "fake": "stdin-eof" })));
+}
+
+/// The request names no folder, so the one Codex answers with is compared.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_thread_that_works_in_another_folder_refuses_the_session() {
+    let h = Harness::new("works_elsewhere.script");
+    let error = h
+        .adapter
+        .spawn(h.spec(None, None, None))
+        .await
+        .err()
+        .expect("spawn must fail");
+    let AppError::PermissionDenied(message) = error else {
+        panic!("expected AppError::PermissionDenied, got {error:?}");
+    };
+    assert!(message.contains("Codex Works In "), "{message}");
     h.flush().await;
     assert!(h.events().is_empty());
     assert_eq!(h.record().last(), Some(&json!({ "fake": "stdin-eof" })));
@@ -1137,7 +1177,8 @@ async fn a_spawn_dropped_while_its_child_starts_stops_the_child() {
         h.worker_id,
         "node".to_owned(),
         argv,
-        h.spec(None, None, None).folder,
+        h.scratch.path().display().to_string(),
+        AskForApproval::Untrusted,
     ));
 
     // One poll takes the lease and hands the start to the blocking pool.
@@ -1183,7 +1224,8 @@ async fn an_unclaimed_child_dropped_during_runtime_shutdown_is_still_killed() {
         h.worker_id,
         "node".to_owned(),
         argv,
-        h.spec(None, None, None).folder,
+        h.scratch.path().display().to_string(),
+        AskForApproval::Untrusted,
     )
     .await
     .expect("the fake starts");
@@ -1585,11 +1627,6 @@ fn child_env_points_codex_home_at_the_private_home() {
     assert_eq!(env[NO_CWD_EXE_LOOKUP_ENV], "1");
 }
 
-/// A folder that is not around the home folder.
-fn apart() -> WorkFolder {
-    WorkFolder::worktree("/work".to_owned())
-}
-
 fn config_of(codex_home: &Path) -> String {
     std::fs::read_to_string(codex_home.join("config.toml")).expect("read config.toml")
 }
@@ -1609,7 +1646,7 @@ fn a_private_home_holds_only_swarm_config_and_keeps_codex_state_across_spawns() 
     let homes = PrivateHomes::new(&scratch.data_dir(), None);
     let worker = Uuid::new_v4();
     let home = homes
-        .prepare(worker, &apart())
+        .prepare(worker, AskForApproval::OnRequest)
         .expect("prepare the private home");
     assert_eq!(
         home,
@@ -1640,6 +1677,11 @@ fn a_private_home_holds_only_swarm_config_and_keeps_codex_state_across_spawns() 
         assert!(turns_off(&config, key), "{key}: {config}");
     }
     assert!(!turns_off(&config, "unified_exec_tty"), "{config}");
+    homes
+        .prepare(worker, AskForApproval::Untrusted)
+        .expect("prepare for a session that is asked about every command");
+    let asked = config_of(&home);
+    assert!(turns_off(&asked, "unified_exec_tty"), "{asked}");
 
     // Codex keeps threads in its home, so a later spawn (thread/resume)
     // must find them; a config.toml edited in between is reset.
@@ -1650,7 +1692,9 @@ fn a_private_home_holds_only_swarm_config_and_keeps_codex_state_across_spawns() 
     )
     .expect("tamper with config.toml");
     assert_eq!(
-        homes.prepare(worker, &apart()).expect("prepare again"),
+        homes
+            .prepare(worker, AskForApproval::OnRequest)
+            .expect("prepare again"),
         home
     );
     assert_eq!(entries(&home), ["config.toml", "sessions"]);
@@ -1668,7 +1712,9 @@ fn the_operator_auth_is_copied_refreshed_when_newer_and_dropped_when_gone() {
     let homes = PrivateHomes::new(&scratch.data_dir(), Some(operator));
     let worker = Uuid::new_v4();
 
-    let home = homes.prepare(worker, &apart()).expect("prepare");
+    let home = homes
+        .prepare(worker, AskForApproval::OnRequest)
+        .expect("prepare");
     let copy = home.join("auth.json");
     assert_eq!(
         std::fs::read_to_string(&copy).unwrap(),
@@ -1680,7 +1726,9 @@ fn the_operator_auth_is_copied_refreshed_when_newer_and_dropped_when_gone() {
     // copy is kept.
     std::fs::write(&copy, r#"{"placeholder":2}"#).unwrap();
     set_modified(&copy, modified(&source) + Duration::from_mins(1));
-    homes.prepare(worker, &apart()).expect("prepare");
+    homes
+        .prepare(worker, AskForApproval::OnRequest)
+        .expect("prepare");
     assert_eq!(
         std::fs::read_to_string(&copy).unwrap(),
         r#"{"placeholder":2}"#
@@ -1689,7 +1737,9 @@ fn the_operator_auth_is_copied_refreshed_when_newer_and_dropped_when_gone() {
     // The operator signed in again: the newer source replaces the copy.
     std::fs::write(&source, r#"{"placeholder":3}"#).unwrap();
     set_modified(&source, modified(&copy) + Duration::from_mins(1));
-    homes.prepare(worker, &apart()).expect("prepare");
+    homes
+        .prepare(worker, AskForApproval::OnRequest)
+        .expect("prepare");
     assert_eq!(
         std::fs::read_to_string(&copy).unwrap(),
         r#"{"placeholder":3}"#
@@ -1697,7 +1747,9 @@ fn the_operator_auth_is_copied_refreshed_when_newer_and_dropped_when_gone() {
 
     // The operator signed out: the worker is signed out too.
     std::fs::remove_file(&source).unwrap();
-    homes.prepare(worker, &apart()).expect("prepare");
+    homes
+        .prepare(worker, AskForApproval::OnRequest)
+        .expect("prepare");
     assert_eq!(entries(&home), ["config.toml"]);
 }
 
@@ -1710,7 +1762,9 @@ fn removing_a_private_home_deletes_its_auth_copy_and_a_missing_home_is_ok() {
     std::fs::write(operator.join("auth.json"), r#"{"placeholder":1}"#).expect("write the source");
     let homes = PrivateHomes::new(&scratch.data_dir(), Some(operator));
     let worker = Uuid::new_v4();
-    let home = homes.prepare(worker, &apart()).expect("prepare");
+    let home = homes
+        .prepare(worker, AskForApproval::OnRequest)
+        .expect("prepare");
     std::fs::create_dir_all(home.join("sessions")).expect("create sessions/");
     assert_eq!(entries(&home), ["auth.json", "config.toml", "sessions"]);
 

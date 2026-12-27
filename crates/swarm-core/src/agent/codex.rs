@@ -29,7 +29,8 @@
 //! Codex configuration, `[mcp_servers]` or plugins; only `auth.json` is
 //! copied in, and the Swarm-written `config.toml` turns off Codex's
 //! built-in apps, remote plugins, computer use, the four browser
-//! features and skill MCP-dependency installs. That a
+//! features and skill MCP-dependency installs, and the terminals of commands
+//! where Codex asks about each command (`tier::policy`). That a
 //! private home then lists no MCP server was measured without a login
 //! (`mcpServerStatus/list` on 0.168.0-alpha.1, 2026-11-04, and again on
 //! 0.172.0 and 0.174.0-alpha.15, 2026-12-01, and on 0.180.0 and
@@ -50,12 +51,15 @@
 //!    `-32600 Not initialized` — followed by the `initialized`
 //!    notification.
 //! 2. **Thread.** `thread/start` (or `thread/resume` for
-//!    [`AgentSpawnSpec::resume`]) with `cwd`, the trust tier's
+//!    [`AgentSpawnSpec::resume`]) with the trust tier's
 //!    `approvalPolicy`, `approvalsReviewer` (always `user`) and `sandbox`,
-//!    and `model` only when one was asked for. The response reports the
-//!    policy the server actually applied; anything more permissive than
-//!    requested refuses the session (see
-//!    `verify_effective_policy`). The thread id is the [`SessionKey`].
+//!    and `model` only when one was asked for. Only the resume names the
+//!    folder: `thread/start` would trust its `.codex/` for that, and the
+//!    child runs in it anyway. The response reports the
+//!    policy the server actually applied and the folder it works in; anything
+//!    more permissive than requested, or another folder, refuses the session
+//!    (see `verify_effective_policy` and `verify_folder`). The thread id is the
+//!    [`SessionKey`].
 //!    Codex persists a thread only once it ran a turn: resuming a thread
 //!    that never did fails with the server's `no rollout found` error.
 //! 3. **Turns.** `turn/start {threadId, input}` is acknowledged with the
@@ -171,7 +175,7 @@ use self::protocol::{TurnInterruptParams, TurnStartParams, TurnStartResponse, Us
 use self::reader::{approval_answer, run_reader};
 use self::state::{BlockIndex, Inner, RequestFailure, Settled, Shared, TurnSlot, wait_settled};
 use self::teardown::{abandon_on_drop, end_in_log, teardown};
-use self::tier::{codex_capabilities, parse_trust_tier, requested_model};
+use self::tier::{codex_capabilities, parse_trust_tier, policy, requested_model};
 
 use crate::agent::adapter::{
     AgentAdapter, AgentSession, AgentSessionSnapshot, AgentSpawnSpec, BoxFuture, Capabilities,
@@ -591,8 +595,9 @@ impl AgentAdapter for CodexAdapter {
         let mut argv = prefix;
         argv.push("app-server".to_string());
 
-        let started =
-            start_child(homes, spec.worker_id, program, argv, spec.folder.clone()).await?;
+        let (approval, sandbox) = policy(tier, &spec.folder);
+        let folder = spec.folder.path().to_owned();
+        let started = start_child(homes, spec.worker_id, program, argv, folder, approval).await?;
         let (
             PipedHandle {
                 stdin,
@@ -642,7 +647,7 @@ impl AgentAdapter for CodexAdapter {
 
         let opened = match tokio::time::timeout(
             timeouts.handshake,
-            open_thread(&shared, &spec, tier, model.as_deref()),
+            open_thread(&shared, &spec, (approval, sandbox), model.as_deref()),
         )
         .await
         {

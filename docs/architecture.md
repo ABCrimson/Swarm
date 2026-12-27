@@ -575,15 +575,17 @@ session reach its `Arc<dyn AgentSession>` through the
 - **In the home folder no agent writes without a question** (`agent/work_folder.rs`), nor in a folder that contains
   it (a drive root, `/`, `/home`) or that cannot be compared with it. There Write-Enabled is refused for both providers
   before anything is spawned, and never lowered in silence. Claude Code's Standard asks for every write anyway. Codex's
-  Standard gets the `read-only` sandbox, because `untrusted` with `workspace-write` would trust the home folder as a
-  project and load the `rules/` of your own `~/.codex`, and what the model types into an approved shell is not asked
-  about (`codex/tier.rs` names the sources). On Linux and macOS a command that has to write is then asked about twice:
-  before it runs, and before it runs outside the sandbox. On Windows Codex has no sandbox, because the private
-  `config.toml` names none, so `read-only` stops nothing and the first question is the only one. That is why the
-  `config.toml` of such a worker also turns `unified_exec_tty` off, on every platform: no command gets a terminal that
-  could be typed into after its Allow. The folders are compared as they are on disk, whatever they are called. An adapter
+  Standard gets the `read-only` sandbox, so on Linux and macOS a command that has to write is asked about twice: before
+  it runs, and before it runs outside the sandbox. The folders are compared as they are on disk, whatever they are called. An adapter
   takes its folder only as a `WorkFolder`, so every session, a resumed one too, passes the same check. A worktree that
   Swarm made is not touched by it, nor is a folder below the home folder.
+- **Where Codex asks about every command nothing reaches an allowed one unasked** (`codex/tier.rs` names the sources and
+  what stays). Under `untrusted` the private `config.toml` turns `unified_exec_tty` off: no command gets a terminal that
+  the model could type into after its Allow. The choice hangs on the approval policy that is sent and not on the tier or
+  the folder. In every tier `thread/start` leaves `cwd` out, because Codex trusts the project of a folder that is named
+  there and loads its `.codex/` (`rules/` that let commands run unasked, hooks, MCP servers, settings above the private
+  ones); the child runs in the folder, and the session is refused if the thread answers with another one. On Windows
+  Codex has no sandbox, because the private `config.toml` names none, so the questions are all there is.
 - **Exactly one `agent_turn_settled` for each message**, with its `requestId`. `send_turn` decides who writes
   it. `Ok` means that the session has written it or will, synthesised ("Process Exited Without A Receipt
   (<cause>)", the cause being the known teardown reason or the stderr tail) if the process ends first, or

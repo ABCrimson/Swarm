@@ -1442,12 +1442,12 @@ mod tests {
             .unwrap()
     }
 
-    /// Codex has no writable folder where that would be the home folder, and no
-    /// command there gets a terminal, into which the model could type without a
-    /// question. A folder below it, and one whose name only begins like it, keep
-    /// both tiers and the terminals.
+    /// Codex has no writable folder where that would be the home folder. A folder
+    /// below it, and one whose name only begins like it, keep both tiers. In every
+    /// folder a command has a terminal, into which the model can type without a
+    /// question, only under the policy that does not ask about each command.
     #[tokio::test]
-    async fn test_a_codex_session_around_home_has_no_writable_folder_and_no_terminal() {
+    async fn test_a_codex_session_writes_and_has_terminals_only_where_its_tier_says_so() {
         let (scratch, _scratch_cleanup) = crate::test_support::temp_dir("codex-record");
         let record = scratch.join("wire.jsonl");
         let (ctx, dir, _events) = test_ctx_with_codex(fake_codex_args(&record, "handshake.script"));
@@ -1500,7 +1500,7 @@ mod tests {
             let config = json!({"name": "w", "cwd": folder});
             assert_eq!(
                 policy(&config, "standard").await,
-                is("untrusted", "workspace-write", true),
+                is("untrusted", "workspace-write", false),
                 "{config}"
             );
             assert_eq!(
