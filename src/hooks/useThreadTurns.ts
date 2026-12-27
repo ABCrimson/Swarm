@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { useRecorderFeed } from "#hooks/useRecorderFeed";
 import { appLog } from "#lib/recorder/feed";
 import { foldLog, type Recording, tornAfter } from "#lib/recorder/recording";
@@ -6,6 +6,7 @@ import { ThreadHistory } from "#lib/thread/history";
 import { type ThreadTurn, turnsOf } from "#lib/thread/turns";
 import { type AgentTranscript, useAgentTranscript } from "#store/agent-sessions";
 import { type AnswerState, decisionsIn, useAnswers } from "#store/answers";
+import { noteBeginning } from "#store/beginnings";
 import { tailOf, useHeardThread } from "#store/heard-turns";
 
 export interface ThreadTurns {
@@ -113,6 +114,11 @@ export function useThreadTurns(thread: string): ThreadTurns {
 
   const { recording } = read;
   const isOwn = recording !== state.recording;
+  // The list is made of the shared log, which may lack the beginning. Before the paint, or the
+  // head would stand without its words under the turns.
+  useLayoutEffect(() => {
+    if (recording !== null) noteBeginning(thread, recording);
+  }, [thread, recording]);
   const from = {
     thread,
     recording,

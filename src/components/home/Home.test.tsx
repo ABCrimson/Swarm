@@ -18,6 +18,7 @@ const rows = threadsOf({
   sessions: new Map(),
   sessionsListed: false,
   facts: new Map(),
+  begun: new Map(),
   queued: new Map(),
   running: new Map(),
   streamedAt: new Map(),

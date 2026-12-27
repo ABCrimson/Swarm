@@ -14,6 +14,7 @@ Recorder](recorder.md), whose list of what the log does not say holds here too.
 | `src/components/thread/`, `shell/`, `home/` | What is on screen: the open thread, the frame with its rail, what stands there while nothing is open, and the page that starts a thread. `shell.css` and `rail.css` style all three. |
 | `src/store/answers.ts` | The one place of this view that sends an answer to a provider. |
 | `src/store/compose.ts` | Drafts, the queue of each thread, and the one way a message goes out (`sendNow`). |
+| `src/store/beginnings.ts` | What a thread's own read told of its beginning. |
 | `src/store/thread-facts.ts` | What a person did to a thread: its title, pinned, settled, snoozed, and how far it was read. |
 
 ## One State For Each Thread
@@ -375,8 +376,17 @@ own (`ThreadHistory` in `history.ts`), which pages back through `worker_events` 
   while a fold is under way. A failure names its case, and the same number makes the same case again. It replaces the
   event bus and the reader of the shared log, and it judges neither the words of the page nor its cost: those have
   cases of their own beside the code.
-- **The list is made of the shared log alone.** A row whose state that log cannot tell says "Not Read" (`unheard` in
-  `threads.ts`), also while its thread is open and was read whole by its own reader.
+- **What a thread does now is told by the shared log alone.** A row whose state that log cannot tell says "Not Read"
+  (`unheard` in `threads.ts`), also while its thread is open and was read whole by its own reader.
+- **What a thread is, its own reader may know better** (`beginning.ts`): its name, whether it is a plain terminal, its
+  worktree, repository, branch and first commit, its agent, model and tier, and who started it. The shared log lacks all
+  of that when the thread began before it, and the list of workers forgets a worker that has ended. So what the reader
+  learned is a source of the rows, and the head, the list, the palette and the page that starts a thread say the same.
+  It never outweighs a title that a person gave, the listed worker, the live session or a later model, and it says
+  nothing of the state.
+- **That is kept for as long as the window lives** (`beginnings.ts`), also when the pages of the thread were let go, for
+  the last 1,000 threads that were open. A thread that was never open since the window began has it only from the shared
+  log or from its worker.
 
 ## Who Sends What Waits
 

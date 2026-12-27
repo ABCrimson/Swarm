@@ -92,6 +92,7 @@ function show(log: readonly DomainEvent[], from: number): ReturnType<typeof rend
     sessions: new Map(),
     sessionsListed: false,
     facts: new Map(),
+    begun: new Map(),
     queued: new Map(),
     running: new Map(),
     streamedAt: new Map(),

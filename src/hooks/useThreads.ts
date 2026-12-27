@@ -21,6 +21,7 @@ import {
   openInChats,
   useAnswers,
 } from "#store/answers";
+import { useBeginnings } from "#store/beginnings";
 import { type ThreadQueue, useCompose } from "#store/compose";
 import { useHeardTurns } from "#store/heard-turns";
 import { useThreadFacts } from "#store/thread-facts";
@@ -43,7 +44,7 @@ export interface Threads {
 interface Known
   extends Pick<
     ThreadSources,
-    "recording" | "workers" | "listed" | "sessions" | "facts" | "streamedAt" | "now"
+    "recording" | "workers" | "listed" | "sessions" | "facts" | "begun" | "streamedAt" | "now"
   > {
   readonly heard: ReturnType<typeof useHeardTurns.getState>["threads"];
   readonly queues: ReadonlyMap<string, ThreadQueue>;
@@ -169,6 +170,7 @@ export function useThreads(): Threads {
     listed: useWorkerStore((s) => s.listed),
     sessions: useAgentSessionStore((s) => s.sessions),
     facts: useThreadFacts((s) => s.facts),
+    begun: useBeginnings((s) => s.threads),
     heard: useHeardTurns((s) => s.threads),
     queues: useCompose((s) => s.queues),
     ended: useAgentSessionStore((s) => s.ended),
