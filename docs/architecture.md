@@ -89,7 +89,7 @@ Principles that hold throughout:
 | `crates/swarmd/` | The headless daemon: `auth`, `cli`, `exposure` (the plaintext exposure gate), `ws`, `serve_ui`, `stall` (the HTTP write-stall watch), and per-user service units in `service/`. |
 | `src-tauri/` | `swarm-desktop`, the Tauri shell: `lib.rs`, `startup.rs`, `lifecycle.rs`, `message_box.rs`, `quit_guard.rs`, `attention.rs`, `dialog_grants.rs`, `build.rs` (ACL manifest), `commands/{mod,native,command_list}.rs`, the test-only contract checks `capability_contract.rs`, `config_contract.rs` and `frontend_contract.rs`, `capabilities/default.json`, `tauri.conf.json`. |
 | `src/` | The frontend. `boot.ts` → `main.tsx` → `App.tsx`; `components/`, `hooks/`, `lib/`, `store/`, `pages/`, `workers/elk.worker.ts`, `styles/`, `test/`. |
-| `e2e/` | Playwright specs against the web build; no Tauri backend (the transcript, recorder, thread and rail specs stand one in at the IPC boundary, `e2e/tauri-ipc.ts`), and `serve-ui.spec.ts` and `thread.serve-ui.spec.ts` drive the `--mode web` bundle against a stand-in for the `swarmd` socket (`e2e/swarmd-ws.ts`). Chromium by default locally, WebKit and Firefox as opt-in projects; CI runs the Chromium and WebKit projects with `--shuffle` ([e2e.md](e2e.md)). |
+| `e2e/` | Playwright specs against the web build; no Tauri backend (the transcript, recorder, thread and rail specs stand one in at the IPC boundary, `e2e/tauri-ipc.ts`), and `serve-ui.spec.ts`, `thread.serve-ui.spec.ts` and `thread-history.serve-ui.spec.ts` drive the `--mode web` bundle against a stand-in for the `swarmd` socket (`e2e/swarmd-ws.ts`). Chromium by default locally, WebKit and Firefox as opt-in projects; CI runs the Chromium and WebKit projects with `--shuffle` ([e2e.md](e2e.md)). |
 | `biome-plugins/` | The raw-OKLCH GritQL plugins, their fixtures and `check-raw-oklch.ts` (`pnpm check:raw-oklch`). |
 | `scripts/`, `site/` | The React Compiler gate (`check-react-compiler.ts`), the first screen's weight gate (`check-first-screen.ts`), `sync-reference-repos.ts` (pinned upstream sources into the gitignored `.repos/`) and the documentation site build. |
 | `docs/` | This file, [api.md](api.md), [daemon.md](daemon.md), [adr/](adr/README.md), and the rest. |
@@ -143,7 +143,7 @@ Every handler's logic exists once, in `swarm_core::commands::*`, keyed by name i
 declared `RemotePolicy` ([ADR-0021](adr/0021-command-registry-remote-policy.md)). The desktop shell
 calls `Registry::dispatch`; `swarmd` calls `Registry::dispatch_remote`, which enforces the policy.
 Arguments are one JSON object (omitted or `null` becomes `{}`; anything else is refused). There are
-**38** registry commands, plus **8** native ones that exist only in the desktop shell
+**41** registry commands, plus **8** native ones that exist only in the desktop shell
 (`check_for_updates`, `open_worker_directory`, `send_notification` and the five `store_*` commands
 over the webview's store files; `NATIVE_ONLY`).
 
@@ -757,7 +757,7 @@ with a `StoreError` object.
 **Capabilities** (`capabilities/default.json`, [ADR-0030](adr/0030-tauri-3-alpha-capability-scoped-fs.md)):
 from Tauri core only `core:event:allow-listen`, `core:event:allow-unlisten` and
 `core:webview:allow-internal-toggle-devtools` (the injected inspector shortcut), never `core:default`
-(pinned by `core_grants_are_events_and_the_devtools_shortcut`); one `allow-<command>` grant per app command the frontend calls (42 of the 46; the four registry commands with no frontend caller, `get_session`, `agent_shutdown`, `bus_send` and `bus_list_channels`, get none; nothing else is invocable; pinned by `app_commands_are_granted_one_by_one` against the `NOT_WIRED` list), `dialog:allow-open` and `dialog:allow-save` (no message box), and no `store:` permission (pinned by `no_store_plugin_permission_is_granted`); fs `read-file`, `read-dir`, `stat` and
+(pinned by `core_grants_are_events_and_the_devtools_shortcut`); one `allow-<command>` grant per app command the frontend calls (45 of the 49; the four registry commands with no frontend caller, `get_session`, `agent_shutdown`, `bus_send` and `bus_list_channels`, get none; nothing else is invocable; pinned by `app_commands_are_granted_one_by_one` against the `NOT_WIRED` list), `dialog:allow-open` and `dialog:allow-save` (no message box), and no `store:` permission (pinned by `no_store_plugin_permission_is_granted`); fs `read-file`, `read-dir`, `stat` and
 `write-file` with **no static path scope** (only what the user picks in a dialog), `fs:deny-default` and
 a deny list (app data, `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.config/gh`, `.claude`,
 `.codex`, `.git-credentials`, `.netrc`, `.npmrc`, `.pypirc`, `.cargo/credentials.toml`,

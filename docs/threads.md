@@ -375,6 +375,8 @@ own (`ThreadHistory` in `history.ts`), which pages back through `worker_events` 
   while a fold is under way. A failure names its case, and the same number makes the same case again. It replaces the
   event bus and the reader of the shared log, and it judges neither the words of the page nor its cost: those have
   cases of their own beside the code.
+- **The list is made of the shared log alone.** A row whose state that log cannot tell says "Not Read" (`unheard` in
+  `threads.ts`), also while its thread is open and was read whole by its own reader.
 
 ## Who Sends What Waits
 
