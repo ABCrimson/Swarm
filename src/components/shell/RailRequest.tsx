@@ -39,8 +39,8 @@ function isInSight(foot: Element, list: Element | null): boolean {
   const isAtEnd = list.scrollHeight - list.clientHeight - list.scrollTop < 1;
   const fade = isAtEnd ? 0 : Number.parseFloat(getComputedStyle(list).scrollPaddingBottom) || 0;
   return [...foot.children].every((line) => {
-    // What is only heard has no place, and the line that says that a part is hidden is no part of it.
-    if (line.matches(".sr-only, [data-part-hidden]")) return true;
+    // What is only heard has no place, and a line with nothing to read cannot be hidden.
+    if (line.matches(".sr-only, [data-nothing]")) return true;
     const box = line.getBoundingClientRect();
     return isWhole(box, { top, bottom: bottom - fade }) && isClearAt(line, box, box);
   });
@@ -146,7 +146,8 @@ export function RailRequest({
     if (isWritten) return "Deny Sends The Reason You Wrote. Empty It In The Thread To Allow";
     return isToOpen ? `Read ${count} To Allow` : hold;
   };
-  const why = words();
+  const said = words();
+  const why = isPartHidden && !gone ? "Part Of The Request Is Hidden" : said;
   /**
    * Seen, and not only heard: all but what the button beside Allow says already. The room of an opened text's
    * is kept while there is nothing to say, because a block that changes its size is unarmed again.
@@ -261,7 +262,8 @@ export function RailRequest({
         </div>
         <p
           id={holdId}
-          data-part-hidden={isPartHidden ? "" : undefined}
+          // It has nothing to read also while it says that a part is hidden, or it would hide itself with that.
+          data-nothing={said === "" ? "" : undefined}
           className={!isPlain ? "sr-only" : unread !== null ? "rail-ask-failed" : "rail-ask-why"}
         >
           {why}

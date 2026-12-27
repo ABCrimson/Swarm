@@ -94,6 +94,8 @@ const allow = page.getByRole("button", { name: "Allow Once" });
 const deny = page.getByRole("button", { name: "Deny" });
 const well = page.getByRole("region", { name: /^The Exact Command/ });
 const live = "false";
+/** The line under the buttons. */
+const HOLD = ".rail-ask-acts + p";
 const answers = () =>
   vi.mocked(agentPermissionRespond).mock.calls.map(([, , decision]) => decision);
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -302,6 +304,72 @@ function isOnTheGlass(words: Element): boolean {
     )
   );
 }
+
+/** Makes the list so low that the line under the buttons lies in the fade at its edge, and the buttons do not. */
+function putHoldInFade(): Element {
+  const [list, hold] = [host.querySelector<HTMLElement>(".rail-list"), host.querySelector(HOLD)];
+  if (list === null || hold === null) throw new Error("The rail has no list");
+  const down = hold.getBoundingClientRect().bottom - list.getBoundingClientRect().top;
+  list.insertAdjacentHTML("beforeend", '<div style="block-size: 900px"></div>');
+  const fade = Number.parseFloat(getComputedStyle(list).scrollPaddingBottom);
+  list.style.cssText = `block-size: ${Math.round(down + fade - 8)}px; flex: none`;
+  return hold;
+}
+/** Each change of that line in half a second. */
+async function changesOf(hold: Element): Promise<readonly string[]> {
+  const seen: string[] = [];
+  const watch = new MutationObserver((all) => {
+    for (const { type } of all) seen.push(`${type}: ${hold.textContent}`);
+  });
+  watch.observe(hold, { attributes: true, childList: true, characterData: true, subtree: true });
+  await pause(500);
+  watch.disconnect();
+  return seen;
+}
+
+it("allows an opened text whose line under the buttons lies in the fade and says nothing", async () => {
+  mount("echo a\necho b");
+  await expect.element(deny).toHaveAttribute("aria-disabled", live);
+  await page.getByRole("button", { name: "Read 2 Lines" }).click();
+  await expect.element(allow).toHaveAttribute("aria-disabled", live);
+  const hold = putHoldInFade();
+  await pause(700);
+  expect(await changesOf(hold)).toEqual([]);
+  expect(hold.textContent).toBe("");
+  await expect.element(allow).toHaveAttribute("aria-disabled", live);
+});
+
+it("holds Allow while the line that says how many were scrolled past lies in the fade, and brings it back", async () => {
+  mount(Array.from({ length: 30 }, (_, line) => `echo ${line}`).join("\n"));
+  await expect.element(deny).toHaveAttribute("aria-disabled", live);
+  await page.getByRole("button", { name: "Read 30 Lines" }).click();
+  await pause(1300);
+  well.element().scrollTop = well.element().scrollHeight;
+  await expect.element(page.getByText(/^You Scrolled Past \d+ Lines$/)).toBeVisible();
+  await expect.element(allow).toHaveAttribute("aria-disabled", live);
+  const hold = putHoldInFade();
+  await pause(700);
+  expect(await changesOf(hold)).toEqual([]);
+  expect(hold).toHaveTextContent("Part Of The Request Is Hidden");
+  await expect.element(allow).toHaveAttribute("aria-disabled", "true");
+  const button = allow.element();
+  if (button instanceof HTMLElement) button.focus({ preventScroll: true });
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText(/^You Scrolled Past \d+ Lines$/)).toBeVisible();
+  expect(isOnTheGlass(hold)).toBe(true);
+  expect(answers()).toEqual([]);
+});
+
+it("keeps the line still that says what a written reason does, while it lies in the fade", async () => {
+  const words = "Deny Sends The Reason You Wrote. Empty It In The Thread To Allow";
+  useAnswers.getState().write(known, "Not on this machine");
+  mount("pnpm test");
+  await expect.element(deny).toHaveAttribute("aria-disabled", live);
+  const hold = putHoldInFade();
+  await pause(700);
+  expect(await changesOf(hold)).toEqual([]);
+  expect(hold).toHaveTextContent(words);
+});
 
 it.for([
   ["the rail", 264, 1],

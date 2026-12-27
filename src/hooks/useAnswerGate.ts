@@ -169,9 +169,9 @@ export interface AnswerGate {
   readonly allows: boolean;
   /** Whether what is left before Allow is to read: the text is here, and its first or its last line is not on the glass. */
   readonly toRead: boolean;
-  /** Whether Allow is held because what is read beside the text is not all on the glass (`isClear`). */
+  /** Whether Allow is held only because what is read beside the text is not all on the glass (`isClear`). The block says it. */
   readonly isPartHidden: boolean;
-  /** Why Allow is held, or what was scrolled past; empty while nothing is to be said. */
+  /** Any other reason why Allow is held, or what was scrolled past; empty while nothing is to be said. */
   readonly hold: string;
   /** Why it is denied, as far as it is written; null while nobody asked to say so. It goes out with a denial from any block. */
   readonly whyNot: string | null;
@@ -388,7 +388,7 @@ export function useAnswerGate(
     held.pause();
   };
 
-  const isPartHidden = seen && beside === "hidden";
+  const isPartHidden = seen && beside === "hidden" && unsaid === null && !isWritten;
   const holds = (): string => {
     if (unsaid !== null) return `It Does Not Say What It Would ${unsaid}`;
     if (evidence === null && failure !== null) return "";
@@ -399,7 +399,7 @@ export function useAnswerGate(
         : "Allow Waits Until The Log Holds This Request";
     }
     if (!known) return "";
-    if (seen) return isPartHidden ? "Part Of The Request Is Hidden" : pastOf(rows.passed);
+    if (seen) return pastOf(rows.passed);
     if (stuck !== null) return holdOf(what, stuck, "End");
     return shown ? holdOf(what, start.at, "Start") : holdOf(what, at, "End");
   };
