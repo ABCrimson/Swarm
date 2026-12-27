@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useRecorderFeed } from "#hooks/useRecorderFeed";
 import { appLog } from "#lib/recorder/feed";
 import { foldLog, type Recording, tornAfter } from "#lib/recorder/recording";
+import { type HistoryState, ThreadHistory } from "#lib/thread/history";
 import { type ThreadTurn, turnsOf } from "#lib/thread/turns";
 import { type AgentTranscript, useAgentTranscript } from "#store/agent-sessions";
 import { type AnswerState, decisionsIn, useAnswers } from "#store/answers";
@@ -9,6 +10,8 @@ import { tailOf, useHeardThread } from "#store/heard-turns";
 
 export interface ThreadTurns {
   readonly turns: readonly ThreadTurn[];
+  /** What the turns are made of: the swarm-wide recording, or this thread's own when that one lacks its beginning. */
+  readonly recording: Recording | null;
   /** Whether turns before the first one here may exist and can be loaded. */
   readonly earlier: boolean;
   readonly loadingEarlier: boolean;
@@ -37,6 +40,8 @@ interface Built {
 }
 
 const NONE: readonly ThreadTurn[] = [];
+const nobody = () => () => {};
+const nothing = (): HistoryState | null => null;
 
 /** What stands for the log until it is read: nothing, since this module was loaded. */
 const NO_EVENTS = foldLog([], Date.now());
@@ -69,11 +74,24 @@ const alike = (a: Built, b: Omit<Built, "turns">): boolean =>
  */
 export function useThreadTurns(thread: string): ThreadTurns {
   const { state, retry, loadEarlier } = useRecorderFeed(appLog);
-  const { recording } = state;
+  const spawnOf = (of: Recording | null) => of?.lanes.get(thread)?.spawn ?? null;
+  const lacks =
+    state.recording !== null && state.earlier !== null && spawnOf(state.recording) === null;
+  // Its own reader starts when the swarm-wide log lacks the thread's beginning, and stays while
+  // the thread is shown: the turns it brought do not leave when the shared log catches up.
+  const [own, setOwn] = useState<{ thread: string; history: ThreadHistory } | null>(null);
+  if (lacks && own?.thread !== thread) setOwn({ thread, history: new ThreadHistory(thread) });
+  const history = own?.thread === thread ? own.history : null;
+  const read = useSyncExternalStore(history?.subscribe ?? nobody, history?.getState ?? nothing);
+  // Until it has read its first page, what the shared log holds stands. From a server that
+  // cannot read one thread, and when the reading failed, the shared log is all there is.
+  const mine = read?.status === "ready" ? read : null;
+
+  const recording = mine?.recording ?? state.recording;
   const from = {
     thread,
     recording,
-    unread: recording === null || state.status === "failed",
+    unread: mine === null && (recording === null || state.status === "failed"),
     transcript: useAgentTranscript(thread),
     heard: useHeardThread(thread),
     answers: useAnswers((s) => s.answers),
@@ -84,17 +102,25 @@ export function useThreadTurns(thread: string): ThreadTurns {
   const current = alike(known, from) ? known : build(from, known);
   if (current !== known) setKnown(current);
 
-  const spawn = recording?.lanes.get(thread)?.spawn ?? null;
+  const spawn = spawnOf(recording);
+  const { earlier, loadingEarlier, earlierError } = mine ?? {
+    ...state,
+    earlier: state.earlier !== null,
+  };
   return {
     turns: current.turns,
-    earlier: state.earlier !== null && spawn === null,
-    loadingEarlier: state.loadingEarlier,
-    earlierError: state.earlierError,
-    loadEarlier,
+    recording,
+    earlier: earlier && spawn === null,
+    loadingEarlier: loadingEarlier || read?.status === "loading",
+    earlierError: earlierError ?? read?.error ?? null,
+    loadEarlier: mine === null || history === null ? loadEarlier : history.loadEarlier,
     loading: state.status === "loading",
     error: state.error,
     // What could not be read before the thread began is not its loss.
     torn: recording !== null && tornAfter(recording, spawn ?? -1),
-    retry,
+    retry: () => {
+      retry();
+      history?.retry();
+    },
   };
 }

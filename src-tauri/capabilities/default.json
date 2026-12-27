@@ -42,6 +42,7 @@
     "allow-write-file",
     "allow-get-metrics",
     "allow-events-since",
+    "allow-worker-events",
     "allow-startup-notices",
     "allow-check-for-updates",
     "allow-send-notification",
