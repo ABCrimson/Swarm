@@ -2563,12 +2563,21 @@ mod tests {
         let path = git_in(&t.wt, &["rev-parse", "--git-path", "index"]).stdout_trimmed();
         std::fs::write(t.wt.join(path), index).unwrap();
         t.base = git_in(&t.wt, &["rev-parse", "HEAD"]).stdout_trimmed();
-        let at = Instant::now();
-        assert_eq!(
-            not_compared(&t),
-            [format!("{name} (A Submodule, With A History Of Its Own)")]
+        // A look that begins anew at each folder takes over 8 s here. A busy
+        // machine can hold one read for that long, but not each of three.
+        let mut took = Vec::new();
+        while took.len() < 3 && took.iter().all(|one| *one >= Duration::from_secs(4)) {
+            let at = Instant::now();
+            assert_eq!(
+                not_compared(&t),
+                [format!("{name} (A Submodule, With A History Of Its Own)")]
+            );
+            took.push(at.elapsed());
+        }
+        assert!(
+            took.iter().min() < Some(&Duration::from_secs(4)),
+            "{took:?}"
         );
-        assert!(at.elapsed() < Duration::from_secs(4), "{:?}", at.elapsed());
     }
 
     /// An index with no more than the entry of a folder, `z/`, that is `tree`.
