@@ -279,6 +279,14 @@ const markOf = (row: Element): number => {
   const middle = from + Number.parseFloat(marginBlockStart) + Number.parseFloat(height) / 2;
   return middle - tile().getBoundingClientRect().top;
 };
+/** Where the ring of a row that is pointed at begins, with its stroke. */
+const ringOf = (row: Element): { readonly left: number; readonly top: number } => {
+  const box = row.matches(".step") ? (row.querySelector(".step-line") ?? row) : row;
+  const { outlineOffset, outlineWidth } = getComputedStyle(box);
+  const out = Number.parseFloat(outlineOffset) + Number.parseFloat(outlineWidth);
+  const { left, top } = box.getBoundingClientRect();
+  return { left: left - out, top: top - out };
+};
 /** Every painted line of words in the tile, but for those of the slider. */
 function wordsOf(within: Element): readonly DOMRect[] {
   const range = document.createRange();
@@ -385,6 +393,71 @@ describe("the record as a slider", () => {
       }
     }
     expect(kinds.size).toBeGreaterThan(2);
+  });
+
+  it.each([
+    [1440, 900],
+    [900, 700],
+  ])(
+    "says the moment between its own ring and that of the row, at %i px",
+    async (width, height) => {
+      await page.viewport(width, height);
+      await open(rowOf("invoice-pdf"));
+      find(".turn-row[data-last] button.fold").click();
+      await frames(20);
+      await userEvent.keyboard("{Shift}");
+      slider().focus();
+      const ring = getComputedStyle(slider(), "::after");
+      const inner = slider().getBoundingClientRect().left + Number.parseFloat(ring.width);
+      expect(ring.outlineStyle).toBe("solid");
+      const { places } = placesIn(tile(), marks);
+      const kinds = new Set<string>();
+      for (const { row, y } of places) {
+        if (row === null) continue;
+        await hover(y);
+        await expect.poll(() => tile().querySelector("[data-lined]")).toBe(row);
+        const tip = find(".spine-tip");
+        if (tip.matches("[data-words]")) continue;
+        const { left, right } = tip.getBoundingClientRect();
+        kinds.add(row.className);
+        expect(left, row.className).toBeGreaterThanOrEqual(inner);
+        expect(ringOf(row).left - right, row.className).toBeGreaterThanOrEqual(4);
+      }
+      expect([...kinds]).toEqual(expect.arrayContaining(["fold", "md", "prompt", "step"]));
+    },
+  );
+
+  it("says it on the ring of the row where a thread has no gutter", async () => {
+    await page.viewport(390, 844);
+    await open(rowOf("invoice-pdf"));
+    find(".turn-row[data-last] button.fold").click();
+    await frames(20);
+    const { places } = placesIn(tile(), marks);
+    const kinds = new Set<string>();
+    for (const { row, y } of places) {
+      if (row === null || row.getBoundingClientRect().top < log().getBoundingClientRect().top)
+        continue;
+      await hover(y);
+      await expect.poll(() => tile().querySelector("[data-lined]")).toBe(row);
+      const tip = find(".spine-tip");
+      if (tip.matches("[data-words]")) continue;
+      const { top, height } = tip.getBoundingClientRect();
+      kinds.add(row.className);
+      expect(Math.abs(top + height / 2 - ringOf(row).top - 0.5), row.className).toBeLessThan(0.75);
+    }
+    expect(kinds.size).toBeGreaterThan(2);
+  });
+
+  it("draws the mark of an answer as a square, also on a phone", async () => {
+    for (const width of [1440, 390]) {
+      await page.viewport(width, 844);
+      await open(rowOf("invoice-pdf"));
+      const { width: across, height } = getComputedStyle(
+        find('.answer > [data-mark="answer"]'),
+        "::before",
+      );
+      expect([across, height]).toEqual(["3px", "3px"]);
+    }
   });
 
   it("rings the first and the last row of a turn whole", async () => {

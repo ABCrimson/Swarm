@@ -35,9 +35,9 @@ function Tip({
   const says = free !== null && free.width >= ROOM_FOR_WORDS;
   const { top, right, height } = row.getBoundingClientRect();
   const frame = tile.getBoundingClientRect();
-  const ring = top - frame.top;
+  const from = top - frame.top;
   // The marks of a fold stand over and under its line, and the words stand on it.
-  const level = Math.min(says ? ring + height / 2 : y, floor - LINE_HEIGHT);
+  const level = Math.min(says ? from + height / 2 : y, floor - LINE_HEIGHT);
   const at = clockSeconds(mark.at);
   return says ? (
     <p
@@ -52,10 +52,10 @@ function Tip({
     <p
       className="spine-tip"
       aria-hidden="true"
-      // Where the ring of the row begins, and how far from the tile's right edge it ends (spine.css).
+      // The middle of the ring's upper line, and how far from the tile's right edge the row ends (spine.css).
       style={{
         "--y": `${level}px`,
-        "--ring": `${ring}px`,
+        "--ring": `${from + (row.matches(".step") ? 0.5 : -2.5)}px`,
         "--end": `${frame.right - right}px`,
       }}
     >

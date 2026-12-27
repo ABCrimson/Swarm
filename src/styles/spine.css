@@ -140,8 +140,13 @@
     --thick: 2px;
   }
 
+  /* A square on a phone too, where the others are shorter. */
   [data-mark="answer"] {
     --thick: 3px;
+
+    &:not([data-picked]) {
+      --scale: 1;
+    }
   }
 
   [data-mark="failure"] {
@@ -248,8 +253,23 @@
     outline-offset: 2px;
   }
 
+  /* A line reaches 8 px into the gutter, where the time stands now. Its ring begins where that of an
+     answer does, 3 px before the words, which stay in their place. */
+  .fold[data-lined] {
+    width: calc(100% + 8px);
+    margin-inline-start: 0;
+    padding-inline-start: 0;
+  }
+
   .step[data-lined] > .step-line {
+    width: calc(100% + 11px);
+    margin-inline-start: -3px;
+    padding-inline-start: 3px;
     outline-offset: -1px;
+  }
+
+  .step[data-picked][data-lined] > .step-line {
+    box-shadow: -5px 0 var(--color-surface-1);
   }
 
   /* From the event back to the message that led to it, while Why is open. */
@@ -307,9 +327,20 @@
     user-select: none;
     -webkit-user-select: none;
 
+    /* Its ring leaves the gutter to the time beside it (`.spine-tip`). */
     &:focus-visible {
-      border-radius: 6px;
-      outline-offset: -2px;
+      outline: none;
+
+      &::after {
+        position: absolute;
+        inset-block: 0;
+        inset-inline-start: 0;
+        width: min(24px, 100%);
+        border-radius: 6px;
+        outline: 2px solid var(--color-plasma);
+        outline-offset: -2px;
+        content: "";
+      }
     }
   }
 
@@ -370,10 +401,11 @@
     }
   }
 
-  /* The moment stands in the gutter beside its row, over the time of a message, and on no word. */
+  /* The moment stands in the gutter beside its row, over the time of a message, and on no word. It
+     ends 5 px before the ring of the row, which begins at 73, and begins after that of the slider. */
   .spine-tip {
     top: var(--y);
-    left: 26px;
+    right: calc(100% - 68px);
     translate: 0 -50%;
     background: var(--color-void);
     color: var(--color-fg);
@@ -384,6 +416,7 @@
 
     /* In the free middle of a fold's line it says the words too. */
     &[data-words] {
+      right: auto;
       padding: 0 8px;
       overflow: hidden;
       border-radius: 4px;
@@ -398,7 +431,6 @@
     .spine-tip:not([data-words]) {
       top: min(var(--ring), var(--y));
       right: calc(var(--end) + 8px);
-      left: auto;
       padding: 0 4px;
       line-height: 14px;
     }
