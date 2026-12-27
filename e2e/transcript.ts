@@ -60,15 +60,25 @@ export async function answerRequest(request: Locator, answer: "Allow" | "Deny"):
   await page.mouse.click(x + width / 2, y + height / 2);
 }
 
-/** Scrolls the head of `request`, and then the end of its arguments, into view, and stays at each. */
+/**
+ * Scrolls the head of `request`, and then the end of its arguments, into view, and stays at each.
+ * Goes over it again while the request itself says that a part of it was not read: a browser that
+ * draws one frame a second has not counted a part that was there for `READ_MS`.
+ */
 export async function readRequest(request: Locator): Promise<void> {
-  for (const [part, block] of [
-    [request, "start"],
-    [request.getByRole("definition").last(), "end"],
-  ] as const) {
-    await part.evaluate((element, to) => element.scrollIntoView({ block: to }), block);
-    await request.page().waitForTimeout(READ_MS);
-  }
+  const unread = request
+    .getByText(/^Allow Is Off Until You Have Scrolled/)
+    .filter({ visible: true });
+  await expect(async () => {
+    for (const [part, block] of [
+      [request, "start"],
+      [request.getByRole("definition").last(), "end"],
+    ] as const) {
+      await part.evaluate((element, to) => element.scrollIntoView({ block: to }), block);
+      await request.page().waitForTimeout(READ_MS);
+    }
+    expect(await unread.count()).toBe(0);
+  }).toPass();
 }
 
 /**

@@ -54,6 +54,8 @@ const PAGE_LIMIT = 5000;
 interface IpcProbe {
   readonly calls: Array<{ cmd: string; args: unknown }>;
   emit(event: string, payload: unknown): void;
+  /** Whether the app listens on `event`. */
+  isHeard(event: string): boolean;
 }
 
 declare global {
@@ -153,6 +155,8 @@ export async function installTauriIpc(page: Page, script: IpcScript = {}): Promi
               callbacks.get(id)?.({ event, id, payload });
             }
           },
+          isHeard: (event: string): boolean =>
+            [...(listeners.get(event) ?? [])].some((id) => callbacks.has(id)),
         } satisfies IpcProbe,
       });
     },
@@ -173,8 +177,13 @@ export async function ipcCalls(page: Page, cmd: string): Promise<unknown[]> {
   );
 }
 
-/** Delivers `events` on `swarm://events`, in order, in one task (as one IPC batch would). */
+/**
+ * Delivers `events` on `swarm://events`, in order, in one task (as one IPC batch would), once the
+ * app listens there. The page's heading can be on screen before that, and what nobody hears is
+ * lost: a real backend would still name the worker in `list_workers`, which answers `[]` here.
+ */
 export async function emitEvents(page: Page, events: readonly DomainEventFrame[]): Promise<void> {
+  await page.waitForFunction(() => window.__swarmIpc?.isHeard("swarm://events"));
   await page.evaluate((frames) => {
     for (const frame of frames) window.__swarmIpc?.emit("swarm://events", frame);
   }, events);
