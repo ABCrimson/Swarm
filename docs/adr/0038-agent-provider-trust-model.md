@@ -251,5 +251,12 @@ ways led past that question, read in the sources of 0.180.0 and 0.181.0-alpha.18
   session whose thread reports another one. Marking the project `untrusted` was rejected: Codex then does not read its
   `AGENTS.md` either.
 
+A Codex that does not know `unified_exec_tty` ignores it in silence. The key came with 0.154.0-alpha.4, so SWARM drives
+Codex 0.154.0 and newer: the first stable release whose sources refuse a terminal and close every other input. The
+version is the one that the running server states in its answer to `initialize`, because `codex --version` can find another
+program. An older server, and one whose version cannot be read, gets no session, before it hears of a thread. The probe
+starts a server of its own for this (in a private home with no login, with Codex's plugins off so that it downloads
+nothing), so the page that starts a thread says so before Start.
+
 Codex's Windows sandbox that needs no administrator (`[windows] sandbox = "unelevated"`) stays off until it is
 proven on real machines. What that takes, and what stays open, is in `crates/swarm-core/src/agent/codex/tier.rs`.

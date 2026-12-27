@@ -55,7 +55,7 @@ against a live 0.156.1 server (no model turns):
   Capabilities say so. `native_cost` is `false`: usage is token counts, never a dollar figure.
 - Shutdown closes stdin, which app-server treats as a request to exit; the child is killed only after a
   grace period. Bounds: handshake 30 s, turn acknowledgement 30 s, other requests 10 s, interrupt
-  settle 10 s, graceful exit 1 s, probe 5 s per subprocess. Both shells give an app close 2.5 s, and
+  settle 10 s, graceful exit 1 s, probe 5 s per CLI call and 15 s for the server it asks for its version. Both shells give an app close 2.5 s, and
   the grace leaves room in that for the kill, the last output and the settle of a Codex that hangs (where
   the kill takes longer, on a busy host, the close itself settles the turn, see
   [ADR-0040](0040-kill-stops-the-session-first.md));
@@ -64,6 +64,9 @@ against a live 0.156.1 server (no model turns):
 
 ## Consequences
 
+- A server older than 0.154.0, or one whose version cannot be read, is refused after `initialize` and before
+  `thread/start`: it does not know the configuration key that a worker's private home relies on
+  ([ADR-0038](0038-agent-provider-trust-model.md)).
 - The adapter is tied to a verified server release (`VERIFIED_CODEX_VERSION`, 0.181.0-alpha.18 since the
   amendment below); serde ignores fields it does not read, so a newer server that only adds fields stays
   compatible.

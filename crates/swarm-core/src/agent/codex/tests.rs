@@ -62,6 +62,7 @@ fn test_timeouts() -> Timeouts {
         interrupt_settle: WAIT,
         graceful_exit: Duration::from_secs(5),
         probe: WAIT,
+        probe_handshake: WAIT,
     }
 }
 
@@ -143,6 +144,20 @@ impl Harness {
             timeouts,
             scratch,
         )
+    }
+
+    /// A harness whose server says that it is `version` (an empty one: says
+    /// none), whatever `codex --version` prints.
+    fn stating(version: &str) -> Self {
+        let mut h = Self::new("handshake.script");
+        let stated = ["--server-version".to_owned(), version.to_owned()];
+        h.adapter.extra_prefix_args.extend(stated);
+        h
+    }
+
+    /// The folders of the private homes there are.
+    fn homes(&self) -> Vec<String> {
+        entries(&self.scratch.data_dir().join(HOMES_DIR))
     }
 
     /// A harness whose adapter runs the fake with `script` through its npm
@@ -1177,7 +1192,7 @@ async fn a_spawn_dropped_while_its_child_starts_stops_the_child() {
         h.worker_id,
         "node".to_owned(),
         argv,
-        h.scratch.path().display().to_string(),
+        Some(h.scratch.path().display().to_string()),
         AskForApproval::Untrusted,
     ));
 
@@ -1224,7 +1239,7 @@ async fn an_unclaimed_child_dropped_during_runtime_shutdown_is_still_killed() {
         h.worker_id,
         "node".to_owned(),
         argv,
-        h.scratch.path().display().to_string(),
+        Some(h.scratch.path().display().to_string()),
         AskForApproval::Untrusted,
     )
     .await
@@ -6201,6 +6216,123 @@ async fn probe_reports_a_non_executable_binary_as_not_startable() {
             .is_some_and(|d| d.starts_with("Codex CLI Could Not Be Started")),
         "{report:?}"
     );
+}
+
+/// The version is the one that the server states, not the one of `codex --version`,
+/// which is new enough here. The same words refuse New Thread and the start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_codex_that_is_too_old_or_says_no_version_gets_no_session() {
+    for (stated, found) in [
+        ("0.153.4", "The Codex It Found Is 0.153.4."),
+        ("0.154.0-alpha.4", "The Codex It Found Is 0.154.0-alpha.4."),
+        ("0.0.0", "The Codex It Found Is 0.0.0."),
+        ("", "The Codex It Found Does Not Say Its Version."),
+        ("dev", "The Codex It Found Does Not Say Its Version."),
+    ] {
+        let h = Harness::stating(stated);
+        let report = h.adapter.probe().await.expect("probe");
+        assert!(!report.available, "{stated}: {report:?}");
+        let says = found
+            .contains(" Is ")
+            .then(|| format!("codex-cli {stated}"));
+        assert_eq!(report.version, says);
+        let words = report.detail.expect("the reason");
+        assert!(words.contains(found), "{words}");
+        assert!(words.contains("Needs Codex 0.154.0 Or Newer"), "{words}");
+        assert!(
+            words.contains("`npm install -g @openai/codex@latest`"),
+            "{words}"
+        );
+
+        for resume in [None, Some(THREAD)] {
+            let before = h.wire().len();
+            let error = h
+                .adapter
+                .spawn(h.spec(None, None, resume))
+                .await
+                .err()
+                .expect("spawn must fail");
+            assert_matches!(error, AppError::Ai(message) if message == words);
+            let wire = h.wire().split_off(before);
+            assert_eq!(wire.len(), 1, "{stated}: nothing after it: {wire:?}");
+            assert_eq!(wire[0]["method"], "initialize");
+        }
+        h.flush().await;
+        assert!(h.events().is_empty());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_floor_and_everything_later_gets_a_session() {
+    for stated in ["0.154.0", "0.155.0-alpha.1", "0.181.0-alpha.18", "1.0.0"] {
+        let h = Harness::stating(stated);
+        let report = h.adapter.probe().await.expect("probe");
+        assert!(report.available, "{stated}: {report:?}");
+        assert_eq!(report.version, Some(format!("codex-cli {stated}")));
+        let session = h.spawn().await;
+        session.shutdown().await.expect("shutdown");
+    }
+}
+
+/// The probe asks a server of its own: with Swarm's configuration, without the
+/// operator's login, outside every project and without a download, and nothing of it
+/// stays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_probe_asks_a_server_that_it_removes_again() {
+    let mut h = Harness::new("handshake.script");
+    let operator = h.scratch.path().join("operator-codex");
+    std::fs::create_dir_all(&operator).expect("create the operator home");
+    // A placeholder, never a credential.
+    std::fs::write(operator.join("auth.json"), r#"{"placeholder":1}"#).expect("write the source");
+    h.adapter.homes = Some(PrivateHomes::new(&h.scratch.data_dir(), Some(operator)));
+    let report = h.adapter.probe().await.expect("probe");
+    assert!(report.available, "{report:?}");
+    let record = h.record();
+    let started = &record[0];
+    assert_eq!(started["codexHomeEntries"], json!(["config.toml"]));
+    assert_eq!(started["config"], json!(["features.plugins=false"]));
+    let home = started["codexHome"].as_str().expect("a home");
+    assert_eq!(started["cwd"], home, "it runs in its home");
+    assert_eq!(h.wire().len(), 1, "`initialize` and nothing else");
+    assert_eq!(record.last(), Some(&json!({ "fake": "stdin-eof" })));
+    assert_eq!(h.homes(), [] as [String; 0]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_that_does_not_answer_makes_codex_unavailable() {
+    let timeouts = Timeouts {
+        probe_handshake: Duration::from_secs(2),
+        ..test_timeouts()
+    };
+    for (script, why) in [
+        ("handshake_hang.script", "within 2s"),
+        ("stderr_then_exit.script", "exited before answering"),
+    ] {
+        let h = Harness::with_timeouts(script, timeouts);
+        let report = h.adapter.probe().await.expect("probe");
+        assert!(!report.available, "{report:?}");
+        assert_eq!(report.version.as_deref(), Some("codex-cli 0.156.1"));
+        let detail = report.detail.expect("the reason");
+        assert!(detail.starts_with("Codex Did Not Start: "), "{detail}");
+        assert!(detail.contains(why), "{detail}");
+        assert_eq!(h.homes(), [] as [String; 0]);
+    }
+}
+
+/// Whoever asked may be gone before the answer: the server and its home go all the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_probe_that_nobody_waits_for_leaves_nothing() {
+    let h = Harness::new("handshake.script");
+    let homes = h.scratch.data_dir().join(HOMES_DIR);
+    tokio::select! {
+        report = h.adapter.probe() => panic!("node takes longer to start: {report:?}"),
+        () = wait_for("the home of the server", || homes.is_dir().then_some(())) => {}
+    }
+    wait_for("the end of the server", || {
+        let ended = h.record().last() == Some(&json!({ "fake": "stdin-eof" }));
+        (ended && h.homes().is_empty()).then_some(())
+    })
+    .await;
 }
 
 // ── Working directory and binary resolution ──────────────────────────

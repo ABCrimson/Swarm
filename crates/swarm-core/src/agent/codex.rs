@@ -8,7 +8,8 @@
 //! generates (`codex app-server generate-json-schema`); every method name
 //! they use is present in the schemas of 0.180.0 (npm `latest` on
 //! 2026-12-25) and 0.181.0-alpha.18, checked in under
-//! `tests/fixtures/codex/schema/` and tested against both. The
+//! `tests/fixtures/codex/schema/` and tested against both. The oldest Codex
+//! it drives is `floor::MIN_VERSION`. The
 //! handshake, thread-open, resume, interrupt and stdin-EOF behavior below
 //! was checked against live 0.180.0 and 0.181.0-alpha.18 servers on
 //! 2026-12-25 (no model turns). Turn and item notifications come from the
@@ -17,7 +18,8 @@
 //! 0.156.1's frames.
 //!
 //! The wire types live in `protocol`; the trust-tier mapping and the child's
-//! environment in `tier`, each worker's private `CODEX_HOME` in `home`,
+//! environment in `tier`, the oldest version it drives in `floor`,
+//! each worker's private `CODEX_HOME` in `home`,
 //! the child process and handshake in `process`, the shared session state
 //! in `state`, teardown in `teardown` and the reader task's line handlers
 //! in `reader`; this file holds the constants, the adapter and the session.
@@ -49,7 +51,9 @@
 //! 1. **Handshake.** `initialize` (client info + capabilities) must be the
 //!    connection's first request — the server answers anything else with
 //!    `-32600 Not initialized` — followed by the `initialized`
-//!    notification.
+//!    notification. Its answer states the server's version, and one that is
+//!    older than `floor` allows, or states none, is refused there. The probe
+//!    asks a server of its own the same.
 //! 2. **Thread.** `thread/start` (or `thread/resume` for
 //!    [`AgentSpawnSpec::resume`]) with the trust tier's
 //!    `approvalPolicy`, `approvalsReviewer` (always `user`) and `sandbox`,
@@ -146,6 +150,7 @@
 //! can put them on the wire, and `parse_trust_tier` fails closed on
 //! every token outside SWARM's three tiers.
 
+mod floor;
 pub(crate) mod home;
 mod process;
 mod protocol;
@@ -168,10 +173,12 @@ use uuid::Uuid;
 
 use self::home::PrivateHomes;
 use self::process::{
-    ProbeFailure, first_line, open_thread, resolve_program, run_cli, start_child,
+    ProbeFailure, first_line, initialize, open_thread, resolve_program, run_cli, start_child,
     start_stdin_writer,
 };
-use self::protocol::{TurnInterruptParams, TurnStartParams, TurnStartResponse, UserInput, method};
+use self::protocol::{
+    AskForApproval, TurnInterruptParams, TurnStartParams, TurnStartResponse, UserInput, method,
+};
 use self::reader::{approval_answer, run_reader};
 use self::state::{BlockIndex, Inner, RequestFailure, Settled, Shared, TurnSlot, wait_settled};
 use self::teardown::{abandon_on_drop, end_in_log, teardown};
@@ -234,8 +241,12 @@ struct Timeouts {
     /// `teardown`) and its turn settled, unless the host is so busy that the
     /// kill takes longer: then [`AgentSession::end_in_log`] ends the turn.
     graceful_exit: Duration,
-    /// Each [`CodexAdapter::probe`] subprocess.
+    /// Each CLI call of [`CodexAdapter::probe`].
     probe: Duration,
+    /// The probe's wait for its own server to start and to say its version.
+    /// Stopping that server comes on top, up to [`Self::graceful_exit`] and the
+    /// kill.
+    probe_handshake: Duration,
 }
 
 impl Timeouts {
@@ -249,11 +260,13 @@ impl Timeouts {
         // host (2026-12-26).
         graceful_exit: Duration::from_secs(1),
         probe: Duration::from_secs(5),
+        probe_handshake: Duration::from_secs(15),
     };
 }
 
 /// The `codex` CLI adapter: one instance drives every Codex worker, each
 /// [`CodexSession`] it spawns owns one `codex app-server` child.
+#[derive(Clone)]
 pub struct CodexAdapter {
     sink: EventSink,
     binary: String,
@@ -385,6 +398,111 @@ impl CodexAdapter {
         }
     }
 
+    /// Starts `codex overrides... app-server` for `worker_id` in `cwd` (`None`: in its
+    /// private home) and gives it its writer and its reader. Nothing has been said to
+    /// it yet.
+    ///
+    /// The child must never outlive a start that failed, nor a future that was dropped
+    /// meanwhile, as a kill that abandons the attach drops it: the guard kills the
+    /// child's tree at once. Whoever takes the session over dismisses it. The teardown
+    /// is quiet for a session that was never announced.
+    async fn connect(
+        &self,
+        program: String,
+        overrides: &[&str],
+        worker_id: Uuid,
+        cwd: Option<String>,
+        approval: AskForApproval,
+    ) -> Result<DropGuard<Arc<Shared>, impl FnOnce(Arc<Shared>) + use<>>, AppError> {
+        let homes = self.homes.clone().ok_or_else(|| {
+            AppError::Ai(
+                "failed to spawn codex: No Data Directory For The Worker's Private CODEX_HOME \
+                     (Refusing To Run Codex With The Operator's Home)"
+                    .to_string(),
+            )
+        })?;
+        let mut argv = self.extra_prefix_args.clone();
+        argv.extend(overrides.iter().map(ToString::to_string));
+        argv.push("app-server".to_string());
+        let started = start_child(homes, worker_id, program, argv, cwd, approval).await?;
+        let (
+            PipedHandle {
+                stdin,
+                child,
+                lines,
+                framer_errors,
+                stderr_tail,
+            },
+            home_lease,
+        ) = DropGuard::dismiss(started);
+
+        let shared = Arc::new(Shared {
+            worker_id,
+            sink: self.sink.clone(),
+            timeouts: self.timeouts,
+            thread_id: OnceLock::new(),
+            facts: OnceLock::new(),
+            state: parking_lot::Mutex::new(Inner::new(Some(child), Some(home_lease))),
+            settled: watch::Sender::new(Settled::default()),
+            exit: tokio::sync::OnceCell::new(),
+            stderr_tail,
+            teardown_cause: OnceLock::new(),
+            output_ended: CancellationToken::new(),
+            log_closes: CancellationToken::new(),
+        });
+        let reap_on_drop = abandon_on_drop(&shared);
+        match start_stdin_writer(worker_id, stdin) {
+            Ok(writer) => shared.state.lock().writer = Some(writer),
+            Err(error) => {
+                let shared = DropGuard::dismiss(reap_on_drop);
+                // No reader was started, so none will say so.
+                shared.output_ended.cancel();
+                teardown(&shared).await;
+                return Err(AppError::Ai(format!(
+                    "failed to start the codex stdin writer: {error}"
+                )));
+            }
+        }
+        tokio::spawn(run_reader(shared, lines, framer_errors));
+        Ok(reap_on_drop)
+    }
+
+    /// The version that a server of `program` states ([`initialize`]). It runs in a
+    /// private home of its own, with no login in it and in no project, and with
+    /// Codex's plugins off, which would begin to download their catalog. It is stopped
+    /// and its home deleted before this returns, and also when nobody waits for the
+    /// answer any more.
+    async fn server_version(&self, program: String) -> Result<Option<String>, AppError> {
+        let mut adapter = self.clone();
+        adapter.homes = self.homes.clone().map(PrivateHomes::without_login);
+        let asked = tokio::spawn(async move {
+            let id = Uuid::new_v4();
+            let stated = adapter.ask_version(program, id).await;
+            if let Err(error) = adapter.remove_worker_home(id).await {
+                tracing::warn!(%error, "could not delete the home of a Codex probe; the next start tries again");
+            }
+            stated
+        });
+        asked
+            .await
+            .map_err(|error| AppError::Ai(format!("the codex probe task failed: {error}")))?
+    }
+
+    async fn ask_version(&self, program: String, id: Uuid) -> Result<Option<String>, AppError> {
+        let overrides = ["-c", "features.plugins=false"];
+        let limit = self.timeouts.probe_handshake;
+        let reap_on_drop = self
+            .connect(program, &overrides, id, None, AskForApproval::Untrusted)
+            .await?;
+        let stated = tokio::time::timeout(limit, initialize(&reap_on_drop)).await;
+        let shared = DropGuard::dismiss(reap_on_drop);
+        teardown(&shared).await;
+        match stated {
+            Ok(stated) => stated,
+            Err(_) => Err(too_late(&shared, limit).await),
+        }
+    }
+
     /// This adapter's sink, timeouts and private homes, driving
     /// `node prefix_args...` (a fake app-server) instead of `codex`. The
     /// homes copy no `auth.json`, so a test never copies the operator's
@@ -425,6 +543,14 @@ impl CodexAdapter {
     }
 }
 
+/// The error for a server that did not finish its handshake within `limit`.
+async fn too_late(shared: &Shared, limit: Duration) -> AppError {
+    AppError::Ai(format!(
+        "codex did not finish its startup handshake within {limit:?} ({})",
+        shared.close_detail().await
+    ))
+}
+
 impl AgentAdapter for CodexAdapter {
     fn provider(&self) -> ProviderId {
         ProviderId::Codex
@@ -434,12 +560,13 @@ impl AgentAdapter for CodexAdapter {
         codex_capabilities()
     }
 
-    /// Runs `codex --version` and `codex login status` concurrently.
-    /// Unavailable when `--version` fails or times out, or when `login status`
-    /// exits non-zero; when `login status` cannot run or times out, the CLI
-    /// counts as available with a "Sign-In State Unknown" detail. Otherwise the
-    /// login line (for example `Logged in using ChatGPT`) is the detail; no
-    /// credential is reported.
+    /// Runs `codex --version`, `codex login status` and a server of its own
+    /// ([`Self::server_version`]) concurrently. Unavailable when `--version` fails or
+    /// times out, when the server does not start or states a version that gets no
+    /// session (`floor`), or when `login status` exits non-zero; when `login status`
+    /// cannot run or times out, the CLI counts as available with a "Sign-In State
+    /// Unknown" detail. Otherwise the login line (for example `Logged in using
+    /// ChatGPT`) is the detail; no credential is reported.
     ///
     /// The login check is limited to the file store
     /// (`-c cli_auth_credentials_store=file`), which still honours
@@ -460,7 +587,7 @@ impl AgentAdapter for CodexAdapter {
                 )),
             });
         };
-        let (version, login) = tokio::join!(
+        let (version, login, server) = tokio::join!(
             run_cli(&program, prefix, &["--version"], limit),
             run_cli(
                 &program,
@@ -468,6 +595,7 @@ impl AgentAdapter for CodexAdapter {
                 &["login", "status", "-c", "cli_auth_credentials_store=file"],
                 limit,
             ),
+            self.server_version(program.clone()),
         );
         let version = match version {
             Ok(output) if output.status.success() => first_line(&output),
@@ -513,6 +641,24 @@ impl AgentAdapter for CodexAdapter {
                 });
             }
         };
+        // What the server states counts. What the CLI prints is named only where
+        // no server answered.
+        let (version, refusal) = match server {
+            Ok(Some(stated)) => (
+                Some(format!("codex-cli {stated}")),
+                floor::refusal(Some(&stated)),
+            ),
+            Ok(None) => (None, floor::refusal(None)),
+            Err(AppError::Ai(why)) => (version, Some(format!("Codex Did Not Start: {why}"))),
+            Err(error) => (version, Some(format!("Codex Did Not Start: {error}"))),
+        };
+        if refusal.is_some() {
+            return Ok(ProbeReport {
+                available: false,
+                version,
+                detail: refusal,
+            });
+        }
         Ok(match login {
             Ok(output) if output.status.success() => ProbeReport {
                 available: true,
@@ -559,11 +705,7 @@ impl AgentAdapter for CodexAdapter {
     }
 
     async fn spawn(&self, spec: AgentSpawnSpec) -> Result<Box<dyn AgentSession>, AppError> {
-        let sink = self.sink.clone();
         let binary = &self.binary;
-        let prefix = self.extra_prefix_args.clone();
-        let timeouts = self.timeouts;
-        let homes = self.homes.clone();
         // An empty working directory would make the child inherit
         // SWARM's own, and the sandbox's workspace would then be
         // wherever SWARM happens to run.
@@ -585,68 +727,15 @@ impl AgentAdapter for CodexAdapter {
                 "failed to spawn codex: No Absolute PATH Entry Holds {binary:?}"
             ))
         })?;
-        let homes = homes.ok_or_else(|| {
-            AppError::Ai(
-                "failed to spawn codex: No Data Directory For The Worker's Private CODEX_HOME \
-                     (Refusing To Run Codex With The Operator's Home)"
-                    .to_string(),
-            )
-        })?;
-        let mut argv = prefix;
-        argv.push("app-server".to_string());
-
         let (approval, sandbox) = policy(tier, &spec.folder);
         let folder = spec.folder.path().to_owned();
-        let started = start_child(homes, spec.worker_id, program, argv, folder, approval).await?;
-        let (
-            PipedHandle {
-                stdin,
-                child,
-                lines,
-                framer_errors,
-                stderr_tail,
-            },
-            home_lease,
-        ) = DropGuard::dismiss(started);
-
-        let shared = Arc::new(Shared {
-            worker_id: spec.worker_id,
-            sink,
-            timeouts,
-            thread_id: OnceLock::new(),
-            facts: OnceLock::new(),
-            state: parking_lot::Mutex::new(Inner::new(Some(child), Some(home_lease))),
-            settled: watch::Sender::new(Settled::default()),
-            exit: tokio::sync::OnceCell::new(),
-            stderr_tail,
-            teardown_cause: OnceLock::new(),
-            output_ended: CancellationToken::new(),
-            log_closes: CancellationToken::new(),
-        });
-
-        // From here on the child must never outlive a failed spawn —
-        // including this future being dropped mid-handshake, as a kill
-        // abandoning the attach drops it; that kills the child's tree at
-        // once. Teardown is quiet for a session that was never
-        // announced.
-        let reap_on_drop = abandon_on_drop(&shared);
-
-        match start_stdin_writer(spec.worker_id, stdin) {
-            Ok(writer) => shared.state.lock().writer = Some(writer),
-            Err(error) => {
-                let shared = DropGuard::dismiss(reap_on_drop);
-                // No reader was started, so none will say so.
-                shared.output_ended.cancel();
-                teardown(&shared).await;
-                return Err(AppError::Ai(format!(
-                    "failed to start the codex stdin writer: {error}"
-                )));
-            }
-        }
-        tokio::spawn(run_reader(Arc::clone(&shared), lines, framer_errors));
+        let reap_on_drop = self
+            .connect(program, &[], spec.worker_id, Some(folder), approval)
+            .await?;
+        let shared = Arc::clone(&reap_on_drop);
 
         let opened = match tokio::time::timeout(
-            timeouts.handshake,
+            self.timeouts.handshake,
             open_thread(&shared, &spec, (approval, sandbox), model.as_deref()),
         )
         .await
@@ -660,11 +749,7 @@ impl AgentAdapter for CodexAdapter {
             Err(_) => {
                 let shared = DropGuard::dismiss(reap_on_drop);
                 teardown(&shared).await;
-                return Err(AppError::Ai(format!(
-                    "codex did not finish its startup handshake within {:?} ({})",
-                    timeouts.handshake,
-                    shared.close_detail().await
-                )));
+                return Err(too_late(&shared, self.timeouts.handshake).await);
             }
         };
 

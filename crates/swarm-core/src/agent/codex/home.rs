@@ -128,7 +128,6 @@ impl PrivateHomes {
     }
 
     /// The same homes with no operator login to copy.
-    #[cfg(test)]
     pub(super) fn without_login(self) -> Self {
         Self {
             operator: None,

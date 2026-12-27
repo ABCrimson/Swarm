@@ -289,11 +289,13 @@ pub struct InitializeCapabilities<'a> {
     pub opt_out_notification_methods: &'a [&'a str],
 }
 
-/// The `initialize` response (only logged).
+/// The `initialize` response (the field read). `super::floor` judges the version in
+/// it; a response without one counts as a server that does not say its version.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InitializeResponse {
     /// The server's user agent, including its version.
+    #[serde(default)]
     pub user_agent: String,
 }
 

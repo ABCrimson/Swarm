@@ -12,7 +12,8 @@ use anyhow::Context as _;
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
-use super::home::PrivateHomes;
+use super::floor;
+use super::home::{CODEX_HOME_ENV, PrivateHomes};
 use super::protocol::{
     ApprovalsReviewer, AskForApproval, ClientInfo, InitializeCapabilities, InitializeParams,
     InitializeResponse, OPTED_OUT_NOTIFICATIONS, SandboxMode, ThreadOpened, ThreadResumeParams,
@@ -188,7 +189,7 @@ pub(super) fn start_stdin_writer(
 pub(super) type StartedChild = DropGuard<(PipedHandle, ChildLease), fn((PipedHandle, ChildLease))>;
 
 /// Prepares `worker_id`'s private home for a session under `approval` and starts
-/// `program argv...` in `cwd` under it, on the blocking pool (file I/O and process creation
+/// `program argv...` in `cwd` under it (`None`: in that home itself), on the blocking pool (file I/O and process creation
 /// are blocking syscalls). A dropped caller leaves that blocking task
 /// running, so the child is guarded on its thread before it is sent: a
 /// send that fails, or that succeeds into a receiver dropped before it is
@@ -199,13 +200,13 @@ pub(super) async fn start_child(
     worker_id: Uuid,
     program: String,
     argv: Vec<String>,
-    cwd: String,
+    cwd: Option<String>,
     approval: AskForApproval,
 ) -> Result<StartedChild, AppError> {
     let lease = homes.children.lease(worker_id);
     let (sent, received) = oneshot::channel();
     drop(tokio::task::spawn_blocking(move || {
-        let started = start_in_home(&homes, worker_id, &program, &argv, &cwd, approval)
+        let started = start_in_home(&homes, worker_id, &program, &argv, cwd.as_deref(), approval)
             .map(|piped| DropGuard::new((piped, lease), stop_unclaimed as fn(_)));
         sent.send(started).ok();
     }));
@@ -221,13 +222,15 @@ fn start_in_home(
     worker_id: Uuid,
     program: &str,
     argv: &[String],
-    cwd: &str,
+    cwd: Option<&str>,
     approval: AskForApproval,
 ) -> anyhow::Result<PipedHandle> {
     let home = homes
         .prepare(worker_id, approval)
         .with_context(|| format!("preparing the private CODEX_HOME for worker {worker_id}"))?;
-    spawn_piped(program, argv, cwd, &child_env(&home)?)
+    let env = child_env(&home)?;
+    let cwd = cwd.unwrap_or(&env[CODEX_HOME_ENV]);
+    spawn_piped(program, argv, cwd, &env)
 }
 
 /// The [`StartedChild`] guard's drop action, for a spawn future dropped
@@ -467,50 +470,58 @@ async fn handshake_failure(shared: &Shared, failure: RequestFailure, what: &str)
     }
 }
 
-/// The handshake: `initialize`, `initialized`, then `thread/start` — or
+/// The first request of every connection. The answer is the version that the server
+/// states, `None` when it states none that can be read.
+pub(super) async fn initialize(shared: &Shared) -> Result<Option<String>, AppError> {
+    let params = InitializeParams {
+        client_info: ClientInfo {
+            name: CLIENT_NAME,
+            title: CLIENT_TITLE,
+            version: env!("CARGO_PKG_VERSION"),
+        },
+        capabilities: InitializeCapabilities {
+            experimental_api: false,
+            request_attestation: false,
+            opt_out_notification_methods: OPTED_OUT_NOTIFICATIONS,
+        },
+    };
+    let answer = match shared.request(method::INITIALIZE, params).await {
+        Ok(answer) => answer,
+        Err(failure) => return Err(handshake_failure(shared, failure, method::INITIALIZE).await),
+    };
+    let user_agent = serde_json::from_value::<InitializeResponse>(answer)
+        .inspect_err(|error| {
+            tracing::warn!(
+                worker_id = %shared.worker_id,
+                %error,
+                verified_against = VERIFIED_CODEX_VERSION,
+                "codex adapter: initialize response does not match the verified schema"
+            );
+        })
+        .map(|response| response.user_agent)
+        .unwrap_or_default();
+    tracing::info!(
+        worker_id = %shared.worker_id,
+        user_agent,
+        verified_against = VERIFIED_CODEX_VERSION,
+        "codex app-server initialized"
+    );
+    Ok(floor::stated_version(&user_agent).map(str::to_owned))
+}
+
+/// The handshake: [`initialize`], `initialized`, then `thread/start` — or
 /// `thread/resume` when `spec.resume` names a thread — under `policy`. What the
 /// server applied is verified against it, and the folder it works in against
-/// `spec.folder`.
+/// `spec.folder`. A server older than [`floor`] allows is refused before it hears of
+/// a thread.
 pub(super) async fn open_thread(
     shared: &Shared,
     spec: &AgentSpawnSpec,
     (approval_policy, sandbox): (AskForApproval, SandboxMode),
     model: Option<&str>,
 ) -> Result<ThreadOpened, AppError> {
-    let initialized = match shared
-        .request(
-            method::INITIALIZE,
-            InitializeParams {
-                client_info: ClientInfo {
-                    name: CLIENT_NAME,
-                    title: CLIENT_TITLE,
-                    version: env!("CARGO_PKG_VERSION"),
-                },
-                capabilities: InitializeCapabilities {
-                    experimental_api: false,
-                    request_attestation: false,
-                    opt_out_notification_methods: OPTED_OUT_NOTIFICATIONS,
-                },
-            },
-        )
-        .await
-    {
-        Ok(initialized) => initialized,
-        Err(failure) => return Err(handshake_failure(shared, failure, method::INITIALIZE).await),
-    };
-    match serde_json::from_value::<InitializeResponse>(initialized) {
-        Ok(response) => tracing::info!(
-            worker_id = %shared.worker_id,
-            user_agent = %response.user_agent,
-            verified_against = VERIFIED_CODEX_VERSION,
-            "codex app-server initialized"
-        ),
-        Err(error) => tracing::warn!(
-            worker_id = %shared.worker_id,
-            %error,
-            verified_against = VERIFIED_CODEX_VERSION,
-            "codex adapter: initialize response does not match the verified schema"
-        ),
+    if let Some(refusal) = floor::refusal(initialize(shared).await?.as_deref()) {
+        return Err(AppError::Ai(refusal));
     }
     shared.notify(method::INITIALIZED);
 
