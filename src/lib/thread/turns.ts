@@ -163,6 +163,9 @@ export interface ThreadTurn {
   readonly receipt: Receipt;
 }
 
+/** When the words over a turn were sent, as far as that is known. */
+export const askedAt = ({ prompt, turn }: ThreadTurn): number => prompt?.at ?? turn.start;
+
 /** What this window knows of a thread's turns and its chat does not keep (`#store/heard-turns`). */
 export interface HeardTurns {
   /** By turn, the message of this window that began it; null when none did. The first word on a turn stands. */
@@ -921,7 +924,9 @@ function draftsOf(
   const newest = recording.log.seqAt(Number.POSITIVE_INFINITY);
   const ownWords = (id: string | null | undefined): Asked | null => {
     const copy = copies.get(id ?? "");
-    return copy === undefined ? null : { text: copy.text, seq: null, cutFrom: null, own: copy.id };
+    return copy === undefined
+      ? null
+      : { text: copy.text, seq: null, at: null, cutFrom: null, own: copy.id };
   };
   const drafts: Draft[] = recorded.map((turn) => {
     const message = recording.prompts.get(turn.prompt ?? -1);
@@ -958,7 +963,11 @@ function draftsOf(
   for (const { id, text: words, unstarted, after } of heard.messages) {
     const turn =
       known.get(id)?.turn ?? openTurn(id, thread, newest + 1, tail.at?.get(id) ?? recording.now);
-    put(after, { turn, prompt: { text: words, seq: null, cutFrom: null, own: id }, unstarted });
+    put(after, {
+      turn,
+      prompt: { text: words, seq: null, at: null, cutFrom: null, own: id },
+      unstarted,
+    });
   }
   // From the last one on, so that two that were sent after the same event keep their order.
   for (const { after, draft } of gone.toReversed()) {

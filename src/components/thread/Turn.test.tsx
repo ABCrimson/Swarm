@@ -214,7 +214,7 @@ describe("Turn", () => {
 
   it("says when only the start of a message was kept", () => {
     const text = "a".repeat(256 * 1024);
-    show({ ...done, prompt: { text, seq: 1, cutFrom: 300_000, own: null } });
+    show({ ...done, prompt: { text, seq: 1, at: null, cutFrom: 300_000, own: null } });
     expect(screen.getByText("The First 256 KiB Of 293 KiB")).toBeVisible();
     expect(screen.getByRole("button", { name: "Show All That Was Saved" })).toBeVisible();
   });
@@ -329,7 +329,7 @@ describe("Turn", () => {
 
   it("cuts a long request until all of it is asked for", async () => {
     const text = "word ".repeat(200);
-    show({ ...done, prompt: { text, seq: 1, cutFrom: null, own: null } });
+    show({ ...done, prompt: { text, seq: 1, at: null, cutFrom: null, own: null } });
     const heading = screen.getByRole("heading", { level: 2 });
     expect(heading).toHaveAttribute("data-cut");
     await userEvent.setup().click(screen.getByRole("button", { name: "Show All Of It" }));
