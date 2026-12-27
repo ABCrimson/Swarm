@@ -98,12 +98,15 @@
 //! can be another one than the tree that it expands or compares after it. Three
 //! ways to that are closed. The type that git gives for a name decides nothing
 //! ([`Sealed::unfold`]). Git comes to the packs in another order once it has looked
-//! for an object that is missing, so a folder of the index whose tree is missing,
-//! which stands for nothing, is taken out of the copy without git
-//! ([`Sealed::cut_entries`]). And in another order once it has read a file's
-//! object, so it reads none while it walks through the base
-//! ([`Sealed::take_the_time_away`]). The count is not the last word all the same:
+//! for an object that is missing, so a folder of the index whose tree is missing is
+//! taken out of the copy without git ([`Sealed::cut_entries`]). And in another
+//! order once it has read a file's object, so it reads none while it walks through
+//! the base ([`Sealed::take_the_time_away`]). The count is not the last word all the same:
 //! whatever git reads, it gets only so much memory altogether ([`super::cli`]).
+//!
+//! Nobody can say which files the index has in a folder whose tree is missing.
+//! [`Sealed::unheld`] says which folders these are, and git takes what the base
+//! has in one for deleted.
 //!
 //! A file of the worktree can be too large for one piece as well. Git needs it
 //! whole when it has to convert its line ends, and gives up otherwise, with every
@@ -123,7 +126,8 @@
 //!   commit and its first tree are what their names say, and not the trees below.
 //!   An object that was overwritten can hide a change.
 //! - A file that has the size and the times that the index has for it is as the
-//!   index has it, unless it is as new as the index: git does not open it.
+//!   index has it: git opens it only when it is as new as the index, or when its
+//!   time has not come yet ([`copy_aged`]).
 //! - A file or a submodule that the index marks "skip worktree" and that is not
 //!   on the disk is what the index has for it, and is not gone, as in every sparse
 //!   checkout.
@@ -298,6 +302,8 @@ pub(super) struct Sealed {
     replaced: Vec<String>,
     nameless: Vec<String>,
     too_large: BTreeSet<String>,
+    /// Each with a `/` behind it, sorted, and none of them in another one.
+    unheld: Vec<String>,
     /// Whether the executable bit of a file is one of git's modes here.
     trusts_mode: bool,
     /// The most that git may allocate in one piece.
@@ -443,8 +449,8 @@ impl Sealed {
     /// Looks at every name that the folders of a sparse index stand for. Git puts
     /// all of them in the place of each folder when it loads such an index, and a
     /// few small trees can stand for more than it has memory for. So they are
-    /// counted before it loads the copy. A folder whose tree is not there stands for
-    /// nothing, and git gets no entry of it.
+    /// counted before it loads the copy. Of a folder whose tree is not there git gets
+    /// no entry, and [`Self::unheld`] names it.
     fn unfold(&mut self, astray: &mut Astray) -> Result<(), AppError> {
         let mut folders = std::mem::take(&mut astray.folders);
         if folders.is_empty() {
@@ -461,13 +467,14 @@ impl Sealed {
             return Err(unfinished("cat-file", &kinds));
         }
         let mut kinds = kinds.output.stdout.split(|&byte| byte == b'\n');
-        let mut missing = HashSet::new();
-        folders.retain(|folder| {
-            let is_there = !kinds.next().unwrap_or_default().ends_with(b" missing");
-            is_there || !missing.insert(folder.flags_at)
+        let missing = folders.extract_if(.., |_| {
+            let kind = kinds.next().unwrap_or_default();
+            kind.ends_with(b" missing")
         });
+        let missing: Vec<Folder> = missing.collect();
         if !missing.is_empty() {
-            self.cut_entries(&missing)?;
+            self.cut_entries(&missing.iter().map(|folder| folder.flags_at).collect())?;
+            self.keep_unheld(&missing)?;
         }
         if folders.is_empty() {
             return Ok(());
@@ -510,6 +517,24 @@ impl Sealed {
         } else {
             Err(refused("ls-tree", &listed.output))
         }
+    }
+
+    /// Keeps the names of the folders `missing`, whose trees are not there.
+    fn keep_unheld(&mut self, missing: &[Folder]) -> Result<(), AppError> {
+        // Git writes the names below one right behind its own.
+        if missing.iter().any(|folder| !folder.path.ends_with(b"/")) {
+            return Err(incomparable(
+                &"the name of a folder whose tree is missing does not end in `/`",
+            ));
+        }
+        let names = missing.iter().map(|folder| &*folder.path);
+        self.unheld = names
+            .map(|path| String::from_utf8_lossy(path).into_owned())
+            .collect();
+        self.unheld.sort_unstable();
+        self.unheld
+            .dedup_by(|next, kept| next.starts_with(kept.as_str()));
+        Ok(())
     }
 
     /// Takes the entries whose flags are at one of `cut` out of the copied index,
@@ -792,6 +817,21 @@ impl Sealed {
         &self.too_large
     }
 
+    /// The folders of a sparse index whose trees are missing, lossy UTF-8, each
+    /// with a `/` behind it. None is in another one of them. What the index has
+    /// there is not known, and git takes it for nothing.
+    pub(super) fn unheld(&self) -> &[String] {
+        &self.unheld
+    }
+
+    /// Whether `path`, lossy UTF-8, is below one of [`Self::unheld`].
+    pub(super) fn is_unheld(&self, path: &str) -> bool {
+        // What sorts between a folder and a path below it is below that folder too.
+        let behind = self.unheld.partition_point(|folder| folder.as_str() < path);
+        let before = behind.checked_sub(1).and_then(|at| self.unheld.get(at));
+        before.is_some_and(|folder| path.starts_with(folder.as_str()))
+    }
+
     /// Whether the executable bit of a file is one of git's modes here.
     pub(super) const fn trusts_mode(&self) -> bool {
         self.trusts_mode
@@ -851,6 +891,7 @@ impl Sealed {
             replaced: Vec::new(),
             nameless: Vec::new(),
             too_large: BTreeSet::new(),
+            unheld: Vec::new(),
             trusts_mode: !settings.contains(&("fileMode", "false".to_owned())),
             piece,
             env,
@@ -968,29 +1009,17 @@ impl Sealed {
     /// it walks through the base: see the module's doc. Git would compare each one
     /// that is as new as the index, or newer, and [`Self::refresh`] did.
     ///
-    /// Git takes the time 0 for none, and no file is new by it. By the latest time
-    /// that an index can name, in the year 2106, the files of that second would be.
-    /// It is for a temp directory that has no year 1970: FAT begins in 1980, ends
-    /// in 2107 and has only even seconds.
+    /// [`keep_no_time`] says which time that is.
     fn take_the_time_away(&self) -> Result<(), AppError> {
         let index = self.private.0.join("index");
         let index = File::options().write(true).open(index);
         let Some(index) = absent_is_fine(index)? else {
             return Ok(());
         };
-        let is_held = |seconds: u32| {
-            let time = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds.into());
-            let held = index.set_modified(time).and_then(|()| index.metadata());
-            held.and_then(|meta| meta.modified())
-                .is_ok_and(|held| held == time)
-        };
-        if [0, u32::MAX - 1].into_iter().any(is_held) {
-            Ok(())
-        } else {
-            Err(AppError::Git(
-                "the system's temp directory does not keep the time of a file".to_owned(),
-            ))
-        }
+        keep_no_time(|time| {
+            index.set_modified(time)?;
+            index.metadata()?.modified()
+        })
     }
 
     /// From here on no `diff`, whose arguments must end with `--`, looks at any of
@@ -1134,6 +1163,28 @@ fn bounded(
         AppError::GitTimeout { command, .. } => late(command),
         other => other,
     })
+}
+
+/// Gives an index the time 0, which git takes for none: no file is new by it.
+/// `keep` sets a time and says which one the file has then.
+///
+/// By the latest time that an index can name, in the year 2106, the files of that
+/// second would be new. It is for a temp directory that has no year 1970: FAT
+/// begins in 1980, ends in 2107 and has only even seconds.
+fn keep_no_time(
+    mut keep: impl FnMut(SystemTime) -> io::Result<SystemTime>,
+) -> Result<(), AppError> {
+    let mut is_kept = |seconds: u32| {
+        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds.into());
+        keep(time).is_ok_and(|kept| kept == time)
+    };
+    if [0, u32::MAX - 1].into_iter().any(&mut is_kept) {
+        Ok(())
+    } else {
+        Err(AppError::Git(
+            "the system's temp directory does not keep the time of a file".to_owned(),
+        ))
+    }
 }
 
 pub(super) fn late(command: String) -> AppError {
@@ -1569,7 +1620,9 @@ fn cut_out(file: &mut File, cut: Range<u64>) -> io::Result<()> {
 ///
 /// Git calls an entry clean without reading the file when the file is older
 /// than the index. A copy with today's time would hide a file that was changed
-/// in the second in which the index was written.
+/// in the second in which the index was written. Two times would hide more, and
+/// the copy does not get them: by the time 0 git takes no file for a new one, and
+/// by one that has not come yet not even a file that is newer than now.
 fn copy_aged(from: &Path, to: &Path, until: Instant) -> Result<Option<u64>, AppError> {
     let Some((mut file, bytes)) = open_unfollowed(from)? else {
         return Ok(None);
@@ -1578,7 +1631,9 @@ fn copy_aged(from: &Path, to: &Path, until: Instant) -> Result<Option<u64>, AppE
     if bytes > MAX_INDEX {
         return Err(too_large());
     }
+    let first = SystemTime::UNIX_EPOCH + Duration::from_secs(1);
     let written_at = file.metadata()?.modified()?;
+    let written_at = written_at.min(SystemTime::now()).max(first);
     let mut copy = File::create_new(to)?;
     let mut copied = 0;
     loop {
@@ -2639,15 +2694,15 @@ mod tests {
         repo.write("out/b.txt", "one\n");
         repo.git(&["add", "."]);
         repo.git(&["commit", "-m", "two folders"]);
+        let git_dir = repo.root().join(".git");
+        let unfolded = fs::read(git_dir.join("index")).unwrap();
         repo.git(&["sparse-checkout", "init", "--cone", "--sparse-index"]);
         repo.git(&["sparse-checkout", "set", "in"]);
-        let git_dir = repo.root().join(".git");
         let folded = fs::read(git_dir.join("index")).unwrap();
         let other = repo.git(&["rev-parse", "HEAD:in"]).stdout_trimmed();
-        // It is named after its checksum.
-        let shared = hexadecimal(folded.last_chunk::<20>().unwrap());
-        fs::write(git_dir.join(format!("sharedindex.{shared}")), &folded).unwrap();
         let count = u32::from_be_bytes(folded[8..12].try_into().unwrap());
+        // The same number of entries, each for a file.
+        assert_eq!(unfolded[8..12], folded[8..12]);
 
         // Two bitmaps of the entries of the shared part, for what is gone and for
         // what is replaced: how many bits, how many words of 64, a word that says
@@ -2656,8 +2711,16 @@ mod tests {
             let words = [1_u64 << 33, bits].map(u64::to_be_bytes).concat();
             [&count.to_be_bytes()[..], &[0, 0, 0, 2], &words, &[0; 4]].concat()
         };
-        // The entry of `out/`, the second one after `README.md`, or none.
-        for is_replaced in [false, true] {
+        // The last entry, which is `out/` or `out/b.txt`, or none.
+        for (parted, is_replaced) in [
+            (&unfolded, false),
+            (&unfolded, true),
+            (&folded, false),
+            (&folded, true),
+        ] {
+            // It is named after its checksum.
+            let shared = hexadecimal(parted.last_chunk::<20>().unwrap());
+            fs::write(git_dir.join(format!("sharedindex.{shared}")), parted).unwrap();
             let mut index = b"DIRC\0\0\0\x03\0\0\0".to_vec();
             index.push(u8::from(is_replaced));
             if is_replaced {
@@ -2677,7 +2740,17 @@ mod tests {
             fs::write(git_dir.join("index"), &index).unwrap();
             let read = Sealed::open(repo.root(), soon());
             let read = read.map(|sealed| says(&sealed, &["ls-files"]));
-            assert_matches!(&read, Err(AppError::Git(why)) if why.contains("split"), "{read:?}");
+            if parted == &unfolded && !is_replaced {
+                assert_eq!(
+                    read.unwrap(),
+                    "README.md\nin/a.txt\nout/b.txt",
+                    "the control"
+                );
+                continue;
+            }
+            // Our own refusal, before git is given the index.
+            let said = "it is split, and has an entry for a whole folder";
+            assert_matches!(&read, Err(AppError::Git(why)) if why.contains(said), "{read:?}");
         }
     }
 
@@ -2782,6 +2855,34 @@ mod tests {
         write_file(repo.root(), "d/f/a.txt", "one\n");
         link_dir(&away, &repo.root().join("d/e"));
         assert_eq!(names(), left, "what one entry stands for");
+    }
+
+    /// Where the time 0 is not kept, the copied index gets the latest one, and where
+    /// that is not kept either there is no answer.
+    #[test]
+    fn test_an_index_has_no_time_or_the_latest_one() {
+        let at = |seconds| SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+        let (latest, of_fat) = (at(0xFFFF_FFFE), at(315_532_800));
+        let refused = || io::Error::from(io::ErrorKind::InvalidInput);
+        // What a file has that was given the time 0, or the latest one.
+        for (first, second, asked) in [
+            (Some(at(0)), None, &[at(0)][..]),
+            (None, Some(latest), &[at(0), latest]),
+            (Some(of_fat), Some(latest), &[at(0), latest]),
+        ] {
+            let mut given = Vec::new();
+            let kept = keep_no_time(|time| {
+                given.push(time);
+                let held = if given.len() == 1 { first } else { second };
+                held.ok_or_else(refused)
+            });
+            assert!(kept.is_ok(), "{kept:?}");
+            assert_eq!(given, asked);
+        }
+        for held in [None, Some(of_fat)] {
+            let kept = keep_no_time(|_| held.ok_or_else(refused));
+            assert_matches!(&kept, Err(AppError::Git(why)) if why.contains("temp directory"));
+        }
     }
 
     /// The copy keeps the index's own time: a file changed in the same second is looked into.

@@ -464,10 +464,11 @@ nothing is promised.
   Git may allocate no more than 256 MiB in one piece, beside what the index needs (`GIT_ALLOC_LIMIT`). In a
   store with two objects of one name git may list the one and expand the other, once it has looked for a missing
   object or read that of a file in between. So a folder of the index whose tree is missing is cut out of the
-  copy before git loads it, and the copied index has no time (0) for a `diff`, which otherwise opens the files that
-  are as new as the index while it walks through the base. Whatever is left, a git of these reads gets 4 GiB of
-  memory, five times what it takes for a million files: on Linux by `RLIMIT_DATA`, elsewhere by a look at it four
-  times a second, which stops it.
+  copy before git loads it, and named under `notCompared`, because nobody can say what the index has there. And
+  the copied index has no time (0) for a `diff`, which otherwise opens the files that are as new as the index
+  while it walks through the base. Whatever is left, a git of these reads gets 4 GiB of memory, five times what
+  it takes for a million files: on Linux by `RLIMIT_DATA`, elsewhere by a look at it four times a second, which
+  stops it.
 - **What is too large does not take the rest along.** Git needs a whole file in memory to convert its line ends,
   and gives up over one that is over its limit. Then the files of that size are taken out of the private index
   and named under `notCompared`. When the comparison itself fails, or takes more than half of the time that is
@@ -509,6 +510,7 @@ Not covered:
 - Git believes the repository's objects. An overwritten object of a folder of the base can hide a change.
 - A tracked file or a submodule that the index marks "skip worktree" and that is not on the disk is taken for
   what the index has for it, as in every sparse checkout, and not for gone. The mark is the agent's to set.
+  Where the index has only a folder whose tree is missing, the folder is told as not compared.
 - On Windows a symbolic link in the worktree can lead to a directory of another machine, if the user may make
   one. Git goes through it for an untracked folder whose `.git` is one or names a path through one.
 - Git can be kept at work for the 60 s that a read may last. Outside Linux it can have more than its 4 GiB for

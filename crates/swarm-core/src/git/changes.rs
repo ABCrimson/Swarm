@@ -88,7 +88,8 @@ pub struct WorkerChanges {
     /// that is not on the disk, as in a sparse checkout, is what the index has for
     /// it. `not_compared` names what git was kept from looking at.
     pub files: Vec<ChangedFile>,
-    /// What may differ and was not looked at, by path. One that `files` lists
+    /// What may differ and was not looked at, by path. A folder stands for what the
+    /// index has below it. One that `files` lists
     /// too differs for another reason: its record in the index does.
     pub not_compared: Vec<NotCompared>,
     /// Whether more files differ, or may differ, than are listed here.
@@ -213,7 +214,7 @@ fn changes_within(worktree: &Path, base: &str, caps: Caps) -> Result<WorkerChang
     let untracked = read.untracked(&comparison)?;
     let moved = read.moved(&comparison, &untracked.paths)?;
     let mut truncated = comparison.cut || untracked.cut;
-    let mut entries = joined(comparison.entries, untracked.paths, &moved);
+    let mut entries = read.told(comparison.entries, untracked.paths, &moved);
     let mut not_compared = read.not_compared();
     truncated |= entries.len().max(not_compared.len()) > caps.files;
     not_compared.truncate(caps.files);
@@ -549,21 +550,25 @@ impl ThreadRead {
 
     /// What git was kept from comparing: the submodules with something in their
     /// folder, because only its own repository knows which commit that is at, and
-    /// that is not asked; what has no name on this system; and what is too large.
+    /// that is not asked; what has no name on this system; what is too large; and the
+    /// folders of a sparse index whose files nobody can name here.
     fn not_compared(&self) -> Vec<NotCompared> {
         let submodules = self.sealed.submodules().iter();
         let submodules = submodules
             .filter(|submodule| !submodule.is_empty)
             .map(|submodule| (&submodule.path, SUBMODULE));
         let nameless = self.sealed.nameless().iter().chain(&self.nameless);
-        let by_path: BTreeMap<&String, &str> = submodules
+        let unheld = self.sealed.unheld().iter();
+        let by_path: BTreeMap<&str, &str> = submodules
             .chain(nameless.map(|path| (path, NO_SUCH_NAME)))
             .chain(self.sealed.too_large().iter().map(|path| (path, TOO_LARGE)))
+            .map(|(path, why)| (path.as_str(), why))
+            .chain(unheld.map(|folder| (folder.trim_end_matches('/'), NOT_HELD)))
             .collect();
         by_path
             .into_iter()
             .map(|(path, why)| NotCompared {
-                path: path.clone(),
+                path: path.to_owned(),
                 why: why.to_owned(),
             })
             .collect()
@@ -714,13 +719,14 @@ impl ThreadRead {
     /// Adds `entry` to `entries`. Git takes what it cannot look at for deleted,
     /// and may say that it was renamed to a file that is like it. Nobody can know
     /// that, so these are two entries. One that it was not given because it is too
-    /// large is none: it was not compared.
+    /// large is none: it was not compared. And what was in a folder that
+    /// [`Sealed::unheld`] names may be there still, so it is the old name of nothing.
     fn put_apart(&mut self, mut entry: Entry, entries: &mut Vec<Entry>) -> Result<(), AppError> {
         if entry.status == ChangeStatus::Deleted && self.sealed.too_large().contains(&entry.path) {
             return Ok(());
         }
-        if let Some(old) = entry.previous_path.clone()
-            && self.sealed.too_large().contains(&old)
+        if let Some(old) = &entry.previous_path
+            && (self.sealed.too_large().contains(old) || self.sealed.is_unheld(old))
         {
             entry.like = entry.previous_path.take();
             entry.status = ChangeStatus::Added;
@@ -973,7 +979,7 @@ impl ThreadRead {
         }
         let untracked = self.untracked(&comparison)?;
         let moved = self.moved(&comparison, &untracked.paths)?;
-        joined(comparison.entries, untracked.paths, &moved)
+        self.told(comparison.entries, untracked.paths, &moved)
             .into_iter()
             .find(|entry| entry.path == path)
             .map(|entry| (entry, moved.unsure))
@@ -992,6 +998,17 @@ impl ThreadRead {
                     UNCHANGED
                 })
             })
+    }
+
+    /// [`joined`], without the files of the base that git says are deleted because
+    /// it was not given the folder of the index that they are in:
+    /// [`Self::not_compared`] names that folder.
+    fn told(&self, compared: Vec<Entry>, untracked: BTreeSet<String>, moved: &Moved) -> Vec<Entry> {
+        let mut entries = joined(compared, untracked, moved);
+        entries.retain(|entry| {
+            entry.status != ChangeStatus::Deleted || !self.sealed.is_unheld(&entry.path)
+        });
+        entries
     }
 
     /// The patch between what `entry` was at the base and `after`; `None` when it
@@ -2945,6 +2962,148 @@ mod tests {
         assert_eq!(not_compared(&t), [""; 0]);
     }
 
+    /// Takes the object that `name` stands for out of the repository, where it
+    /// has a file of its own.
+    fn lose(t: &Thread, name: &str) {
+        let oid = git_in(&t.wt, &["rev-parse", name]).stdout_trimmed();
+        let object = format!("objects/{}/{}", &oid[..2], &oid[2..]);
+        let object = git_in(&t.wt, &["rev-parse", "--git-path", &object]).stdout_trimmed();
+        let object = t.wt.join(object);
+        #[cfg(windows)]
+        {
+            let mut permissions = std::fs::metadata(&object).unwrap().permissions();
+            #[expect(
+                clippy::permissions_set_readonly_false,
+                reason = "Windows deletes no file that may only be read"
+            )]
+            permissions.set_readonly(false);
+            std::fs::set_permissions(&object, permissions).unwrap();
+        }
+        std::fs::remove_file(object).unwrap();
+    }
+
+    /// Nobody can say what a folder of a sparse index has whose tree is missing. So
+    /// it is named, and none of its files is told as unchanged, as deleted or as
+    /// the old name of another one.
+    #[test]
+    fn test_a_folder_of_the_index_whose_tree_is_missing_is_told_as_not_compared() {
+        let files = [
+            ("in/a.txt", "one\n"),
+            ("out/.env", "KEY=1\nHOST=2\nPORT=3\n"),
+            ("out/f.txt", "1\n2\n3\n"),
+            ("out/moved.txt", TEN),
+            ("outer/gone.txt", "gone\n"),
+        ];
+        let t = thread("folder-missing", &files);
+        t.write("out/f.txt", "1\ntwo\n3\n");
+        std::fs::rename(t.wt.join("out/moved.txt"), t.wt.join("in/moved.txt")).unwrap();
+        std::fs::remove_file(t.wt.join("outer/gone.txt")).unwrap();
+        t.write("outer/kept.txt", "kept\n");
+        t.write("newdir/key.txt", "new\n");
+        t.write("newdir/deep/more.txt", "more\n");
+        t.commit();
+        git_in(
+            &t.wt,
+            &["sparse-checkout", "set", "--cone", "--sparse-index", "in"],
+        );
+        assert_eq!(not_compared(&t), [""; 0]);
+        let whole = t.read();
+        let paths: Vec<&str> = whole.files.iter().map(|file| &*file.path).collect();
+        let all = [
+            "in/moved.txt",
+            "newdir/deep/more.txt",
+            "newdir/key.txt",
+            "out/f.txt",
+            "outer/gone.txt",
+            "outer/kept.txt",
+        ];
+        assert_eq!(paths, all, "the control");
+
+        lose(&t, "HEAD:newdir");
+        lose(&t, "HEAD:out");
+        let why = "Its Content Is Not On This Machine";
+        let named = [format!("newdir ({why})"), format!("out ({why})")];
+        let of_outer = ["Deleted outer/gone.txt +0 -1", "Added outer/kept.txt +1 -0"];
+        assert_eq!(not_compared(&t), named);
+        assert_eq!(
+            t.lines(),
+            [&["Added in/moved.txt +? -?"][..], &of_outer].concat()
+        );
+        assert!(!t.read().truncated);
+        let inside = ["newdir", "newdir/key.txt", "newdir/deep/more.txt"];
+        for path in inside.iter().chain(&["out/f.txt", "out/moved.txt"]) {
+            assert_eq!(t.refusal(path), format!("Not Shown: {why}."), "{path}");
+        }
+        assert_eq!(t.refusal("in/a.txt"), UNCHANGED);
+        assert!(t.patch("in/moved.txt").contains("new file mode"));
+
+        // What is on the disk is compared all the same, and a credential of such a
+        // folder may be any new file.
+        t.write("out/f.txt", "1\nzwei\n3\n");
+        t.write("out/new.txt", "new\n");
+        t.write("notes.txt", "KEY=1\nHOST=2\nPORT=3\n");
+        assert_eq!(not_compared(&t), named);
+        let credential = "Looks Like A Credential";
+        let notes = format!("Added notes.txt +? -? ({credential})");
+        assert_eq!(
+            t.lines(),
+            [
+                &[
+                    "Added in/moved.txt +? -?",
+                    &*notes,
+                    "Modified out/f.txt +? -?"
+                ][..],
+                &["Added out/new.txt +1 -0"],
+                &of_outer
+            ]
+            .concat()
+        );
+        assert_eq!(body(&t.patch("out/f.txt")), [" 1", "-2", "+zwei", " 3"]);
+        let refusal = format!("Not Shown: {credential}.");
+        assert_eq!(t.refusal("notes.txt"), refusal);
+    }
+
+    /// The same with an index that git does not write: a folder in another one is
+    /// named with that, and one whose name does not say where it ends is no answer.
+    #[test]
+    fn test_a_missing_folder_is_named_once_and_with_an_end() {
+        let t = thread("folder-forged", &[("a.txt", "one\n")]);
+        let missing = "12".repeat(20);
+        let folders = ["z-a/", "z/", "z/b/", "z/b/c/", "zz/"];
+        put_index_of_folders(&t, 3, &folders.map(|name| (name, &*missing)));
+        let why = "Its Content Is Not On This Machine";
+        let named = ["z", "z-a", "zz"].map(|name| format!("{name} ({why})"));
+        assert_eq!(not_compared(&t), named);
+        assert_eq!(t.refusal("z/b/c/d.txt"), format!("Not Shown: {why}."));
+
+        put_index_of_folders(&t, 3, &[("z", &missing)]);
+        let why = changes(&t.wt, &t.base).unwrap_err().to_string();
+        assert!(why.contains("does not end in `/`"), "{why}");
+    }
+
+    /// Git looks into a file that is as new as the index. An index of no time, or
+    /// of one that has not come yet, does not keep it from that.
+    #[test]
+    fn test_the_time_of_the_index_hides_no_file_that_is_newer_than_now() {
+        let now = SystemTime::now();
+        let year = Duration::from_hours(365 * 24);
+        for index_time in [SystemTime::UNIX_EPOCH, now + 2 * year] {
+            let t = thread("index-time", &[("a.txt", "one\n")]);
+            let set_time = |path: &Path, time| {
+                let file = File::options().write(true).open(t.wt.join(path));
+                file.unwrap().set_modified(time).unwrap();
+            };
+            let file = Path::new("a.txt");
+            set_time(file, now + year);
+            git_in(&t.wt, &["add", "a.txt"]);
+            t.write("a.txt", "two\n");
+            set_time(file, now + year);
+            let index = git_in(&t.wt, &["rev-parse", "--git-path", "index"]).stdout_trimmed();
+            set_time(index.as_ref(), index_time);
+            assert_eq!(t.lines(), ["Modified a.txt +1 -1"], "{index_time:?}");
+        }
+    }
+
     /// Git compares what the index has for a file that a sparse checkout leaves
     /// out, and that is what the thread made of it.
     #[test]
@@ -2989,21 +3148,7 @@ mod tests {
         assert_eq!(t.refusal("out/same.txt"), UNCHANGED);
 
         // What the index has need not be on this machine, as in a partial clone.
-        let object = git_in(&t.wt, &["rev-parse", "HEAD:out/new.txt"]).stdout_trimmed();
-        let object = format!("objects/{}/{}", &object[..2], &object[2..]);
-        let object = git_in(&t.wt, &["rev-parse", "--git-path", &object]).stdout_trimmed();
-        let object = t.wt.join(object);
-        #[cfg(windows)]
-        {
-            let mut permissions = std::fs::metadata(&object).unwrap().permissions();
-            #[expect(
-                clippy::permissions_set_readonly_false,
-                reason = "Windows deletes no file that may only be read"
-            )]
-            permissions.set_readonly(false);
-            std::fs::set_permissions(&object, permissions).unwrap();
-        }
-        std::fs::remove_file(object).unwrap();
+        lose(&t, "HEAD:out/new.txt");
         let why = "Its Content Is Not On This Machine";
         let lines = t.lines();
         assert_eq!(lines[3], "Modified out/f.txt +? -?");
