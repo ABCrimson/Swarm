@@ -21,8 +21,13 @@
 //! link that is put in place and taken away again within one open. It can show
 //! an agent's owner only what that agent, who runs as the same user, could have
 //! copied into a file.
+//!
+//! Windows also gives a file a short name, `ENV~1` for `.env`, and opens the
+//! file by it. A repository can hold a file whose own name is `ENV~1`, and git
+//! then reads `.env` in its place. So a part with a `~` counts only when its
+//! directory lists it under that name; otherwise nothing of that name is there.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::Path;
@@ -69,27 +74,98 @@ pub(super) fn find(root: &Path, rel: &str) -> Result<Found, Blocked> {
     find_after(root, rel, &|| {})
 }
 
-/// The first directory above `rel` that is a link; `known` keeps what was
-/// looked at. A name that [`find`] refuses is not looked at, and has none.
-pub(super) fn link_above(
-    root: &Path,
-    rel: &str,
-    known: &mut HashMap<String, bool>,
-) -> Option<String> {
-    // `root.join` of a name that is a path of its own (`\\host\share`) would
-    // leave the worktree, and on Windows reach the network.
-    if !rel.split('/').all(is_name) {
-        return None;
+/// What was seen of the directories of one worktree, by their path in it.
+#[derive(Default)]
+pub(super) struct Known {
+    links: HashMap<String, bool>,
+    /// [`folded`] names; `None` for a directory that could not be listed.
+    names: HashMap<String, Option<HashSet<String>>>,
+}
+
+/// How a name leads through the worktree.
+enum Way<'rel> {
+    Open,
+    BehindLink(&'rel str),
+    ShortName,
+}
+
+impl Known {
+    fn way<'rel>(&mut self, root: &Path, rel: &'rel str) -> Way<'rel> {
+        // `root.join` of a name that is a path of its own (`\\host\share`) would
+        // leave the worktree, and on Windows reach the network.
+        if !rel.split('/').all(is_name) {
+            return Way::Open;
+        }
+        let ends = rel.match_indices('/').map(|(end, _)| end);
+        for end in ends.chain([rel.len()]) {
+            let path = &rel[..end];
+            if self.is_short_name(root, path) {
+                return Way::ShortName;
+            }
+            if end < rel.len() && self.is_link(root, path) {
+                return Way::BehindLink(path);
+            }
+        }
+        Way::Open
     }
-    rel.match_indices('/').find_map(|(end, _)| {
-        let above = &rel[..end];
-        let is_link = known.get(above).copied().unwrap_or_else(|| {
-            let is_link = is_link(&root.join(above));
-            known.insert(above.to_owned(), is_link);
+
+    fn is_link(&mut self, root: &Path, path: &str) -> bool {
+        self.links.get(path).copied().unwrap_or_else(|| {
+            let is_link = is_link(&root.join(path));
+            self.links.insert(path.to_owned(), is_link);
             is_link
-        });
-        is_link.then(|| above.to_owned())
-    })
+        })
+    }
+
+    fn is_short_name(&mut self, root: &Path, path: &str) -> bool {
+        let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+        if !may_be_short_name(name) {
+            return false;
+        }
+        self.names
+            .entry(dir.to_owned())
+            .or_insert_with(|| names_in(&root.join(dir)).ok())
+            .as_ref()
+            .is_some_and(|names| !names.contains(&folded(name)))
+    }
+}
+
+/// The first directory above `rel` that is a link; `known` keeps what was
+/// looked at. A name that [`find`] refuses is not looked at, and has none; nor
+/// has one that only a short name leads to.
+pub(super) fn link_above(root: &Path, rel: &str, known: &mut Known) -> Option<String> {
+    match known.way(root, rel) {
+        Way::BehindLink(at) => Some(at.to_owned()),
+        Way::Open | Way::ShortName => None,
+    }
+}
+
+/// Whether a part of `rel` is on no list of its directory's names. What Windows
+/// opens there, and git with it, is a file of another name; [`find`] says
+/// [`Found::Gone`].
+pub(super) fn is_by_short_name(root: &Path, rel: &str, known: &mut Known) -> bool {
+    matches!(known.way(root, rel), Way::ShortName)
+}
+
+/// Whether `name` could be the short name of a file with another one.
+fn may_be_short_name(name: &str) -> bool {
+    cfg!(windows) && name.contains('~')
+}
+
+/// The [`folded`] names in `dir`.
+fn names_in(dir: &Path) -> io::Result<HashSet<String>> {
+    fs::read_dir(dir)?
+        .map(|entry| Ok(folded(&entry?.file_name().to_string_lossy())))
+        .collect()
+}
+
+/// `name` as Windows compares it: without case, one character for one.
+fn folded(name: &str) -> String {
+    let upper = |c: char| {
+        let mut upper = c.to_uppercase();
+        upper.next().filter(|_| upper.next().is_none()).unwrap_or(c)
+    };
+    name.chars().map(upper).collect()
 }
 
 /// The whole of `file`, or `None` when it is longer than `max`.
@@ -129,9 +205,11 @@ fn is_name(part: &str) -> bool {
         && (cfg!(unix) || is_windows_name(part))
 }
 
-/// Whether Windows opens `part` as the file of that very name: `a.txt:s` is
-/// another stream, `C:` another drive, a dot or a space at the end is dropped,
-/// and `git~1` is the short name that `.git` has there.
+/// Whether `part` can be a file's own name on Windows: `a.txt:s` is another
+/// stream, `C:` another drive, and a dot or a space at the end is dropped.
+/// `git~1`, which is mostly the short name of `.git`, git refuses as well.
+/// Whether another part with a `~` is a file's own name, only the listing of
+/// its directory says ([`may_be_short_name`]).
 fn is_windows_name(part: &str) -> bool {
     !part.contains(|c: char| c.is_control() || r#"\:*?"<>|"#.contains(c))
         && !part.ends_with(['.', ' '])
@@ -252,7 +330,9 @@ mod system {
     use std::os::windows::fs::OpenOptionsExt;
     use std::path::PathBuf;
 
-    use super::{Blocked, File, Found, Path, at, fs, io, is_link};
+    use super::{
+        Blocked, File, Found, Path, at, folded, fs, io, is_link, may_be_short_name, names_in,
+    };
 
     /// Windows `FILE_FLAG_OPEN_REPARSE_POINT`: a link is opened as itself.
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
@@ -270,9 +350,11 @@ mod system {
         last: &str,
         between: &dyn Fn(),
     ) -> Result<Found, Blocked> {
-        no_link(root, above)?;
         // A worktree that is gone does not make its files deleted ones.
         fs::symlink_metadata(root)?;
+        if !leads_to(root, above, last)? {
+            return Ok(Found::Gone);
+        }
         let path = below(root, above).join(last);
         let looked_at = fs::symlink_metadata(&path);
         between();
@@ -296,18 +378,33 @@ mod system {
             },
             Err(error) => gone(error)?,
         };
-        no_link(root, above)?;
-        Ok(found)
+        Ok(if leads_to(root, above, last)? {
+            found
+        } else {
+            Found::Gone
+        })
     }
 
-    /// Fails with the first of the root and the directories `above` that is a link.
-    fn no_link(root: &Path, above: &[&str]) -> Result<(), Blocked> {
-        match (0..=above.len()).find(|&depth| is_link(&below(root, &above[..depth]))) {
-            Some(depth) => Err(Blocked::BehindLink {
-                at: at(&above[..depth]),
-            }),
-            None => Ok(()),
+    /// Whether `last`, below the directories `above`, can be there under its own
+    /// name: no part is another file's short name. Fails with the first of the
+    /// root and the directories that is a link.
+    fn leads_to(root: &Path, above: &[&str], last: &str) -> Result<bool, Blocked> {
+        for (depth, part) in above.iter().copied().chain([last]).enumerate() {
+            let dir = below(root, &above[..depth]);
+            if is_link(&dir) {
+                return Err(Blocked::BehindLink {
+                    at: at(&above[..depth]),
+                });
+            }
+            if may_be_short_name(part) {
+                match names_in(&dir) {
+                    Ok(names) if names.contains(&folded(part)) => {}
+                    Ok(_) => return Ok(false),
+                    Err(error) => return gone(error).map(|_| false),
+                }
+            }
         }
+        Ok(true)
     }
 
     fn below(root: &Path, parts: &[&str]) -> PathBuf {
@@ -423,7 +520,7 @@ mod tests {
         );
         assert_eq!(text(find(&root, "away/secret.txt")), "behind away");
         assert!(text(find(&root, "away")).starts_with("link to "));
-        let mut known = HashMap::new();
+        let mut known = Known::default();
         assert_eq!(
             link_above(&root, "away/secret.txt", &mut known).as_deref(),
             Some("away")
@@ -456,6 +553,49 @@ mod tests {
         link_dir(&out, &linked);
         assert_eq!(text(find(&linked, "secret.txt")), "behind .");
         assert!(open_regular(&linked).is_err());
+    }
+
+    /// `long`'s short name on this volume is `short`; `None`, with the reason
+    /// printed, when the volume makes none.
+    #[cfg(windows)]
+    fn has_short_name(root: &Path, long: &str, short: &str) -> Option<()> {
+        let is_there = root.join(short).exists();
+        if !is_there {
+            println!("skipped: {long} has no short name {short} on this volume");
+        }
+        is_there.then_some(())
+    }
+
+    /// Windows opens `.env` by the name `ENV~1`, which a repository can hold as a
+    /// file of its own.
+    #[cfg(windows)]
+    #[test]
+    fn test_a_short_name_finds_nothing_and_a_name_with_a_tilde_finds_its_file() {
+        let (root, _guard) = tree("inside-short");
+        write_file(&root, ".env", "KEY=hunter2\n");
+        write_file(&root, "my-secrets-dir/api.yaml", "token=hunter2\n");
+        write_file(&root, "a~1.txt", "tilde\n");
+        write_file(&root, "dir/b~1/c.txt", "below a tilde\n");
+        link_dir(&root.join("dir"), &root.join("linked-directory"));
+
+        let mut known = Known::default();
+        for name in ["a~1.txt", "A~1.TXT", "dir/B~1/c.txt"] {
+            assert!(text(find(&root, name)).contains("tilde\n"), "{name}");
+            assert!(!is_by_short_name(&root, name, &mut known), "{name}");
+        }
+        for (long, name) in [
+            (".env", "ENV~1"),
+            (".env", "env~1"),
+            ("my-secrets-dir", "MY-SEC~1/api.yaml"),
+            ("linked-directory", "LINKED~1/a.txt"),
+        ] {
+            if has_short_name(&root, long, name).is_none() {
+                continue;
+            }
+            assert_eq!(text(find(&root, name)), "gone", "{name}");
+            assert!(is_by_short_name(&root, name, &mut known), "{name}");
+            assert_eq!(link_above(&root, name, &mut known), None, "{name}");
+        }
     }
 
     /// The file is looked at, then its directory becomes a link to outside.
