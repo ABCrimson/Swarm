@@ -22,7 +22,8 @@ mixing them in one store causes needless re-renders and persistence mistakes.
 - **Persisted preferences as Jotai atoms built by `atomWithSettings`** (`src/store/persisted.ts`):
   theme, pane sizes, app settings, keybindings, the selected model. They read a copy of
   `swarm-settings.json` preloaded before first render, validate per key, and write through an ordered
-  queue ([ADR-0026](0026-rust-owns-config-and-sessions.md)).
+  queue; outside the desktop shell they read and write the browser's own storage
+  ([ADR-0026](0026-rust-owns-config-and-sessions.md)).
 - Sessions are persisted by the backend; the session store is a projection of it.
 - The React Compiler memoises, so there is no manual `useMemo` or `useCallback`, and no `forwardRef`.
 

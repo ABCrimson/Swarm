@@ -862,7 +862,7 @@ Three tiers ([ADR-0027](adr/0027-three-tier-frontend-state.md)):
 | --- | --- | --- |
 | Domain (Zustand 5, immer, `subscribeWithSelector`) | `src/store/` | `workers`, `sessions`, `agent-sessions`, `worker-agents`, `provenance`, `system`, `ai` (webview queue and accounting), `message-history`, `custom-tools`, `logs` |
 | Ephemeral UI (Jotai) | `store/ui.ts` | selection, current page, panels, `causalityInspectorAtom`, `reducedMotionAtom` (starts from the OS setting and follows it), perf overlay |
-| Persisted preferences (Jotai `atomWithSettings`) | `store/ui.ts` over `store/persisted.ts` | theme, pane sizes, app settings, keybindings, selected model; `swarm-settings.json`, validated per key |
+| Persisted preferences (Jotai `atomWithSettings`) | `store/ui.ts` and `store/places.ts` over `store/persisted.ts` | theme, pane sizes, app settings, keybindings, selected model, open threads and how their list is drawn; `swarm-settings.json`, or the browser's own storage outside the desktop shell, validated per key |
 
 Stores holding `Map`/`Set` call immer's `enableMapSet()` at module load. Provenance ingest bypasses
 immer.

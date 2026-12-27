@@ -1,12 +1,15 @@
 import { createStore } from "jotai";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { resetPersistedSettingsCache } from "#store/persisted";
 import {
   draftsAtom,
+  frameAtom,
   type Place,
   reduceTiles,
   refusalsAtom,
   returnMessageAtom,
   type Tiles,
+  tilesAtom,
   writeDraftAtom,
 } from "#store/places";
 
@@ -31,8 +34,44 @@ describe("reduceTiles", () => {
     expect(reduceTiles(two, { do: "open", place: a })).toBe(two);
   });
 
+  it("takes two pages that start different threads for two places", () => {
+    const fresh: Place = { kind: "new", project: null, from: null };
+    const on: Place = { ...fresh, from: "a" };
+    const tiles: Tiles = { ...one, open: [fresh] };
+    expect(reduceTiles(tiles, { do: "open", place: { ...fresh } })).toBe(tiles);
+    expect(reduceTiles(tiles, { do: "open", place: on }).open).toEqual([on]);
+  });
+
   it("changes nothing for a tile that is not there", () => {
     expect(reduceTiles(one, { do: "focus", index: 3 })).toBe(one);
+  });
+});
+
+describe("what is kept", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    resetPersistedSettingsCache();
+  });
+
+  it("opens where it was left", () => {
+    createStore().set(tilesAtom, { ...one, open: [a] });
+    expect(createStore().get(tilesAtom).open).toEqual([a]);
+  });
+
+  it.each([
+    ["a focus on no tile", { open: [home], focus: 1, sizes: [1] }],
+    ["a tile without a width", { open: [home, a], focus: 0, sizes: [1] }],
+    ["no tile", { open: [], focus: 0, sizes: [] }],
+    ["a place of a later version", { open: [{ kind: "board" }], focus: 0, sizes: [1] }],
+  ])("opens Home for %s", (_, stored) => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    localStorage.setItem("swarm:ui:tiles", JSON.stringify(stored));
+    expect(createStore().get(tilesAtom)).toEqual(one);
+  });
+
+  it("keeps the parts of the frame that it can read", () => {
+    localStorage.setItem("swarm:ui:frame", JSON.stringify({ dense: true, byProject: "yes" }));
+    expect(createStore().get(frameAtom)).toEqual({ dense: true, byProject: false });
   });
 });
 

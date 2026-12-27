@@ -61,9 +61,10 @@ Two owners, no overlap:
 
 ## Consequences
 
-- Settings and snapshots exist only in the desktop webview; the browser build served by `swarmd` has
-  no persisted settings. The store files are opened only by the process that holds the data
-  directory's instance lock.
+- Snapshots exist only in the desktop webview. The browser build served by `swarmd` keeps its settings
+  in the browser's own storage, one JSON value per key, so they belong to that browser and not to the
+  daemon; where storage is blocked or full they last as long as the page. The store files are opened
+  only by the process that holds the data directory's instance lock.
 - A crash, kill or power loss leaves each file whole, as its last completed save wrote it; the changes
   made since that save are lost: normally those of the last 100 ms, more while changes keep arriving
   less than 100 ms apart (each one moves the save), and after a failed save every change until the

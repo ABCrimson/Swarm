@@ -19,6 +19,10 @@
 //
 // The webview is the only writer of this file, so atoms never re-read it
 // after the preload.
+//
+// A page outside the desktop shell has no such file: there each setting stands
+// under its key in the browser's own storage, as JSON, and lasts as long as the
+// page where storage is blocked or full.
 
 import { atom, type WritableAtom } from "jotai";
 import type * as z from "zod";
@@ -61,8 +65,8 @@ export const persistedSettings: ReadonlyMap<string, PersistedSetting> = registry
  * Loads `swarm-settings.json` into memory. Must settle before the first
  * read of any {@link atomWithSettings} atom; main.tsx gates the app on
  * it. Outside the desktop shell (browser preview, a swarmd-served page,
- * tests) there is no settings store and every setting starts from its
- * initial value. Never rejects: an unreadable file also means defaults.
+ * tests) there is no file, and each atom reads its own key from the page's
+ * storage. Never rejects: an unreadable file also means defaults.
  */
 export async function preloadSettings(): Promise<void> {
   if (!isTauri()) return;
@@ -73,13 +77,24 @@ export async function preloadSettings(): Promise<void> {
   }
 }
 
-/** The persisted, unvalidated value of `key`, as last loaded or written. */
+/** What the browser build kept of `key`. */
+function fromPage(key: string): unknown {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw === null ? undefined : JSON.parse(raw);
+  } catch {
+    // Storage that is blocked, or that holds something else, keeps nothing.
+    return undefined;
+  }
+}
+
+/** The persisted, unvalidated value of `key`, as last loaded or written; `undefined` when there is none. */
 export function readPersistedRaw(key: string): unknown {
-  return cache.get(key);
+  return cache.has(key) || isTauri() ? cache.get(key) : fromPage(key);
 }
 
 /**
- * Deletes `key` from memory and from `swarm-settings.json`. An atom that
+ * Deletes `key` from memory and from `swarm-settings.json`, or the page's storage. An atom that
  * has not been read yet then starts from its initial value; one already
  * read keeps its current value until the next write.
  *
@@ -87,8 +102,11 @@ export function readPersistedRaw(key: string): unknown {
  * still on disk; writes queued after it still run.
  */
 export function removePersistedSetting(key: string): Promise<void> {
-  if (!isTauri()) return Promise.resolve();
   cache.delete(key);
+  if (!isTauri()) {
+    // Throws where storage is blocked: the caller then says that the key is still there.
+    return Promise.try(() => localStorage.removeItem(key));
+  }
   const deleted = writeQueue.then(async () => {
     await settingsStore.delete(key);
   });
@@ -100,7 +118,14 @@ export function removePersistedSetting(key: string): Promise<void> {
 
 /** Records `raw` as the persisted value of `key` and queues the settings-store write. */
 function persist(key: string, raw: unknown): void {
-  if (!isTauri()) return;
+  if (!isTauri()) {
+    try {
+      localStorage.setItem(key, JSON.stringify(raw));
+    } catch {
+      // Full or blocked: the setting lasts as long as the page.
+    }
+    return;
+  }
   cache.set(key, raw);
   enqueue(`write ${key}`, () => settingsStore.set(key, raw));
 }
@@ -117,8 +142,9 @@ export function settingsWritesSettled(): Promise<void> {
 }
 
 function load<T>(key: string, initial: T, options: SettingsOptions<T>): T {
-  if (!cache.has(key)) return options.migrate?.(initial, readPersistedRaw) ?? initial;
-  const result = options.schema.safeParse(cache.get(key));
+  const raw = readPersistedRaw(key);
+  if (raw === undefined) return options.migrate?.(initial, readPersistedRaw) ?? initial;
+  const result = options.schema.safeParse(raw);
   if (result.success) return result.data;
   console.warn(`[settings] Ignoring invalid persisted "${key}".`, result.error.issues);
   return initial;

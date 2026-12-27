@@ -1,8 +1,19 @@
-// What is open in the shell. Pure moves over one value; nothing here is stored.
+// What is open in the shell, and how its list is drawn. Both are kept, so the
+// app opens where it was left. What is typed, and where each transcript was
+// left, live as long as the window.
 
 import { atom } from "jotai";
+import * as z from "zod";
+import { atomWithSettings } from "#store/persisted";
 
-export type Place = { readonly kind: "home" } | { readonly kind: "thread"; readonly id: string };
+export type Place =
+  | { readonly kind: "home" }
+  /**
+   * The page that starts a thread. `project`: the folder it opens with, null for
+   * the one used last. `from`: the ended thread that it goes on from.
+   */
+  | { readonly kind: "new"; readonly project: string | null; readonly from: string | null }
+  | { readonly kind: "thread"; readonly id: string };
 
 export interface Tiles {
   /** One to four, left to right. */
@@ -15,8 +26,10 @@ export interface Tiles {
 export type TileAction =
   { readonly do: "open"; readonly place: Place } | { readonly do: "focus"; readonly index: number };
 
-function samePlace(a: Place, b: Place): boolean {
-  return a.kind === "thread" && b.kind === "thread" ? a.id === b.id : a.kind === b.kind;
+export function samePlace(a: Place, b: Place): boolean {
+  if (a.kind === "thread") return b.kind === "thread" && a.id === b.id;
+  if (a.kind === "new") return b.kind === "new" && a.project === b.project && a.from === b.from;
+  return a.kind === b.kind;
 }
 
 /** A place that is open already is focused, never opened twice; another takes the focused tile. */
@@ -33,7 +46,47 @@ export function reduceTiles(tiles: Tiles, action: TileAction): Tiles {
     : { ...tiles, open: tiles.open.with(tiles.focus, action.place) };
 }
 
-export const tilesAtom = atom<Tiles>({ open: [{ kind: "home" }], focus: 0, sizes: [1] });
+const PlaceSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("home") }),
+  z.object({
+    kind: z.literal("new"),
+    project: z.string().nullable(),
+    from: z.string().nullable(),
+  }),
+  z.object({ kind: z.literal("thread"), id: z.string() }),
+]);
+
+/** A row whose parts do not fit each other opens nothing. */
+const TilesSchema = z
+  .object({
+    open: z.array(PlaceSchema).min(1).max(4),
+    focus: z.int().nonnegative(),
+    sizes: z.array(z.number().positive()),
+  })
+  .refine(({ open, focus, sizes }) => focus < open.length && sizes.length === open.length);
+
+export const tilesAtom = atomWithSettings<Tiles>(
+  "swarm:ui:tiles",
+  { open: [{ kind: "home" }], focus: 0, sizes: [1] },
+  { label: "Open Threads", schema: TilesSchema },
+);
+
+/** How the list of threads is drawn. Each part has its own default, so a later one costs none of the others. */
+export interface Frame {
+  /** A second line under each thread: what it did last, its branch and its cost. */
+  readonly dense: boolean;
+  /** Grouped by project and not by what each thread needs. */
+  readonly byProject: boolean;
+}
+
+export const frameAtom = atomWithSettings<Frame>(
+  "swarm:ui:frame",
+  { dense: false, byProject: false },
+  {
+    label: "Thread List",
+    schema: z.object({ dense: z.boolean().catch(false), byProject: z.boolean().catch(false) }),
+  },
+);
 
 /** What is typed and not sent, by thread. It lives as long as the window. */
 export const draftsAtom = atom<ReadonlyMap<string, string>>(new Map());
