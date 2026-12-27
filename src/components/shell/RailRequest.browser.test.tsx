@@ -12,6 +12,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cdp, page, server, userEvent } from "vitest/browser";
 import { RailRequest } from "#components/shell/RailRequest";
+import { Menu } from "#components/ui/Menu";
 import type { PermissionRequest } from "#lib/recorder/recording";
 import { agentPermissionRespond } from "#lib/tauri";
 import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
@@ -294,6 +295,39 @@ it("answers nothing for a double click, on a held Allow or on one that opens the
   if (second - first >= 480) context.skip("The two presses arrived half a second apart");
   expect(answers()).toEqual([]);
 });
+
+it.for([
+  ["Allow", allow],
+  ["Deny", deny],
+] as const)(
+  "answers nothing for a double click on a menu entry that lay over %s",
+  async ([, under], context) => {
+    mount("pnpm test");
+    await expect.element(allow).toHaveAttribute("aria-disabled", live);
+    const run = vi.fn();
+    const over = createRoot(host.appendChild(document.createElement("div")));
+    const groups = [[{ label: "Settle", run }]];
+    over.render(<Menu label="Menu" source={host} groups={groups} onClose={() => over.unmount()} />);
+    const entry = page.getByRole("menuitem", { name: "Settle" });
+    await expect.element(entry).toBeVisible();
+    const menu = entry.element().closest<HTMLElement>('[role="menu"]');
+    if (menu === null) throw new Error("No menu");
+    // As wide as the button, so that the middle of the entry is on the glass wherever the button is.
+    const { left, top, width } = under.element().getBoundingClientRect();
+    const place = { inset: "auto", margin: "0", left: `${left}px`, top: `${top}px` };
+    const size = { minWidth: "0", width: `${width}px`, padding: "0" };
+    Object.assign(menu.style, { positionArea: "none", ...place, ...size });
+    let hit: EventTarget | null = null;
+    host.addEventListener("click", ({ target }) => (hit = target), true);
+    await entry.dblClick();
+    const [first = 0, second = 0] = presses.slice(-2);
+    if (second - first >= 480) context.skip("The two presses arrived half a second apart");
+    expect(run).toHaveBeenCalledOnce();
+    // The second press did reach the button.
+    expect(under.element()).toBe(hit);
+    expect(answers()).toEqual([]);
+  },
+);
 
 it("answers nothing for an Enter that is held down", async () => {
   mount(LONG);

@@ -2,7 +2,8 @@
  * Test-only stand-ins for the platform APIs jsdom 31 does not implement:
  * `HTMLDialogElement.showModal()/close()` (Escape fires `cancel`, then
  * closes) and the Popover API (`showPopover`/`hidePopover`,
- * `:popover-open`, `toggle` events, `popovertarget` buttons, and light dismiss of
+ * `:popover-open`, `toggle` events, `beforetoggle` when it closes,
+ * `popovertarget` buttons, and light dismiss of
  * `popover="auto"` on Escape or an outside pointer press), plus no-op
  * `ResizeObserver` and `scrollIntoView`. As in
  * browsers, `close` and `toggle` arrive as queued tasks, not
@@ -74,7 +75,10 @@ if (typeof (HTMLElement.prototype as Partial<Popover>).showPopover !== "function
       toggle(this, "closed", "open");
     },
     hidePopover(this: HTMLElement): void {
-      if (!open.delete(this)) return;
+      if (!open.has(this)) return;
+      // Fired by the call itself, while the popover still shows.
+      this.dispatchEvent(new ToggleEvent("beforetoggle", { oldState: "open", newState: "closed" }));
+      open.delete(this);
       this.removeAttribute("data-shim-popover-open");
       toggle(this, "open", "closed");
     },
