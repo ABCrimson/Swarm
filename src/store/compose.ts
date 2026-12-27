@@ -20,6 +20,8 @@ export type DraftKey = `thread:${string}` | `new:${string}` | `ship:${string}`;
 
 const DRAFT = "swarm.draft.";
 const QUEUE = "swarm.queue.";
+/** Where a stored queue that this version cannot read whole is put before it is written over. */
+const UNREAD = "swarm.unread.";
 /** What is typed is written this often, and when the window goes. */
 const WRITE_AFTER_MS = 400;
 /** A window that is gone tells nobody, so the others are asked again after this long. */
@@ -38,12 +40,18 @@ const MessageSchema = z.object({
 export type QueuedMessage = Readonly<z.output<typeof MessageSchema>>;
 
 const StoredSchema = z.object({
-  /** The window that sends it. */
-  owner: z.string(),
+  /** The window that sends it; "" when that cannot be read, which no window is called. */
+  owner: z.string().catch(""),
   why: z.string().nullable().catch(null),
   /** What else holds it while `why` is a doubt that the log may end. */
   also: z.string().nullable().catch(null),
-  messages: z.array(MessageSchema),
+  /** One that cannot be read costs none of the others. */
+  messages: z.array(z.unknown()).transform((all) =>
+    all.flatMap((one) => {
+      const parsed = MessageSchema.safeParse(one);
+      return parsed.success ? [parsed.data] : [];
+    }),
+  ),
 });
 type Stored = Readonly<z.output<typeof StoredSchema>>;
 
@@ -72,7 +80,7 @@ interface Compose {
   /** By thread. */
   readonly refusals: ReadonlyMap<string, Refusal>;
   readonly queues: ReadonlyMap<string, ThreadQueue>;
-  /** False when this browser takes nothing: what is typed lasts as long as the window. */
+  /** False when this browser does not take all of it: what is typed lasts as long as the window. */
   readonly keeps: boolean;
   readonly setDraft: (key: DraftKey, text: string) => void;
   /**
@@ -102,13 +110,25 @@ const UNTOLD = "Nobody Has Said How The Turn Before It Ended";
 /** Threads where this window sends, with the message that it has handed over; null before that. */
 const going = new Map<string, string | null>();
 
-function stored(thread: string): Stored | null {
+/**
+ * What became of each message that this window handed over, by id. A window that
+ * was busy may write back a queue that it read before, and the storage then says
+ * that a message waits which went out.
+ */
+const out = new Map<string, "unknown" | "arrived" | "refused">();
+
+/** What the storage holds of a queue, as it was written. */
+function raw(thread: string): unknown {
   try {
-    const parsed = StoredSchema.safeParse(JSON.parse(pageRead(QUEUE + thread) ?? "null"));
-    return parsed.success ? parsed.data : null;
+    return JSON.parse(pageRead(QUEUE + thread) ?? "null");
   } catch {
     return null;
   }
+}
+
+function stored(thread: string): Stored | null {
+  const parsed = StoredSchema.safeParse(raw(thread));
+  return parsed.success ? parsed.data : null;
 }
 
 /** A queue as it is shown and judged here. */
@@ -122,32 +142,45 @@ function showQueue(thread: string, queue: Stored | null): void {
     const next = new Map(queues);
     if (queue === null || queue.messages.length === 0) next.delete(thread);
     else next.set(thread, viewOf(queue));
-    return { queues: next, keeps: pageStoreTakes() };
+    return { queues: next, keeps: keepsAll() };
   });
 }
 
 /** What this window holds of a queue that its storage did not take, and the messages that the storage had then. */
 const unkept = new Map<string, { readonly queue: Stored; readonly had: ReadonlySet<string> }>();
 
+const keepsAll = (): boolean => pageStoreTakes() && unkept.size === 0;
+
 const idsOf = (queue: Stored | null): ReadonlySet<string> =>
   new Set(queue?.messages.map(({ id }) => id));
 
 /**
- * The queue of `thread` as it stands now. What the storage did not take is laid
- * over what it holds. A message that has left the storage since went out or was
- * taken away there, and a window that lives and is named there still sends.
+ * `queue` without the messages that `leaves` names. With the last one in doubt
+ * goes the doubt that held the queue, but nothing else that did.
  */
-function queueOf(thread: string): Stored | null {
+function without(queue: Stored, leaves: (message: QueuedMessage) => boolean): Stored {
+  const messages = queue.messages.filter((message) => !leaves(message));
+  const inDoubt = (all: readonly QueuedMessage[]): boolean => all.some(({ sending }) => sending);
+  const over = queue.why === LOST && inDoubt(queue.messages) && !inDoubt(messages);
+  return { ...queue, messages, ...(over && { why: queue.also, also: null }) };
+}
+
+/**
+ * What the storage holds of a queue, with what it did not take laid over it. A
+ * message that has left the storage since went out or was taken away there, and a
+ * window that lives and is named there still sends.
+ */
+function laidOver(thread: string): Stored | null {
   const now = stored(thread);
   const mine = unkept.get(thread);
   if (mine === undefined) return now;
-  const { queue, had } = mine;
   const there = new Map(now?.messages.map((one) => [one.id, one]));
-  const known = new Set([...had, ...idsOf(queue)]);
-  const messages = queue.messages.flatMap((one) => {
+  const { had } = mine;
+  const known = new Set([...had, ...idsOf(mine.queue)]);
+  const queue = without(mine.queue, ({ id }) => had.has(id) && !there.has(id));
+  const messages = queue.messages.map((one) => {
     const theirs = there.get(one.id);
-    if (theirs === undefined) return had.has(one.id) ? [] : [one];
-    return [theirs.sending ? theirs : one];
+    return theirs?.sending === true ? theirs : one;
   });
   return {
     owner: now === null ? PAGE_ID : lives.get(now.owner) === true ? now.owner : queue.owner,
@@ -157,33 +190,93 @@ function queueOf(thread: string): Stored | null {
   };
 }
 
+/** Handed over by this window, which waits for no answer any more: only a person can go on. */
+function judged(thread: string, queue: Stored): Stored {
+  const { owner, why, messages } = queue;
+  const doubtful =
+    owner === PAGE_ID && !going.has(thread) && messages.some(({ sending }) => sending);
+  return doubtful && why === null ? { ...queue, why: LOST } : queue;
+}
+
+/** The queue of `thread` as it stands now; null when nothing waits. What went out from here waits no more, whatever the storage says. */
+function queueOf(thread: string): Stored | null {
+  const all = laidOver(thread);
+  const queue = all && without(all, ({ id }) => out.get(id) === "arrived");
+  if (queue === null || queue.messages.length === 0) return null;
+  const messages = queue.messages.map((one) =>
+    one.sending || out.get(one.id) !== "unknown" ? one : { ...one, sending: true },
+  );
+  return judged(thread, { ...queue, messages });
+}
+
 /** What a queue waits for, in words, for when another window goes on with it; null when for nothing. */
 const holdOf = ({ owner, why }: Stored): string | null =>
   why ?? (lives.get(owner) === true ? null : "It Was Written Before This Window Opened");
 
-/** `queue` as this window goes on with it: what waited for a word before goes on waiting for it. */
+/**
+ * `queue` as this window goes on with it: what waited for a word before goes on
+ * waiting for it. That one of them was to go at once was said in a window that is gone.
+ */
 const taken = (queue: Stored): Stored => ({
-  ...queue,
   owner: PAGE_ID,
   why: holdOf(queue),
   also: queue.why === LOST ? holdOf({ ...queue, why: queue.also }) : null,
+  messages:
+    lives.get(queue.owner) === true
+      ? queue.messages
+      : queue.messages.map((one) => ({ ...one, now: false })),
 });
 
 /** `queue` with a message that may have gone out. What held it before holds it also when the log ends the doubt. */
 const doubted = (queue: Stored): Stored =>
   queue.why === LOST ? queue : { ...queue, why: LOST, also: holdOf(queue) };
 
-/** Reads, changes and writes a queue in one go: what another window did a moment ago is in it. */
+/** Whether the queue of `thread` may be written over: false when part of it cannot be read and there is no room to put it aside. */
+function putAside(thread: string): boolean {
+  const text = pageRead(QUEUE + thread);
+  const whole = z.looseObject({ messages: z.array(MessageSchema) }).safeParse(raw(thread)).success;
+  if (text === null || whole) return true;
+  pageWrite(`${UNREAD}${thread}.${newId()}`, text);
+  return pageStoreTakes();
+}
+
+const RawSchema = z.looseObject({ messages: z.array(z.looseObject({ id: z.unknown() })) });
+
+/**
+ * The storage has no room for `queue`, and holds what it held before. That must
+ * not say that a message waits which was handed over or has left: a window that
+ * opens next would send it. With nothing but that changed it is never longer
+ * than it was; where even that is refused, it goes.
+ */
+function amend(thread: string, queue: Stored): void {
+  const disk = RawSchema.safeParse(raw(thread));
+  if (!disk.success) return;
+  const known = idsOf(stored(thread));
+  const now = new Map<unknown, boolean>(queue.messages.map(({ id, sending }) => [id, sending]));
+  const goes = ({ id }: { readonly id: unknown }): boolean => now.get(id) === true;
+  const { messages } = disk.data;
+  const left = messages.filter(({ id }) => now.has(id) || typeof id !== "string" || !known.has(id));
+  const marked = left.map((one) => (goes(one) ? { ...one, sending: true } : one));
+  const text = JSON.stringify({ ...disk.data, messages: marked });
+  if (text === JSON.stringify(disk.data)) return;
+  pageWrite(QUEUE + thread, marked.length === 0 ? null : text);
+  if (!pageStoreTakes() && left.some(goes)) pageWrite(QUEUE + thread, null);
+}
+
+/**
+ * Reads, changes and writes a queue in one go. What another window did a moment
+ * ago is in it, unless this one was too busy to hear of it: its change is lost then.
+ */
 function change(thread: string, to: (queue: Stored) => Stored): void {
-  const made = to(queueOf(thread) ?? { owner: PAGE_ID, why: null, also: null, messages: [] });
-  // Handed over by this window, which waits for no answer any more: only a person can go on.
-  const doubtful =
-    made.owner === PAGE_ID && !going.has(thread) && made.messages.some(({ sending }) => sending);
-  const next = doubtful && made.why === null ? { ...made, why: LOST } : made;
+  const none = { owner: PAGE_ID, why: null, also: null, messages: [] };
+  const next = judged(thread, to(queueOf(thread) ?? none));
   const empty = next.messages.length === 0;
-  pageWrite(QUEUE + thread, empty ? null : JSON.stringify(next));
-  if (pageStoreTakes() || empty) unkept.delete(thread);
-  else unkept.set(thread, { queue: next, had: idsOf(stored(thread)) });
+  if (putAside(thread)) pageWrite(QUEUE + thread, empty ? null : JSON.stringify(next));
+  const took = pageStoreTakes();
+  if (!took) amend(thread, next);
+  const left = stored(thread);
+  if (took || (empty && left === null)) unkept.delete(thread);
+  else unkept.set(thread, { queue: next, had: idsOf(left) });
   showQueue(thread, queueOf(thread));
 }
 
@@ -251,31 +344,19 @@ export async function sendNow(thread: string, text: string, id: string): Promise
 
 /**
  * Takes the messages that the log names out of a queue: `sent` are their ids.
- * They went out, whatever became of the reply, and with the last of them goes
- * the doubt that held the queue, but nothing else that did.
+ * They went out, whatever became of the reply.
  */
 function wentOut(thread: string, sent: ReadonlySet<string>): void {
-  const gone = ({ id, sending }: QueuedMessage): boolean => sending && sent.has(id);
+  const gone = ({ id }: QueuedMessage): boolean => sent.has(id);
+  const shown = useCompose.getState().queues.get(thread);
   // While this window waits for the reply, the reply decides.
-  if (going.has(thread) || queueOf(thread)?.messages.some(gone) !== true) return;
-  change(thread, (queue) => {
-    const messages = queue.messages.filter((message) => !gone(message));
-    const doubt = messages.some(({ sending }) => sending);
-    const over = queue.why === LOST && !doubt;
-    return { ...queue, messages, ...(over && { why: queue.also, also: null }) };
-  });
+  if (going.has(thread) || shown?.messages.some(gone) !== true) return;
+  change(thread, (queue) => without(queue, gone));
 }
 
-/** Whether a message of `thread`, as it is shown here, may have gone out. */
-const inDoubt = (thread: string): boolean =>
-  useCompose
-    .getState()
-    .queues.get(thread)
-    ?.messages.some(({ sending }) => sending) === true;
-
-/** Asks the chat of `thread` which messages in doubt the log has named since. */
+/** Asks the chat of `thread` which messages the log has named, whether the storage says that they went out or not. */
 function askChat(thread: string): void {
-  if (!inDoubt(thread)) return;
+  if (!useCompose.getState().queues.has(thread)) return;
   const { items = [] } = useAgentSessionStore.getState().transcripts.get(thread) ?? {};
   const named = items.filter((row) => row.kind === "user" && row.requestId !== undefined);
   wentOut(thread, new Set(named.map(({ id }) => id)));
@@ -284,7 +365,6 @@ function askChat(thread: string): void {
 /** Asks the log itself: after a reload no chat knows what an earlier page sent. */
 export function askLog({ lanes }: Pick<Recording, "lanes">): void {
   for (const thread of useCompose.getState().queues.keys()) {
-    if (!inDoubt(thread)) continue;
     const prompts = lanes.get(thread)?.prompts ?? [];
     wentOut(thread, new Set(prompts.flatMap(({ client }) => client ?? [])));
     void pump(thread);
@@ -309,19 +389,15 @@ export function sendFailed(thread: string, id: string, text: string, error: unkn
     return;
   }
   inQueue(thread, id);
+  out.set(id, "unknown");
   const message = { id, text, at: Date.now(), sending: true, now: false };
-  change(thread, (queue) => ({
-    ...doubted(taken(queue)),
-    messages: [message, ...queue.messages],
-  }));
+  change(thread, (queue) => {
+    const mine = doubted(taken(queue));
+    return { ...mine, messages: [message, ...mine.messages] };
+  });
   // The log may have named it before its reply was lost.
   askChat(thread);
 }
-
-const without = (queue: Stored, id: string): Stored => ({
-  ...queue,
-  messages: queue.messages.filter((message) => message.id !== id),
-});
 
 /** The message of each thread that is being changed here. */
 const rewriting = new Map<string, string>();
@@ -344,15 +420,16 @@ function nextOf(thread: string): QueuedMessage | null {
 
 /** Holds the queue when the turn before it did not end well, and while nobody has said how it ended. */
 function endedWell(thread: string): boolean {
-  const wanted = queueOf(thread)?.messages[0]?.now === true;
-  if (!wanted && !isTold(thread)) {
+  // Asked for whatever ended: what is behind it is judged by its own turn, or by this end if it never goes.
+  if (queueOf(thread)?.messages[0]?.now === true) return true;
+  if (!isTold(thread)) {
     change(thread, (queue) => ({ ...queue, why: UNTOLD }));
     return false;
   }
   const end = endsOf(thread).at(-1);
   const heard = end === undefined || end.id === accepted.get(thread);
   accept(thread);
-  if (wanted || heard || end.payload.status === "ok") return true;
+  if (heard || end.payload.status === "ok") return true;
   change(thread, (queue) => ({ ...queue, why: "The Turn Before It Did Not Finish" }));
   return false;
 }
@@ -368,23 +445,27 @@ async function pump(thread: string): Promise<void> {
   }
   if (nextOf(thread) === null || !endedWell(thread)) return;
   going.set(thread, null);
-  let handed = false;
+  let sent = false;
   try {
     await withPageLock(`swarm-queue-${thread}`, async () => {
       const next = nextOf(thread);
-      if (next === null || !isIdle(thread)) return;
+      // A turn may have run, and failed, while this window waited for the lock.
+      if (next === null || !isIdle(thread) || !endedWell(thread)) return;
       const { id, text } = next;
       going.set(thread, id);
-      handed = true;
+      out.set(id, "unknown");
+      sent = true;
       change(thread, (queue) => ({
         ...queue,
         messages: queue.messages.map((one) => (one.id === id ? { ...one, sending: true } : one)),
       }));
       try {
         await sendNow(thread, text, id);
-        change(thread, (queue) => without(queue, id));
+        change(thread, (queue) => without(queue, (one) => one.id === id));
+        out.set(id, "arrived");
       } catch (error) {
         const lost = mayHaveArrived(error);
+        if (!lost) out.set(id, "refused");
         inQueue(thread, id);
         change(thread, (queue) => {
           const messages = queue.messages.map((one) =>
@@ -409,7 +490,7 @@ async function pump(thread: string): Promise<void> {
     askChat(thread);
   }
   // Its turn may be over already, and then no event comes that would ask for the next one.
-  if (handed) void pump(thread);
+  if (sent) void pump(thread);
 }
 
 /** One text above the other, with an empty line between; a blank one takes no room. */
@@ -432,7 +513,7 @@ function flush(): void {
     if (text === null) kept.delete(key);
     else if (pageStoreTakes()) kept.set(key, text);
   }
-  if (unwritten.size > 0) useCompose.setState({ keeps: pageStoreTakes() });
+  if (unwritten.size > 0) useCompose.setState({ keeps: keepsAll() });
   unwritten.clear();
 }
 
@@ -515,23 +596,32 @@ export const useCompose = create<Compose>()((set, get) => ({
     return found;
   },
   remove(thread, id) {
-    const before = queueOf(thread);
-    const index = before?.messages.findIndex((one) => one.id === id) ?? -1;
-    const gone = before?.messages[index];
-    change(thread, (queue) => without(queue, id));
+    const was = queueOf(thread);
+    const index = was?.messages.findIndex((one) => one.id === id) ?? -1;
+    const gone = was?.messages[index];
+    // The doubt about another message is not this one's to bring back: it may be over by then.
+    const before =
+      was?.why === LOST && gone?.sending !== true ? { ...was, why: was.also, also: null } : was;
+    change(thread, (queue) => without(queue, (one) => one.id === id));
+    void pump(thread);
     let undone = false;
     return () => {
       // A second press would bring back a message that went out after the first.
       if (undone || before === null || gone === undefined) return;
       undone = true;
+      const became = out.get(id);
+      if (became === "arrived") return;
+      const message =
+        became === "refused" ? { ...gone, id: newId(), sending: false, now: false } : gone;
       change(thread, (queue) => {
         // An emptied queue went with its owner and with what held it: both come back.
-        if (queueOf(thread) === null) return { ...before, messages: [gone] };
+        if (queueOf(thread) === null) return { ...before, messages: [message] };
         if (queue.messages.some((one) => one.id === id)) return queue;
         // Nor does a message that waited for a word go out with a queue that waits for none.
         const why = queue.why ?? (queue.owner === before.owner ? before.why : holdOf(before));
         const also = queue.why === null ? before.also : queue.also;
-        return { ...queue, why, also, messages: queue.messages.toSpliced(index, 0, gone) };
+        const back = { ...queue, why, also, messages: queue.messages.toSpliced(index, 0, message) };
+        return message.sending ? doubted(back) : back;
       });
       askChat(thread);
       void pump(thread);
@@ -540,16 +630,13 @@ export const useCompose = create<Compose>()((set, get) => ({
   release(thread) {
     if (queueOf(thread)?.messages[0]?.sending !== false) return;
     accept(thread);
-    change(thread, ({ messages: [first, ...rest] }) => ({
-      owner: PAGE_ID,
-      why: null,
-      also: null,
+    change(thread, (queue) => {
+      const [first, ...rest] = taken(queue).messages;
       // One behind it may have gone out: this one goes at the word, and the queue goes on waiting.
-      messages:
-        first === undefined
-          ? []
-          : [{ ...first, now: rest.some(({ sending }) => sending) }, ...rest],
-    }));
+      const now = rest.some(({ sending }) => sending);
+      const messages = first === undefined ? [] : [{ ...first, now }, ...rest];
+      return { owner: PAGE_ID, why: null, also: null, messages };
+    });
     void pump(thread);
   },
 }));
@@ -572,13 +659,22 @@ function isOnItsWay(thread: string, id: string): boolean {
 export async function stopAndSend(thread: string, text: string, queued?: string): Promise<void> {
   const waits = queueOf(thread)?.messages.find((one) => one.id === queued);
   if (queued !== undefined && (waits === undefined || isOnItsWay(thread, queued))) return;
+  const shown = useCompose
+    .getState()
+    .queues.get(thread)
+    ?.messages.find((one) => one.id === queued);
+  if (waits?.sending === true && shown?.sending === false) {
+    // It was not in doubt where the button was pressed: nobody has said to send it a second time.
+    showQueue(thread, queueOf(thread));
+    return;
+  }
   // Sent again, it is another message in the chat and in the log.
   const id = waits === undefined || waits.sending ? newId() : waits.id;
   const message = { id, text, at: Date.now(), sending: false, now: true };
-  change(thread, (queue) => ({
-    ...taken(queue),
-    messages: [message, ...queue.messages.filter((one) => one.id !== queued)],
-  }));
+  change(thread, (queue) => {
+    const mine = without(taken(queue), (one) => one.id === queued);
+    return { ...mine, messages: [message, ...mine.messages] };
+  });
   if (isIdle(thread)) {
     await pump(thread);
     return;
@@ -590,18 +686,22 @@ export async function stopAndSend(thread: string, text: string, queued?: string)
   else await agentCancel(thread, turn);
 }
 
-let asked = Number.NEGATIVE_INFINITY;
+/** The queues on screen that another window has to send, and whose thread could take a message now. */
+const elsewhere = (): ThreadQueue[] =>
+  [...useCompose.getState().queues].flatMap(([thread, shown]) =>
+    isIdle(thread) && queueOf(thread)?.owner !== PAGE_ID ? [shown] : [],
+  );
 
-/** Asks which windows still run, and shows again the queues whose owner is not what it was. */
+/** Asks which windows still run, and shows each queue again that does not stand as it is shown. */
 async function judgeOwners(): Promise<void> {
-  asked = performance.now();
-  for (const thread of useCompose.getState().queues.keys()) {
+  const threads = () => [...useCompose.getState().queues.keys()];
+  const owners = new Set(threads().flatMap((thread) => queueOf(thread)?.owner ?? []));
+  for (const owner of owners) lives.set(owner, await pageLives(owner));
+  for (const thread of threads()) {
     const queue = queueOf(thread);
-    if (queue === null) continue;
-    const alive = await pageLives(queue.owner);
-    if (lives.get(queue.owner) === alive) continue;
-    lives.set(queue.owner, alive);
-    showQueue(thread, queueOf(thread));
+    const shown = useCompose.getState().queues.get(thread);
+    const now = queue === null ? undefined : viewOf(queue);
+    if (JSON.stringify(now) !== JSON.stringify(shown)) showQueue(thread, queue);
   }
 }
 
@@ -609,25 +709,45 @@ async function judgeOwners(): Promise<void> {
 export function runQueues(): () => void {
   const stop = new AbortController();
   const { signal } = stop;
+  let asked = Number.NEGATIVE_INFINITY;
+  let again: ReturnType<typeof setTimeout> | undefined;
+  const judge = async (): Promise<void> => {
+    asked = performance.now();
+    clearTimeout(again);
+    again = undefined;
+    await judgeOwners();
+    // One that goes on in a window that lives should be gone soon, or that window is.
+    if (elsewhere().some(({ held }) => held === null)) askLater();
+  };
+  const askLater = (): void => {
+    const rest = asked + ASK_AGAIN_MS - performance.now();
+    if (signal.aborted) return;
+    if (rest <= 0) void judge();
+    else again ??= setTimeout(() => void judge(), rest);
+  };
   const look = (): void => {
     for (const thread of useCompose.getState().queues.keys()) {
       askChat(thread);
       void pump(thread);
-      const waits = isIdle(thread) && queueOf(thread)?.owner !== PAGE_ID;
-      if (waits && performance.now() - asked > ASK_AGAIN_MS) void judgeOwners();
     }
+    if (elsewhere().length > 0) askLater();
   };
   const read = (thread: string): void => showQueue(thread, queueOf(thread));
   for (const key of pageKeys(QUEUE)) read(key.slice(QUEUE.length));
-  void judgeOwners();
+  void judge();
   window.addEventListener(
     "storage",
     ({ key }) => {
-      const draft = key?.startsWith(DRAFT) === true ? key.slice(DRAFT.length) : "";
+      if (key === null) {
+        // Emptied elsewhere. A draft stays on screen; of a queue nothing goes out that the storage does not hold.
+        for (const thread of useCompose.getState().queues.keys()) read(thread);
+        return;
+      }
+      const draft = key.startsWith(DRAFT) ? key.slice(DRAFT.length) : "";
       if (isDraftKey(draft)) follow(draft);
-      if (key?.startsWith(QUEUE) !== true) return;
+      if (!key.startsWith(QUEUE)) return;
       read(key.slice(QUEUE.length));
-      void judgeOwners();
+      void judge();
       look();
     },
     { signal },
@@ -637,13 +757,14 @@ export function runQueues(): () => void {
     "visibilitychange",
     () => {
       flush();
-      if (document.visibilityState === "visible") void judgeOwners();
+      if (document.visibilityState === "visible") void judge();
     },
     { signal },
   );
   const leave = [useAgentSessionStore.subscribe(look), useWorkerStore.subscribe(look)];
   return () => {
     stop.abort();
+    clearTimeout(again);
     for (const off of leave) off();
   };
 }

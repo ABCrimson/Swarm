@@ -68,6 +68,40 @@ async function openWindow() {
   return { ...compose, ...compose.useCompose.getState(), id: PAGE_ID, stop, queue, texts };
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+/** The window goes, and with it the lock that says it lives; another one opens. */
+async function reload({ stop }: Pick<Awaited<ReturnType<typeof openWindow>>, "stop">) {
+  stop();
+  installPageLocks();
+  const after = await openWindow();
+  await settle();
+  return after;
+}
+/** Another window has written to the queue of `thread`. */
+const tell = (thread = A) =>
+  window.dispatchEvent(new StorageEvent("storage", { key: `swarm.queue.${thread}` }));
+const lost = () => new transport.RpcTimeoutError("agent_send_turn", 30_000);
+const texts = () => sent().map(([, text]) => text);
+/** A storage without room, as a browser has it: a longer value is refused, and the one before it stays. */
+function fill() {
+  const { setItem } = Storage.prototype;
+  return vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+    this: Storage,
+    key,
+    value,
+  ) {
+    if (value.length > (this.getItem(key) ?? "").length) {
+      throw new DOMException("Full", "QuotaExceededError");
+    }
+    setItem.call(this, key, value);
+  });
+}
+/** The queue of `thread` as another window left it. */
+function leave(messages: readonly object[], owner = "gone", thread = A): void {
+  const queue = { owner, why: null, also: null, messages };
+  localStorage.setItem(`swarm.queue.${thread}`, JSON.stringify(queue));
+}
+const waiting = (text: string) => ({ id: text, text, at: 0, sending: false, now: false });
+const DOUBT = "No Answer Came. It May Have Gone Out Already";
 
 beforeEach(() => {
   localStorage.clear();
@@ -201,6 +235,7 @@ describe("the queue of a thread", () => {
     end(turn);
     await settle();
     expect(queue()).toMatchObject({ held: "failed", messages: [{ text: "Once", sending: true }] });
+    expect(JSON.parse(localStorage.getItem(KEY) ?? "").messages).toMatchObject([{ sending: true }]);
     release(A);
     await settle();
     expect(send).toHaveBeenCalledTimes(1);
@@ -513,6 +548,23 @@ describe("the queue of a thread", () => {
     expect(sent().map(([, text]) => text)).toEqual(["From the first", "From the second", "Last"]);
   });
 
+  it("is not given back by a second press of an undo what another window sent since", async () => {
+    installPageLocks();
+    const first = await openWindow();
+    const turn = begin();
+    first.enqueue(A, "One");
+    const second = await openWindow();
+    await settle();
+    const undo = second.remove(A, second.queue()?.messages[0]?.id ?? "");
+    undo();
+    end(turn);
+    await settle();
+    tell();
+    expect(texts()).toEqual(["One"]);
+    undo();
+    expect(second.texts()).toEqual([]);
+  });
+
   it("sends nothing after a reload until it is told to", async () => {
     installPageLocks();
     const before = await openWindow();
@@ -627,7 +679,464 @@ describe("the queue of a thread", () => {
   });
 });
 
+describe("a storage without room", () => {
+  it("never makes a message go out twice: the disk says that it was handed over", async () => {
+    installPageLocks();
+    const before = await openWindow();
+    const turn = begin();
+    await before.stopAndSend(A, "Deploy");
+    fill();
+    before.enqueue(A, "x".repeat(400));
+    send.mockReturnValueOnce(new Promise(() => {}));
+    end(turn, "error");
+    await settle();
+    expect(texts()).toEqual(["Deploy"]);
+    const after = await reload(before);
+    expect(after.queue()).toMatchObject({ held: "restored", messages: [{ sending: true }] });
+    after.release(A);
+    expect(after.queue()?.held).toBe("restored");
+    await after.stopAndSend(A, "Something else");
+    runSent();
+    await settle();
+    expect(texts()).toEqual(["Deploy", "Something else"]);
+  });
+
+  it("holds nothing of a message that has arrived", async () => {
+    installPageLocks();
+    const before = await openWindow();
+    const turn = begin();
+    before.enqueue(A, "One");
+    fill();
+    before.enqueue(A, "x".repeat(400));
+    expect(before.useCompose.getState().keeps).toBe(false);
+    end(turn);
+    await settle();
+    expect(texts()).toEqual(["One"]);
+    expect(before.texts()).toEqual(["x".repeat(400)]);
+    // It took the shorter queue, and still not all that is shown.
+    expect(before.useCompose.getState().keeps).toBe(false);
+    const after = await reload(before);
+    expect(after.queue()).toBeUndefined();
+  });
+
+  it("hides nothing of what another window did with the queue since", async () => {
+    installPageLocks();
+    leave([waiting("One")]);
+    const { edit, queue } = await openWindow();
+    fill();
+    edit(A, "One", "x".repeat(400));
+    expect(queue()?.messages).toMatchObject([{ text: "x".repeat(400), sending: false }]);
+    leave([{ ...waiting("One"), sending: true }]);
+    tell();
+    expect(queue()?.messages).toMatchObject([{ text: "One", sending: true }]);
+  });
+
+  it("holds nothing of the queue when it does not even take the mark", async () => {
+    installPageLocks();
+    const { enqueue, queue, texts: shown } = await openWindow();
+    const turn = begin();
+    enqueue(A, "One");
+    enqueue(A, "Two");
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Blocked", "SecurityError");
+    });
+    send.mockReturnValueOnce(new Promise(() => {}));
+    end(turn);
+    await settle();
+    expect(localStorage.getItem(KEY)).toBeNull();
+    expect(shown()).toEqual(["One", "Two"]);
+    expect(queue()).toMatchObject({ held: null, messages: [{ sending: true }, {}] });
+  });
+});
+
+describe("a queue that another window wrote over", () => {
+  it("does not send again what it brings back after it went out", async () => {
+    installPageLocks();
+    const { enqueue, texts: shown } = await openWindow();
+    const turn = begin();
+    enqueue(A, "One");
+    // Read by a window that was busy when it went out, and written back with one more.
+    const { id = "" } = JSON.parse(localStorage.getItem(KEY) ?? "").messages[0];
+    end(turn);
+    await settle();
+    leave([{ ...waiting("One"), id }, waiting("Two")]);
+    tell();
+    expect(shown()).toEqual(["Two"]);
+  });
+
+  it.each([
+    ["arrived", null],
+    ["may have", lost()],
+  ])("sends once what %s", async (_, error) => {
+    installPageLocks();
+    const { enqueue, id: owner, queue } = await openWindow();
+    const turn = begin();
+    enqueue(A, "One");
+    const [message] = queue()?.messages ?? [];
+    if (error !== null) send.mockRejectedValueOnce(error);
+    end(turn);
+    await settle();
+    leave([message ?? {}, waiting("Two")], owner);
+    tell();
+    runSent();
+    await settle();
+    expect(texts()).toEqual(error === null ? ["One", "Two"] : ["One"]);
+    if (error !== null) {
+      expect(queue()).toMatchObject({
+        held: "failed",
+        why: DOUBT,
+        messages: [{ sending: true }, {}],
+      });
+    }
+  });
+
+  it("holds one that was sent past the queue, and lost, by what became of it here", async () => {
+    installPageLocks();
+    const { id: owner, queue, sendFailed } = await openWindow();
+    sendFailed(A, "1", "Once", lost());
+    leave([{ ...waiting("Once"), id: "1" }], owner);
+    tell();
+    await settle();
+    expect(queue()).toMatchObject({ why: DOUBT, messages: [{ sending: true }] });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("keeps a message that the log named and the server then refused", async () => {
+    installPageLocks();
+    const { enqueue, queue, texts: shown } = await openWindow();
+    const reply = Promise.withResolvers<null>();
+    send.mockReturnValueOnce(reply.promise);
+    enqueue(A, "Once");
+    await settle();
+    applyEvent(named(queue()?.messages[0]?.id ?? ""));
+    reply.reject(new Error("The Log Took Too Long"));
+    await settle();
+    expect(shown()).toEqual(["Once"]);
+    expect(queue()?.why).toBe("The Log Took Too Long");
+  });
+
+  it("drops what the log names, whatever the storage says of it", async () => {
+    installPageLocks();
+    leave([waiting("1"), waiting("2")]);
+    const { askLog, texts: shown } = await openWindow();
+    askLog(foldLog([{ ...named("1"), ts: 1 }]));
+    expect(shown()).toEqual(["2"]);
+  });
+
+  it("does not take a press on a message that has gone out meanwhile for a word to send it again", async () => {
+    installPageLocks();
+    leave([waiting("One")]);
+    const { stopAndSend } = await openWindow();
+    leave([{ ...waiting("One"), sending: true }]);
+    await stopAndSend(A, "One", "One");
+    await settle();
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe("the doubt about a message", () => {
+  /** "First" was handed over and no answer came; "Second" stands behind it. */
+  async function inDoubt() {
+    installPageLocks();
+    const opened = await openWindow();
+    send.mockRejectedValueOnce(lost());
+    opened.enqueue(A, "First");
+    opened.enqueue(A, "Second");
+    await settle();
+    expect(opened.queue()).toMatchObject({ held: "failed", why: DOUBT });
+    return { ...opened, first: opened.queue()?.messages[0]?.id ?? "" };
+  }
+
+  it("goes with it when it is removed, and comes back with an undo", async () => {
+    const { first, queue, remove } = await inDoubt();
+    const turn = begin();
+    const undo = remove(A, first);
+    expect(queue()).toMatchObject({ held: null, why: null, messages: [{ text: "Second" }] });
+    // What stops the queue meanwhile is not what is to be said of this one.
+    end(turn, "error");
+    await settle();
+    expect(queue()?.why).toBe("The Turn Before It Did Not Finish");
+    undo();
+    expect(queue()).toMatchObject({
+      held: "failed",
+      why: DOUBT,
+      messages: [{ sending: true }, {}],
+    });
+  });
+
+  it("goes with it when it is removed, and lets the next one go", async () => {
+    const { first, remove } = await inDoubt();
+    remove(A, first);
+    await settle();
+    expect(texts()).toEqual(["First", "Second"]);
+  });
+
+  it("goes also when another window removes it, and the one that sends goes on", async () => {
+    const { first } = await inDoubt();
+    const second = await openWindow();
+    second.remove(A, first);
+    tell();
+    await settle();
+    expect(texts()).toEqual(["First", "Second"]);
+  });
+
+  it("goes with it when it is sent again", async () => {
+    const { first, stopAndSend } = await inDoubt();
+    await stopAndSend(A, "First", first);
+    runSent();
+    await settle();
+    expect(texts()).toEqual(["First", "First", "Second"]);
+    expect(send.mock.calls[1]?.[2]).not.toBe(first);
+  });
+
+  it("goes when the log names the message, and lets the next one go", async () => {
+    const { askLog, first } = await inDoubt();
+    askLog(foldLog([{ ...named(first), ts: 1 }]));
+    await settle();
+    expect(texts()).toEqual(["First", "Second"]);
+  });
+
+  it("leaves the queue held by the turn that was stopped for it when it is removed", async () => {
+    installPageLocks();
+    const { enqueue, queue, remove, stopAndSend } = await openWindow();
+    const turn = begin();
+    enqueue(A, "Waits");
+    await stopAndSend(A, "Now");
+    send.mockRejectedValueOnce(lost());
+    end(turn, "error");
+    await settle();
+    expect(queue()?.why).toBe(DOUBT);
+    remove(A, queue()?.messages[0]?.id ?? "");
+    await settle();
+    expect(queue()?.why).toBe("The Turn Before It Did Not Finish");
+    expect(texts()).toEqual(["Now"]);
+  });
+
+  it("does not come back with a message that was never in doubt", async () => {
+    const { first, queue, remove } = await inDoubt();
+    const undo = remove(A, queue()?.messages[1]?.id ?? "");
+    begin();
+    applyEvent(named(first));
+    expect(queue()).toBeUndefined();
+    undo();
+    expect(queue()).toMatchObject({ held: null, why: null, messages: [{ text: "Second" }] });
+  });
+
+  it.each([
+    ["arrived", null, ["Second"], null],
+    ["was refused", new Error("Full"), ["First", "Second"], "Full"],
+  ])("is none about a message that %s after it was removed", async (_, error, left, why) => {
+    installPageLocks();
+    const { enqueue, queue, remove, texts: shown } = await openWindow();
+    const reply = Promise.withResolvers<null>();
+    send.mockReturnValueOnce(reply.promise);
+    enqueue(A, "First");
+    enqueue(A, "Second");
+    await settle();
+    const undo = remove(A, queue()?.messages[0]?.id ?? "");
+    begin();
+    if (error === null) reply.resolve(null);
+    else reply.reject(error);
+    await settle();
+    undo();
+    expect(shown()).toEqual(left);
+    expect(JSON.parse(localStorage.getItem(KEY) ?? "").messages).toHaveLength(left.length);
+    expect(queue()).toMatchObject({ why, messages: left.map(() => ({ sending: false })) });
+  });
+
+  it("is over when the window that sent it says that it arrived", async () => {
+    installPageLocks();
+    const first = await openWindow();
+    const reply = Promise.withResolvers<null>();
+    send.mockReturnValueOnce(reply.promise);
+    first.enqueue(A, "One");
+    first.enqueue(A, "Two");
+    await settle();
+    const second = await openWindow();
+    await settle();
+    const now = second.stopAndSend(A, "Now");
+    expect(second.queue()?.why).toBe(DOUBT);
+    reply.resolve(null);
+    await now;
+    await settle();
+    tell();
+    runSent();
+    await settle();
+    tell();
+    runSent();
+    await settle();
+    expect(texts()).toEqual(["One", "Now", "Two"]);
+    expect(second.queue()).toBeUndefined();
+  });
+});
+
+describe("the window that sends a queue", () => {
+  const held = ({ useCompose }: Awaited<ReturnType<typeof openWindow>>) =>
+    [A, B].map((thread) => useCompose.getState().queues.get(thread)?.held);
+
+  it("is asked for once and judged for each of its queues", async () => {
+    const { hold } = installPageLocks();
+    const gone = await hold("swarm-page-other");
+    for (const thread of [A, B]) {
+      begin(thread);
+      leave([waiting("Waits")], "other", thread);
+    }
+    const opened = await openWindow();
+    await settle();
+    expect(held(opened)).toEqual([null, null]);
+    gone();
+    document.dispatchEvent(new Event("visibilitychange"));
+    await settle();
+    expect(held(opened)).toEqual(["restored", "restored"]);
+  });
+
+  it("is asked for when another window writes", async () => {
+    const { hold } = installPageLocks();
+    await hold("swarm-page-other");
+    const opened = await openWindow();
+    begin();
+    leave([waiting("Waits")], "other");
+    tell();
+    await settle();
+    expect(opened.queue()?.held).toBeNull();
+  });
+
+  it("is asked for again while its queue stands still, though nothing else happens", async () => {
+    const { hold } = installPageLocks();
+    const gone = await hold("swarm-page-other");
+    const turn = begin();
+    leave([waiting("Waits")], "other");
+    onTestFinished(() => void vi.useRealTimers());
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const opened = await openWindow();
+    // Asked for a moment ago, and the turn ends now.
+    await vi.advanceTimersByTimeAsync(10);
+    end(turn);
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(opened.queue()?.held).toBeNull();
+    gone();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(opened.queue()?.held).toBe("restored");
+    // It is known now, and nobody is asked for ever.
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("a queue that this version cannot read whole", () => {
+  it("keeps the messages that it can read, and puts what it was aside", async () => {
+    installPageLocks();
+    leave([waiting("Good"), { id: 2, text: "Odd" }]);
+    const was = localStorage.getItem(KEY);
+    const { enqueue, texts: shown } = await openWindow();
+    expect(shown()).toEqual(["Good"]);
+    enqueue(A, "New");
+    expect(shown()).toEqual(["Good", "New"]);
+    enqueue(A, "Newer");
+    const aside = Object.keys(localStorage).filter((key) => key.startsWith("swarm.unread."));
+    expect(aside.map((key) => localStorage.getItem(key))).toEqual([was]);
+  });
+
+  it("does not write over it where there is no room to put it aside", async () => {
+    installPageLocks();
+    const was = JSON.stringify(["From a later version", "x".repeat(400)]);
+    localStorage.setItem(KEY, was);
+    fill();
+    const { enqueue, texts: shown, useCompose } = await openWindow();
+    begin();
+    enqueue(A, "New");
+    expect(shown()).toEqual(["New"]);
+    expect(useCompose.getState().keeps).toBe(false);
+    expect(localStorage.getItem(KEY)).toBe(was);
+  });
+
+  it("takes a message that does not say whether it was sent for one that may have been", async () => {
+    installPageLocks();
+    leave([{ id: "1", text: "Once", at: 0 }]);
+    const { queue, release } = await openWindow();
+    release(A);
+    await settle();
+    expect(queue()?.messages).toMatchObject([{ sending: true }]);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("shows nothing that will not go out when the storage was emptied elsewhere", async () => {
+    installPageLocks();
+    const { enqueue, queue, setDraft, useCompose } = await openWindow();
+    begin();
+    enqueue(A, "One");
+    setDraft(`thread:${A}`, "Half a thought");
+    localStorage.clear();
+    window.dispatchEvent(new StorageEvent("storage", { key: null }));
+    expect(queue()).toBeUndefined();
+    expect(useCompose.getState().drafts.get(`thread:${A}`)).toBe("Half a thought");
+  });
+});
+
+describe("the turn before a message", () => {
+  it("is judged once more when the lock came late", async () => {
+    const { hold } = installPageLocks();
+    const { enqueue, queue } = await openWindow();
+    const giveBack = await hold(`swarm-queue-${A}`);
+    enqueue(A, "Then this");
+    await settle();
+    end(begin(), "error");
+    giveBack();
+    await settle();
+    expect(send).not.toHaveBeenCalled();
+    expect(queue()).toMatchObject({ held: "failed", why: "The Turn Before It Did Not Finish" });
+  });
+
+  it("holds nothing when it had failed before the queue began", async () => {
+    installPageLocks();
+    const { enqueue } = await openWindow();
+    end(begin(), "error");
+    enqueue(A, "After it");
+    await settle();
+    expect(texts()).toEqual(["After it"]);
+  });
+
+  it("holds nothing at a word, whatever failed until then", async () => {
+    installPageLocks();
+    leave([waiting("Old")]);
+    const { release } = await openWindow();
+    end(begin(), "error");
+    release(A);
+    await settle();
+    expect(texts()).toEqual(["Old"]);
+  });
+});
+
+describe("a message that is being changed", () => {
+  it("does not go out until the change is over", async () => {
+    installPageLocks();
+    const { edit, enqueue, queue, rewrite } = await openWindow();
+    const turn = begin();
+    enqueue(A, "Delete it");
+    const id = queue()?.messages[0]?.id ?? "";
+    rewrite(A, id);
+    end(turn);
+    await settle();
+    expect(send).not.toHaveBeenCalled();
+    edit(A, id, "Keep it");
+    rewrite(A, null);
+    await settle();
+    expect(texts()).toEqual(["Keep it"]);
+  });
+});
+
 describe("stopAndSend", () => {
+  it("asks to cancel a turn that has no id yet", async () => {
+    installPageLocks();
+    const { stopAndSend } = await openWindow();
+    const requestCancel = vi.fn();
+    useAgentSessionStore.setState({ requestCancel });
+    useAgentSessionStore.getState().addUserTurn(A, "1", "Runs");
+    await stopAndSend(A, "Now");
+    expect(requestCancel).toHaveBeenCalledWith(A);
+    expect(agentCancel).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("stops the turn, then sends before all that waits", async () => {
     installPageLocks();
     const { enqueue, stopAndSend, texts } = await openWindow();
@@ -656,9 +1165,10 @@ describe("stopAndSend", () => {
 
   it("lets nothing else out of a queue that waits for a word", async () => {
     installPageLocks();
-    const old = [{ id: "1", text: "Old", at: 0 }];
+    const old = [{ id: "1", text: "Old", at: 0, sending: false, now: true }];
     localStorage.setItem(KEY, JSON.stringify({ owner: "gone", why: null, messages: old }));
     const { queue, stopAndSend, texts } = await openWindow();
+    // It was asked for at once in a window that is gone: that word does not outlive it.
     await stopAndSend(A, "Now");
     await settle();
     runSent();
@@ -670,6 +1180,24 @@ describe("stopAndSend", () => {
 });
 
 describe("a draft", () => {
+  it("is written while it is typed, and not only when the window goes", async () => {
+    const { setDraft } = await openWindow();
+    onTestFinished(() => void vi.useRealTimers());
+    vi.useFakeTimers();
+    setDraft(`thread:${A}`, "Half a thought");
+    vi.advanceTimersByTime(400);
+    expect(localStorage.getItem(`swarm.draft.thread:${A}`)).toBe("Half a thought");
+  });
+
+  it("stays as it was changed here when another window writes, also before it was written", async () => {
+    const { setDraft, useCompose } = await openWindow();
+    const key = `thread:${A}` as const;
+    setDraft(key, "Mine");
+    localStorage.setItem(`swarm.draft.${key}`, "Theirs");
+    window.dispatchEvent(new StorageEvent("storage", { key: `swarm.draft.${key}` }));
+    expect(useCompose.getState().drafts.get(key)).toBe("Mine");
+  });
+
   it("is there again after a reload, and not once it was sent", async () => {
     const before = await openWindow();
     before.setDraft(`thread:${A}`, "Half a thought");
