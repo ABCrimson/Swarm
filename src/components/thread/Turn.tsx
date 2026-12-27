@@ -280,7 +280,14 @@ const QUEUED = (
 );
 
 /** What an open turn is doing, in the words of the thread's state. */
-function Now(props: { readonly status: ThreadStatus }): React.ReactElement | null {
+function Now({
+  ended,
+  ...props
+}: {
+  readonly status: ThreadStatus;
+  /** Whether the thread has no session any more: only a server that died leaves a turn open then. */
+  readonly ended: boolean;
+}): React.ReactElement | null {
   const heardAt = useLostAt();
   const status = lastHeard(props.status, heardAt);
   const { kind, since } = status;
@@ -302,7 +309,10 @@ function Now(props: { readonly status: ThreadStatus }): React.ReactElement | nul
         form={elapsed}
       />
     ) : kind === "silent" ? (
-      <span>{`Last Heard ${clock(since)}, In The Middle Of This Turn.`}</span>
+      <span>
+        {`Last Heard ${clock(since)}, In The Middle Of This Turn.`}
+        {ended && " What It Was Writing Then, If Anything, Was Not Saved."}
+      </span>
     ) : null;
   if (words === null) return null;
   return (
@@ -408,15 +418,27 @@ function Ending({
   );
 }
 
-/** What the agent said, and that it was stopped in the middle of it. */
+/** What the agent said, where words of it may be missing, and that it was stopped in the middle of it. */
 function Says({
   item,
+  ended,
 }: {
   readonly item: Extract<TurnItem, { kind: "say" | "think" }>;
+  /** Whether nothing completes it any more. */
+  readonly ended: boolean;
 }): React.ReactElement {
+  const { text, breaks = [] } = item;
   return (
     <>
-      <Markdown text={item.text} />
+      {breaks[0] !== 0 && <Markdown text={text.slice(0, breaks[0])} />}
+      {breaks.map((from, i) => (
+        <Fragment key={from}>
+          <p className="said">
+            Words May Be Missing Here.{!ended && " The Whole Text Comes When This Part Is Done."}
+          </p>
+          <Markdown text={text.slice(from, breaks[i + 1])} />
+        </Fragment>
+      ))}
       {item.cut === true && <p className="said">Cut Off Here</p>}
     </>
   );
@@ -572,7 +594,7 @@ export function Turn({
         {!partial && <Quiet from={after} to={item.at} />}
         {item.kind === "say" ? (
           <div className="says" data-seq={item.seq} data-kind="say">
-            <Says item={item} />
+            <Says item={item} ended={ended} />
           </div>
         ) : (
           <StepRow
@@ -653,12 +675,12 @@ export function Turn({
       {answer.length > 0 && (
         <div className="answer">
           {answer.map(({ item, key }) =>
-            item.kind === "say" ? <Says key={key} item={item} /> : null,
+            item.kind === "say" ? <Says key={key} item={item} ended={ended} /> : null,
           )}
         </div>
       )}
       {turn.unstarted === "waiting" && !ended && QUEUED}
-      {live && status !== null && <Now status={status} />}
+      {live && status !== null && <Now status={status} ended={ended} />}
       {ending !== null && (
         <Ending
           words={ending}

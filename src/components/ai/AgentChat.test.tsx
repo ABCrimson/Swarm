@@ -157,6 +157,22 @@ describe("AgentChat", () => {
     expect(screen.getByText("Hello World")).toBeInTheDocument();
   });
 
+  it("says over a bubble that words of it may be missing, where the stream was lost or begun before", () => {
+    render(<Harness />);
+    const note = () => screen.queryByText(/^Words May Be Missing Below\. The Whole Text Comes/);
+    const block = { turnId: "t1", blockIndex: 0, kind: "text" };
+
+    fire("agent_turn_dispatched", { turnId: "t1" });
+    fire("agent_turn_delta", { ...block, text: "One. " });
+    expect(note()).toBeNull();
+    act(() => useAgentSessionStore.getState().breakStreams());
+    expect(note()).toBeNull();
+    fire("agent_turn_delta", { ...block, text: "Four." });
+    expect(note()).toBeInTheDocument();
+    fire("agent_block", { ...block, content: { text: "One. Two. Three. Four." } });
+    expect(note()).toBeNull();
+  });
+
   it("drops a settled turn's unfinalized streaming bubble", () => {
     render(<Harness />);
 

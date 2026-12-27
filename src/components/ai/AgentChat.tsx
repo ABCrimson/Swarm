@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "#components/ui/Button";
 import { CodeText } from "#components/ui/CodeText";
@@ -834,19 +834,28 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
               inputRef={inputRef}
             />
           ))}
-          {streaming.map(([key, block]) =>
-            block.kind === "thinking" ? (
-              <div key={key} className={THINKING_BLOCK} aria-busy="true">
-                <span className="sr-only">Assistant (thinking): </span>
-                <CodeText text={spellInvisibleInCode(settledStreamText(block.text))} />
-              </div>
-            ) : (
-              <div key={key} className={STREAM_WRAP}>
-                <span className="sr-only">Assistant: </span>
-                <AIMessageStream content={block.text} isStreaming />
-              </div>
-            ),
-          )}
+          {streaming.map(([key, block]) => (
+            <Fragment key={key}>
+              {/* Over the block: where in it they are, its markdown would not say. */}
+              {block.breaks !== undefined && (
+                <div className={SETTLED}>
+                  Words May Be Missing Below.
+                  {busy && " The Whole Text Comes When This Part Is Done"}
+                </div>
+              )}
+              {block.kind === "thinking" ? (
+                <div className={THINKING_BLOCK} aria-busy={busy}>
+                  <span className="sr-only">Assistant (thinking): </span>
+                  <CodeText text={spellInvisibleInCode(settledStreamText(block.text))} />
+                </div>
+              ) : (
+                <div className={STREAM_WRAP}>
+                  <span className="sr-only">Assistant: </span>
+                  <AIMessageStream content={block.text} isStreaming={busy} />
+                </div>
+              )}
+            </Fragment>
+          ))}
           {busy && !asking && streaming.length === 0 && <div className={SETTLED}>Working…</div>}
         </div>
       </div>

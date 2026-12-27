@@ -889,6 +889,11 @@ describe("turnsOf", () => {
       items: [{ kind: "block", id: `${seq}`, payload: event.payload as AgentBlockPayload }],
     });
     expect(said(turnsOf(recording, TIDES, streaming))).toEqual([...before, words]);
+    const broken = tail({
+      streaming: new Map([[key, { turnId: OPEN, kind: "text", text: words, breaks: [0] }]]),
+    });
+    const torn = turnsOf(recording, TIDES, broken).find(({ id }) => id === OPEN);
+    expect(torn?.items.at(-1)).toMatchObject({ text: words, breaks: [0] });
     expect(said(turnsOf(recording, TIDES, settled))).toEqual([...before, words]);
     expect(said(turnsOf(threadRecording([event]), TIDES, settled))).toEqual([...before, words]);
   });

@@ -32,7 +32,8 @@ function sendRequestedCancel(workerId: string): void {
  * Bridges the `agent_*` event family onto `useAgentSessionStore`, the
  * way `#hooks/useWorkerEvents` bridges `worker_*` onto the worker store:
  *
- * - each time the stream attaches, the server's session list → `hydrate`
+ * - each time the stream attaches, `breakStreams`, because streamed text is
+ *   sent once and to those who listen, and the server's session list → `hydrate`
  *   (`#lib/agent-attach`), after the subscriptions, so no event falls between
  *   the two;
  * - `agent_session_started` → `setSession`, `agent_session_exited` →
@@ -54,7 +55,7 @@ function sendRequestedCancel(workerId: string): void {
  */
 export function useAgentSessionEvents(): void {
   useEffect(() => {
-    const { setSession, endSession, removeSession, changeModel, applyEvent } =
+    const { setSession, endSession, removeSession, changeModel, applyEvent, breakStreams } =
       useAgentSessionStore.getState();
     const stop = new AbortController();
     /** The workers the list was read again for since the stream attached. */
@@ -84,6 +85,7 @@ export function useAgentSessionEvents(): void {
       ),
       onAttached(() => {
         sought.clear();
+        breakStreams();
         void attachSessions(stop.signal);
       }),
     ];

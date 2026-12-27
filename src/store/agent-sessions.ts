@@ -174,6 +174,10 @@ interface StreamingBlock {
   readonly turnId: string;
   readonly kind: string;
   readonly text: string;
+  /** Where in `text` words may be missing, that streamed while this window did not hear them. */
+  readonly breaks?: readonly number[];
+  /** The stream was lost since the last piece of it, so that the next one may not follow on. */
+  readonly broken?: true;
 }
 
 /** One worker's agent chat. */
@@ -181,6 +185,11 @@ export interface AgentTranscript {
   readonly items: readonly AgentTranscriptItem[];
   /** In-progress blocks keyed `turnId:blockIndex`, replaced by their `agent_block` when finalized. */
   readonly streaming: ReadonlyMap<string, StreamingBlock>;
+  /**
+   * The turn of which something the log keeps was heard since the stream attached: a block that begins
+   * to stream in it now began in sight. The first one of another turn may have begun before.
+   */
+  readonly turnInSight: string | null;
   /**
    * Turns admitted but not yet settled — a count, not a flag: queued
    * sends each await their own `agent_turn_settled`. The length of `openBubbles`.
@@ -259,6 +268,7 @@ export interface AgentTranscript {
 const EMPTY_TRANSCRIPT: AgentTranscript = {
   items: [],
   streaming: new Map(),
+  turnInSight: null,
   pendingTurns: 0,
   openBubbles: [],
   waitingApprovals: 0,
@@ -398,6 +408,11 @@ interface AgentSessionStoreActions {
    * kill, and must not bring the transcript back.
    */
   readonly applyEvent: (event: AgentTranscriptEvent) => void;
+  /**
+   * The stream has attached, for the first time or again. Pieces of text that were sent before are in no
+   * log, so whatever goes on streaming may lack some.
+   */
+  readonly breakStreams: () => void;
   /** Appends the caller's own message as an optimistic bubble and counts its turn as pending. */
   readonly addUserTurn: (workerId: string, bubbleId: string, text: string) => void;
   /**
@@ -855,6 +870,7 @@ function reduce(
     case "agent_turn_dispatched": {
       const { turnId, requestId } = event.payload;
       if (isOver(t, turnId)) return;
+      t.turnInSight = turnId;
       endOthers(t, turnId, event.seq, late);
       if (!late) t.currentTurnId = turnId;
       // A turn that Codex runs by itself answers no message, until one joins it.
@@ -871,25 +887,35 @@ function reduce(
       // Nothing would end the stream of a turn that is over.
       if (isOver(t, turnId)) return;
       runs(turnId);
-      if (restart === true) dropStream(t, turnId);
+      if (restart === true) {
+        t.turnInSight = turnId;
+        dropStream(t, turnId);
+      }
       if (text === "") return;
       const key = streamKey(turnId, blockIndex);
-      t.streaming.set(key, { turnId, kind, text: (t.streaming.get(key)?.text ?? "") + text });
+      const before = t.streaming.get(key);
+      const broken = before === undefined ? t.turnInSight !== turnId : before.broken === true;
+      const breaks = [...(before?.breaks ?? []), ...(broken ? [before?.text.length ?? 0] : [])];
+      const block = { turnId, kind, text: (before?.text ?? "") + text };
+      t.streaming.set(key, breaks.length === 0 ? block : { ...block, breaks });
       return;
     }
     case "agent_block": {
       const { turnId, blockIndex } = event.payload;
       runs(turnId);
+      t.turnInSight = turnId;
       t.streaming.delete(streamKey(turnId, blockIndex));
       place(t, { id, kind: "block", payload: event.payload }, late);
       return;
     }
     case "agent_tool_call":
       runs(event.payload.turnId);
+      t.turnInSight = event.payload.turnId;
       place(t, { id, kind: "tool_call", payload: event.payload, result: null }, late);
       return;
     case "agent_tool_result": {
       const result = event.payload;
+      t.turnInSight = result.turnId;
       const target = callOfResult(t, result, event.seq);
       if (target) {
         target.result = result;
@@ -1100,12 +1126,12 @@ function hydrateTranscript(
 
 /**
  * Ends what a session that is gone leaves nobody to end: the running turn, and
- * every message the log holds. One on its way stays open.
+ * every message the log holds. One on its way stays open, and so does what
+ * streamed: after a server that died no log has those words.
  */
 function abandon(t: TranscriptDraft): void {
   const held = new Set([...namedBubbles(t), ...t.turnBubbles.values()]);
   for (const id of t.openBubbles) if (held.has(id)) recorded(t, id, true);
-  t.streaming.clear();
   t.currentTurnId = null;
 }
 
@@ -1267,6 +1293,15 @@ export const useAgentSessionStore = create<AgentSessionStoreState & AgentSession
           t.currentTurnId !== ran
         ) {
           follow(session, t, event.ts ?? Date.now());
+        }
+      });
+    },
+
+    breakStreams() {
+      set((s) => {
+        for (const t of s.transcripts.values()) {
+          t.turnInSight = null;
+          for (const block of t.streaming.values()) block.broken = true;
         }
       });
     },

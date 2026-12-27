@@ -83,6 +83,13 @@ which Tauri never serves, so the desktop app draws none of this. `src/store/link
   Is Away".
 - **Those are words and marks alone.** `threadStatus` does not know of the connection, so no row changes its place, and
   Stop, the queue and the answers work by the same rules as before.
+- **Words that streamed meanwhile are gone until their part is done,** because no log holds them. `breakStreams` marks
+  each stream when the page attaches, and the next piece of it stands after "Words May Be Missing Here". A page that is
+  opened in the middle of a turn says so above the first words it hears (`turnInSight`), until something of that turn
+  that the log keeps shows that the next part began in sight. Which words are missing nobody can tell, so it says "May".
+- **What an agent was writing when its server died is in no log.** The window that heard those words keeps them, and the
+  turn says there and in every other window that they were not saved. After any other ending, a stop, a crash of the
+  agent or an orderly end of the server, they are saved as a partial block.
 - **What could not be read meanwhile is read once more** when the stream attaches (`onAttached`): the list of the
   sessions, what a person did to the threads, and on New Thread the agent's program and the folder.
 
