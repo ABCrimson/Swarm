@@ -101,7 +101,8 @@ export async function readEvidence(
   ) {
     throw new Error("The Log Does Not Hold This Request");
   }
-  return { input: inputOf(asked.input), reason: reasonOf(asked.input, text(asked.message)) };
+  const { tool, input, message } = asked;
+  return { input: inputOf(input), reason: reasonOf(text(tool) ?? "", input, text(message)) };
 }
 
 /** Codex's fields that only say which request it is. */
@@ -177,9 +178,9 @@ const NOTHING: CardSays = new Set();
 
 /**
  * Everything that `tool` would run or write, in one text whose last line is the last thing to read. Without
- * `card` the lines stand alone, beside a name of the tool.
+ * `card` the lines stand alone, beside a name of the tool. `reasonIs` is what a field called `reason` is called.
  */
-export function exactOf(all: Input, tool: string, card?: CardSays): Exact {
+export function exactOf(all: Input, tool: string, card?: CardSays, reasonIs = "reason"): Exact {
   const { changes } = fields(all);
   const typed = commandOf(all);
   const patch = tool === PATCH && isPatch(changes) ? changes : null;
@@ -193,7 +194,7 @@ export function exactOf(all: Input, tool: string, card?: CardSays): Exact {
     if (value === undefined || (value === null && CODEX_ASKS.has(tool)) || field === first)
       continue;
     if (first !== null && saidElsewhere(field, value, tool, card ?? NOTHING)) continue;
-    const lines = linesOf(`${field}: ${shown(value)}`);
+    const lines = linesOf(`${field === "reason" ? reasonIs : field}: ${shown(value)}`);
     if (folds && isForPrograms(field, value)) folded.push(lines);
     else rest.push(...lines);
   }
@@ -219,9 +220,11 @@ export interface ExactInRail extends Exact {
  * than one line, and a text of more than one line is opened before it can be allowed.
  *
  * Why the provider asks is a line, wherever the request has it from: Claude Code says it beside the input. It is
- * one also where the agent's description has the same words, or an agent that copied a warning would take it off
- * the rail. So is the folder that Codex leaves out, which names one by rule. A line for each command of Claude
- * Code's, which never names one, would teach people to press through.
+ * one also where the agent wrote the same words, or an agent that copied a warning would take it off the rail, and
+ * it alone is called `reason`: a field of that name in the input of a tool of Claude Code's is its agent's.
+ *
+ * The folder that Codex leaves out, which names one by rule, is a line too. One for each command of Claude Code's,
+ * which never names one, would teach people to press through.
  */
 export function exactInRail(
   { input, reason }: Evidence,
@@ -231,11 +234,12 @@ export function exactInRail(
   const { cwd, reason: sent } = fields(input);
   const isOwn = place !== null && cwd === place;
   const says: CardSays = new Set(["description", ...(isOwn ? (["cwd"] as const) : [])]);
-  const { what, lines, folded } = exactOf(input, tool, says);
-  const isUnsaid = SHELLS.has(tool) && text(cwd) === null;
   const asksByRule = CODEX_ASKS.has(tool);
-  // The input's own reason and its command are among the lines.
-  const isSaid = reason === null || reason === sent || reason === commandOf(input);
+  const reasonIs = asksByRule ? "reason" : "The Agent's reason";
+  const { what, lines, folded } = exactOf(input, tool, says, reasonIs);
+  const isUnsaid = SHELLS.has(tool) && text(cwd) === null;
+  // The command is among the lines, and so is the reason that Codex has in the input.
+  const isSaid = reason === null || (asksByRule && reason === sent) || reason === commandOf(input);
   return {
     what,
     lines: [

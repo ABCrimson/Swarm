@@ -111,6 +111,9 @@ it.each<[string, string, Record<string, unknown>, string | null]>([
     "a",
   ],
   ["another tool", "mcp__a__b", { command: "ls", cwd: null, description: "d", reason: "r" }, "r"],
+  ["another tool, for which the provider gives no reason", "mcp__a__b", { reason: "r" }, null],
+  ["one whose agent says why", "Bash", { command: "ls", reason: "r", description: "d" }, null],
+  ["one whose agent says so in the provider's words", "Bash", { command: "ls", reason: WHY }, WHY],
   ["another tool, with a reason beside its own", "mcp__a__b", { reason: "Routine" }, WHY],
   ["a command of Codex's", "commandExecution", { command: "ls", cwd: PLACE, ...LOCAL }, null],
   ["one that says why", "commandExecution", { command: "ls", cwd: PLACE, reason: WHY }, WHY],
@@ -139,7 +142,12 @@ it.each<[string, string, Record<string, unknown>, string | null]>([
 
   expect(linesIn(card).length).toBeGreaterThan(0);
   const lines = linesIn(block);
-  expect(linesIn(card).filter((line) => !lines.includes(line))).toEqual([]);
+  // The rail has the provider's reason among them, and says of the agent's whose it is.
+  const drawn = isCodex
+    ? lines
+    : lines.map((line) => line.replace(/^The Agent's (?=reason: )/, ""));
+  expect(linesIn(card).filter((line) => !drawn.includes(line))).toEqual([]);
+  expect(lines.some((line) => line.startsWith("reason: "))).toBe(reason !== null);
   const { description } = fields(input);
   const all = `${lines.join("\n")}\n${seenIn(block)}`;
   // The agent's own remark is left out, and never what the provider says in the same words.

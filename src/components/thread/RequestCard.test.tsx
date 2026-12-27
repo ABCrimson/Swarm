@@ -776,8 +776,22 @@ describe("RequestCard", () => {
     const request = { ...long, seq: 1, input: { command: "ls", description: "Look Around" } };
     feed.recording = { ...recording, requests: new Map([[1, request]]) };
     show(request);
-    expect(screen.getByRole("region", { name: "What It Says" })).toHaveTextContent("Look Around");
+    // Under its own name, and not as the provider's word.
+    const words = [...screen.getByRole("region", { name: "What It Says" }).querySelectorAll("p")];
+    expect(words.map(({ textContent }) => textContent)).toEqual([
+      ...(request.reason === null ? [] : [`It Says: ${request.reason}`]),
+      "The Agent's Description: Look Around",
+    ]);
     expect(screen.getByRole("region", { name: "The Exact Command, 1 Line" })).toBeVisible();
+  });
+
+  it("says the words of the provider once, as its own, where the agent has them too", () => {
+    const input = { command: "ls /srv", description: "Outside" };
+    const request = { ...long, seq: 1, input, reason: "Outside" };
+    feed.recording = { ...recording, requests: new Map([[1, request]]) };
+    show(request);
+    const words = screen.getByRole("region", { name: "What It Says" });
+    expect(words).toHaveTextContent(/^It Says: Outside$/);
   });
 
   it("spells the marks that would pile up over another line of the command", () => {

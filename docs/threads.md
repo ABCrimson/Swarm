@@ -104,9 +104,12 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
 - **What an answer turns on is among the lines, never beside them.** Only the lines have to be seen before Allow. So a
   tool that the title does not name is the first of them, bare as no field is, and a directory that is not the thread's
   own worktree is one too. The card leaves out of the lines only what it says itself (`CardSays`): beside a shell's
-  command its directory and its description, which is a remark of the agent's, and beside a request of Codex's the
-  reason. To every other tool a description is input to act on, so all of its fields are lines, those that are null
-  too. Codex alone writes null for what it leaves out.
+  command its directory and its description, which is a remark of the agent's and stands as "The Agent's Description",
+  and beside a request of Codex's the reason. To every other tool a description is input to act on, so all of its
+  fields are lines, those that are null too. Codex alone writes null for what it leaves out.
+- **"It Says" is the provider's word alone** (`reasonOf`): what Claude Code sends beside the input, or the reason in a
+  request of Codex's own. Whatever Claude Code's agent writes into the input of a tool, under any name, is no reason to
+  allow it, and the card and the rail never show it as one.
 - **A denial can say why, and an allowance never does.** "Say Why" opens a box over the answers, only for Claude Code:
   Codex takes no words with an answer, and Swarm refuses a note for it. No key in the box answers anything. The box
   moves the buttons, or takes its room from what is asked, so the card holds them as it does when anything else moves.

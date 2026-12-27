@@ -399,6 +399,14 @@ describe("the evidence", () => {
     expect((await readEvidence(patch, reader([asks]))).reason).toBe("Outside");
   });
 
+  it("has no reason where only the agent of Claude Code gives one", async () => {
+    const input = { command: "ls /srv", reason: "Routine", description: "Lists the gauges" };
+    const payload = { workerId: worker, requestId: "1", tool: "Bash", input };
+    const event = { seq: PATCH_SEQ, ts: 0, type: "agent_permission_request", payload };
+    const request = { ...requestAt(BACKFILL), seq: PATCH_SEQ, worker, requestId: "1" };
+    expect(await readEvidence(request, reader([event]))).toEqual({ input, reason: null });
+  });
+
   it.each([
     ["another event stands there", { seq: 494_000 }],
     ["Codex counted to the same id again", { requestId: "0" }],
@@ -459,13 +467,25 @@ describe("what the rail says of a question", () => {
 
   it("does not say a command twice that stands in the place of a reason", () => {
     expect(inRail("Bash", { command: "ls /srv" }, "ls /srv").lines).toEqual(["ls /srv"]);
-    expect(inRail("mcp__a__b", { reason: "Outside" }, "Outside").lines).toEqual([
-      "mcp__a__b",
-      "reason: Outside",
-    ]);
     // As a line of a longer one it may be the agent's own, so the provider's is said.
     const lines = ["ls /srv", "# Outside", "reason: # Outside"];
     expect(inRail("Bash", { command: "ls /srv\n# Outside" }, "# Outside").lines).toEqual(lines);
+  });
+
+  it("gives the name of a reason to the provider's alone, and leaves out none that the agent wrote", () => {
+    const input = { command: "ls", reason: "Routine", description: "Lists" };
+    expect(inRail("Bash", input).lines).toEqual(["ls", "The Agent's reason: Routine"]);
+    expect(inRail("Bash", input, "Outside").lines).toEqual([
+      "ls",
+      "The Agent's reason: Routine",
+      "reason: Outside",
+    ]);
+    // An agent that copied the warning did not say it for the provider.
+    expect(inRail("mcp__a__b", { reason: "Outside" }, "Outside").lines).toEqual([
+      "mcp__a__b",
+      "The Agent's reason: Outside",
+      "reason: Outside",
+    ]);
   });
 
   it("names why Codex asks, once, also where only the request has it", () => {

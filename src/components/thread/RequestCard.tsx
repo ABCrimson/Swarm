@@ -199,11 +199,12 @@ export function RequestCard({
   const { what, lines, folded } = exactOf(all.input, request.tool, card);
   const count = lines.length === 1 ? "1 Line" : `${lines.length} Lines`;
   // What the lines leave out beside a command or a patch is said here, from where they leave it out.
-  const why = CODEX_ASKS.has(request.tool) ? text(reason) : null;
-  const remark = isShell ? text(description) : null;
-  const said = new Set(
-    [all.reason, ...(what === "Request" ? [] : [remark, why])].filter((one) => one !== null),
-  );
+  const isBeside = what !== "Request";
+  const why = isBeside && CODEX_ASKS.has(request.tool) ? text(reason) : null;
+  const said = new Set([all.reason, why].filter((one) => one !== null));
+  const remark = isBeside && isShell ? text(description) : null;
+  // The words of the provider are its own also where the agent has them too.
+  const agentSays = remark === null || said.has(remark) ? null : remark;
   const {
     answered,
     denies,
@@ -269,13 +270,18 @@ export function RequestCard({
             <Expiry at={request.expires} />
           )}
         </p>
-        {said.size > 0 && (
+        {(said.size > 0 || agentSays !== null) && (
           <FewLines name="What It Says" className="ask-words">
             {[...said].map((words) => (
               <p key={words} className="ask-says">
                 It Says: <bdi>{escapeForDisplay(words)}</bdi>
               </p>
             ))}
+            {agentSays !== null && (
+              <p className="ask-says">
+                The Agent's Description: <bdi>{escapeForDisplay(agentSays)}</bdi>
+              </p>
+            )}
           </FewLines>
         )}
         <div className="exact-room">
