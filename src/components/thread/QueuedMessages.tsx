@@ -1,6 +1,6 @@
 import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { focusTile, useHandOff } from "#hooks/useHandOff";
-import { escapeForDisplay } from "#lib/display-escape";
+import { escapeForDisplay, nameInSentence } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
 import {
   isInDoubt,
@@ -130,7 +130,7 @@ export function QueuedMessages({
     // The button goes with its message, and must not take the focus with it.
     focusTile(ref.current);
     const undo = useCompose.getState().remove(thread, id);
-    useNotices.getState().say(`Removed: ${escapeForDisplay(text)}`, undo);
+    useNotices.getState().say(`Removed: ${nameInSentence(text)}`, undo);
   };
   const go = ({ id, text }: QueuedMessage): void => {
     focusTile(ref.current);

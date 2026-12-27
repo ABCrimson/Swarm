@@ -3,7 +3,7 @@ import { type SubmitEvent, useEffect, useId, useLayoutEffect, useRef, useState }
 import { focusTile } from "#hooks/useHandOff";
 import type { Threads } from "#hooks/useThreads";
 import { PROVIDER_LABELS, type TrustTier } from "#lib/agent-events";
-import { escapeForDisplay } from "#lib/display-escape";
+import { escapeForDisplay, nameInSentence } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
 import { getPersistedRepoRoot } from "#lib/project-root";
 import { hasCapability, validateRepoRoot } from "#lib/tauri";
@@ -252,9 +252,9 @@ export function NewThread({
     const { say } = useNotices.getState();
     if (started !== null) {
       if (hereRef.current) onStarted(started);
-      else say(`Started: ${escapeForDisplay(nameOf(prompt))}`);
+      else say(`Started: ${nameInSentence(nameOf(prompt))}`);
     } else if (!hereRef.current) {
-      say(`Not Started, As Far As Is Known: ${escapeForDisplay(nameOf(prompt))}`);
+      say(`Not Started, As Far As Is Known: ${nameInSentence(nameOf(prompt))}`);
     }
   };
 

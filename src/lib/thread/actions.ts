@@ -3,7 +3,7 @@
 // row stands and nothing else.
 
 import type { TrustTier } from "#lib/agent-events";
-import { escapeForDisplay } from "#lib/display-escape";
+import { nameInSentence } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
 import { newId } from "#lib/page-lock";
 import { agentSpawn } from "#lib/tauri";
@@ -25,7 +25,7 @@ const BUSY: Partial<Record<StatusKind, string>> = {
 
 type Rows = ReadonlyMap<string, ThreadRow>;
 
-const named = ({ title }: ThreadRow): string => escapeForDisplay(title);
+const named = ({ title }: ThreadRow): string => nameInSentence(title);
 const say = (text: string, undo?: () => void): void => useNotices.getState().say(text, undo);
 
 /** Who asks: the thread itself, or one that stands under it. */

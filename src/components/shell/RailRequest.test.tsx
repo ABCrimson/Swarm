@@ -240,6 +240,24 @@ describe("RailRequest", () => {
     expect(answers()).toEqual(["allow"]);
   });
 
+  it("gives the focus to the text when a button that reads the log again goes", async () => {
+    const request = requestWith({ command: "ls" });
+    feed.recording = null;
+    const read = vi
+      .spyOn(appLog, "read")
+      .mockRejectedValueOnce(new Error("Socket Closed"))
+      .mockResolvedValue({ events: [], through: null });
+    draw(request);
+    await wait(0);
+    expect(screen.getByText("Socket Closed")).toBeVisible();
+    button("Read It Again").focus();
+    press("Read It Again");
+    expect(screen.queryByRole("button", { name: "Read It Again" })).toBeNull();
+    expect(screen.getByRole("region", { name: /^The Exact/ })).toHaveFocus();
+    await wait(0);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   it("can deny what nobody has read", async () => {
     show({ command: "one\ntwo" });
     await wait(ARMED);

@@ -206,6 +206,12 @@ it.each([1000, 390])(
       const { right } = (row.nextElementSibling ?? row).getBoundingClientRect();
       expect(right).toBeLessThanOrEqual(width);
     }
+    // Two letters of a branch name none: it has as much of the line as what was done.
+    for (const line of host.querySelectorAll(".row-note")) {
+      const [did, branch] = [...line.children].filter((part) => !part.matches(".row-cost"));
+      if (!(did instanceof HTMLElement && branch instanceof HTMLElement)) continue;
+      expect(Math.abs(did.offsetWidth - branch.offsetWidth)).toBeLessThanOrEqual(1);
+    }
     // The field of a title takes a row's place, and nothing under it moves.
     for (const dense of [true, false]) {
       store.set(frameAtom, { dense, byProject: false });

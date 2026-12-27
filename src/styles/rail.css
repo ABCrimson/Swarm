@@ -23,11 +23,6 @@
     /* The title gives way: a project cut to a letter or two names none. */
     flex: none;
     max-width: 40%;
-    margin-inline-start: auto;
-
-    + .row-age {
-      margin-inline-start: 0;
-    }
   }
 
   .row-digit,
@@ -89,6 +84,7 @@
   /* From nothing up: a long title would else begin a line of its own. */
   [data-dense] .row-title {
     flex: 1 1 0;
+    max-width: max-content;
   }
 
   .row-note {
@@ -98,7 +94,9 @@
     padding-inline-start: 22px;
     line-height: 16px;
 
+    /* Half each: beside a long call, two letters of a branch name none. */
     > span {
+      flex: 1 1 0;
       min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -260,11 +258,37 @@
       font-size: 12px;
       line-height: 24px;
     }
+
+    /* Its words end where the ages do. What is around them shows only under a pointer. */
+    > .plain {
+      margin-inline-end: -8px;
+    }
   }
 
+  /* Under a sub-agent's row it never stands beside the other two: on its own line its words begin where theirs do. */
+  @media (width >= 760px) {
+    .rail-under .main:has(+ .plain:not([aria-expanded="true"])) {
+      margin-inline-end: 32px;
+
+      + .plain {
+        margin-inline-start: -8px;
+      }
+    }
+  }
+
+  /* At the end of the first line under the text, which leaves it its room: the buttons keep theirs. */
   .rail-ask-expiry {
-    margin-inline-start: auto;
+    float: inline-end;
+    margin-inline-start: 8px;
     color: var(--color-amber);
+
+    &:has(+ .rail-ask-acts) {
+      line-height: 24px;
+    }
+  }
+
+  .rail-ask-said {
+    display: flow-root;
   }
 
   .rail-ask-failed {
@@ -378,6 +402,18 @@
 
     &[aria-checked="true"]::after {
       content: "✓" / "";
+    }
+
+    /* On the lighter ground of the entry that has the focus. */
+    &:is(:hover, :focus) > .menu-key {
+      color: var(--color-fg);
+    }
+  }
+
+  /* Whoever has no pointer but a finger has no such key. */
+  @media (pointer: coarse) {
+    .menu-key {
+      display: none;
     }
   }
 
@@ -523,6 +559,12 @@
     color: var(--color-fg-muted);
     font-size: 12px;
     line-height: 20px;
+  }
+
+  /* Why it is held, and beside it what lets it go. */
+  .queue-note:has(+ .button) {
+    display: inline-block;
+    margin-inline-end: 12px;
   }
 
   .hint {
@@ -872,6 +914,19 @@
 
     .new-rows {
       --row: 44px;
+    }
+
+    /* Drawn within its track, and as high as it for a finger. */
+    .new-track {
+      padding-block: 0;
+    }
+
+    .new-choice {
+      line-height: var(--row);
+
+      > input {
+        inset-block: 2px;
+      }
     }
 
     :is(.queued-edit, .new-thread) textarea,

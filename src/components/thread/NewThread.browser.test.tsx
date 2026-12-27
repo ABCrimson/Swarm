@@ -137,6 +137,10 @@ it.each([1176, 760, 536, 390, 320])(
       else expect(Math.abs(middle)).toBeLessThan(2);
     }
 
+    // A finger has its room on every choice.
+    const least = width < 760 ? 44 : 24;
+    for (const { height } of rectsOf(".new-choice")) expect(height).toBeGreaterThanOrEqual(least);
+
     // Both fields have one width, and the arrow of the first stands in it.
     const [folder, model] = rectsOf(".new-field");
     expect(folder?.width).toBe(model?.width);

@@ -65,9 +65,10 @@ function mount(
   cwd: string | undefined = "/w",
   width = 264,
   seq = known.seq,
+  expires: number | null = null,
 ): void {
   const input = cwd === "" ? { command } : { command, cwd };
-  const request = { ...known, seq, input, reason: null };
+  const request = { ...known, seq, input, reason: null, expires };
   log = { ...recording, requests: new Map([[request.seq, request]]) };
   flushSync(() =>
     root.render(
@@ -273,6 +274,32 @@ it("waits half a second for what is said of a command too, and holds Allow until
   await expect.element(page.getByRole("button", { name: "Close" })).not.toBeInTheDocument();
   pressNow();
   expect(answers()).toEqual(["allow"]);
+});
+
+it("has one row for its answers, and moves nothing under it for a menu that lies over its text", async () => {
+  const soon = Date.now() + 590_000;
+  mount(Array.from({ length: 18 }, (_, n) => `echo ${n}`).join("\n"), "", 264, known.seq, soon);
+  const middle = (found: Element): number => {
+    const { top, bottom } = found.getBoundingClientRect();
+    return Math.round((top + bottom) / 2);
+  };
+  const read = page.getByRole("button", { name: "Read 18 Lines" }).element();
+  expect(middle(read)).toBe(middle(deny.element()));
+  const limit = host.querySelector(".rail-ask-expiry");
+  if (limit === null) throw new Error("It says no limit");
+  expect(middle(limit)).toBe(middle(page.getByText("Folder Not Stated").element()));
+
+  mount("pnpm test", "", 264, known.seq + 1, soon);
+  await expect.element(allow).toHaveAttribute("aria-disabled", live);
+  const block = host.querySelector<HTMLElement>("[data-rail-ask]");
+  const height = block?.offsetHeight;
+  const { right, top } = well.element().getBoundingClientRect();
+  const over = document.createElement("div");
+  over.style.cssText = `position: fixed; left: ${right - 20}px; top: ${top}px; width: 200px; height: 200px`;
+  host.append(over);
+  await expect.element(allow).toHaveAttribute("aria-disabled", "true");
+  await pause(100);
+  expect(block?.offsetHeight).toBe(height);
 });
 
 it("allows nothing while something lies over what is said of it", async () => {

@@ -332,6 +332,10 @@
     line-height: 20px;
   }
 
+  .rail-link[aria-current="page"] {
+    color: var(--color-fg-bright);
+  }
+
   .brand:hover,
   .rail-link:hover {
     background-color: var(--color-surface-1);

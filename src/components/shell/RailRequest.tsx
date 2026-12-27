@@ -204,6 +204,7 @@ export function RailRequest({
         </p>
       )}
       <div ref={footRef}>
+        {request.expires !== null && <Countdown at={request.expires} />}
         {folderUnsaid && (
           <p id={folderId} className="rail-ask-said">
             Folder Not Stated
@@ -258,7 +259,6 @@ export function RailRequest({
               </button>
             )
           )}
-          {request.expires !== null && <Countdown at={request.expires} />}
         </div>
         <p
           id={holdId}
