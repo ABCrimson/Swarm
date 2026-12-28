@@ -163,6 +163,8 @@ Every user-facing UI string is Title Case.
 
 The mark is three threads, side by side, laid into one cord: many agents, one ordered record. `src/assets/mark.svg` is the only drawing of it. It holds the bare mark, in one ink, and the icon's cord, lit from the upper left; each is drawn again for every small size with its threads on whole pixels (a scaled thread lands between pixels and blurs). With them stand the outlines of the word and of the link preview's two lines (Hanken Grotesk 500). Every other file that shows the mark is written from there by `scripts/make-mark.ts`; never edit or optimize one by hand.
 
+The paths in `mark.svg` are final. They were computed (three tubes, laid, seen from the front, with curves fitted to the outlines), but the program is not in the repository: `pnpm mark` puts the paths on their plates and packs them, and cannot move a thread. The comment at the head of the file keeps the numbers of the two largest drawings. To change the shape, draw every size anew from one set of numbers.
+
 ```bash
 pnpm mark         # writes the files that are not current
 pnpm check:mark   # writes nothing; names each file that is not what the source draws
@@ -177,10 +179,11 @@ pnpm check:mark   # writes nothing; names each file that is not what the source 
 | `.github/readme/hero-*.svg` | The README's banner |
 | `src/components/shell/Rail.tsx` | The paths of the sign at the top of the thread list, of which `shell.css` shows the one for the display's scale |
 
-Three rules hold the family together:
+Four rules hold the family together:
 
 - **The bare mark is always one ink, and never larger than 48 px.** Alone and large it reads as a chess rook. Where there is room (the banner, the link preview, the touch icon) stands the icon's cord instead, its ends running out of the picture.
 - **Outside the running app the live colour (`--color-live` in `src/styles/tokens.css`) is in one place: one thread of the icon's cord.** In the app it says that an agent is at work; in the icon, that one of the threads is.
+- **The threads leave the plate through the flat of its top edge.** The macOS and Linux plates are the roundest, and one cord fits all three: wider, its outer threads run into the corners and are cut aslant. At every size the space between two threads is at least half a thread, or the three close to a block.
 - **The rim lies over the threads.** Under them, a pale thread takes the plate's edge away on a light taskbar. The icon has no rim under 28 px, where it would take a pixel that the cord needs.
 
 Run `pnpm check:mark` when `src/assets/mark.svg`, `scripts/make-mark.ts` or a file they draw changes. CI does not: the script draws with the pinned Playwright's Chromium (`pnpm exec playwright install --only-shell chromium`). There `src/assets/mark.test.ts` holds the sizes, the threads on whole pixels, the unbroken rim, the colour and the favicon's two inks.

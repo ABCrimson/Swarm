@@ -238,7 +238,7 @@ function card(): string {
   return svg(
     1200,
     630,
-    `<path d="M0 0h1200v630h-1200z" fill="${PLATE}"/>${greatCord(0.86, 480, -72)}` +
+    `<path d="M0 0h1200v630h-1200z" fill="${PLATE}"/>${greatCord(0.9, 492, -120)}` +
       `<g fill="${NIGHT_INK}">${word(edge, edge, 85)}` +
       `<path transform="translate(${edge} ${630 - edge - 50}) scale(0.034)" d="${outline("line")}"/></g>`,
   );

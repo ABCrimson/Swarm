@@ -131,12 +131,30 @@ describe("the app icons", () => {
       const [a = 0, b = 0, c = 0, d = 0, e = 0, f = 0] = seen;
       expect([d - c, f - e], `${icon.named} px, one thickness`).toStrictEqual([b - a, b - a]);
       expect(e - c, `${icon.named} px, one distance`).toBe(c - a);
+      expect(c - b, `${icon.named} px, air between them`).toBeGreaterThanOrEqual((b - a) / 2);
       // No blended column between ground and thread.
       for (const x of seen) {
         const [one, two] = [icon.at(x - 1, y)[1] ?? 0, icon.at(x, y)[1] ?? 0];
         expect(Math.min(one, two), `${icon.named} px at ${x}`).toBeLessThan(45);
         expect(Math.max(one, two), `${icon.named} px at ${x}`).toBeGreaterThan(110);
       }
+    }
+  });
+
+  it("lets the outer threads out through the flat of the roundest plates' top edge", () => {
+    const mac = icns(read("src-tauri/icons/icon.icns"));
+    for (const [name, file, clear] of [
+      ["macOS", mac.get("ic10"), 100],
+      ["Linux", read("src-tauri/icons/icon.png"), 96],
+    ] as const) {
+      const icon = png(file ?? Buffer.alloc(0));
+      const side = 1024 - 2 * clear;
+      // Under the corner's curve and before the threads turn.
+      const seen = sides(row(icon, clear + 60)).filter((x) => x > clear + 80 && x < 944 - clear);
+      expect(seen, name).toHaveLength(6);
+      // From 0.16 of the plate on, its edge falls by less than 2 in 100.
+      expect((seen[0] ?? 0) - clear, name).toBeGreaterThan(side * 0.16);
+      expect(1024 - clear - (seen[5] ?? 0), name).toBeGreaterThan(side * 0.16);
     }
   });
 
@@ -224,6 +242,13 @@ describe("the bare mark", () => {
       expect(night).toBeGreaterThan(0.8);
     },
   );
+
+  it("has the same strands at every size: at 16 px one less, for want of room", () => {
+    for (const [, grid, path] of source.matchAll(/<path id="cut-(\d+)" d="([^"]+)"/g)) {
+      const pieces = path?.split("M").slice(1) ?? [];
+      expect(pieces, `cut ${grid}`).toHaveLength(grid === "16" ? 4 : 5);
+    }
+  });
 
   it("is asked for by the scale of the display in every page of the site", () => {
     for (const page of ["site/_template.html", "site/index.html"]) {
