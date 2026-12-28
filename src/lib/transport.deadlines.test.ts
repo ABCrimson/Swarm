@@ -50,7 +50,7 @@ describe("rpc deadlines", () => {
     );
     expect(rpcDeadlineMs("git_push")).toBe(GIT_PUSH_BUDGET_MS + 7 * GIT_READ_BUDGET_MS + margin);
     expect(rpcDeadlineMs("git_ship_preflight")).toBe(
-      13 * GIT_SCAN_BUDGET_MS + 6 * GIT_READ_BUDGET_MS + margin,
+      14 * GIT_SCAN_BUDGET_MS + 7 * GIT_READ_BUDGET_MS + margin,
     );
     expect(rpcDeadlineMs("ship_compare_url")).toBe(4 * GIT_READ_BUDGET_MS + margin);
   });
@@ -58,7 +58,7 @@ describe("rpc deadlines", () => {
   it("gives the documented totals while the Rust budgets stand", () => {
     expect(rpcDeadlineMs("git_stage_commit")).toBe(3_240_000);
     expect(rpcDeadlineMs("git_push")).toBe(735_000);
-    expect(rpcDeadlineMs("git_ship_preflight")).toBe(900_000);
+    expect(rpcDeadlineMs("git_ship_preflight")).toBe(975_000);
     expect(rpcDeadlineMs("ship_compare_url")).toBe(90_000);
   });
 

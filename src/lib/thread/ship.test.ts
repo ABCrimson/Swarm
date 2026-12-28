@@ -165,6 +165,7 @@ describe("whyNot", () => {
     const bad = { ...commit, withheld: [ENV] };
     expect(why({ unpushed: [bad] })).toMatch(/^An Earlier Commit Holds A File/);
     expect(why({ unpushedMore: true })).toMatch(/^More Commits Are Waiting/);
+    expect(why({ unpushed: [{ ...commit, files: null }] })).toMatch(/^This Clone Does Not Have/);
     // A commit sends nothing, so it may still be made.
     expect(why({ unpushed: [bad] }, seen, "fix", 1, false)).toBeNull();
     const waiting = { ahead: 2, unpushed: [commit, commit] };

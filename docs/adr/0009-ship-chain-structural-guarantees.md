@@ -78,6 +78,9 @@ hold because the code cannot express the unsafe thing:
 - The deny list governs what SWARM commits. Commits the agent made itself are pushed as they are. They are
   listed in the preflight (`unpushed`) with what the deny list finds in each, also in one whose file a later
   commit took away, so that the page need not offer a push that sends a credential; the command itself does not refuse it.
+  What `origin` has is what this repository last heard. A ref of another branch hides no commit of the thread, and
+  when a push goes to another repository than a fetch, the refs of `origin` hide nothing. A wrong ref for the
+  branch itself or for the base branch is believed, because nobody is asked.
 - A process that stages a file between the final check and `git commit` is not stopped. With a seal it is told
   afterwards: `asShown` is `false`, so that a page shows the commit before it pushes it.
 - The seal covers the attributes of the files, so one that gets a filter or another encoding between the look

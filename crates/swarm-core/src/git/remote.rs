@@ -68,6 +68,17 @@ fn repo_name(raw: &str) -> &str {
     raw.trim_end_matches('/').trim_suffix(".git")
 }
 
+/// Whether two URLs are the same repository, also when one is for `https` and
+/// the other for `ssh`. What is not certain is no.
+#[must_use = "comparing has no side effects"]
+pub fn same_repository(one: &str, other: &str) -> bool {
+    one == other
+        || parse(one).zip(parse(other)).is_some_and(|(one, other)| {
+            one.host.eq_ignore_ascii_case(&other.host)
+                && (one.owner, one.repo) == (other.owner, other.repo)
+        })
+}
+
 /// Parses a `git remote get-url` value into its host/owner/repo parts.
 /// Returns `None` for a shape this parser doesn't recognize (e.g. a
 /// local filesystem path remote) rather than guessing.

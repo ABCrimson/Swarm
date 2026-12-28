@@ -261,15 +261,15 @@ export const RPC_DEADLINE_MARGIN_MS = 30_000;
  *   `resolve_push_sha`'s `rev-parse refs/heads/<branch>`; and, after the
  *   push, `set_upstream_args`' `branch --set-upstream-to`, a `mutate` call
  *   that runs under `READ_TIMEOUT`) = 600 s + 7 × 15 s.
- * - `git_ship_preflight` (`preflight` in `git/ship/preflight.rs`): 13 of
+ * - `git_ship_preflight` (`preflight` in `git/ship/preflight.rs`): 14 of
  *   `SCAN_TIMEOUT` (`stays_on_this_machine`'s two `ls-files`;
  *   `StatusSnapshot::read`; `ahead_since_base`'s `rev-list --count`;
  *   `deny::partition`'s look at the names with a `~`, `ls-files --stage` and
  *   `cat-file --batch-check`; `preview_diff_stat`'s `diff --numstat`; the
- *   seal's `ls-files --stage`, `check-attr` and reading of the files; `log` and `diff-tree`
- *   for what waits to be pushed) and 6 reads (`repo::locate` twice,
- *   `--version`, `resolve_base_branch`'s two queries, `push_urls`;
- *   `READ_TIMEOUT` each) = 13 × 60 s + 6 × 15 s. The two index-blob scans run
+ *   seal's `ls-files --stage`, `check-attr` and reading of the files; two times
+ *   `log` and one `diff-tree` for what waits to be pushed) and 7 reads (`repo::locate` twice,
+ *   `--version`, `resolve_base_branch`'s two queries, `push_urls`,
+ *   `remote get-url`; `READ_TIMEOUT` each) = 14 × 60 s + 7 × 15 s. The two index-blob scans run
  *   only in "staged" mode; the bound covers it.
  * - `ship_compare_url` (`compare_url_with_record` in `git/ship/push.rs`):
  *   4 reads (`resolve_live_branch`, which runs only when no push is on
@@ -300,7 +300,7 @@ export function rpcDeadlineMs(cmd: string): number {
     case "git_push":
       return GIT_PUSH_BUDGET_MS + 7 * GIT_READ_BUDGET_MS + RPC_DEADLINE_MARGIN_MS;
     case "git_ship_preflight":
-      return 13 * GIT_SCAN_BUDGET_MS + 6 * GIT_READ_BUDGET_MS + RPC_DEADLINE_MARGIN_MS;
+      return 14 * GIT_SCAN_BUDGET_MS + 7 * GIT_READ_BUDGET_MS + RPC_DEADLINE_MARGIN_MS;
     case "ship_compare_url":
       return 4 * GIT_READ_BUDGET_MS + RPC_DEADLINE_MARGIN_MS;
     case "worker_changes":

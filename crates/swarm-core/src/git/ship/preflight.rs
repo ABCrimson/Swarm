@@ -9,14 +9,14 @@ use uuid::Uuid;
 
 use super::commit::{StagingMode, deletions, size_basis, staging_candidates};
 use super::deny::{self, SkippedFile};
-use super::seal::{self, Seal, UnpushedCommit};
+use super::seal::{self, Has, Seal, UnpushedCommit};
 use super::status::{self, DiffStat, NUMSTAT_ARGS, StatusSnapshot};
 use super::{
     NOT_A_WORKTREE, PRIMARY_CHECKOUT, ShipError, git, is_protected_branch, many_push_urls,
     preview_remote, push_urls, resolve_base_branch, single_value, worktree_info_for_worker,
 };
 use crate::error::AppError;
-use crate::git::cli::SCAN_TIMEOUT;
+use crate::git::cli::{READ_TIMEOUT, SCAN_TIMEOUT};
 use crate::git::{remote, repo};
 use crate::worker::registry::{WorkerId, WorkerRegistry};
 
@@ -76,8 +76,9 @@ pub struct ShipPreflight {
     /// name (`git rm --cached .env`, the old name of a file that was renamed into
     /// one that is skipped).
     pub gone: Vec<String>,
-    /// The newest commits that a push would send, because no ref of `origin` has
-    /// them, also those older than the worktree.
+    /// The newest commits that a push would send, also those older than the
+    /// worktree. When `origin` is pushed to another repository than it is fetched
+    /// from, they are all that `HEAD` has.
     pub unpushed: Vec<UnpushedCommit>,
     /// Whether more wait.
     pub unpushed_more: bool,
@@ -226,7 +227,18 @@ pub fn preflight(
         .collect();
     let seal = Seal::take(wt, &snapshot, mode, &sealed)?.to_string();
     let (unpushed, unpushed_more) = match &snapshot.oid {
-        Some(oid) => seal::unpushed(wt, oid)?,
+        Some(oid) => {
+            // The refs of `origin` tell of the place that is fetched from.
+            let fetched = git(wt, &["remote", "get-url", "origin"], READ_TIMEOUT)?;
+            let has = match (push_url, single_value(&fetched)) {
+                (Some(push), Some(fetch)) if !remote::same_repository(push, &fetch) => Has::Unknown,
+                _ => Has::Origin {
+                    base_commit: &info.base_commit,
+                    branches: [&branch, &base_branch],
+                },
+            };
+            seal::unpushed(wt, oid, &has)?
+        }
         None => (Vec::new(), false),
     };
 

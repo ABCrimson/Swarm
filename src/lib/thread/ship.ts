@@ -174,6 +174,9 @@ export function whyNot(
     if (unpushed.some(({ withheld }) => withheld.length > 0)) {
       return "An Earlier Commit Holds A File That Looks Like A Credential.";
     }
+    if (unpushed.some(({ files }) => files === null)) {
+      return "This Clone Does Not Have The Files Of An Earlier Commit, So Nobody Can Look Into It. Push It By Hand.";
+    }
     if (unpushedMore === true) return "More Commits Are Waiting Than Can Be Shown Here.";
   }
   // `ahead` counts from the upstream or from where the thread began, `unpushed`

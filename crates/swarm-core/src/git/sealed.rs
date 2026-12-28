@@ -1343,7 +1343,7 @@ fn locate(worktree: &Path) -> Result<Location, AppError> {
 }
 
 /// [`NO_FETCH`], as a run takes it.
-fn no_fetch() -> [(&'static str, OsString); 2] {
+pub(super) fn no_fetch() -> [(&'static str, OsString); 2] {
     NO_FETCH.map(|(name, value)| (name, value.into()))
 }
 

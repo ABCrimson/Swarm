@@ -37,7 +37,7 @@ use crate::git::cli::{GitOutput, SCAN_TIMEOUT, run_with_env, run_with_stdin};
 use crate::git::index_file::hexadecimal;
 use crate::git::inside::{Blocked, Found, Known};
 use crate::git::repo;
-use crate::git::sealed::PrivateDir;
+use crate::git::sealed::{PrivateDir, no_fetch};
 
 /// See the module doc.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -399,8 +399,8 @@ pub struct UnpushedCommit {
     /// All of its message, without what looks like a secret, and cut in the
     /// middle when it is longer than a hook's output may be.
     pub message: String,
-    /// Files it changed.
-    pub files: u32,
+    /// Files it changed; `None` when this repository does not have its trees.
+    pub files: Option<u32>,
     /// Files it holds that the deny list would have kept out.
     pub withheld: Vec<SkippedFile>,
 }
@@ -408,42 +408,47 @@ pub struct UnpushedCommit {
 /// As many commits as a person reads before pressing a button.
 const MAX_UNPUSHED: usize = 50;
 
-/// The newest [`MAX_UNPUSHED`] commits of `head` that no ref of `origin` has,
-/// and whether there are more. By what this repository last heard of `origin`:
-/// nobody is asked.
+/// What this repository may leave out of the list of [`unpushed`], because the
+/// place that a push goes to has it.
+pub(super) enum Has<'a> {
+    /// What the refs of `origin` say, but those of other branches are not taken
+    /// for a commit of the thread: they can be out of date or written by hand.
+    Origin {
+        /// The commit the thread began at.
+        base_commit: &'a str,
+        /// The branch it pushes, and the one that it is compared with.
+        branches: [&'a str; 2],
+    },
+    /// Nothing is known of it: `origin` is fetched from another place.
+    Unknown,
+}
+
+/// The newest [`MAX_UNPUSHED`] commits of `head` that the place of the push does
+/// not have, and whether there are more. By what this repository last heard of
+/// `origin`: nobody is asked, also not for the files of a commit in a clone
+/// that left them behind.
 pub(super) fn unpushed(
     worktree: &Path,
     head: &str,
+    has: &Has<'_>,
 ) -> Result<(Vec<UnpushedCommit>, bool), AppError> {
-    let max = format!("--max-count={}", MAX_UNPUSHED + 1);
-    let log = git(
-        worktree,
-        &[
-            "log",
-            "-z",
-            "--no-show-signature",
-            "--encoding=UTF-8",
-            "--format=%H%x00%s%x00%B",
-            &max,
-            head,
-            "--not",
-            "--remotes=origin",
-            "--",
-        ],
-        SCAN_TIMEOUT,
-    )?;
-    if !log.success() {
-        return Err(failed("log", &log));
-    }
-    let text = String::from_utf8_lossy(&log.stdout);
-    let mut fields = text.split('\0');
-    let mut commits = Vec::new();
-    while let (Some(sha), Some(subject), Some(message)) =
-        (fields.next(), fields.next(), fields.next())
-    {
-        commits.push((sha.to_owned(), subject.to_owned(), message.to_owned()));
-    }
-    let more = commits.len() > MAX_UNPUSHED;
+    let (mut commits, mut more) = match has {
+        Has::Unknown => log(worktree, &[head])?,
+        Has::Origin {
+            base_commit,
+            branches,
+        } => {
+            let [own, base] = branches.map(|branch| format!("refs/remotes/origin/{branch}"));
+            // Of a ref that is not there nothing is left out.
+            let of_thread = ["--ignore-missing", head, "--not", base_commit, &own, &base];
+            let (mut commits, more) = log(worktree, &of_thread)?;
+            let (older, more_older) = log(worktree, &[head, "--not", "--remotes=origin"])?;
+            let known: HashSet<String> = commits.iter().map(|(sha, ..)| sha.clone()).collect();
+            commits.extend(older.into_iter().filter(|(sha, ..)| !known.contains(sha)));
+            (commits, more || more_older)
+        }
+    };
+    more |= commits.len() > MAX_UNPUSHED;
     commits.truncate(MAX_UNPUSHED);
     if commits.is_empty() {
         return Ok((Vec::new(), false));
@@ -452,12 +457,14 @@ pub(super) fn unpushed(
         .iter()
         .flat_map(|(sha, ..)| [sha.as_str(), "\n"])
         .collect();
-    let tree = run_with_stdin(
+    let tree = run_with_env(
         &reads(
             worktree,
             &[
                 "diff-tree",
                 "--stdin",
+                // Also one without a file: what is not printed is not known.
+                "--always",
                 "-r",
                 "-z",
                 "--name-status",
@@ -467,12 +474,11 @@ pub(super) fn unpushed(
                 "--ignore-submodules=none",
             ],
         ),
-        asked.concat().as_bytes(),
+        &no_fetch(),
+        Some(asked.concat().as_bytes()),
         SCAN_TIMEOUT,
     )?;
-    if !tree.success() {
-        return Err(failed("diff-tree", &tree));
-    }
+    // It stops at the first commit whose trees are not here.
     let files = files_by_commit(&tree.stdout);
     let commits = commits
         .into_iter()
@@ -490,7 +496,7 @@ pub(super) fn unpushed(
                 })
                 .collect();
             UnpushedCommit {
-                files: own.map_or(0, |all| u32::try_from(all.len()).unwrap_or(u32::MAX)),
+                files: own.map(|all| u32::try_from(all.len()).unwrap_or(u32::MAX)),
                 subject: crate::redact::sanitize(&subject),
                 message: crate::redact::sanitize(message.trim_end()),
                 withheld,
@@ -498,6 +504,43 @@ pub(super) fn unpushed(
             }
         })
         .collect();
+    Ok((commits, more))
+}
+
+/// The id, the subject and the message of a commit.
+type Said = (String, String, String);
+
+/// The newest commits of a range, and whether there are more than
+/// [`MAX_UNPUSHED`].
+fn log(worktree: &Path, range: &[&str]) -> Result<(Vec<Said>, bool), AppError> {
+    let max = format!("--max-count={}", MAX_UNPUSHED + 1);
+    let args = [
+        &[
+            "log",
+            "-z",
+            "--no-show-signature",
+            "--encoding=UTF-8",
+            "--format=%H%x00%s%x00%B",
+            &max,
+        ],
+        range,
+        &["--"],
+    ]
+    .concat();
+    let log = run_with_env(&reads(worktree, &args), &no_fetch(), None, SCAN_TIMEOUT)?;
+    if !log.success() {
+        return Err(failed("log", &log));
+    }
+    let text = String::from_utf8_lossy(&log.stdout);
+    let mut fields = text.split('\0');
+    let mut commits = Vec::new();
+    while let (Some(sha), Some(subject), Some(message)) =
+        (fields.next(), fields.next(), fields.next())
+    {
+        commits.push((sha.to_owned(), subject.to_owned(), message.to_owned()));
+    }
+    let more = commits.len() > MAX_UNPUSHED;
+    commits.truncate(MAX_UNPUSHED);
     Ok((commits, more))
 }
 
@@ -516,6 +559,7 @@ fn files_by_commit(raw: &[u8]) -> BTreeMap<String, BTreeMap<String, bool>> {
     while let Some(field) = fields.next() {
         let status = String::from_utf8_lossy(field);
         if is_object_id(&status) {
+            all.entry(status.to_string()).or_default();
             commit = Some(status.into_owned());
             continue;
         }

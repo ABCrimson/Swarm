@@ -322,13 +322,13 @@ const UnpushedCommitSchema = z.object({
   sha: z.string(),
   subject: z.string(),
   message: z.string(),
-  /** How many files it changed. */
-  files: z.int(),
+  /** How many files it changed; `null` when the clone does not have them, so nobody looked for `withheld`. */
+  files: z.int().nullable(),
   /** Files in it that the deny list would have kept out of a commit made here. */
   withheld: z.array(SkippedFileSchema),
 });
 
-/** A commit that a push would send, because no ref of `origin` has it. */
+/** A commit that a push would send. */
 export type UnpushedCommit = z.infer<typeof UnpushedCommitSchema>;
 
 /** Zod schema for the full `git_ship_preflight` response. */

@@ -2782,7 +2782,7 @@ fn test_preflight_names_every_commit_that_would_go_and_what_is_wrong_in_it() {
     );
 
     let shown = preflight(&registry, id, StagingMode::All).unwrap();
-    let told: Vec<(&str, u32, Vec<&str>)> = shown
+    let told: Vec<(&str, Option<u32>, Vec<&str>)> = shown
         .unpushed
         .iter()
         .map(|one| {
@@ -2794,7 +2794,13 @@ fn test_preflight_names_every_commit_that_would_go_and_what_is_wrong_in_it() {
         })
         .collect();
     // `.env` is gone from the tree and from every diff against it.
-    assert_eq!(told, [("clean up", 1, vec![]), ("wip", 1, vec![".env"])]);
+    assert_eq!(
+        told,
+        [
+            ("clean up", Some(1), vec![]),
+            ("wip", Some(1), vec![".env"])
+        ]
+    );
     assert_eq!(shown.unpushed[0].message, "clean up\n\nIt held a key.");
     assert!(!shown.unpushed_more);
 }
@@ -3239,4 +3245,166 @@ fn test_a_seal_covers_what_git_makes_of_a_file() {
             assert_eq!(refused.kind, ShipErrorKind::Changed, "{attribute} {mode:?}");
         }
     }
+}
+
+/// Commits `.env` and takes it away again.
+fn commit_a_key_and_clean_up(worktree: &Path) {
+    write_file(worktree, ".env", "KEY=1\n");
+    git_in(worktree, &["add", "-f", ".env"]);
+    git_in(worktree, &["commit", "-qm", "holds a key"]);
+    git_in(worktree, &["rm", "-q", ".env"]);
+    git_in(worktree, &["commit", "-qm", "clean"]);
+}
+
+/// The subject of each commit that waits, and what is wrong in it.
+fn waiting(shown: &ShipPreflight) -> Vec<(&str, Vec<&str>)> {
+    shown
+        .unpushed
+        .iter()
+        .map(|one| (one.subject.as_str(), skipped_paths(&one.withheld)))
+        .collect()
+}
+
+/// The refs of `origin` tell what the place has that is fetched from. A push to
+/// another one sends what that one lacks, and nobody here knows what it is.
+#[test]
+fn test_preflight_takes_no_word_of_origin_for_another_place() {
+    let (repo, worktree, _bare, registry, id) = push_fixture("seal-fork", "swarm/seal-fork");
+    commit_a_key_and_clean_up(&worktree);
+    git_in(
+        &worktree,
+        &["push", "-q", "origin", "HEAD:refs/heads/internal"],
+    );
+    let fork = repo.base().join("public.git");
+    git_in(repo.base(), &["init", "-q", "--bare", "public.git"]);
+    let fork = fork.display().to_string();
+    git_in(&worktree, &["config", "remote.origin.pushurl", &fork]);
+
+    let shown = preflight(&registry, id, StagingMode::All).unwrap();
+    assert_eq!(shown.remote, Some(fork));
+    let all = [
+        ("clean", vec![]),
+        ("holds a key", vec![".env"]),
+        ("feat: work", vec![]),
+        ("initial", vec![]),
+    ];
+    assert_eq!(waiting(&shown), all, "all that a push can send");
+    assert!(!shown.unpushed_more);
+}
+
+/// Two ways to write the address of one repository are one place.
+#[test]
+fn test_preflight_knows_one_place_by_two_addresses() {
+    let (_repo, worktree, _bare, registry, id) = push_fixture("seal-ssh", "swarm/seal-ssh");
+    let url = "https://github.com/example/tides";
+    git_in(&worktree, &["remote", "set-url", "origin", url]);
+    let ssh = "git@GitHub.com:example/tides.git";
+    git_in(&worktree, &["config", "remote.origin.pushurl", ssh]);
+    let shown = preflight(&registry, id, StagingMode::All).unwrap();
+    assert_eq!(waiting(&shown), [("feat: work", vec![])]);
+    let fork = "git@github.com:somebody/tides.git";
+    git_in(&worktree, &["config", "remote.origin.pushurl", fork]);
+    let shown = preflight(&registry, id, StagingMode::All).unwrap();
+    assert_eq!(
+        shown.unpushed.len(),
+        2,
+        "also the one that `origin/main` has"
+    );
+}
+
+/// A ref of `origin` for another branch can be out of date, and anybody can write
+/// one. So it does not take a commit of the thread off the list.
+#[test]
+fn test_a_ref_of_another_branch_hides_no_commit_of_the_thread() {
+    let (_repo, worktree, _bare, registry, id) = push_fixture("seal-ref", "swarm/seal-ref");
+    git_in(&worktree, &["update-ref", "refs/remotes/origin/x", "HEAD"]);
+    let shown = preflight(&registry, id, StagingMode::All).unwrap();
+    assert_eq!(waiting(&shown), [("feat: work", vec![])], "before a push");
+    push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap();
+    commit_a_key_and_clean_up(&worktree);
+    git_in(&worktree, &["update-ref", "refs/remotes/origin/x", "HEAD"]);
+    let shown = preflight(&registry, id, StagingMode::All).unwrap();
+    assert_eq!(
+        waiting(&shown),
+        [("clean", vec![]), ("holds a key", vec![".env"])]
+    );
+    assert!(!shown.unpushed_more);
+}
+
+/// What the thread took over from the base branch waits for nobody, however far
+/// `ahead` counts it.
+#[test]
+fn test_what_the_base_branch_has_does_not_wait() {
+    let (repo, worktree, _bare, registry, id) = push_fixture("seal-merge", "swarm/seal-main");
+    push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap();
+    for n in 0..3 {
+        let subject = format!("of others {n}");
+        repo.git(&["commit", "-q", "--allow-empty", "-m", &subject]);
+    }
+    repo.git(&["push", "-q", "origin", "main"]);
+    git_in(&worktree, &["merge", "-q", "-m", "take over", "main"]);
+    let shown = preflight(&registry, id, StagingMode::All).unwrap();
+    assert_eq!(shown.ahead, 4);
+    assert_eq!(waiting(&shown), [("take over", vec![])]);
+    assert!(!shown.unpushed_more);
+}
+
+/// A clone without trees gets one from `origin` when it is asked for. A look at
+/// the page asks nobody, and says what it does not know.
+#[test]
+fn test_preflight_fetches_nothing_to_look_into_a_commit() {
+    let (repo, worktree, bare, _, _) = push_fixture("seal-lazy", "swarm/seal-lazy");
+    git_in(&worktree, &["commit", "-qm", "empty", "--allow-empty"]);
+    for n in 0..2 {
+        write_file(&worktree, "d/f.txt", &format!("{n}\n"));
+        git_in(&worktree, &["add", "-A"]);
+        git_in(&worktree, &["commit", "-qm", &format!("f{n}")]);
+    }
+    git_in(
+        &worktree,
+        &["push", "-q", "origin", "HEAD:refs/heads/feature"],
+    );
+    for key in ["uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant"] {
+        git_in(&bare, &["config", key, "true"]);
+    }
+    let bare_path = bare.display().to_string().replace('\\', "/");
+    let url = format!("file:///{}", bare_path.trim_start_matches('/'));
+    git_in(
+        repo.base(),
+        &["clone", "-q", "--filter=tree:0", &url, "clone"],
+    );
+    let clone = repo.base().join("clone");
+    let from = "origin/feature";
+    git_in(
+        &clone,
+        &["worktree", "add", "-q", "../cwt", "-b", "swarm/part", from],
+    );
+    // The branch was merged and deleted, so no ref of `origin` has its commits.
+    git_in(&bare, &["update-ref", "-d", "refs/heads/feature"]);
+    git_in(&clone, &["fetch", "-q", "--prune", "origin"]);
+    let cwt = repo.base().join("cwt");
+    for (key, value) in [("user.name", "A"), ("user.email", "a@example.com")] {
+        git_in(&cwt, &["config", key, value]);
+    }
+    write_file(&cwt, "d/f.txt", "2\n");
+    git_in(&cwt, &["commit", "-qam", "known"]);
+    let mark = repo.base().join("contacted");
+    let asks = format!(
+        "echo x >> '{}'; git-upload-pack",
+        mark.display().to_string().replace('\\', "/")
+    );
+    git_in(&cwt, &["config", "remote.origin.uploadpack", &asks]);
+
+    let registry = WorkerRegistry::new();
+    let base = repo::head_sha(&cwt).unwrap();
+    let id = register_at(&registry, &repo, &cwt, "swarm/part", &base);
+    let shown = preflight(&registry, id, StagingMode::All).unwrap();
+    assert!(!mark.exists(), "`origin` was asked");
+    let told: Vec<_> = shown
+        .unpushed
+        .iter()
+        .map(|one| (one.subject.as_str(), one.files))
+        .collect();
+    assert_eq!(told[0], ("known", Some(1)));
+    assert_eq!(told.last(), Some(&("feat: work", None)));
 }
