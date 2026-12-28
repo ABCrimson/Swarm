@@ -40,6 +40,7 @@ import {
   type Turn,
   turnOutcome,
 } from "#lib/recorder/recording";
+import { alike } from "#lib/thread/alike";
 import { SHELLS } from "#lib/thread/ask";
 import {
   type Asked,
@@ -346,7 +347,19 @@ function posixLine(name: string, typed: string): string | null {
   return inner?.posix === true ? inner.command.trim() : null;
 }
 
+/** Of each call that was looked at: to find a test runner every letter of a command is read, and the turns are made anew for every event. */
+const kinds = new WeakMap<object, { readonly name: string; readonly kind: StepKind }>();
+
 export function stepKind(name: string, input: unknown): StepKind {
+  if (typeof input !== "object" || input === null) return kindOf(name, input);
+  const known = kinds.get(input);
+  if (known?.name === name) return known.kind;
+  const kind = kindOf(name, input);
+  kinds.set(input, { name, kind });
+  return kind;
+}
+
+function kindOf(name: string, input: unknown): StepKind {
   if (writtenBy(name, input).length > 0) return "edit";
   if (SUBAGENT_TOOLS.has(name)) return "subagent";
   if (name.endsWith("spawn_worker")) return "thread";
@@ -462,11 +475,12 @@ function stepsOf(
   partial: boolean,
   newest = -1,
 ): Step[] {
-  const states = callStates(calls, provider, partial);
-  return calls.flatMap(({ call, result, cut }, index) => {
+  const states = callStates(calls, provider, partial, newest);
+  const told = calls.filter(({ call }) => call.seq > newest);
+  return told.flatMap(({ call, result, cut }, index) => {
     const state = states[index] ?? "requested";
     const { seq, at, name, input } = call;
-    if (state === "held" || seq <= newest) return [];
+    if (state === "held") return [];
     const step = stepKind(name, input);
     return [{ kind: "step", seq, at, step, call, ran: RAN[state], result, cut }];
   });
@@ -983,6 +997,50 @@ function draftsOf(
   return [...drafts, ...early, ...waiting];
 }
 
+/** `items`, of which every one that `before` has already is the same object, whose result is read from the same call: an event costs its own row and no other. */
+function keptOf(items: readonly TurnItem[], before: readonly TurnItem[] = []): TurnItem[] {
+  let at = 0;
+  return items.map((item) => {
+    // Both are in the order of their events, but for what waits at the end.
+    while ((before[at]?.seq ?? Number.POSITIVE_INFINITY) < item.seq) at += 1;
+    const was = before[at];
+    return was !== undefined && alike(was, item) ? was : item;
+  });
+}
+
+/** What a recording has of one turn, and what this window said and heard of its questions besides. */
+interface Logged {
+  readonly turn: Turn;
+  readonly answers: Answers;
+  readonly ahead: HeardAsks;
+  readonly items: readonly TurnItem[];
+}
+
+/** By turn. A chat hears many events for each recording that is published, and none of them changes what that one has. */
+const logged = new WeakMap<Recording, Map<string, Logged>>();
+
+/** The rows of `turn` in `recording`, read once for as long as nothing else is known of its questions. */
+function loggedItems(
+  recording: Recording,
+  turn: Turn,
+  answers: Answers,
+  ahead: HeardAsks,
+  before: readonly TurnItem[] | undefined,
+): readonly TurnItem[] {
+  const turns = logged.get(recording) ?? new Map<string, Logged>();
+  logged.set(recording, turns);
+  const was = turns.get(turn.id);
+  const stands =
+    was?.turn === turn &&
+    sameAsks(was.ahead, ahead) &&
+    turn.requests.every((seq) => was.answers.get(seq) === answers.get(seq));
+  if (stands) return was.items;
+  const provider = recording.lanes.get(turn.worker)?.provider ?? null;
+  const items = keptOf(recordedItems(recording, turn, answers, provider, ahead), before);
+  turns.set(turn.id, { turn, answers, ahead, items });
+  return items;
+}
+
 const NO_TAIL: LiveTail = { items: [], streaming: new Map() };
 
 /** `previous` keeps the identity of every turn that did not change, and the list's when none did. */
@@ -1028,10 +1086,8 @@ export function turnsOf(
     ) {
       return old;
     }
-    const logged = isRecorded
-      ? recordedItems(recording, turn, answers, lane?.provider ?? null, ahead)
-      : [];
-    const items = [...logged, ...live];
+    const read = isRecorded ? loggedItems(recording, turn, answers, ahead, old?.items) : [];
+    const items = keptOf([...read, ...live], old?.items);
     return {
       id,
       number,
