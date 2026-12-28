@@ -110,7 +110,7 @@ beforeEach(async () => {
   vi.mocked(agentPermissionRespond).mockReset().mockResolvedValue({ applied: true });
   useAnswers.setState({ answers: new Map(), reasons: new Map() });
   presses = [];
-  document.documentElement.setAttribute("data-shell", "");
+  document.documentElement.setAttribute("data-theme", "dark");
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -122,7 +122,7 @@ afterEach(() => {
   window.removeEventListener("click", note, true);
   root.unmount();
   host.remove();
-  document.documentElement.removeAttribute("data-shell");
+  document.documentElement.removeAttribute("data-theme");
 });
 
 it("allows a command that stands there whole, once", async () => {

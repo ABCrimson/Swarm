@@ -48,7 +48,7 @@ let host: HTMLElement;
 let root: Root;
 
 beforeEach(async () => {
-  document.documentElement.setAttribute("data-shell", "");
+  document.documentElement.setAttribute("data-theme", "dark");
   host = document.createElement("div");
   host.className = "tile";
   host.style.cssText = "position: fixed; inset: 0; inline-size: 900px; block-size: 420px";
@@ -83,7 +83,7 @@ beforeEach(async () => {
 afterEach(() => {
   root.unmount();
   host.remove();
-  document.documentElement.removeAttribute("data-shell");
+  document.documentElement.removeAttribute("data-theme");
 });
 
 it("holds the fold's own line within 1.5 px while it opens and while it closes", async () => {

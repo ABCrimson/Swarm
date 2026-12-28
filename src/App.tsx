@@ -43,7 +43,8 @@ const ThreadShell = lazy(() =>
  * threads would show its fallback at once, whatever the navigation. Every way
  * into the threads is a transition, which keeps the frame that is on screen
  * until the other can be drawn. So the fallback is seen only where the app
- * opens with the threads, and has their ground: the classic view's is another.
+ * opens with the threads, and has their ground: the classic view's is another
+ * by day.
  */
 function Frames(): React.ReactElement {
   const threads = useAtomValue(currentPageAtom) === "threads";

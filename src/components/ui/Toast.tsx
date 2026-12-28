@@ -25,9 +25,9 @@ const TOASTER_CLASS = [
   "[--warning-bg:oklch(from_var(--color-amber)_var(--toast-lightness,0.14)_min(c,0.06)_h/0.9)]!",
   "[--warning-border:oklch(from_var(--color-amber)_0.55_min(c,0.12)_h)]!",
   "[--warning-text:var(--color-amber)]!",
-  "[--info-bg:oklch(from_var(--color-plasma)_var(--toast-lightness,0.14)_min(c,0.06)_h/0.9)]!",
-  "[--info-border:oklch(from_var(--color-plasma)_0.55_min(c,0.12)_h)]!",
-  "[--info-text:var(--color-plasma)]!",
+  "[--info-bg:oklch(from_var(--color-fg-bright)_var(--toast-lightness,0.14)_min(c,0.06)_h/0.9)]!",
+  "[--info-border:oklch(from_var(--color-fg-bright)_0.55_min(c,0.12)_h)]!",
+  "[--info-text:var(--color-fg-bright)]!",
 ].join(" ");
 
 /** The frosted-glass backdrop of every toast (`toastOptions.className`). */

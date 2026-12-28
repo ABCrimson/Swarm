@@ -144,9 +144,9 @@ describe("interactive pill focus ring", () => {
     return pill ?? target;
   }
 
-  it("draws the house plasma ring on a neutral pill", async () => {
+  it("draws the ring of ink on a neutral pill", async () => {
     const pill = await focusedPill("neutral");
-    expect(getComputedStyle(pill).outlineColor).toBe(tokenColor("--color-plasma"));
+    expect(getComputedStyle(pill).outlineColor).toBe(tokenColor("--color-fg-bright"));
     expect(getComputedStyle(pill).outlineColor).not.toBe(tokenColor("--color-fg-dim"));
   });
 
@@ -413,7 +413,7 @@ describe("house scrollbar", () => {
       (rule) => rule.selectorText === "::-webkit-scrollbar-thumb:hover",
     );
     expect(hovers).toHaveLength(1);
-    expect(hovers[0]?.style.getPropertyValue("background")).toContain("--color-fg-dim");
+    expect(hovers[0]?.style.getPropertyValue("background")).toContain("--color-fg-muted");
     const bars = styleRules().filter((rule) => rule.selectorText === "::-webkit-scrollbar");
     expect(bars).toHaveLength(1);
     expect(bars[0]?.style.getPropertyValue("width")).toBe("6px");

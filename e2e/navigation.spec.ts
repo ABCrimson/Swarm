@@ -61,14 +61,13 @@ test.describe("Navigation", () => {
         drawn.color = ground;
         return [asked.color, drawn.color];
       });
-    const classic = ["oklch(0.06 0.02 220)", "oklch(0.06 0.02 220)"];
+    const classic = ["oklch(0.188 0.004 230)", "oklch(0.188 0.004 230)"];
     expect(await bars()).toEqual(classic);
     await app.goTo("Logs");
     await app.nav.getByRole("button", { name: "Threads" }).click();
     const rail = page.getByRole("navigation", { name: "Threads" });
     await expect(rail).toBeVisible();
     await expect(app.nav).toBeHidden();
-    await expect(page.locator("html")).toHaveAttribute("data-shell", "");
     for (const colorScheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme });
       await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
@@ -80,7 +79,7 @@ test.describe("Navigation", () => {
     await expect(rail.getByRole("button").first()).toBeFocused();
     await rail.getByRole("button", { name: "Classic View" }).click();
     await expect(app.heading("Logs")).toBeVisible();
-    await expect(page.locator("html")).not.toHaveAttribute("data-shell");
+    await expect(page.locator("html")).not.toHaveAttribute("data-theme");
     expect(await bars()).toEqual(classic);
     await expect(app.nav.getByRole("button", { name: "Logs" })).toBeFocused();
   });

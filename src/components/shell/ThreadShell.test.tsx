@@ -287,6 +287,6 @@ describe("ThreadShell", () => {
   it("wears its own colours", () => {
     show();
     act(() => {});
-    expect(document.documentElement).toHaveAttribute("data-shell");
+    expect(document.documentElement).toHaveAttribute("data-theme");
   });
 });

@@ -1,8 +1,6 @@
 // The thread shell's colours, faces, marks and controls in Chromium and
 // WebKit, in both themes: every pair of tokens that may stand on one another,
-// then the marks and the controls as the page paints them. A ratio is
-// WCAG 2's, taken from the pixel a canvas makes of the computed colours, so
-// `color-mix()` and a see-through fill count as they are drawn.
+// then the marks and the controls as the page paints them (#test/contrast).
 
 import "#test/browser-styles";
 import "@fontsource-variable/hanken-grotesk/index.css";
@@ -26,6 +24,7 @@ import { ThreadHeader } from "#components/thread/ThreadHeader";
 import { SwarmToaster } from "#components/ui/Toast";
 import { URGENCY } from "#lib/thread/status";
 import { NO_FACTS, railOrder, type ThreadRow } from "#lib/thread/threads";
+import { groundsOf, ratio, token } from "#test/contrast";
 
 const { documentElement: html } = document;
 
@@ -33,7 +32,7 @@ let host: HTMLElement;
 let root: Root;
 
 beforeEach(() => {
-  html.setAttribute("data-shell", "");
+  html.setAttribute("data-theme", "dark");
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -42,55 +41,12 @@ afterEach(async () => {
   root.unmount();
   host.remove();
   toast.dismiss();
-  html.removeAttribute("data-shell");
   html.removeAttribute("data-theme");
   await page.viewport(1280, 800);
 });
 
 function draw(ui: React.ReactNode): void {
   flushSync(() => root.render(ui));
-}
-
-const canvas = document.createElement("canvas");
-canvas.width = 1;
-canvas.height = 1;
-const context = canvas.getContext("2d", { willReadFrequently: true });
-if (context === null) throw new Error("No 2D context");
-const pixel = context;
-
-/** The relative luminance of the pixel that `colors`, painted one over the other, leave. */
-function luminance(colors: readonly string[]): number {
-  pixel.clearRect(0, 0, 1, 1);
-  for (const color of colors) {
-    pixel.fillStyle = color;
-    pixel.fillRect(0, 0, 1, 1);
-  }
-  const [r = 0, g = 0, b = 0] = [...pixel.getImageData(0, 0, 1, 1).data].map((byte) => {
-    const s = byte / 255;
-    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-/** The contrast of `color` over `grounds`, which lie one over the other. */
-function ratio(color: string, grounds: readonly string[]): number {
-  const [a, b] = [luminance([...grounds, color]), luminance(grounds)];
-  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-}
-
-/** The backgrounds under `el`'s text, its own last. */
-function groundsOf(el: Element | null): string[] {
-  return el === null ? [] : [...groundsOf(el.parentElement), getComputedStyle(el).backgroundColor];
-}
-
-/** A colour token's value under the theme that is on. */
-function token(name: string): string {
-  const el = document.createElement("span");
-  el.style.color = `var(--color-${name})`;
-  host.append(el);
-  const { color } = getComputedStyle(el);
-  el.remove();
-  return color;
 }
 
 const GROUNDS = ["void", "surface-0", "surface-1", "surface-2"] as const;

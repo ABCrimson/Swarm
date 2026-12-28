@@ -62,8 +62,8 @@ const isNarrow = (): boolean => globalThis.matchMedia?.("(width < 760px)").match
 
 /**
  * The threads' frame: the rail and one tile. It takes the place of the classic
- * view's whole frame, with its own colours, faces and stylesheet, which arrive
- * with this chunk. `App` keeps it mounted and hidden once it was visited.
+ * view's whole frame, with its own faces and stylesheet, which arrive with this
+ * chunk. `App` keeps it mounted and hidden once it was visited.
  */
 export function ThreadShell(): React.ReactElement {
   useThemeCommands();

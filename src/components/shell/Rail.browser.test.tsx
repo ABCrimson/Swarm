@@ -146,7 +146,7 @@ beforeEach(async () => {
   useAnswers.setState({ answers: new Map(), reasons: new Map() });
   localStorage.clear();
   await page.viewport(1000, 900);
-  document.documentElement.setAttribute("data-shell", "");
+  document.documentElement.setAttribute("data-theme", "dark");
   host = document.createElement("div");
   document.body.append(host);
   store = createStore();
@@ -165,7 +165,7 @@ beforeEach(async () => {
 afterEach(() => {
   root.unmount();
   host.remove();
-  document.documentElement.removeAttribute("data-shell");
+  document.documentElement.removeAttribute("data-theme");
 });
 
 it("closes a row's menu by the press on its button that opened it", async () => {

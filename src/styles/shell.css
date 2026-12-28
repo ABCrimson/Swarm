@@ -4,8 +4,7 @@
  * under `[data-frame]`, `.tile` or a class of the shell. The one exception ends
  * the classic view's entrance.
  *
- * Colours, faces and the one shadow are roles of tokens.css, which names them
- * again under `:root[data-shell]`. Text is 11, 12, 13, 14, 16 or 20 px, in mono
+ * Colours, faces and the one shadow are roles of tokens.css. Text is 11, 12, 13, 14, 16 or 20 px, in mono
  * too, on lines of whole pixels. Radii are 4, 6, 8 and 12, distances steps of 4.
  */
 
@@ -48,10 +47,6 @@
     ::placeholder {
       color: var(--color-fg-muted);
       opacity: 1;
-    }
-
-    ::selection {
-      background: color-mix(in oklab, var(--color-live) 32%, var(--color-void));
     }
 
     /* The ring itself is the base rule of tokens.css; what has no corners of its own gets the mark's. */
@@ -2537,7 +2532,7 @@
     /* The ring of the focus is on what scrolls. */
     .ask-body:has(> .exact-room > .exact:focus-visible) {
       border-radius: 12px 12px 4px 4px;
-      outline: 2px solid var(--color-plasma);
+      outline: 2px solid var(--color-fg-bright);
       outline-offset: -2px;
     }
   }
@@ -2567,7 +2562,7 @@
       /* The ring of the focus is on what scrolls. */
       .ask-body:has(> .exact-room > .exact:focus-visible) {
         border-radius: 12px 12px 4px 4px;
-        outline: 2px solid var(--color-plasma);
+        outline: 2px solid var(--color-fg-bright);
         outline-offset: -2px;
       }
 
@@ -2587,18 +2582,6 @@
   }
 
   @media (prefers-contrast: more) {
-    [data-frame],
-    .tile {
-      --color-fg-muted: var(--color-fg);
-      --color-fg-dim: var(--color-fg);
-      --color-spine: var(--color-spine-new);
-      --color-spine-faint: var(--color-fg);
-      --color-border: var(--color-fg);
-      --color-border-2: var(--color-fg);
-      --color-border-3: var(--color-fg);
-      --color-border-control: var(--color-fg);
-    }
-
     .button,
     .composer,
     .ask-why {

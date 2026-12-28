@@ -153,7 +153,7 @@ const select = (event: Selected): void => flushSync(() => store.set(selectedEven
 
 beforeEach(async () => {
   await page.viewport(1440, 600);
-  document.documentElement.setAttribute("data-shell", "");
+  document.documentElement.setAttribute("data-theme", "dark");
   feed.state = {
     status: "ready",
     error: null,
@@ -172,7 +172,7 @@ afterEach(async () => {
   panel = { open: false, tab: "why" };
   root.unmount();
   host.remove();
-  document.documentElement.removeAttribute("data-shell");
+  document.documentElement.removeAttribute("data-theme");
   await page.viewport(1280, 800);
 });
 
@@ -870,7 +870,7 @@ describe("the record as a slider", () => {
     expect(JSON.parse(atEnd).length).toBeGreaterThan(1);
     document.documentElement.setAttribute("data-theme", "light");
     await expect.poll(above).not.toBe(atEnd);
-    document.documentElement.removeAttribute("data-theme");
+    document.documentElement.setAttribute("data-theme", "dark");
     await expect.poll(above).toBe(atEnd);
     log().scrollTop = -10_000;
     await expect.poll(above).toBe("[]");

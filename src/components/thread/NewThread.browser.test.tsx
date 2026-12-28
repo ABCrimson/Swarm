@@ -29,7 +29,7 @@ beforeEach(() => {
   localStorage.clear();
   useCompose.setState({ drafts: new Map(), refusals: new Map(), queues: new Map() });
   vi.mocked(agentProbe).mockReset().mockResolvedValue({ available: true, version: "2.1.400" });
-  document.documentElement.setAttribute("data-shell", "");
+  document.documentElement.setAttribute("data-theme", "dark");
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -37,7 +37,7 @@ beforeEach(() => {
 afterEach(async () => {
   root.unmount();
   host.remove();
-  document.documentElement.removeAttribute("data-shell");
+  document.documentElement.removeAttribute("data-theme");
   await page.viewport(1280, 800);
 });
 

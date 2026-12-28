@@ -78,7 +78,7 @@ async function draw(thread: ThreadRow, width: number, height: number): Promise<v
 }
 
 beforeEach(async () => {
-  document.documentElement.setAttribute("data-shell", "");
+  document.documentElement.setAttribute("data-theme", "dark");
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -88,7 +88,7 @@ beforeEach(async () => {
 afterEach(async () => {
   root.unmount();
   host.remove();
-  document.documentElement.removeAttribute("data-shell");
+  document.documentElement.removeAttribute("data-theme");
   await page.viewport(1280, 800);
 });
 
