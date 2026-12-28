@@ -740,15 +740,15 @@ function callOfResult(
   { toolUseId, turnId, content }: AgentToolResultPayload,
   seq: number,
 ) {
-  const open = t.items
-    .filter((item) => item.kind === "tool_call")
-    .filter(
-      ({ id, payload, result }) =>
-        payload.toolUseId === toolUseId &&
-        payload.turnId === turnId &&
-        result === null &&
-        Number(id) < seq,
-    );
+  // One search, because each row that a search gives back becomes a draft.
+  const open = t.items.filter(
+    (item): item is Extract<typeof item, { kind: "tool_call" }> =>
+      item.kind === "tool_call" &&
+      item.payload.toolUseId === toolUseId &&
+      item.payload.turnId === turnId &&
+      item.result === null &&
+      Number(item.id) < seq,
+  );
   return newestOf(open, ({ payload }) => payload.input, content);
 }
 
