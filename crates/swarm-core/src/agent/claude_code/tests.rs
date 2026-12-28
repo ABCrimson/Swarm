@@ -846,7 +846,8 @@ async fn what_the_cli_did_before_it_was_killed_is_in_the_log() {
         session.shutdown().await.expect("shutdown");
 
         let settle = settled_for(&harness.recorder, &turn).remove(0);
-        if told.exists() {
+        // The CLI can also be killed between its last line and the file.
+        if told.exists() || settle["status"] == "ok" {
             assert_eq!(harness.recorder.count("agent_tool_call"), calls);
             assert_eq!(harness.recorder.count("agent_tool_result"), calls);
             assert_eq!(settle["status"], "ok", "{settle}");
