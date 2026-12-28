@@ -111,20 +111,25 @@ pub fn remember(repo_root: &Path, worktree: &Path) {
     }
 }
 
-/// The worktree of Swarm's in which `folder` is, or that it is.
-///
-/// `folder` is looked at as it is given first: where a link stands now in place of
-/// the worktree, the real path has another name.
-fn made_around(folder: &Path) -> Option<Made> {
-    let climbs = folder.components().any(|part| part == Component::ParentDir);
-    let given = (!climbs).then_some(folder);
-    let real = folder.canonicalize().ok();
-    let ways = given.into_iter().chain(real.as_deref());
-    ways.flat_map(Path::ancestors).find_map(|at| {
+/// The worktree of Swarm's in which `path` is by its name, or that it is.
+fn made_around(path: &Path) -> Option<Made> {
+    path.ancestors().find_map(|at| {
         let made = MADE.get(&made_as(at)?)?;
         let is_there = made.worktree == at || made.worktree.canonicalize().is_ok_and(|it| it == at);
         is_there.then(|| made.clone())
     })
+}
+
+/// [`made_around`] the path of `folder` as it is given. Where a link stands now in
+/// place of a worktree, only that path has the worktree's name.
+fn made_by_name(folder: &Path) -> Option<Made> {
+    let climbs = folder.components().any(|part| part == Component::ParentDir);
+    (!climbs).then(|| made_around(folder)).flatten()
+}
+
+/// [`made_around`] the real path of `folder`, which is where git runs.
+fn made_in_truth(folder: &Path) -> Option<Made> {
+    made_around(&folder.canonicalize().ok()?)
 }
 
 /// The repository that a worker with `repo_root` is of: that of a worktree of
@@ -132,19 +137,22 @@ fn made_around(folder: &Path) -> Option<Made> {
 #[must_use = "it only answers"]
 pub fn repository_of(repo_root: &Path) -> PathBuf {
     let made = made_as(repo_root).filter(|name| MADE.contains_key(name));
-    made.and_then(|_| made_around(repo_root))
+    made.and_then(|_| made_by_name(repo_root).or_else(|| made_in_truth(repo_root)))
         .map_or_else(|| repo_root.to_owned(), |made| made.repo_root)
 }
 
-/// Refuses a `folder` that is in a worktree of Swarm's which does not belong.
+/// Refuses a `folder` that is in a worktree of Swarm's which does not belong, and
+/// says in which one git runs there. A link in one worktree can lead into another:
+/// then both must belong.
 fn must_belong(folder: &Path) -> Result<Option<Made>, AppError> {
-    let made = made_around(folder);
-    if let Some(made) = &made
-        && let Some(why) = astray(&made.repo_root, &made.worktree)?
-    {
-        return Err(AppError::ThreadRead(why.to_string()));
+    let named = made_by_name(folder);
+    let real = made_in_truth(folder);
+    for made in named.iter().chain(&real) {
+        if let Some(why) = astray(&made.repo_root, &made.worktree)? {
+            return Err(AppError::ThreadRead(why.to_string()));
+        }
     }
-    Ok(made)
+    Ok(real.or(named))
 }
 
 /// [`repo::discover_toplevel`] for a folder that a person chose.
@@ -1061,7 +1069,7 @@ mod tests {
         assert_eq!(astray(&first, &second).unwrap(), None);
         let out_of_it = first.join("../repo");
         assert!(
-            made_around(&out_of_it).is_none(),
+            made_by_name(&out_of_it).is_none(),
             "a path that leads out of it"
         );
         // A link in its place leads to a folder that has another name.
@@ -1086,6 +1094,33 @@ mod tests {
             repository_of(&own.canonicalize().unwrap()),
             own.canonicalize().unwrap()
         );
+    }
+
+    /// An agent can put a link in its worktree, and git runs where it leads.
+    #[test]
+    fn test_a_link_from_one_worktree_into_another_needs_both_to_belong() {
+        let repo = TempRepo::new("belongs-link");
+        let other = TempRepo::new("belongs-link-other");
+        let from = repo.add_worktree("w-1a2b3c4d", "swarm/from");
+        let to = other.add_worktree("w-5e6f7081", "swarm/to");
+        remember(repo.root(), &from);
+        remember(other.root(), &to);
+        let link = from.join("link");
+        link_dir(&to, &link);
+        let begun = begin_from(&link).unwrap();
+        assert_eq!(begun.repo_root, other.root(), "that of where git runs");
+
+        let theirs = TempRepo::new("belongs-link-theirs");
+        let leads = format!("gitdir: {}\n", text(&theirs.root().join(".git")));
+        let said = AppError::ThreadRead(Astray::GitFile.to_string()).to_string();
+        for worktree in [&to, &from] {
+            let own = fs::read_to_string(worktree.join(".git")).unwrap();
+            write_file(worktree, ".git", &leads);
+            assert_eq!(begin_from(&link).unwrap_err().to_string(), said);
+            assert_eq!(toplevel_of(&link).unwrap_err().to_string(), said);
+            write_file(worktree, ".git", &own);
+            assert_eq!(toplevel_of(&link).unwrap(), begun.checkout);
+        }
     }
 
     /// Also the very entry of this repository, by way of a share.
