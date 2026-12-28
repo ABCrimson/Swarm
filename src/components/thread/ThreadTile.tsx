@@ -665,16 +665,17 @@ export function ThreadTile({
   const isAway = useLostAt() !== null;
   const overOf = overIn(recording, id, thread.open === false, isAway);
   const root = recording?.lanes.get(id)?.root ?? null;
-  /** An event of this thread in one line, also one that has no row. */
+  /** An event of this thread in one line, also one that has no row, as Why words it. */
   const wordsOf = (seq: number): string => {
+    const moment = recording?.moments.find((one) => one.seq === seq);
     const row = rowAt(log.turns, seq);
     const turn = log.turns.find(({ id }) => id === row?.turn);
-    if (turn !== undefined && row !== null) {
+    // An answer ends its turn, and has no words for that.
+    if (turn !== undefined && row !== null && moment?.kind !== "finished") {
       const over = overOf(turn);
       const words = eventWords(turn, seq, root, over) ?? eventWords(turn, row.seq, root, over);
       if (words !== null) return words;
     }
-    const moment = recording?.moments.find((one) => one.seq === seq);
     return recording && moment ? spoken(tell(recording, moment)) : "An Event Of This Thread";
   };
 

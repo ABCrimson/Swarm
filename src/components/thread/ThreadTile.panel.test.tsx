@@ -238,6 +238,11 @@ describe("the panel of a thread", () => {
     store.set(selectedEventAtom, { thread: thread.id, seq: spawn });
     show();
     await waitFor(() => expect(said()).toEqual([expect.stringMatching(/^Why: Started/)]));
+    const end = recording.lanes.get(thread.id)?.turns.findLast(({ endSeq }) => endSeq !== null);
+    if (end?.endSeq == null) throw new Error("No turn ended");
+    const { endSeq: seq } = end;
+    act(() => store.set(selectedEventAtom, { thread: thread.id, seq }));
+    await waitFor(() => expect(said()).toEqual([expect.stringMatching(/^Why: Finished A Turn/)]));
   });
 
   it("keeps the focus on its button while the log is read again, and in the panel when that is here", async () => {
