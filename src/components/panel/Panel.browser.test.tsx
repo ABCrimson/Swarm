@@ -400,6 +400,21 @@ it("stays where it is read over a question while something in the thread changes
   expect(body.scrollTop).toBe(40);
 });
 
+it("tells another event from its beginning, wherever the one before was read", async () => {
+  await page.viewport(1440, 240);
+  find("button.fold").click();
+  await frames(20);
+  const steps = tile().querySelectorAll<HTMLElement>(".step .step-line");
+  flushSync(() => steps[0]?.click());
+  flushSync(() => find(".tile-head > .button").click());
+  await expect.element(tab).toBeInTheDocument();
+  const body = find('.panel-body[data-tab="why"]');
+  body.scrollTop = 40;
+  expect(body.scrollTop).toBeGreaterThan(0);
+  flushSync(() => steps[1]?.click());
+  expect(body.scrollTop).toBe(0);
+});
+
 it("fades what goes on below its edge, until its end is reached", async () => {
   const body = await familyOverQuestion();
   const faded = () => Number.parseFloat(getComputedStyle(body).getPropertyValue("--rail-more"));

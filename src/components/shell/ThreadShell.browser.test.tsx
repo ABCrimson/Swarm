@@ -360,10 +360,21 @@ it("brings what the state of the open thread rests on into sight when its row is
   rowOf(harmonics.id).focus();
   await userEvent.keyboard("w");
   await expect.element(panel()).toBeVisible();
-  await expect
-    .poll(() => {
-      const picked = log.querySelector("[data-picked]");
-      return picked !== null && isOnGlass(picked);
-    })
-    .toBe(true);
+  const isPickedSeen = () => {
+    const picked = log.querySelector("[data-picked]");
+    return picked !== null && isOnGlass(picked);
+  };
+  await expect.poll(isPickedSeen).toBe(true);
+  // Asked again, nothing changes but where the thread is read. A reader's key ends what still brings it,
+  // and what begins to only after that is ended by the next.
+  const leave = async () => {
+    log.dispatchEvent(new KeyboardEvent("keydown", { key: "Home" }));
+    log.scrollTop = -log.scrollHeight;
+    for (let frame = 0; frame < 20; frame++) await new Promise(requestAnimationFrame);
+    return isPickedSeen();
+  };
+  await expect.poll(leave, { timeout: 5000 }).toBe(false);
+  rowOf(harmonics.id).focus();
+  await userEvent.keyboard("w");
+  await expect.poll(isPickedSeen).toBe(true);
 });

@@ -12,7 +12,7 @@ import { NO_FACTS } from "#lib/thread/threads";
 import { turnsOf } from "#lib/thread/turns";
 import { useAnswers } from "#store/answers";
 import { useNotices } from "#store/notices";
-import { frameAtom, tilesAtom } from "#store/places";
+import { frameAtom, readingPlacesAtom, tilesAtom } from "#store/places";
 import { selectedEventAtom } from "#store/selection";
 import { useThreadFacts } from "#store/thread-facts";
 import { shellCommandsAtom } from "#store/ui";
@@ -201,6 +201,59 @@ describe("the panel in the frame", () => {
     expect(store.get(selectedEventAtom)?.thread).not.toBe(backfill.id);
     await user.click(rowOf(backfill.id));
     expect(store.get(selectedEventAtom)).toEqual({ thread: backfill.id, seq: spawn });
+  });
+
+  it("asks a thread by W for its state, wherever Why led away from it and its reader left it", async () => {
+    const user = userEvent.setup();
+    const spawn = recording.lanes.get(backfill.id)?.spawn;
+    if (spawn == null) throw new Error("Nobody started it");
+    show();
+    open(backfill.id);
+    act(() => {
+      store.set(frameAtom, (was) => ({ ...was, panel: { open: true, tab: "why" } }));
+      store.set(selectedEventAtom, { thread: backfill.id, seq: spawn });
+    });
+    const [cause] = within(panel() ?? document.body).getAllByRole("button", { name: /, Step/ });
+    if (cause === undefined) throw new Error("No cause is another thread's");
+    await user.click(cause);
+    const places = store.get(readingPlacesAtom);
+    places.set(backfill.id, { turn: "left", top: 0 });
+    const found = vi.spyOn(places, "get");
+    rowOf(backfill.id).focus();
+    await user.keyboard("w");
+    const picked = store.get(selectedEventAtom);
+    expect(picked?.thread).toBe(backfill.id);
+    expect(picked?.seq).toBeGreaterThan(spawn);
+    // The transcript looks for where it was left, and finds nothing.
+    expect(found).toHaveBeenCalledWith(backfill.id);
+    expect(found).not.toHaveReturnedWith({ turn: "left", top: 0 });
+  });
+
+  it("closes without taking the focus from the list", async () => {
+    const user = userEvent.setup();
+    show();
+    open(tides.id);
+    await user.keyboard("{Control>}.{/Control}");
+    rowOf(tides.id).focus();
+    await user.keyboard("{Control>}.{/Control}");
+    expect(panel()).toBeNull();
+    expect(rowOf(tides.id)).toHaveFocus();
+  });
+
+  it("stays open on a phone when a key leads to the thread that is open already", () => {
+    narrow(true);
+    show();
+    const [first] = document.querySelectorAll<HTMLElement>("[data-thread]");
+    const id = first?.getAttribute("data-thread");
+    if (id == null) throw new Error("No thread");
+    open(id);
+    act(() => store.set(frameAtom, (was) => ({ ...was, panel: { open: true, tab: "family" } })));
+    fireEvent.keyDown(document.body, { key: "1", code: "Digit1", altKey: true });
+    expect(store.get(tilesAtom).open).toEqual([{ kind: "thread", id }]);
+    expect(panel()).not.toBeNull();
+    fireEvent.keyDown(document.body, { key: "2", code: "Digit2", altKey: true });
+    expect(store.get(tilesAtom).open).not.toEqual([{ kind: "thread", id }]);
+    expect(panel()).toBeNull();
   });
 
   it("goes with its tab from thread to thread, and on a phone stays behind", () => {

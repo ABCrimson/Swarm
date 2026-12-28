@@ -122,6 +122,14 @@ it("asks nothing about words of two events, which have no one cause", async () =
   select("[data-two]");
   await expect.element(quote).toBeVisible();
   await expect.element(why).not.toBeInTheDocument();
+  getSelection()?.empty();
+  await expect.element(quote).not.toBeInTheDocument();
+  // From within the one into the other, as a hand selects them.
+  const [from, to] = [...host.querySelectorAll("[data-seq]")].map(({ firstChild }) => firstChild);
+  if (!from || !to) throw new Error("No words");
+  getSelection()?.setBaseAndExtent(from, 5, to, 6);
+  await expect.element(quote).toBeVisible();
+  await expect.element(why).not.toBeInTheDocument();
 });
 
 it("offers nothing for words that are not the agent's", async () => {
