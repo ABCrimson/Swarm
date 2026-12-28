@@ -56,31 +56,24 @@ test.describe("Stylesheet cascade", () => {
     );
   });
 
-  test("every Settings group after the first has the same pad above its rule", async ({ app }) => {
-    // `py-6` on SettingsSection; only the column's first group drops its top
-    // pad. Alert Thresholds sits inside its own <form>, so a first-child rule
-    // that misses the wrapper leaves it flush on its rule.
+  test("every section of Settings after the first stands 40 px under the one before", async ({
+    app,
+  }) => {
     await app.goTo("Settings");
-    const groups = [
-      "AI Connectivity",
-      "AI Model",
-      "Visual Preferences",
-      "Workers & AI",
-      "Sessions & Logs",
-      "Keybindings",
-      "Alert Thresholds",
-      "About",
-    ];
-    for (const [index, name] of groups.entries()) {
-      await expect(app.main.getByRole("region", { name })).toHaveCSS(
-        "padding-top",
-        index === 0 ? "0px" : "24px",
-      );
-    }
+    const sections = app.main.getByRole("region");
+    await expect(sections).toHaveCount(9);
+    const boxes = await sections.evaluateAll((all) =>
+      all.map((one) => {
+        const { top, bottom } = one.getBoundingClientRect();
+        return { top, bottom };
+      }),
+    );
+    const gaps = boxes.slice(1).map(({ top }, index) => top - (boxes[index]?.bottom ?? 0));
+    expect(gaps).toEqual(gaps.map(() => 40));
   });
 
   test("the page title sits at the same height on a page with header actions", async ({ app }) => {
-    // PageHeader is items-start: the 36px Graph/List segment on Workers must not push its h1 below pt-6.
+    // The head is 48 px whatever stands at its end: the Graph/List tabs of Workers must not push its title down.
     await app.goTo("Logs");
     const plain = await app.heading().boundingBox();
     await app.goTo("Workers");

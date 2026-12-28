@@ -77,7 +77,7 @@ function createAgentConcurrencySync(store: Store) {
     getStatus: () => store.get(agentConcurrencySyncAtom),
     setStatus: (status) => store.set(agentConcurrencySyncAtom, status),
     logPrefix: "useSettingsBridge: setAgentConcurrency",
-    failureTitle: "Agent Concurrency Not Applied",
+    failureTitle: "Failed To Change Streams At Once",
     toastId: AGENT_CONCURRENCY_TOAST_ID,
   });
   let reconciling = false;
@@ -140,9 +140,9 @@ function createMaxWorkersSync(store: Store) {
     getStatus: () => store.get(maxWorkersSyncAtom),
     setStatus: (status) => store.set(maxWorkersSyncAtom, status),
     logPrefix: "useSettingsBridge: setMaxWorkers",
-    failureTitle: "Failed To Update Worker Registry Cap",
+    failureTitle: "Failed To Change Threads At Most",
     toastId: MAX_WORKERS_TOAST_ID,
-    onApplied: (applied) => toast.success(`Worker Registry Cap Set To ${applied}`),
+    onApplied: (applied) => toast.success(`Threads At Most Set To ${applied}`),
   });
   let reconciling = false;
 

@@ -199,12 +199,12 @@ test.describe("Navigation", () => {
     // kept mounted while hidden still shows it.
     await app.goTo("Settings");
     await page.getByRole("button", { name: "Edit Thresholds" }).click();
-    await page.getByLabel("CPU Warning").fill("55");
+    await page.getByRole("spinbutton", { name: "CPU Warning" }).fill("55");
 
     await app.goTo("Metrics");
     await app.goTo("Settings");
 
-    await expect(page.getByLabel("CPU Warning")).toHaveValue("55");
+    await expect(page.getByRole("spinbutton", { name: "CPU Warning" })).toHaveValue("55");
   });
 
   test("Tab reaches the sidebar from any page", async ({ app }) => {

@@ -1,0 +1,464 @@
+/*
+ * The page of settings: a column of words with their controls beside them, or
+ * under them in one column, and the names of its sections where a window has
+ * room for those. The forms it shares with other pages are in view.css.
+ */
+@layer components {
+  .settings {
+    > div {
+      max-width: 680px;
+      container: settings / inline-size;
+    }
+
+    > .setting-names {
+      display: none;
+    }
+
+    @media (width >= 1240px) {
+      display: grid;
+      grid-template-columns: minmax(0, 680px) 160px;
+      gap: 28px;
+      align-content: start;
+
+      > .setting-names {
+        display: block;
+        position: sticky;
+        inset-block-start: -4px;
+        align-self: start;
+        /* The first name stands on the line of the first heading. */
+        margin-block-start: -4px;
+      }
+    }
+  }
+
+  .setting-names button {
+    width: 100%;
+    padding-block: 6px;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    line-height: 16px;
+    text-align: start;
+    cursor: pointer;
+
+    &:is(:hover, [aria-current]) {
+      color: var(--color-fg-bright);
+    }
+  }
+
+  /* ── One setting ───────────────────────────────── */
+  .setting {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 8px 24px;
+    padding-block: 10px;
+    border-block-start: 1px solid var(--color-border);
+
+    /* It tells something and has no control. */
+    &:not(:has(> .setting-control)) {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  .part > h2 + .setting,
+  .part > h2 + form > .setting:first-child {
+    border-block-start: 0;
+  }
+
+  /* What is not as it came has a stroke of ink beside it, as an event has on the spine. */
+  .setting,
+  .setting-models {
+    &[data-changed]::before {
+      position: absolute;
+      inset-block: 12px;
+      inset-inline-start: -12px;
+      width: 2px;
+      background: var(--color-fg-bright);
+      content: "";
+    }
+  }
+
+  .setting-words {
+    display: grid;
+    justify-items: start;
+    gap: 2px;
+    max-width: 60ch;
+  }
+
+  .setting-control {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .setting-was {
+    display: flex;
+    align-items: center;
+    color: var(--color-fg);
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .setting-problem {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--color-rose);
+    font-size: 12px;
+    line-height: 16px;
+    overflow-wrap: anywhere;
+  }
+
+  .setting-acts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: end;
+    gap: 8px 12px;
+    padding-block: 8px 16px;
+  }
+
+  /* ── Its control ───────────────────────────────── */
+  .setting-number {
+    width: 88px;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .setting-unit {
+    min-width: 52px;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  /* On and off are told by the place of the knob, and by a ground that is empty or full. */
+  .switch {
+    --knob: var(--color-fg-muted);
+    position: relative;
+    width: 32px;
+    height: 20px;
+    border: 1px solid var(--color-border-control);
+    border-radius: 10px;
+    cursor: pointer;
+
+    &::before {
+      position: absolute;
+      inset-block: 3px;
+      inset-inline-start: 3px;
+      width: 12px;
+      border-radius: 6px;
+      background-color: var(--knob);
+      content: "";
+      transition: translate 120ms var(--ease-out-cubic);
+    }
+
+    &[aria-checked="true"] {
+      --knob: var(--color-void);
+      border-color: var(--color-fg-bright);
+      background-color: var(--color-fg-bright);
+
+      &::before {
+        translate: 12px 0;
+      }
+    }
+
+    &:disabled {
+      border-color: var(--color-border);
+      background-color: color-mix(in oklab, var(--color-fg-bright) 3%, transparent);
+      cursor: not-allowed;
+
+      &[aria-checked="true"] {
+        --knob: var(--color-fg-muted);
+      }
+    }
+  }
+
+  .radio {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    border: 1px solid var(--color-border-control);
+    border-radius: 8px;
+    appearance: none;
+    cursor: pointer;
+
+    &:checked {
+      border-color: var(--color-fg-bright);
+
+      &::before {
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background-color: var(--color-fg-bright);
+        content: "";
+      }
+    }
+  }
+
+  .setting-choices {
+    display: flex;
+    gap: 4px 16px;
+
+    > label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 28px;
+      color: var(--color-fg);
+      font-size: 13px;
+      line-height: 20px;
+      cursor: pointer;
+
+      &:has(:checked) {
+        color: var(--color-fg-bright);
+        font-weight: 500;
+      }
+    }
+  }
+
+  .setting-key {
+    min-width: 88px;
+    height: 28px;
+    padding-inline: 12px;
+    border-radius: 6px;
+    background-color: color-mix(in oklab, var(--color-fg-bright) 9%, transparent);
+    color: var(--color-fg);
+    font-size: 12px;
+    line-height: 16px;
+    cursor: pointer;
+
+    &:hover {
+      background-color: color-mix(in oklab, var(--color-fg-bright) 15%, transparent);
+    }
+
+    /* It waits for a key: the ring of a field that is typed in. */
+    &[data-listening] {
+      box-shadow: inset 0 0 0 1px var(--color-border-control);
+      background-color: transparent;
+    }
+
+    kbd {
+      display: inline;
+      margin-inline: 2px;
+      color: var(--color-fg-bright);
+      font: 500 12px / 16px var(--font-sans);
+    }
+  }
+
+  /* ── A model ───────────────────────────────────── */
+  .setting-models {
+    position: relative;
+  }
+
+  .setting-model-name {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 8px;
+    color: var(--color-fg-bright);
+    font-size: 13px;
+    line-height: 20px;
+  }
+
+  .setting-model-use,
+  .setting-model-limits {
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .setting-model-limits {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  .setting-model {
+    display: grid;
+    grid-template-columns: 16px 112px minmax(0, 1fr) auto;
+    align-items: baseline;
+    gap: 2px 12px;
+    min-height: 32px;
+    margin-inline: -8px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+
+    > .radio {
+      align-self: start;
+      margin-block-start: 2px;
+    }
+
+    &:hover,
+    &:has(:checked) {
+      background-color: color-mix(in oklab, var(--color-fg-bright) var(--tint, 6%), transparent);
+
+      :is(.setting-model-use, .setting-model-limits) {
+        color: var(--color-fg);
+      }
+    }
+
+    &:has(:checked) {
+      --tint: 9%;
+
+      .setting-model-name {
+        font-weight: 500;
+      }
+    }
+
+    &:has(:focus-visible) {
+      outline: 2px solid var(--color-fg-bright);
+      outline-offset: -2px;
+
+      > .radio {
+        outline: none;
+      }
+    }
+
+    @media (forced-colors: active) {
+      &:has(:checked) {
+        outline: 1px solid;
+        outline-offset: -1px;
+      }
+
+      &:has(:focus-visible) {
+        outline: 2px solid Highlight;
+      }
+    }
+  }
+
+  /* No room for a line of four: the words go under the name. */
+  @container settings (width < 640px) {
+    .setting-model {
+      grid-template-columns: 16px minmax(0, 1fr);
+
+      > .radio {
+        grid-row: span 3;
+      }
+
+      .setting-model-limits {
+        white-space: normal;
+      }
+    }
+  }
+
+  /* ── The key, and the ledger ───────────────────── */
+  .setting-secret {
+    display: grid;
+    gap: 6px;
+
+    > div {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .swarm-input {
+      font-family: var(--font-mono);
+      font-size: 13px;
+    }
+  }
+
+  .setting-ledger {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 6px 24px;
+    font-size: 12px;
+    line-height: 16px;
+
+    dt {
+      color: var(--color-fg-muted);
+    }
+
+    dd {
+      color: var(--color-fg);
+      font-family: var(--font-mono);
+    }
+  }
+
+  /* ── One column ────────────────────────────────── */
+  @media (width < 760px) {
+    .setting {
+      min-height: 44px;
+
+      /* The whole row is what a finger presses; what acts for itself lies over it. */
+      > .setting-words > label::after {
+        position: absolute;
+        inset: 0;
+        content: "";
+        cursor: pointer;
+      }
+
+      &:has(> .setting-control > :disabled) > .setting-words > label::after {
+        cursor: not-allowed;
+      }
+
+      > .setting-control,
+      .swarm-btn {
+        position: relative;
+      }
+    }
+
+    .setting[data-kind="field"] {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .setting-number,
+    .setting-secret .swarm-input {
+      flex: 1;
+      width: 100%;
+      font-size: 16px;
+    }
+
+    .setting-choices {
+      flex: 1;
+      justify-content: space-between;
+
+      > label {
+        min-height: 44px;
+      }
+    }
+
+    .setting-key {
+      flex: 1;
+      height: 44px;
+    }
+
+    .setting-model {
+      min-height: 44px;
+      padding-block: 10px;
+    }
+
+    .setting-secret > div {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .setting-acts .swarm-btn {
+      flex: 1;
+    }
+  }
+
+  /* The system drops every fill: the knob and the disc are what is left to tell by. */
+  @media (forced-colors: active) {
+    .switch::before,
+    .radio:checked::before,
+    .setting[data-changed]::before,
+    .setting-models[data-changed]::before {
+      forced-color-adjust: none;
+      background-color: CanvasText;
+    }
+
+    .switch:disabled::before {
+      background-color: GrayText;
+    }
+
+    .setting-key {
+      border: 1px solid;
+    }
+  }
+}
