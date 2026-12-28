@@ -418,7 +418,7 @@ describe("the card of a moment", () => {
     const moment = momentAt(log, 2);
     if (moment === null) throw new Error("not loaded");
     expect(card(moment, { of: log }).field("Work")).toBe(
-      "Its Worktree Left Its Repository And Was Kept",
+      "Its Worktree Was Not Safe For Git And Was Kept",
     );
   });
 

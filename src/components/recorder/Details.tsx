@@ -220,7 +220,7 @@ function fieldsOf(
     }
   } else if (moment.kind === "killed") {
     if (moment.kept !== null) {
-      const why = moment.kept === "dirty" ? "Had Unsaved Changes" : "Left Its Repository";
+      const why = moment.kept === "dirty" ? "Had Unsaved Changes" : "Was Not Safe For Git";
       fields.push(["Work", `Its Worktree ${why} And Was Kept`]);
     }
   } else if (moment.kind === "model") {
