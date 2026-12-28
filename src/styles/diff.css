@@ -11,6 +11,8 @@
 
 @layer components {
   .file-diff {
+    /* A second row of numbers takes room, which this may not have though the panel is wide. */
+    container-type: inline-size;
     padding-block: 8px;
     background: var(--color-surface-0);
   }
@@ -41,15 +43,6 @@
     padding-inline-end: 12px;
   }
 
-  .diff[data-wide="true"] {
-    --diff-second: calc(var(--diff-digits) * 1ch + 8px);
-    --diff-text: calc(var(--diff-number) + var(--diff-second) + var(--diff-sign));
-
-    .diff-line {
-      grid-template-columns: var(--diff-number) var(--diff-second) var(--diff-sign) minmax(0, 1fr);
-    }
-  }
-
   /* Numbers and signs are drawn here, with no words for a screen reader and
      nothing for a selection to pick up. */
   .diff-line::before {
@@ -59,18 +52,32 @@
     user-select: none;
   }
 
-  .diff-line[data-kind="del"]::before,
-  .diff[data-wide="true"] .diff-line::before {
+  .diff-line[data-kind="del"]::before {
     content: attr(data-old) / "";
   }
 
-  .diff[data-wide="true"] .diff-line::after {
-    grid-row: 1;
-    grid-column: 2;
-    color: var(--color-fg-muted);
-    content: attr(data-new) / "";
-    text-align: end;
-    user-select: none;
+  @container (width >= 480px) {
+    .diff[data-wide="true"] {
+      --diff-second: calc(var(--diff-digits) * 1ch + 8px);
+      --diff-text: calc(var(--diff-number) + var(--diff-second) + var(--diff-sign));
+
+      .diff-line {
+        grid-template-columns: var(--diff-number) var(--diff-second) var(--diff-sign) minmax(0, 1fr);
+      }
+    }
+
+    .diff[data-wide="true"] .diff-line::before {
+      content: attr(data-old) / "";
+    }
+
+    .diff[data-wide="true"] .diff-line::after {
+      grid-row: 1;
+      grid-column: 2;
+      color: var(--color-fg-muted);
+      content: attr(data-new) / "";
+      text-align: end;
+      user-select: none;
+    }
   }
 
   .diff-line > * {
@@ -174,7 +181,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 0 16px;
-    padding: 0 12px 4px 20px;
+    padding: 0 var(--panel-side, 20px) 4px;
     overflow-wrap: anywhere;
 
     > p {
@@ -184,6 +191,163 @@
 
   .diff-end {
     margin-inline-start: 12px;
+  }
+
+  /* ── The files (Changes.tsx) ───────────────────── */
+  .changed-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0 12px;
+    margin-block-end: 12px;
+
+    > h3 {
+      margin-block: 0;
+    }
+
+    > p {
+      color: var(--color-fg-muted);
+      font-variant-numeric: tabular-nums;
+    }
+  }
+
+  :is(.acts, .said) + .changed-head {
+    margin-block-start: 20px;
+  }
+
+  /* From edge to edge, as the lines under it. */
+  .changed {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: calc(100% + 2 * var(--panel-side));
+    min-height: 32px;
+    margin-inline: calc(-1 * var(--panel-side));
+    padding-inline: var(--panel-side);
+    text-align: start;
+  }
+
+  button.changed {
+    cursor: pointer;
+
+    &:hover {
+      background: color-mix(in oklab, var(--color-fg-bright) 6%, var(--ground));
+    }
+
+    &:focus-visible {
+      outline-offset: -2px;
+    }
+
+    /* While its lines go by it stays, and closes them. */
+    &[aria-expanded="true"] {
+      position: sticky;
+      z-index: 1;
+      /* It is counted from under the padding of what scrolls. */
+      inset-block-start: calc(-1 * var(--panel-over));
+
+      &:not(:hover) {
+        background: var(--ground);
+      }
+    }
+  }
+
+  .changed-path {
+    display: flex;
+    flex: 1 1 0;
+    min-width: 0;
+    color: var(--color-fg-muted);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    white-space: pre;
+
+    > * {
+      flex: 0 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* The front of the folder gives way first. The folder the file is in is cut only where it is very long,
+       and the name last. */
+    > :first-child {
+      flex-shrink: 1000000;
+    }
+
+    > :nth-child(2) {
+      flex-shrink: 0;
+      max-width: 40%;
+    }
+
+    > :last-child {
+      color: var(--color-fg-bright);
+    }
+  }
+
+  .changed-word,
+  .changed-counts {
+    flex: none;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+
+    > [data-kind="add"] {
+      color: var(--color-diff-add-ink);
+    }
+
+    > [data-kind="del"] {
+      color: var(--color-diff-del-ink);
+    }
+  }
+
+  .changed-head .changed-counts {
+    font-size: inherit;
+  }
+
+  .changed-edits {
+    padding-block-end: 8px;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    line-height: 20px;
+    overflow-wrap: anywhere;
+
+    > button {
+      min-height: 24px;
+      text-align: start;
+      text-decoration: underline;
+      text-decoration-color: var(--color-spine);
+      text-underline-offset: 3px;
+      cursor: pointer;
+
+      &:hover {
+        color: var(--color-fg-bright);
+      }
+    }
+  }
+
+  .changed-list .file-diff {
+    margin-inline: calc(-1 * var(--panel-side));
+  }
+
+  .changed-foot,
+  .changed-lack {
+    margin-block-start: 20px;
+  }
+
+  .changed-lack {
+    color: var(--color-fg-muted);
+    font-size: 12px;
+
+    > ul > li {
+      padding-block: 4px;
+    }
+  }
+
+  @media (width < 760px) {
+    .changed,
+    .changed-edits > button {
+      min-height: 44px;
+    }
   }
 
   @media (forced-colors: active) {

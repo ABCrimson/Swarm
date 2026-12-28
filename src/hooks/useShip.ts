@@ -40,6 +40,7 @@ import type { EventPayload } from "#lib/event-payloads";
 import { errorMessage } from "#lib/is-error";
 import { CLAUDE_MODELS } from "#lib/models";
 import { composeShipBody, generateCausalProse } from "#lib/ship-causal";
+import { toShipError } from "#lib/ship-error";
 import { plainLead } from "#lib/ship-lead";
 import { generateCommitMessage, shippableCandidatePaths } from "#lib/ship-message";
 import {
@@ -1190,22 +1191,4 @@ class ReceiptMissing extends Error {
  */
 async function requireReceipt(recorder: ShipRecorder, cmd: string): Promise<void> {
   if ((await recorder.next(SHIP_SETTLED_TIMEOUT_MS)) === "timeout") throw new ReceiptMissing(cmd);
-}
-
-/**
- * Extracts the typed `ShipError` from a thrown `ShipCommandError`. Anything
- * else (a task panic, a network hiccup) is an `"unknown"` failure whose lead
- * says Ship cannot tell whether git ran, with the error's own text as its
- * `output` (`null` when that text is blank).
- */
-function toShipError(err: unknown): ShipError {
-  if (err instanceof ShipCommandError) return err.shipError;
-  const text = errorMessage(err);
-  return {
-    kind: "unknown",
-    message:
-      "The Ship Request Failed, And Ship Cannot Tell Whether Git Ran — Refresh Preflight To See What Landed, Then Ship Again.",
-    remedy: null,
-    output: text.trim() === "" ? null : text,
-  };
 }

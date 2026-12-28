@@ -96,7 +96,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
               // some of them, which would make each of those a file of its own there.
               {
                 name: "live",
-                test: /[\\/]src[\\/](store[\\/](agent-sessions|ai|logs|message-history|system|worker-agents|workers)|lib[\\/](ansi|format|memory|metrics-aggregation|project-root|tool-approvals)|hooks[\\/]use(Navigate|RequestKill|WaitingWorkers))\.ts$/,
+                test: /[\\/]src[\\/](store[\\/](agent-sessions|ai|logs|message-history|system|worker-agents|workers)|lib[\\/](ansi|format|memory|metrics-aggregation|project-root|tool-approvals)|hooks[\\/]use(Navigate|RequestKill|WaitingWorkers)|components[\\/]ui[\\/](Button|ErrorBoundary|Pill|Spinner))\.tsx?$/,
                 includeDependenciesRecursively: false,
               },
             ],

@@ -1,13 +1,47 @@
-import { Activity, type KeyboardEvent, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  Activity,
+  type ComponentType,
+  type KeyboardEvent,
+  lazy,
+  Suspense,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Family } from "#components/panel/Family";
 import type { Swarm } from "#components/panel/Lack";
 import { PanelHead } from "#components/panel/PanelHead";
 import { Why } from "#components/panel/Why";
+import { ErrorBoundary } from "#components/ui/ErrorBoundary";
+import type { Changes as ThreadChanges } from "#hooks/useChanges";
 import type { ThreadTurns } from "#hooks/useThreadTurns";
 import type { ThreadRow } from "#lib/thread/threads";
 import { PANEL_TABS, type PanelTab } from "#store/places";
 
-const NAMES: Readonly<Record<PanelTab, string>> = { why: "Why", family: "Family" };
+const NAMES: Readonly<Record<PanelTab, string>> = {
+  why: "Why",
+  changes: "Changes",
+  family: "Family",
+};
+
+/** What stands in a tab whose chunk did not come. */
+function NotLoaded(): React.ReactElement {
+  return (
+    <p className="hollow" role="alert">
+      This Tab Could Not Be Loaded. Reload The Page To Try Again.
+    </p>
+  );
+}
+
+/** The body of a tab, or why it is not here: a chunk that fails takes nothing else away. */
+const bodyOf = <T,>(read: Promise<ComponentType<T>>): Promise<{ default: ComponentType<T> }> =>
+  read.then(
+    (body) => ({ default: body }),
+    () => ({ default: NotLoaded }),
+  );
+
+const Changes = lazy(() => bodyOf(import("#components/panel/Changes").then((m) => m.Changes)));
 
 /** Where a key leads from the tab at `index`: round, or to an end; null for a key that goes nowhere. */
 function tabAfter(key: string, index: number): PanelTab | undefined {
@@ -37,8 +71,11 @@ export function Panel({
   turns,
   log,
   swarm,
+  changes,
   selected,
+  wide,
   onTab,
+  onWide,
   onGo,
   onClose,
 }: {
@@ -52,9 +89,13 @@ export function Panel({
   readonly log: Omit<ThreadTurns, "recording" | "turns">;
   /** The log of all threads, which alone says who started whom. */
   readonly swarm: Swarm;
+  /** What the thread changed (`useChanges`). The tile reads it: it outlives the panel. */
+  readonly changes: ThreadChanges;
   /** The selected event of this thread. */
   readonly selected: number | null;
+  readonly wide: boolean;
   readonly onTab: (tab: PanelTab) => void;
+  readonly onWide: (wide: boolean) => void;
   /** To an event of this thread or of another one; without an event to the thread. */
   readonly onGo: (thread: string, seq: number | null) => void;
   readonly onClose: () => void;
@@ -70,6 +111,13 @@ export function Panel({
     const why = panelRef.current?.querySelector('[data-tab="why"]');
     if (why) why.scrollTop = 0;
   }, [selected]);
+
+  // The row of tabs may be wider than the panel.
+  useLayoutEffect(() => {
+    document
+      .getElementById(`${id}-${tab}-tab`)
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [id, tab]);
 
   const go = (to: string, seq: number | null): void => {
     onGo(to, seq);
@@ -88,9 +136,30 @@ export function Panel({
     event.preventDefault();
   };
 
+  const bodyIn = (one: PanelTab): React.ReactElement => {
+    switch (one) {
+      case "why":
+        return <Why {...{ thread, recording, turns, log, rows, swarm }} seq={selected} onGo={go} />;
+      case "changes":
+        return (
+          <ErrorBoundary>
+            <Suspense fallback={<p className="hollow">Reading The Changes</p>}>
+              <Changes
+                {...{ thread, changes, recording, wide }}
+                isPart={log.earlier || log.torn}
+                onStep={(seq) => onGo(thread.id, seq)}
+              />
+            </Suspense>
+          </ErrorBoundary>
+        );
+      case "family":
+        return <Family {...{ thread, rows, swarm }} onOpen={(to) => onGo(to, null)} />;
+    }
+  };
+
   return (
-    <aside ref={panelRef} className="panel" aria-label="Panel">
-      <PanelHead onClose={onClose}>
+    <aside ref={panelRef} className="panel" aria-label="Panel" data-wide={wide}>
+      <PanelHead {...{ onClose, wide, onWide }}>
         <div role="tablist" aria-label="Panel Tabs" onKeyDown={onKeyDown}>
           {PANEL_TABS.map((one) => (
             <button
@@ -120,11 +189,7 @@ export function Panel({
             // biome-ignore lint/a11y/noNoninteractiveTabindex: a scroller must take the focus so that it scrolls without a mouse (WCAG 2.1.1)
             tabIndex={0}
           >
-            {one === "why" ? (
-              <Why {...{ thread, recording, turns, log, rows, swarm }} seq={selected} onGo={go} />
-            ) : (
-              <Family {...{ thread, rows, swarm }} onOpen={(to) => onGo(to, null)} />
-            )}
+            {bodyIn(one)}
           </div>
         </Activity>
       ))}

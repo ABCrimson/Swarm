@@ -19,6 +19,7 @@ import { ThreadTile } from "#components/thread/ThreadTile";
 import { usePanel } from "#hooks/usePanel";
 import type { FeedState } from "#lib/recorder/feed";
 import { foldLog } from "#lib/recorder/recording";
+import type { ChangedFile } from "#lib/thread/changes";
 import { type ThreadRow, threadsOf } from "#lib/thread/threads";
 import { frameAtom } from "#store/places";
 import { useThreadFacts } from "#store/thread-facts";
@@ -31,6 +32,30 @@ const feed = vi.hoisted(() => ({
   retry: vi.fn(),
 }));
 vi.mock("#hooks/useRecorderFeed", () => ({ useRecorderFeed: () => feed }));
+const PATCH = `@@ -1,60 +1,60 @@\n${Array.from({ length: 60 }, (_, i) => ` line ${i}\n`).join("")}`;
+const file = (path: string): ChangedFile => ({
+  path,
+  previousPath: null,
+  status: "modified",
+  insertions: 15,
+  deletions: 6,
+  binary: false,
+  untracked: false,
+  withheld: null,
+});
+const FILES = [file("harmonics/fit.py"), file("harmonics/nodal.py"), file("tests/test_fit.py")];
+vi.mock(import("#lib/thread/changes"), async (original) => ({
+  ...(await original()),
+  workerChanges: async () => ({
+    baseCommit: "0",
+    headCommit: "1",
+    files: FILES,
+    notCompared: [],
+    truncated: false,
+    whyTruncated: null,
+  }),
+  workerFileDiff: async () => ({ patch: PATCH, truncated: false }),
+}));
 
 const { id } = THREADS.harmonics;
 const asking = THREADS.backfill.id;
@@ -425,4 +450,115 @@ it("fades what goes on below its edge, until its end is reached", async () => {
   // The ring of the focus would fade too.
   body.focus();
   if (body.matches(":focus-visible")) expect(getComputedStyle(body).maskImage).toBe("none");
+});
+
+const press = (name: string) => page.getByRole("button", { name, exact: true }).click();
+const choose = (name: string) => page.getByRole("tab", { name, exact: true }).click();
+/** Opens the panel on what the thread changed. */
+const openChanges = async (): Promise<void> => {
+  await press("Panel");
+  await choose("Changes");
+  await expect.element(page.getByText("Whole Thread")).toBeVisible();
+};
+const box = (selector: string): DOMRect => find(selector).getBoundingClientRect();
+/** The row of the first file, which opens and closes it. */
+const ROW = 'button.changed[aria-label^="fit.py"]';
+
+it("lies wider over the thread, stays so in another tab, and moves no line of it", async () => {
+  await openChanges();
+  const before = lines();
+  const narrow = box(".panel");
+  expect(narrow.width).toBe(480);
+  await press("Wider");
+  expect(document.activeElement).toBe(find(".panel-wide"));
+  expect([box(".panel").width, box(".panel").right]).toEqual([960, narrow.right]);
+  expect(getComputedStyle(find(".panel")).boxShadow).not.toBe("none");
+  await choose("Why");
+  expect(box(".panel").width).toBe(960);
+  // It opens again as it was closed.
+  await press("Close The Panel");
+  await press("Panel");
+  expect(box(".panel").width).toBe(960);
+  await press("Narrower");
+  expect(box(".panel")).toEqual(narrow);
+  expect(lines()).toEqual(before);
+});
+
+it("lies over no question while it is wide", async () => {
+  await open(asking);
+  await press("Panel");
+  await press("Wider");
+  await frames(2);
+  expect(box(".panel").bottom).toBeLessThanOrEqual(box(".dock").top + 1);
+});
+
+it.each([1000, 390])(
+  "has no way to be wider at %i px, where it lies over the thread",
+  async (at) => {
+    await page.viewport(at, 844);
+    await press("Panel");
+    expect(find(".panel-wide").checkVisibility()).toBe(false);
+  },
+);
+
+it("keeps the head of an open file over its lines, and brings its row back when it closes", async () => {
+  await openChanges();
+  find(ROW).click();
+  await expect
+    .element(page.getByRole("region", { name: "Changes Of harmonics/fit.py" }))
+    .toBeVisible();
+  const body = find(".panel-body:has(.changed-list)");
+  const top = body.getBoundingClientRect().top;
+  body.scrollTop = 600;
+  await frames(2);
+  expect(Math.abs(box(ROW).top - top)).toBeLessThanOrEqual(1);
+  expect(isFree(find(ROW))).toBe(true);
+  // The ground of the lines, and that of the head over them, reach both edges.
+  const panel = box(".panel");
+  for (const selector of [ROW, ".file-diff"]) {
+    expect(box(selector).left).toBeCloseTo(panel.left, 0);
+    expect(box(selector).right).toBeCloseTo(panel.left + body.clientWidth, 0);
+  }
+  find(ROW).focus();
+  await userEvent.keyboard("{Enter}");
+  await frames(2);
+  expect(document.activeElement).toBe(find(ROW));
+  expect(isFree(find(ROW))).toBe(true);
+});
+
+it("cuts the front of a long folder first, and leaves the name and the counts", async () => {
+  await openChanges();
+  const long = `${"packages/".repeat(12)}tides/fit.py`;
+  FILES.push(file(long));
+  await choose("Why");
+  await open(id);
+  await openChanges();
+  FILES.pop();
+  const row = find(".changed-list > :last-child > button");
+  const [front, folder, name] = row.querySelectorAll<HTMLElement>(".changed-path > *");
+  if (!(front && folder && name)) throw new Error("No path");
+  expect(front.scrollWidth).toBeGreaterThan(front.clientWidth);
+  // A hair too little room already draws the dots over the last letter.
+  for (const one of [folder, name]) {
+    const words = document.createRange();
+    words.selectNodeContents(one);
+    const room = one.getBoundingClientRect().width;
+    expect(words.getBoundingClientRect().width).toBeLessThanOrEqual(room + 0.001);
+  }
+  expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth);
+});
+
+it("scrolls the row of tabs where it is too narrow for them, and cuts no ring of the focus", async () => {
+  await press("Panel");
+  const list = find('.panel [role="tablist"]');
+  list.style.width = "120px";
+  await choose("Family");
+  await frames(2);
+  const [row, tab] = [list, find('[role="tab"][aria-selected="true"]')].map((one) =>
+    one.getBoundingClientRect(),
+  );
+  if (!(row && tab)) throw new Error("No tab");
+  expect(tab.right).toBeLessThanOrEqual(row.right - 2);
+  expect(tab.top).toBeGreaterThanOrEqual(row.top + 3);
+  expect(isFree(find(".panel-close"))).toBe(true);
 });

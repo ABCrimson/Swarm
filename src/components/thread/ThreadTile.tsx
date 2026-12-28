@@ -22,6 +22,7 @@ import { ThreadHeader } from "#components/thread/ThreadHeader";
 import { ToLatest } from "#components/thread/ToLatest";
 import { Turn, type TurnProps } from "#components/thread/Turn";
 import { useBeyond } from "#hooks/useBeyond";
+import { useChanges } from "#hooks/useChanges";
 import { coverOf, enterTile, focusTile } from "#hooks/useHandOff";
 import { useNewSince } from "#hooks/useNewSince";
 import { useRecorderFeed } from "#hooks/useRecorderFeed";
@@ -661,7 +662,16 @@ export function ThreadTile({
     if (tile && to && !stays) bringTo(() => rowIn(tile, to));
   };
 
-  const askWhy = (seq: number): void => select(seq, { open: true, tab: "why" });
+  const askWhy = (seq: number): void => select(seq, { ...panel, open: true, tab: "why" });
+
+  // It is read here and not in the panel, which may be closed.
+  const begun = known.turns.findLast(({ unstarted }) => unstarted === null);
+  const changes = useChanges(thread, {
+    turn: begun?.turn.outcome === "open" ? begun.id : null,
+    ship: "none",
+    wrote: recording?.files.findLast(({ worker }) => worker === id)?.seq ?? null,
+    seen: panel.open && panel.tab === "changes",
+  });
 
   /** While Why is open: the way from the selected event back to the message of its turn. */
   const isWhy = panel.open && panel.tab === "why";
@@ -782,11 +792,13 @@ export function ThreadTile({
       {panel.open && (
         <PanelPart
           key={`panel-${id}`}
-          {...{ thread, rows, recording, log, swarm }}
+          {...{ thread, rows, recording, log, swarm, changes }}
           turns={log.turns}
           tab={panel.tab}
           selected={own?.seq ?? null}
-          onTab={(tab) => onPanel({ open: true, tab })}
+          wide={panel.wide === true}
+          onWide={(wide) => onPanel({ ...panel, wide })}
+          onTab={(tab) => onPanel({ ...panel, open: true, tab })}
           onGo={(to, seq) => {
             if (to !== id) onGo(to, seq);
             else if (seq !== null) select(seq);

@@ -495,7 +495,10 @@
     flex-direction: column;
     width: clamp(320px, 100cqi - 696px, 480px);
     max-width: calc(100% - 48px);
-    background: var(--color-void);
+    background: var(--ground);
+
+    /* What it stands on, also for what must cover the lines that go by under it. */
+    --ground: var(--color-void);
   }
 
   /* With less room it lies over the thread, and never over a question: it ends where the dock begins. */
@@ -505,7 +508,7 @@
 
   @container tile (width < 1016px) {
     .panel {
-      background: var(--color-surface-2);
+      --ground: var(--color-surface-2);
       box-shadow: var(--shadow-lift);
     }
 
@@ -526,6 +529,25 @@
   }
 
   @container tile (width >= 1016px) {
+    /* Wider, for long lines: over the thread too, and so as in a narrower tile. */
+    .panel[data-wide="true"] {
+      --ground: var(--color-surface-2);
+      width: clamp(480px, 100cqi - 120px, 960px);
+      box-shadow: var(--shadow-lift);
+    }
+
+    .tile:has(> .dock > .ask) > .panel[data-wide="true"] {
+      inset-block-end: anchor(--dock top, 100%);
+    }
+
+    @supports not (anchor-name: --dock) {
+      .tile:has(> .panel[data-wide="true"]):has(> .dock > .ask) > .dock {
+        position: relative;
+        z-index: 12;
+        background: var(--color-void);
+      }
+    }
+
     .tile[data-panel] > .tile-head {
       max-width: calc(100% - clamp(320px, 100cqi - 696px, 480px));
 
@@ -548,9 +570,28 @@
     height: 48px;
     padding-inline: 12px 8px;
 
+    /* It scrolls where it has no room for all of them, with some for the ring of the focus. */
     > [role="tablist"] {
       display: flex;
+      flex: 0 1 auto;
       gap: 4px;
+      min-inline-size: 0;
+      margin: -4px;
+      padding: 4px;
+      overflow-x: auto;
+      scroll-padding-inline: 4px;
+      scrollbar-width: none;
+    }
+
+    > .panel-wide {
+      margin-inline-start: auto;
+    }
+  }
+
+  /* With less room the panel lies over the thread as it is. */
+  @container tile (width < 1016px) {
+    .panel-head > .panel-wide {
+      display: none;
     }
   }
 
@@ -562,6 +603,7 @@
   }
 
   .tab {
+    flex: none;
     height: 28px;
     padding-inline: 8px;
     border-radius: 6px;
@@ -580,9 +622,11 @@
   }
 
   .panel-body {
+    --panel-over: 8px;
+    --panel-side: 20px;
     flex: 1 1 0;
     min-height: 0;
-    padding: 8px 20px 24px;
+    padding: var(--panel-over) var(--panel-side) 24px;
     overflow: hidden auto;
     /* An entry that a key reached stands clear of the fade. */
     scroll-padding-block-end: 24px;
@@ -778,7 +822,7 @@
       inset: 0;
       width: auto;
       max-width: none;
-      background: var(--color-void);
+      --ground: var(--color-void);
       box-shadow: none;
     }
 
@@ -821,7 +865,8 @@
 
     /* The line about the server stands over its words (shell.css). */
     .panel-body {
-      padding: 22px 28px 24px;
+      --panel-over: 22px;
+      --panel-side: 28px;
 
       summary {
         line-height: 44px;

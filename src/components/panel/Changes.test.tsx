@@ -1,0 +1,383 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Changes } from "#components/panel/Changes";
+import type { Changes as ThreadChanges } from "#hooks/useChanges";
+import type { FileWrite, Recording } from "#lib/recorder/recording";
+import { foldLog } from "#lib/recorder/recording";
+import type { ChangedFile, WorkerChanges } from "#lib/thread/changes";
+import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
+
+const thread: ThreadRow = {
+  id: "a",
+  title: "Tides",
+  titleFrom: "worker",
+  kind: "agent",
+  status: { kind: "idle", since: 0 },
+  unheard: false,
+  family: "idle",
+  parent: null,
+  children: [],
+  repoRoot: "/r",
+  worktreePath: "/r/w",
+  inHome: false,
+  branch: null,
+  baseCommit: null,
+  provider: null,
+  model: null,
+  tier: null,
+  open: true,
+  lastSeq: 0,
+  lastAt: 0,
+  facts: NO_FACTS,
+};
+const file = (path: string, over: Partial<ChangedFile> = {}): ChangedFile => ({
+  path,
+  previousPath: null,
+  status: "modified",
+  insertions: 15,
+  deletions: 6,
+  binary: false,
+  untracked: false,
+  withheld: null,
+  ...over,
+});
+const FILES = [
+  file("harmonics/fit.py"),
+  file("harmonics/nodal.py", { status: "added", untracked: true, insertions: 5, deletions: 0 }),
+  file("tests/test_fit.py", { insertions: 4, deletions: 2 }),
+];
+const listOf = (
+  files: readonly ChangedFile[],
+  over: Partial<WorkerChanges> = {},
+): WorkerChanges => ({
+  baseCommit: "0",
+  headCommit: "1",
+  files,
+  notCompared: [],
+  truncated: false,
+  whyTruncated: null,
+  ...over,
+});
+const PATCH = "@@ -2 +2 @@\n-x = 1\n+x = 2\n";
+const AT = new Date(2026, 11, 24, 7, 41).getTime();
+const write = (seq: number, path: string, at = AT, worker = "a"): FileWrite => ({
+  seq,
+  at,
+  worker,
+  path,
+  file: `/r/w/${path}`,
+  distinct: 1,
+});
+const recordingOf = (...files: readonly FileWrite[]): Recording => ({
+  ...foldLog([], AT),
+  to: AT,
+  files,
+});
+
+const read = vi.fn(async () => {});
+const onStep = vi.fn();
+const NOTHING: ThreadChanges = {
+  list: null,
+  seal: null,
+  preflight: null,
+  preflightError: null,
+  mode: "all",
+  setMode: () => {},
+  open: new Map(),
+  toggle: () => {},
+  reading: false,
+  error: null,
+  offered: true,
+  read,
+};
+const draw = (
+  over: Partial<ThreadChanges>,
+  props: Partial<React.ComponentProps<typeof Changes>> = {},
+) =>
+  render(
+    <Changes
+      thread={thread}
+      changes={{ ...NOTHING, ...over }}
+      recording={recordingOf()}
+      isPart={false}
+      wide={false}
+      onStep={onStep}
+      {...props}
+    />,
+  );
+const opened = (path: string, over: Partial<Parameters<typeof Map.prototype.set>[1]> = {}) =>
+  new Map([[path, { patch: { text: PATCH, truncated: false }, error: null, seal: "s1", ...over }]]);
+const shown = () => document.body.textContent ?? "";
+
+beforeEach(() => {
+  read.mockClear();
+  onStep.mockClear();
+});
+
+describe("what each state says", () => {
+  it("reading for the first time", () => {
+    draw({ reading: true });
+    expect(shown()).toBe("Reading The Changes");
+  });
+
+  it("reading again", () => {
+    draw({ list: listOf(FILES), reading: true });
+    expect(screen.getByText(/Files/)).toHaveTextContent("3 Files +24 −8, Reading Again");
+    expect(screen.getAllByRole("button")).toHaveLength(3);
+  });
+
+  it("three files, one open", () => {
+    draw({ list: listOf(FILES), open: opened("harmonics/fit.py") });
+    expect(screen.getByText(/Files/)).toHaveTextContent("3 Files +24 −8");
+    expect(shown()).not.toContain("Reading");
+    const [fit, nodal] = screen.getAllByRole("listitem");
+    expect(fit).toHaveTextContent("harmonics/fit.py+15 −6");
+    expect(within(fit as HTMLElement).getByRole("insertion")).toHaveTextContent("x = 2");
+    expect(nodal?.querySelector(".file-diff")).toBeNull();
+  });
+
+  it("one file", () => {
+    draw({ list: listOf([file("a.py")]) });
+    expect(screen.getByText(/1 File/)).toHaveTextContent(/^1 File \+15 −6$/);
+  });
+
+  it("new, deleted and renamed", () => {
+    draw({
+      list: listOf([
+        file("a.py", { status: "added", untracked: true }),
+        file("b.py", { status: "deleted", insertions: 0 }),
+        file("c.py", { status: "renamed", previousPath: "x.py", insertions: 0, deletions: 0 }),
+      ]),
+      open: opened("c.py", { patch: { text: "rename from x.py\n", truncated: false } }),
+    });
+    const [added, deleted, renamed] = screen.getAllByRole("listitem");
+    expect(added).toHaveTextContent("a.pyNew+15 −6");
+    expect(deleted).toHaveTextContent("b.pyDeleted−6");
+    expect(renamed).toHaveTextContent("Renamed From x.py");
+    expect(renamed).toHaveTextContent("Its Text Is The Same");
+  });
+
+  it("binary, whose lines nobody counted", () => {
+    const binary = { binary: true, insertions: null, deletions: null };
+    draw({
+      list: listOf([file("a.png", binary), FILES[0] as ChangedFile]),
+      open: opened("a.png", {
+        patch: { text: "Binary files a/x and b/x differ\n", truncated: false },
+      }),
+    });
+    expect(screen.getAllByRole("listitem")[0]).toHaveTextContent("a.pngNot Counted");
+    expect(screen.getByText("Binary, Not Shown")).toBeInTheDocument();
+    expect(screen.getByText(/2 Files/)).toHaveTextContent("2 Files, At Least +15 −6");
+  });
+
+  it("nothing counted at all", () => {
+    draw({ list: listOf([file("a.png", { insertions: null, deletions: null })]) });
+    expect(screen.getByText(/1 File/)).toHaveTextContent("1 File, Not Counted");
+  });
+
+  it("withheld, with its reason and no way to open it", () => {
+    const withheld = "Looks Like A Credential";
+    draw({ list: listOf([file(".env", { withheld, insertions: null, deletions: null })]) });
+    expect(screen.getByText("Not Shown: Looks Like A Credential")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("refused after it was opened, or not read", () => {
+    const refusal = "Not Shown: It Could Not Be Read.";
+    const { unmount } = draw({
+      list: listOf([file("a.py")]),
+      open: opened("a.py", { patch: null, error: refusal }),
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(refusal);
+    unmount();
+    draw({ list: listOf([file("a.py")]), open: opened("a.py", { error: "Git Timed Out" }) });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This File Could Not Be Read. Git Timed Out.",
+    );
+    expect(screen.getByRole("insertion")).toBeInTheDocument();
+  });
+
+  it("a file that is being read", () => {
+    draw({ list: listOf([file("a.py")]), open: opened("a.py", { patch: null }) });
+    expect(screen.getByText("Reading This File")).toBeInTheDocument();
+  });
+
+  it("not compared, and no promise beside it", () => {
+    const notCompared = Array.from({ length: 32 }, (_, i) => ({
+      path: `sub/${i}`,
+      why: "A Submodule, With A History Of Its Own",
+    }));
+    draw({ list: listOf([], { notCompared }) });
+    expect(screen.getByText("Not Compared:")).toBeInTheDocument();
+    const rows = screen.getAllByRole("listitem");
+    expect(rows).toHaveLength(20);
+    expect(rows[0]).toHaveTextContent("sub/0A Submodule, With A History Of Its Own");
+    expect(screen.getByText("12 More")).toBeInTheDocument();
+    expect(screen.getByText("No Difference Was Found In What Was Compared")).toBeInTheDocument();
+    expect(shown()).not.toContain("Nothing Differs");
+  });
+
+  it("a cut list, which says no number of its own", () => {
+    const whyTruncated = "New Files Are Only Listed With Git 2.55 Or Newer";
+    const { unmount } = draw({ list: listOf(FILES, { truncated: true, whyTruncated }) });
+    expect(
+      screen.getByText(`Not Every File Could Be Listed. ${whyTruncated}.`),
+    ).toBeInTheDocument();
+    expect(shown()).not.toMatch(/3 Files|\+24/);
+    unmount();
+    draw({ list: listOf([], { truncated: true }) });
+    expect(screen.getByText("Not Every File Could Be Listed.")).toBeInTheDocument();
+    expect(screen.getByText("No Difference Was Found In What Was Compared")).toBeInTheDocument();
+    expect(shown()).not.toContain("Nothing Differs");
+  });
+
+  it("nothing", () => {
+    draw({ list: listOf([]) });
+    expect(screen.getByText("Nothing Differs From Where This Thread Began")).toBeInTheDocument();
+    expect(shown()).not.toContain("0 Files");
+  });
+
+  it("no worktree, one that is gone, and no base", () => {
+    const none = "This Thread Has No Worktree Of Its Own, So There Is Nothing To Compare.";
+    const { unmount } = draw({ error: none }, { thread: { ...thread, worktreePath: null } });
+    expect(shown()).toBe(`${none}Shipping Requires An Isolated Worktree`);
+    unmount();
+    const gone = "This Thread's Worktree Is Gone, So Its Files Cannot Be Compared.";
+    draw({ error: gone });
+    expect(shown()).toBe(gone);
+  });
+
+  it("not readable, with a way to read it again", async () => {
+    draw({ error: "Git Timed Out" });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The Changes Could Not Be Read. Git Timed Out.",
+    );
+    await userEvent.setup().click(screen.getByRole("button", { name: "Read Again" }));
+    expect(read).toHaveBeenCalledOnce();
+  });
+
+  it("not readable after it was read, beside what stands", () => {
+    draw({ list: listOf(FILES), error: "Git Timed Out", reading: true });
+    expect(screen.getByRole("alert")).toHaveTextContent(/^The Changes Could Not Be Read\./);
+    expect(screen.getByRole("button", { name: "Read Again" })).toHaveAttribute("aria-busy", "true");
+    expect(screen.getAllByRole("listitem")).toHaveLength(3);
+  });
+
+  it("an old server", () => {
+    draw({ offered: false });
+    expect(shown()).toBe("This Server Does Not Show Changes Yet");
+  });
+});
+
+/** The list with files that open and close. */
+function Live({ files }: { readonly files: readonly ChangedFile[] }) {
+  const [open, setOpen] = useState<ThreadChanges["open"]>(new Map());
+  const toggle = (path: string) =>
+    setOpen((was) => {
+      const next = new Map(was);
+      if (!next.delete(path)) {
+        next.set(path, { patch: { text: PATCH, truncated: false }, error: null, seal: null });
+      }
+      return next;
+    });
+  return (
+    <Changes
+      thread={thread}
+      changes={{ ...NOTHING, list: listOf(files), open, toggle }}
+      recording={recordingOf()}
+      isPart={false}
+      wide={false}
+      onStep={onStep}
+    />
+  );
+}
+
+describe("a file", () => {
+  it("names its counts, opens and closes by its button, and keeps the focus there", async () => {
+    const user = userEvent.setup();
+    render(<Live files={FILES} />);
+    const names = screen.getAllByRole("button").map((one) => one.getAttribute("aria-label"));
+    expect(names).toEqual([
+      "fit.py In harmonics, 15 Added, 6 Removed",
+      "nodal.py In harmonics, New, 5 Added",
+      "test_fit.py In tests, 4 Added, 2 Removed",
+    ]);
+    const button = screen.getByRole("button", { name: /^fit\.py/ });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    await user.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("region", { name: "Changes Of harmonics/fit.py" })).toBeVisible();
+    await user.keyboard("{Enter}");
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(button).toHaveFocus();
+  });
+
+  it("is spelled where its name would turn the words round", () => {
+    render(<Live files={[file("a\u202e/b\u202eyp.exe")]} />);
+    const button = screen.getByRole("button");
+    expect(button).toHaveAccessibleName("b\\u202Eyp.exe In a\\u202E, 15 Added, 6 Removed");
+    expect(button).toHaveAttribute("title", "a\\u202E/b\\u202Eyp.exe");
+    expect(button).toHaveTextContent("a\\u202E/b\\u202Eyp.exe");
+    expect(document.body.innerHTML).not.toContain("\u202e");
+  });
+
+  it("says how often it was edited, and leads to the last of those steps", async () => {
+    const list = listOf([file("fit.py")]);
+    const recording = recordingOf(
+      write(3, "fit.py", AT - 120_000),
+      write(5, "fit.py", AT - 60_000),
+      write(9, "fit.py"),
+      write(11, "fit.py", AT, "b"),
+      write(12, "other.py"),
+    );
+    const { unmount } = draw({ list, open: opened("fit.py") }, { recording });
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Edited 3 Times, Last At 07:41" }));
+    expect(onStep).toHaveBeenCalledExactlyOnceWith(9);
+    unmount();
+    draw(
+      { list, open: opened("fit.py") },
+      { recording: recordingOf(write(3, "fit.py", AT - 86_400_000)), isPart: true },
+    );
+    expect(
+      screen.getByRole("button", { name: "Edited At Least Once, Last At Dec 23, 07:41" }),
+    ).toBeInTheDocument();
+  });
+
+  it("counts the edits of a renamed file under its old name, too", () => {
+    draw(
+      {
+        list: listOf([file("fit.py", { status: "renamed", previousPath: "old.py" })]),
+        open: opened("fit.py"),
+      },
+      { recording: recordingOf(write(3, "old.py"), write(5, "fit.py")) },
+    );
+    expect(
+      screen.getByRole("button", { name: "Edited 2 Times, Last At 07:41" }),
+    ).toBeInTheDocument();
+  });
+
+  it("says that no edit is recorded only when all of the thread is here", () => {
+    const state = { list: listOf([file("fit.py")]), open: opened("fit.py") };
+    const { unmount } = draw(state);
+    expect(
+      screen.getByText("No Edit Of This File Is Recorded. A Command May Have Changed It."),
+    ).toBeInTheDocument();
+    unmount();
+    const { unmount: away } = draw(state, { isPart: true });
+    expect(
+      screen.getByText("No Edit Of This File Is In What Is Loaded Of The Log."),
+    ).toBeInTheDocument();
+    away();
+    draw(state, { recording: null });
+    expect(shown()).not.toMatch(/No Edit|Edited/);
+  });
+
+  it("says once, under the list, what the record ties", () => {
+    draw({ list: listOf(FILES), open: opened("harmonics/fit.py") });
+    expect(screen.getAllByText("The Record Ties A File To Its Edits, Not A Line.")).toHaveLength(1);
+  });
+});
