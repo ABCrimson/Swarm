@@ -16,6 +16,7 @@ import { pluralize } from "#lib/format";
 import { errorMessage } from "#lib/is-error";
 import { deleteSession, exportSessionToFile } from "#lib/session-lifecycle";
 import { createSnapshot } from "#lib/snapshots";
+import { hasCapability } from "#lib/tauri";
 import {
   applyTemplate,
   createTemplateFromSession,
@@ -334,9 +335,14 @@ export function Sessions(): React.ReactElement {
         </div>
       </Activity>
       <Activity mode={view === "templates" ? "visible" : "hidden"}>
-        <div className="page-body">
+        {/* Where no template can start, nothing in it takes the focus: the keys scroll the page itself. */}
+        <section
+          className="page-body"
+          aria-label="Templates"
+          tabIndex={hasCapability("localAiChat") ? undefined : 0}
+        >
           <TemplateSelector onSelect={handleTemplateSelect} onDelete={setTemplateToDelete} />
-        </div>
+        </section>
       </Activity>
     </div>
   );

@@ -475,6 +475,8 @@ describe("Sessions — templates in the browser build", () => {
     await user.click(start);
 
     expect(mockApplyTemplate).not.toHaveBeenCalled();
+    // Nothing in it takes the focus, so the page itself does: the keys can scroll it.
+    expect(screen.getByRole("region", { name: "Templates" })).toHaveAttribute("tabindex", "0");
   });
 });
 

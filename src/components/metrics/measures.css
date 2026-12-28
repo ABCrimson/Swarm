@@ -6,7 +6,7 @@
 @layer components {
   .measures {
     /* Name, trace, value, word: the slider needs the same bounds as the traces. */
-    --name: 160px;
+    --name: 184px;
     --figures: 96px;
     --gap: 20px;
     container: measures / inline-size;

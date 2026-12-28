@@ -136,8 +136,19 @@ for (const theme of ["dark", "light"] as const) {
       for (const title of VIEWS) {
         await test.step(title, async () => {
           const view = await read(shell, title);
-          // Asked again until it holds: a page that was just opened is still set into its size.
-          await soft.poll(() => findings(page, VIEW, RULES)).toEqual([]);
+          // From its top to its foot: axe reads the words of a control only while they are on screen.
+          const body = view.locator(".page-body:visible");
+          for (let down = true; down; ) {
+            // Asked again until it holds: a page that was just opened is still set into its size.
+            await soft.poll(() => findings(page, VIEW, RULES)).toEqual([]);
+            down =
+              (await body.count()) === 1 &&
+              (await body.evaluate((el) => {
+                const before = el.scrollTop;
+                el.scrollBy({ top: el.clientHeight, behavior: "instant" });
+                return el.scrollTop > before;
+              }));
+          }
           await soft.poll(() => tooSmall(page, VIEW, width < 760)).toEqual([]);
           const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
           expect.soft(wide).toBeLessThanOrEqual(0);

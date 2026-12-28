@@ -39,6 +39,11 @@ describe("SwarmToaster", () => {
     await expect.element(retry).toBeInTheDocument();
     // Its layout height: the toast scales in, and a rect would read that.
     expect((retry.element() as HTMLElement).offsetHeight).toBe(height);
+    // What is drawn of it is as high at every width.
+    expect(retry.element().clientHeight).toBe(28);
+    expect(getComputedStyle(retry.element()).backgroundClip).toBe(
+      height === 28 ? "border-box" : "padding-box",
+    );
   });
 
   it.each(["dark", "light"])("can be read in the %s theme, the second line too", async (theme) => {

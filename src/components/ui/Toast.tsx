@@ -15,7 +15,14 @@ const TOASTER_CLASS = [
 
 /** The base ring of the focus, which its sheet takes from a toast and from its button. */
 const RING = "focus-visible:[outline:2px_solid_var(--color-fg-bright)]!";
-const BUTTON = `${RING} h-7! max-[760px]:h-11!`;
+/** 28 px high; under a finger 44, of which the clear edges draw nothing (`.swarm-btn` in components.css). */
+const BUTTON = [
+  RING,
+  "h-7! rounded-md! max-[760px]:h-11!",
+  "max-[760px]:not-forced-colors:[border-block:8px_solid_transparent]!",
+  "max-[760px]:not-forced-colors:[border-radius:6px/14px]!",
+  "max-[760px]:not-forced-colors:bg-clip-padding!",
+].join(" ");
 
 /** Important for the same reason: its sheet draws a shadow, a grey description and buttons of 24 px. */
 const TOAST_CLASSES = {

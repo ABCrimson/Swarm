@@ -96,6 +96,11 @@
     overscroll-behavior: contain;
   }
 
+  /* Inside its edge: the page would cut a ring around it. */
+  .page-body:focus-visible {
+    outline-offset: -2px;
+  }
+
   /* The body has the axis already, in both frames. */
   .page-body .empty {
     padding-inline: 0;

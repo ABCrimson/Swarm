@@ -134,7 +134,7 @@ describe("Settings — what was changed", () => {
     await renderPage(<Settings />);
     const field = screen.getByRole("spinbutton", { name: "Log Retention" });
     expect(field.closest("[data-changed]")).toHaveTextContent("Default 10,000");
-    await user.click(screen.getByRole("button", { name: "Put Log Retention Back" }));
+    await user.click(screen.getByRole("button", { name: "Put Back Log Retention" }));
     expect(store.get(appSettingsAtom).logMaxEntries).toBe(DEFAULT_APP_SETTINGS.logMaxEntries);
     expect(field).toHaveFocus();
     expect(field.closest("[data-changed]")).toBeNull();
@@ -160,15 +160,15 @@ describe("Settings — what was changed", () => {
       "Default Ctrl+Shift+G",
     ]);
 
-    await user.click(screen.getByRole("button", { name: "Put Theme Back" }));
+    await user.click(screen.getByRole("button", { name: "Put Back Theme" }));
     expect(screen.getByRole("radio", { name: "System" })).toHaveFocus();
-    await user.click(screen.getByRole("button", { name: "Put Particle Background Back" }));
+    await user.click(screen.getByRole("button", { name: "Put Back Particle Background" }));
     expect(screen.getByRole("switch", { name: "Particle Background" })).toHaveFocus();
-    await user.click(screen.getByRole("button", { name: "Put Model Back" }));
+    await user.click(screen.getByRole("button", { name: "Put Back Model" }));
     expect(screen.getByRole("radio", { name: "Claude Sonnet 5.6" })).toHaveFocus();
-    await user.click(screen.getByRole("button", { name: "Put Graph / List Toggle Back" }));
+    await user.click(screen.getByRole("button", { name: "Put Back Graph / List Toggle" }));
     expect(
-      screen.getByRole("button", { name: "Change Shortcut For Graph / List Toggle" }),
+      screen.getByRole("button", { name: /Change Shortcut For Graph \/ List Toggle$/ }),
     ).toHaveFocus();
 
     expect(document.querySelector("[data-changed]")).toBeNull();
@@ -184,10 +184,10 @@ describe("Settings — what was changed", () => {
     vi.mocked(readConfig).mockImplementation(async (key) => (key === "max_workers" ? 8 : null));
     vi.mocked(setMaxWorkers).mockResolvedValue(40);
     await renderPage(<SettingsWithBridge />);
-    await user.click(await screen.findByRole("button", { name: "Put Threads At Most Back" }));
+    await user.click(await screen.findByRole("button", { name: "Put Back Threads At Most" }));
     expect(setMaxWorkers).toHaveBeenCalledExactlyOnceWith(DEFAULT_MAX_WORKERS);
     await waitFor(() => expect(screen.getByLabelText("Threads At Most")).toHaveValue(40));
-    expect(screen.getByRole("button", { name: "Put Threads At Most Back" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Put Back Threads At Most" })).toBeInTheDocument();
   });
 
   it("puts one threshold back, but not over the level it has to stay under", async () => {
@@ -195,12 +195,12 @@ describe("Settings — what was changed", () => {
     const low = { ...DEFAULT_THRESHOLDS, cpuWarning: 20, cpuCritical: 30 };
     store.set(alertThresholdsAtom, low);
     await renderPage(<Settings />);
-    await user.click(screen.getByRole("button", { name: "Put CPU Warning Back" }));
+    await user.click(screen.getByRole("button", { name: "Put Back CPU Warning" }));
     expect(screen.getByRole("alert")).toHaveTextContent("CPU Warning Must Be Below CPU Critical");
     expect(store.get(alertThresholdsAtom)).toEqual(low);
 
-    await user.click(screen.getByRole("button", { name: "Put CPU Critical Back" }));
-    await user.click(screen.getByRole("button", { name: "Put CPU Warning Back" }));
+    await user.click(screen.getByRole("button", { name: "Put Back CPU Critical" }));
+    await user.click(screen.getByRole("button", { name: "Put Back CPU Warning" }));
     expect(store.get(alertThresholdsAtom)).toEqual(DEFAULT_THRESHOLDS);
     expect(screen.queryByRole("alert")).toBeNull();
     // Its own field is at rest until it is edited.
@@ -211,7 +211,7 @@ describe("Settings — what was changed", () => {
     vi.mocked(hasCapability).mockReturnValue(false);
     store.set(appSettingsAtom, { ...DEFAULT_APP_SETTINGS, snapshotIntervalMin: 9 });
     await renderPage(<Settings />);
-    expect(screen.queryByRole("button", { name: "Put Auto-Snapshot Interval Back" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Put Back Auto-Snapshot Interval" })).toBeNull();
   });
 });
 
@@ -800,12 +800,15 @@ describe("Settings — keybindings", () => {
     const user = userEvent.setup();
     await renderPage(<Settings />);
 
-    const chip = screen.getByRole("button", { name: "Change Shortcut For Performance Overlay" });
+    const chip = screen.getByRole("button", { name: /Change Shortcut For Performance Overlay$/ });
     await user.click(chip);
     expect(chip).toHaveTextContent("Press Keys…");
+    expect(chip).toHaveAccessibleName("Press Keys…, Change Shortcut For Performance Overlay");
     await user.keyboard("{Alt>}j{/Alt}");
 
     expect(chip).toHaveTextContent("Alt+J");
+    // Who speaks to the screen says the words that stand there.
+    expect(chip).toHaveAccessibleName("Alt+J, Change Shortcut For Performance Overlay");
     expect(toast.success).toHaveBeenCalledTimes(1);
     expect(toast.success).toHaveBeenCalledWith("Performance Overlay Bound To Alt+J");
   });
@@ -813,8 +816,12 @@ describe("Settings — keybindings", () => {
   // fireEvent.click moves no focus, like a mouse click on a button in WebKit on macOS.
   it("focuses the clicked chip, so clicking another one ends its capture", async () => {
     await renderPage(<Settings />);
-    const overlay = screen.getByRole("button", { name: "Change Shortcut For Performance Overlay" });
-    const toggle = screen.getByRole("button", { name: "Change Shortcut For Graph / List Toggle" });
+    const overlay = screen.getByRole("button", {
+      name: /Change Shortcut For Performance Overlay$/,
+    });
+    const toggle = screen.getByRole("button", {
+      name: /Change Shortcut For Graph \/ List Toggle$/,
+    });
     const binding = overlay.textContent;
 
     fireEvent.click(overlay);
@@ -830,7 +837,7 @@ describe("Settings — keybindings", () => {
     const user = userEvent.setup();
     await renderPage(<Settings />);
 
-    const chip = screen.getByRole("button", { name: "Change Shortcut For Graph / List Toggle" });
+    const chip = screen.getByRole("button", { name: /Change Shortcut For Graph \/ List Toggle$/ });
     await user.click(chip);
     await user.keyboard("{Control>}k{/Control}");
 

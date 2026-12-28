@@ -136,7 +136,7 @@ function ChangedLine({
       <Button
         variant="ghost"
         size="sm"
-        aria-label={`Put ${label} Back`}
+        aria-label={`Put Back ${label}`}
         onClick={() => {
           flushSync(changed.putBack);
           controlRef.current
@@ -385,6 +385,7 @@ function KeybindingField({
 }): React.ReactElement {
   const id = useId();
   const [listening, setListening] = useState(false);
+  const shown = listening ? "Press Keys…" : formatBinding(value);
 
   const bind = (binding: string): void => {
     if (onChange(binding)) toast.success(`${label} Bound To ${formatBinding(binding)}`);
@@ -436,22 +437,21 @@ function KeybindingField({
           setListening(true);
         }}
         onBlur={() => setListening(false)}
-        aria-label={`Change Shortcut For ${label}`}
-        aria-describedby={`${id}-binding ${id}-description`}
+        // The words on it come first, so that it can be named by who speaks to the screen.
+        aria-label={`${shown}, Change Shortcut For ${label}`}
+        aria-describedby={`${id}-description`}
         data-listening={listening || undefined}
         className="setting-key"
       >
-        <span id={`${id}-binding`}>
+        <span>
           {listening
-            ? "Press Keys…"
-            : formatBinding(value)
-                .split("+")
-                .map((name, index) => (
-                  <Fragment key={name}>
-                    {index > 0 && "+"}
-                    <kbd>{name}</kbd>
-                  </Fragment>
-                ))}
+            ? shown
+            : shown.split("+").map((name, index) => (
+                <Fragment key={name}>
+                  {index > 0 && "+"}
+                  <kbd>{name}</kbd>
+                </Fragment>
+              ))}
         </span>
       </button>
       <span role="status" className="sr-only">

@@ -69,7 +69,7 @@ test.describe("Settings", () => {
     await streams.fill("7");
     await streams.press("Enter");
     await expect(page.locator("[data-changed]")).toContainText("Default 3");
-    await page.getByRole("button", { name: "Put Streams At Once Back" }).click();
+    await page.getByRole("button", { name: "Put Back Streams At Once" }).click();
     await expect(streams).toHaveValue("3");
     await expect(streams).toBeFocused();
     await expect(page.locator("[data-changed]")).toHaveCount(0);
