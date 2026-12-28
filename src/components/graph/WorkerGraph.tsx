@@ -433,6 +433,24 @@ function WorkerGraphInner({ onSpawnRequest, threads }: WorkerGraphProps): React.
   const fittedLayout = useRef<ReadonlyMap<string, XYPosition> | null>(null);
   const savedViewport = useRef<Viewport | null>(null);
 
+  // A link is armed for as long as the focus is in the graph, whose buttons stand outside of the flow
+  // beside the threads. What is taken away with the focus on it says nothing: then whatever has the
+  // focus next does.
+  useEffect(() => {
+    if (armedSource === null) return undefined;
+    const root = rootRef.current;
+    const onFocus = ({ type, target, relatedTarget }: FocusEvent): void => {
+      const to = type === "focusin" ? target : relatedTarget;
+      if (!(to instanceof Node && root?.contains(to))) setLinkSource(null);
+    };
+    root?.addEventListener("focusout", onFocus);
+    document.addEventListener("focusin", onFocus);
+    return () => {
+      root?.removeEventListener("focusout", onFocus);
+      document.removeEventListener("focusin", onFocus);
+    };
+  }, [armedSource]);
+
   const { fitView, getViewport, setViewport } = useReactFlow<WorkerFlowNode, ProvenanceFlowEdge>();
   const width = useViewportStore((s) => s.width);
   const height = useViewportStore((s) => s.height);
@@ -574,9 +592,11 @@ function WorkerGraphInner({ onSpawnRequest, threads }: WorkerGraphProps): React.
   // cleanups, which destroy its pan/zoom and reset its store, so the viewport
   // is saved as the graph hides and put back once xyflow has rebuilt itself.
   // The save is a layout effect: those run their cleanup before any passive one.
+  // Nor is a link left armed there, for whoever comes back to it.
   useLayoutEffect(
     () => () => {
       savedViewport.current = getViewport();
+      setLinkSource(null);
     },
     [getViewport],
   );
@@ -656,6 +676,9 @@ function WorkerGraphInner({ onSpawnRequest, threads }: WorkerGraphProps): React.
 
   const deleteSelectedManualEdges = (): void => {
     const doomed = new Set(selectedManualIds);
+    // The button goes with the last of them, and the focus is where the note began.
+    const from = manualEdges.find(({ id }) => doomed.has(id))?.source;
+    if (from !== undefined) focusNode(from);
     setManualEdges((current) => current.filter((edge) => !doomed.has(edge.id)));
     setSelectedEdgeIds((previous) => previous.difference(doomed));
   };
@@ -975,12 +998,7 @@ function WorkerGraphInner({ onSpawnRequest, threads }: WorkerGraphProps): React.
           // Below xyflow's default 0.5, where a fit in the narrow pane beside the
           // detail panel already cuts a graph three nodes wide.
           minZoom={0.2}
-          // Focus leaving the graph disarms a pending link. (On the flow
-          // wrapper, not the outer div: Biome rejects handlers on static elements.)
-          onBlur={({ relatedTarget }) => {
-            setFocused(null);
-            if (!rootRef.current?.contains(relatedTarget)) setLinkSource(null);
-          }}
+          onBlur={() => setFocused(null)}
           // 13 flipped this default to true to ease reconnecting overlapping
           // edges; this app has no reconnect, so selection keeps 12's stacking.
           elevateEdgesOnSelect={false}

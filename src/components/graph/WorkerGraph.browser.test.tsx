@@ -27,6 +27,7 @@ import "#test/browser-styles";
 import "#styles/shell.css";
 import "#styles/rail.css";
 import "#styles/view.css";
+import { Activity } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -393,6 +394,26 @@ describe("WorkerGraph node context menu (real browser)", () => {
   }
 });
 
+/** A graph that can be hidden, as behind another page, and something beside it. */
+function Beside({
+  mode,
+  threads,
+}: {
+  readonly mode: "visible" | "hidden";
+  readonly threads: GraphThreads | undefined;
+}): React.ReactElement {
+  return (
+    <>
+      <button type="button">Elsewhere</button>
+      <Activity mode={mode}>
+        <div style={{ blockSize: 500 }}>
+          <WorkerGraph threads={threads} />
+        </div>
+      </Activity>
+    </>
+  );
+}
+
 describe("WorkerGraph beside the threads", () => {
   const started = (from: string, to: string, seq: number) =>
     useProvenanceStore.getState().ingestEvent({
@@ -695,6 +716,89 @@ describe("WorkerGraph beside the threads", () => {
     }
     // Two lines of the same two threads are two.
     expect(new Set(paths.map((path) => path.getAttribute("d"))).size).toBe(8);
+  });
+
+  describe.each([
+    ["beside the threads", true],
+    ["on the classic page", false],
+  ])("a link that is begun %s", (_where, isBeside) => {
+    const told = () => document.querySelector(".worker-graph [role=status]")?.textContent;
+    const b = () => document.querySelector<HTMLElement>('.react-flow__node[data-id="w-b"]');
+    const lines = () => document.querySelectorAll(".provenance-edge__path").length;
+    const isShown = () => document.querySelector(".worker-graph")?.checkVisibility();
+    let threads: GraphThreads;
+    const elsewhere = () =>
+      page.getByRole("button", { name: "Elsewhere" }).element() as HTMLButtonElement;
+    const zoom = () => page.getByRole("button", { name: /^Zoom In/ }).element() as HTMLElement;
+    beforeEach(async () => {
+      threads = drawn();
+      mount(<Beside mode="visible" threads={isBeside ? threads : undefined} />);
+      const node = await nodeA();
+      await settled();
+      node.focus();
+      await userEvent.keyboard("l");
+      await expect.poll(told).toMatch(/^Linking From/);
+    });
+
+    /** Enter on another node opens it, as it does where L was never pressed. */
+    const isGivenUp = async (): Promise<void> => {
+      await expect.poll(told).toBe("");
+      b()?.focus();
+      await userEvent.keyboard("{Enter}");
+      expect(lines()).toBe(1);
+      if (isBeside) expect(threads.onOpen).toHaveBeenCalledExactlyOnceWith("w-b");
+    };
+
+    it("stays for as long as the focus is in the graph or on its buttons", async () => {
+      zoom().focus();
+      expect(told()).toMatch(/^Linking From/);
+      b()?.focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.poll(lines).toBe(2);
+      expect(told()).toBe("");
+    });
+
+    it("is given up when the focus goes elsewhere from a button of the graph", async () => {
+      zoom().focus();
+      elsewhere().focus();
+      await isGivenUp();
+    });
+
+    it("is given up when the focus goes from a button to nothing", async () => {
+      zoom().focus();
+      zoom().blur();
+      await isGivenUp();
+    });
+
+    it("is given up when what has the focus is taken away, and the focus is caught elsewhere", async () => {
+      const button = document.createElement("button");
+      document.querySelector(".graph-controls")?.append(button);
+      button.focus();
+      button.remove();
+      elsewhere().focus();
+      await isGivenUp();
+    });
+
+    it("is given up when the graph is hidden", async () => {
+      root?.render(<Beside mode="hidden" threads={isBeside ? threads : undefined} />);
+      await expect.poll(() => isShown()).toBe(false);
+      root?.render(<Beside mode="visible" threads={isBeside ? threads : undefined} />);
+      await expect.poll(() => isShown()).toBe(true);
+      await settled();
+      await isGivenUp();
+    });
+
+    it("leaves the focus with its thread when the note it became is deleted", async () => {
+      b()?.focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.poll(lines).toBe(2);
+      const note = document.querySelector<SVGGElement>('.react-flow__edge[data-id^="manual-"]');
+      note?.focus();
+      await userEvent.keyboard("{Enter}");
+      await userEvent.click(page.getByRole("button", { name: "Delete Selected Edge" }));
+      await expect.poll(lines).toBe(1);
+      expect(document.activeElement).toBe(await nodeA());
+    });
   });
 
   it("names the one that started a thread where that one is gone", async () => {
