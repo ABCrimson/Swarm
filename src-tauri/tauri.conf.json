@@ -62,7 +62,11 @@
       "minimumSystemVersion": "15.4"
     },
     "windows": {
-      "minimumWebview2Version": "136.0.0.0"
+      "minimumWebview2Version": "136.0.0.0",
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
+      }
     }
   },
   "plugins": {
