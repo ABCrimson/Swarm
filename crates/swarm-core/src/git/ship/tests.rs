@@ -2675,6 +2675,30 @@ fn test_a_short_name_does_not_commit_the_file_that_has_it() {
 #[cfg(windows)]
 const AWAY: &str = "//localhost/swarm-no-such-share/x";
 
+/// Names of the device that opens shares. None of them goes to another machine
+/// here: `localhost` is asked, if anybody is.
+#[test]
+#[cfg(windows)]
+fn test_a_repository_behind_the_name_of_a_device_stops_the_ship() {
+    let (_repo, worktree, registry, id) = fixture("ship-device", "swarm/device");
+    std::fs::remove_dir_all(with_submodule(&worktree)).unwrap();
+    for to in [
+        "//./globalroot/device/mup/localhost/none",
+        "//./global/unc/localhost/none",
+        "//./c:/../unc/localhost/none",
+    ] {
+        write_file(&worktree, "lib/.git", &format!("gitdir: {to}\n"));
+        let error = preflight(&registry, id, StagingMode::All).unwrap_err();
+        let named = to.replace('/', r"\");
+        assert_eq!(
+            error.message,
+            format!(
+                "The Repository In `lib` Leads Git To Another Machine, `{named}` — Take Its `.git` Away, Then Refresh Preflight."
+            )
+        );
+    }
+}
+
 #[cfg(windows)]
 #[test]
 fn test_a_repository_that_leads_to_another_machine_stops_the_ship() {

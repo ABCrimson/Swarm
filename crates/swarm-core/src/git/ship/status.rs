@@ -249,18 +249,39 @@ fn text_of(path: &Path) -> Option<String> {
 
 /// The machine that a path of Windows names, in lower case: `\\host\share`, with
 /// either slash, also in its verbatim form. A drive letter names none, although
-/// it can stand for a share.
+/// it can stand for a share. Any other device is its own name, because there are
+/// many that lead to a share (`\\.\GLOBALROOT\Device\Mup\host\share`).
 fn machine(path: &str) -> Option<String> {
     let path = path.replace('/', "\\").to_ascii_lowercase();
-    let rest = path.strip_prefix(r"\\")?;
-    let rest = match rest
-        .strip_prefix(r"?\")
-        .or_else(|| rest.strip_prefix(r".\"))
-    {
-        Some(device) => device.strip_prefix(r"unc\")?,
-        None => rest,
+    let device = [r"\\.\", r"\\?\", r"\??\"]
+        .iter()
+        .find_map(|lead| path.strip_prefix(lead));
+    let Some(device) = device else {
+        let share = path.strip_prefix(r"\\")?;
+        return share.split('\\').next().map(str::to_owned);
     };
-    rest.split('\\').next().map(str::to_owned)
+    let (name, rest) = device.split_once('\\').unwrap_or((device, ""));
+    match name.as_bytes() {
+        b"unc" => rest.split('\\').next().map(str::to_owned),
+        [b'a'..=b'z', b':'] if stays_below(rest) => None,
+        _ if name.starts_with("volume{") && stays_below(rest) => Some(name.to_owned()),
+        _ => Some(path),
+    }
+}
+
+/// Whether no `..` of `path` goes above where it begins, which after the name of
+/// a device takes the name away: `\\.\C:\..\UNC\host` is `\\.\UNC\host`.
+fn stays_below(path: &str) -> bool {
+    let mut depth = 0_usize;
+    path.split('\\').all(|part| {
+        match part {
+            "" | "." => {}
+            ".." if depth == 0 => return false,
+            ".." => depth -= 1,
+            _ => depth += 1,
+        }
+        true
+    })
 }
 
 /// One changed path in a [`StatusSnapshot`].
@@ -636,6 +657,8 @@ mod tests {
             r"\\.\unc\HOST\share",
             "//?/unc/host/x",
             "//host",
+            r"\??\UNC\host\share",
+            "/??/unc/host",
         ] {
             assert_eq!(machine(path).as_deref(), Some("host"), "{path}");
         }
@@ -644,11 +667,26 @@ mod tests {
             r"\\?\C:\a",
             "../.git/modules/x",
             "/host/share",
-            r"\\.\pipe",
+            r"\\?\C:\a\..\b",
             "",
         ] {
             assert_eq!(machine(path), None, "{path}");
         }
+        // The names of devices that lead to a share are many.
+        for path in [
+            r"\\.\globalroot\device\mup\host\share",
+            r"\\.\global\unc\host\share",
+            r"\\.\pipe",
+            r"\\.\c:\a\..\..\unc\host\share",
+            r"\??\c",
+        ] {
+            assert_eq!(machine(path).as_deref(), Some(path), "{path}");
+        }
+        assert_eq!(
+            machine(r"\\?\Volume{1}\a"),
+            machine(r"\\.\volume{1}/b"),
+            "a volume without a letter is one place"
+        );
     }
 
     fn records(parts: &[&[u8]]) -> Vec<u8> {
