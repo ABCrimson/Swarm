@@ -389,21 +389,26 @@ describe("WorkerStore", () => {
     });
 
     it("remembers as many as the kept text has, however small they are", () => {
-      const worker = createWorker();
+      const letter = (seq: number) => ({ seq, start: seq - 1, end: seq });
+      const full = OUTPUT_BUFFER_CHARS;
+      const worker: Worker = {
+        ...createWorker(),
+        output: "x".repeat(full),
+        outputReceived: full,
+        outputChunks: Array.from({ length: full }, (_, at) => letter(at + 1)),
+      };
       const { addWorker, appendOutput } = useWorkerStore.getState();
       addWorker(worker);
-      const more = 300;
-      for (let seq = 1; seq <= OUTPUT_BUFFER_CHARS + more; seq += 1) {
+      for (let seq = full + 1; seq <= full + 3; seq += 1) {
         appendOutput(worker.id, "x", seq);
         // Nothing arrived, so nothing was asked.
         appendOutput(worker.id, "", seq);
       }
 
       const chunks = useWorkerStore.getState().workers.get(worker.id)?.outputChunks;
-      expect(chunks).toHaveLength(OUTPUT_BUFFER_CHARS);
-      expect(chunks?.at(0)).toEqual({ seq: more + 1, start: more, end: more + 1 });
-      const end = OUTPUT_BUFFER_CHARS + more;
-      expect(chunks?.at(-1)).toEqual({ seq: end, start: end - 1, end });
+      expect(chunks).toHaveLength(full);
+      expect(chunks?.at(0)).toEqual(letter(4));
+      expect(chunks?.at(-1)).toEqual(letter(full + 3));
     });
 
     it("does nothing for a non-existent worker", () => {
