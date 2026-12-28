@@ -1,0 +1,201 @@
+/* A diff: a page of proof, corrections marked in the margin. Told apart by sign, bar and element; the
+   ground only helps. */
+
+/* Where the words of a line begin. As a length it is counted once, in letters of the machine's face, and
+   holds for what is said in the page's face too. */
+@property --diff-text {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@layer components {
+  .file-diff {
+    padding-block: 8px;
+    background: var(--color-surface-0);
+  }
+
+  .diff {
+    --diff-digits: 3;
+    --diff-number: calc(var(--diff-digits) * 1ch + 12px);
+    --diff-sign: calc(2ch + 4px);
+    --diff-text: calc(var(--diff-number) + var(--diff-sign));
+    background: var(--color-surface-0);
+    color: var(--color-fg);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-variant-ligatures: none;
+    line-height: 20px;
+    tab-size: 8;
+  }
+
+  .diff-page {
+    contain-intrinsic-block-size: auto 2000px;
+    content-visibility: auto;
+  }
+
+  .diff-line {
+    display: grid;
+    position: relative;
+    grid-template-columns: var(--diff-number) var(--diff-sign) minmax(0, 1fr);
+    padding-inline-end: 12px;
+  }
+
+  .diff[data-wide="true"] {
+    --diff-second: calc(var(--diff-digits) * 1ch + 8px);
+    --diff-text: calc(var(--diff-number) + var(--diff-second) + var(--diff-sign));
+
+    .diff-line {
+      grid-template-columns: var(--diff-number) var(--diff-second) var(--diff-sign) minmax(0, 1fr);
+    }
+  }
+
+  /* Numbers and signs are drawn here, with no words for a screen reader and
+     nothing for a selection to pick up. */
+  .diff-line::before {
+    color: var(--color-fg-muted);
+    content: attr(data-new) / "";
+    text-align: end;
+    user-select: none;
+  }
+
+  .diff-line[data-kind="del"]::before,
+  .diff[data-wide="true"] .diff-line::before {
+    content: attr(data-old) / "";
+  }
+
+  .diff[data-wide="true"] .diff-line::after {
+    grid-row: 1;
+    grid-column: 2;
+    color: var(--color-fg-muted);
+    content: attr(data-new) / "";
+    text-align: end;
+    user-select: none;
+  }
+
+  .diff-line > * {
+    grid-column: -2 / -1;
+    min-inline-size: 0;
+    min-block-size: 20px;
+    overflow-wrap: anywhere;
+    text-decoration: none;
+    /* No negative indent: the places of the tabs are counted from where the other lines begin. */
+    text-indent: 2ch hanging;
+    white-space: pre-wrap;
+  }
+
+  /* A line too long to be laid out at once (`PIECE`, FileDiff.tsx) goes on in the next piece. */
+  .diff-piece {
+    display: block;
+    contain-intrinsic-block-size: auto 800px;
+    content-visibility: auto;
+
+    + .diff-piece {
+      padding-inline-start: 2ch;
+      text-indent: 0;
+    }
+  }
+
+  .diff-line[data-kind="add"] {
+    background:
+      linear-gradient(currentColor, currentColor) 0 0 / 3px 100% no-repeat var(--color-diff-add);
+    color: var(--color-diff-add-ink);
+  }
+
+  .diff-line[data-kind="del"] {
+    background:
+      repeating-linear-gradient(transparent 0 3px, currentColor 3px 7px, transparent 7px 10px) 0 0 /
+      3px 100% no-repeat var(--color-diff-del);
+    color: var(--color-diff-del-ink);
+  }
+
+  .diff-line > ins::before,
+  .diff-line > del::before {
+    position: absolute;
+    inset-block-start: 0;
+    margin-inline-start: calc(-2ch + 1px);
+    text-indent: 0;
+    user-select: none;
+  }
+
+  .diff-line > ins::before {
+    content: "+" / "";
+  }
+
+  .diff-line > del::before {
+    content: "\2212" / "";
+  }
+
+  .diff-word {
+    border-radius: 2px;
+  }
+
+  .diff-line > ins > .diff-word {
+    background: var(--color-diff-add-word);
+  }
+
+  .diff-line > del > .diff-word {
+    background: var(--color-diff-del-word);
+  }
+
+  /* What is said between the lines is the page's voice, not the machine's. */
+  .diff-gap,
+  .diff-note,
+  .diff-notes,
+  .diff-end {
+    color: var(--color-fg-muted);
+    font-family: var(--font-body);
+    font-size: 12px;
+    line-height: 20px;
+    user-select: none;
+  }
+
+  .diff-gap,
+  .diff-note {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-block-size: 28px;
+    padding-inline: var(--diff-text) 12px;
+  }
+
+  .diff-gap > span {
+    flex: none;
+  }
+
+  .diff-gap code {
+    overflow: hidden;
+    font-family: var(--font-mono);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .diff-notes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 16px;
+    padding: 0 12px 4px 20px;
+    overflow-wrap: anywhere;
+
+    > p {
+      min-inline-size: 0;
+    }
+  }
+
+  .diff-end {
+    margin-inline-start: 12px;
+  }
+
+  @media (forced-colors: active) {
+    .diff-line:not([data-kind="same"]) {
+      forced-color-adjust: none;
+      background-color: Canvas;
+      color: CanvasText;
+    }
+
+    .diff-word {
+      background: none;
+      text-decoration: underline;
+    }
+  }
+}
