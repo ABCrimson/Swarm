@@ -112,6 +112,18 @@ it("leads to the step of each touch", async () => {
   expect(onStep).toHaveBeenCalledExactlyOnceWith(1);
 });
 
+it("tells touches of one minute apart by their seconds", async () => {
+  const early = { ...wrote(1, "a.py"), at: AT + 5000 };
+  draw([early, { ...early, seq: 2, at: AT + 41_000 }, wrote(3, "a.py")]);
+  await userEvent.setup().click(screen.getByRole("button", { name: /^a\.py/ }));
+  const group = within(screen.getByRole("group", { name: "Touches Of a.py" }));
+  expect(group.getAllByRole("button").map(({ textContent }) => textContent)).toEqual([
+    "Edited 07:44",
+    "Edited 07:41:41",
+    "Edited 07:41:05",
+  ]);
+});
+
 it("a path is shown relative to the worktree, and one outside of it whole", () => {
   draw(
     [wrote(4, "src\\a.py")],

@@ -89,7 +89,6 @@ describe("DiffLines", () => {
 
 describe("FileDiff", () => {
   it.each([
-    ["new", { status: "added", untracked: true } as const, "@@ -0,0 +1 @@\n+a\n", "New"],
     [
       "empty",
       { status: "added", insertions: 0, deletions: 0 } as const,
@@ -151,6 +150,11 @@ describe("FileDiff", () => {
   ])("says what it is: %s", (_, over, patch, words) => {
     draw(patch, over);
     expect(screen.getAllByText(words)[0]).toBeInTheDocument();
+  });
+
+  it.each(["added", "deleted"] as const)("leaves %s to the word of its row", (status) => {
+    draw("@@ -1 +1 @@\n+a\n", { status });
+    expect(document.querySelector(".diff-notes")).toBeNull();
   });
 
   it("misses no line end in a link, which has none", () => {

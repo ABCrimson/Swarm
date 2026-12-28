@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Menu } from "#components/ui/Menu";
+import { Menu, type MenuEntry } from "#components/ui/Menu";
 import { useRequestKill } from "#hooks/useRequestKill";
 import { useWorker } from "#hooks/useWorker";
 import { escapeForDisplay } from "#lib/display-escape";
@@ -18,7 +18,7 @@ export function ThreadMenu({
   source,
   held = false,
   onRow = true,
-  changes,
+  ways,
   onAct,
   onClose,
 }: {
@@ -29,8 +29,8 @@ export function ThreadMenu({
   readonly held?: boolean;
   /** Whether it hangs on a row of the list: only there its keys do something. */
   readonly onRow?: boolean;
-  /** What the thread changed, and the way there: only its own header knows of it. */
-  readonly changes?: { readonly label: string; readonly run: () => void } | undefined;
+  /** The ways to what the thread changed and to its ship: only its own header knows of them. */
+  readonly ways?: readonly MenuEntry[];
   readonly onAct: (thread: ThreadRow, act: MenuAct) => void;
   readonly onClose: () => void;
 }): React.ReactElement {
@@ -62,7 +62,7 @@ export function ThreadMenu({
           { label: facts.pinned ? "Unpin" : "Pin", hint: key("P"), run: run("pin") },
           { label: "Rename", hint: key("F2"), run: run("rename") },
         ],
-        [...(changes ? [changes] : []), { label: "Thread Details", run: run("details") }],
+        [...(ways ?? []), { label: "Thread Details", run: run("details") }],
         [
           worker?.state === "paused"
             ? { label: "Resume", run: resume }

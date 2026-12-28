@@ -4,7 +4,7 @@ import { Path, spokenPath } from "#components/panel/Path";
 import { type Earlier, OnlyPart, useRows } from "#components/panel/Rest";
 import { useHandOff } from "#hooks/useHandOff";
 import { escapePathForDisplay } from "#lib/display-escape";
-import { clock, day } from "#lib/recorder/clock";
+import { clock, clockSeconds, day } from "#lib/recorder/clock";
 import { gitPath } from "#lib/recorder/payload";
 import type { Recording } from "#lib/recorder/recording";
 import type { WorkerChanges } from "#lib/thread/changes";
@@ -92,6 +92,8 @@ function TouchedFile({
   const shown = escapePathForDisplay(path);
   const words = touchWords(touches);
   const rest = touches.length - TOUCHES;
+  // Two of one minute are told apart by their seconds.
+  const minutes = Map.groupBy(touches, ({ at }) => Math.floor(at / 60_000));
   return (
     <li>
       <div className="touched-line">
@@ -109,7 +111,7 @@ function TouchedFile({
         {onChanges !== null && (
           <button
             type="button"
-            className="button plain"
+            className="touched-way"
             aria-label={`Changes Of ${shown}`}
             onClick={onChanges}
           >
@@ -121,7 +123,9 @@ function TouchedFile({
         // biome-ignore lint/a11y/useSemanticElements: a fieldset would be drawn as one, and has nothing to send
         <div role="group" aria-label={`Touches Of ${shown}`} className="changed-edits touches">
           {touches.slice(0, TOUCHES).map(({ seq, at, edited }) => {
-            const time = day(at) === today ? clock(at) : `${day(at)}, ${clock(at)}`;
+            const isAlone = minutes.get(Math.floor(at / 60_000))?.length === 1;
+            const hour = isAlone ? clock(at) : clockSeconds(at);
+            const time = day(at) === today ? hour : `${day(at)}, ${hour}`;
             return (
               <button key={seq} type="button" onClick={() => onStep(seq)}>
                 {`${edited ? "Edited" : "Read"} ${time}`}

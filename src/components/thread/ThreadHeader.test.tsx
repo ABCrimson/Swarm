@@ -172,6 +172,24 @@ describe("ThreadHeader", () => {
     expect(screen.queryByRole("button", { name: words })).toBeNull();
   });
 
+  it("holds the ship in its menu where its head has no room for it", async () => {
+    const user = userEvent.setup();
+    const { unmount } = header({ changes: { ...COUNTS, ship: "offer" } });
+    const drawn = vi.fn(() => true);
+    Object.assign(screen.getByRole("button", { name: "Ship" }), { checkVisibility: drawn });
+    await user.click(screen.getByRole("button", { name: "Thread Menu" }));
+    expect(screen.queryByRole("menuitem", { name: "Ship" })).toBeNull();
+    await user.keyboard("{Escape}");
+    unmount();
+    header({ changes: { ...COUNTS, ship: "offer" } });
+    Object.assign(screen.getByRole("button", { name: "Ship" }), { checkVisibility: () => false });
+    await user.click(screen.getByRole("button", { name: "Thread Menu" }));
+    const names = screen.getAllByRole("menuitem").map(({ textContent }) => textContent);
+    expect(names.slice(4, 6)).toEqual(["Ship", "Changes, +70 \u221215"]);
+    await user.click(screen.getByRole("menuitem", { name: "Ship" }));
+    expect(onChanges).toHaveBeenCalledExactlyOnceWith(true);
+  });
+
   it("holds the changes in its menu too, with the same figures", async () => {
     const user = userEvent.setup();
     const { unmount } = header({ changes: COUNTS });

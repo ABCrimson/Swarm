@@ -583,6 +583,7 @@
   @container tile (width < 1016px) {
     .panel {
       --ground: var(--color-surface-2);
+      width: 480px;
       box-shadow: var(--shadow-lift);
     }
 
@@ -648,12 +649,13 @@
     > [role="tablist"] {
       display: flex;
       flex: 0 1 auto;
-      gap: 4px;
+      gap: 2px;
       min-inline-size: 0;
       margin: -4px;
       padding: 4px;
       overflow-x: auto;
-      scroll-padding-inline: 4px;
+      /* One that a key reached stands clear of the fade. */
+      scroll-padding-inline: 20px;
       scrollbar-width: none;
     }
 
@@ -676,10 +678,26 @@
     }
   }
 
+  /* It fades out where it goes on, on either side, as what stands under it does below. */
+  @supports (animation-timeline: scroll()) {
+    .panel-head > [role="tablist"] {
+      mask-image: linear-gradient(
+        to right,
+        transparent,
+        black var(--tabs-past) calc(100% - var(--rail-more)),
+        transparent
+      );
+      animation-name: rail-more, tabs-past;
+      animation-timing-function: linear;
+      animation-fill-mode: both;
+      animation-timeline: scroll(self inline);
+    }
+  }
+
   .tab {
     flex: none;
     height: 28px;
-    padding-inline: 8px;
+    padding-inline: 6px;
     border-radius: 6px;
     color: var(--color-fg-muted);
     font-size: 13px;
@@ -1073,18 +1091,28 @@
     font-size: 12px;
     line-height: 20px;
     overflow-wrap: anywhere;
+  }
 
-    > button {
-      min-height: 24px;
-      text-align: start;
-      text-decoration: underline;
-      text-decoration-color: var(--color-spine);
-      text-underline-offset: 3px;
-      cursor: pointer;
+  /* The way from a file to its lines lies on the row, whose words keep clear of it. */
+  .touched-way {
+    position: absolute;
+    z-index: 2;
+    inset-inline-end: 0;
+  }
 
-      &:hover {
-        color: var(--color-fg-bright);
-      }
+  .changed-edits > button,
+  .touched-way {
+    min-height: 24px;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    text-align: start;
+    text-decoration: underline;
+    text-decoration-color: var(--color-spine);
+    text-underline-offset: 3px;
+    cursor: pointer;
+
+    &:is(:hover, :focus-visible) {
+      color: var(--color-fg-bright);
     }
   }
 
@@ -1130,7 +1158,8 @@
 
   @media (width < 760px) {
     .changed,
-    .changed-edits > button {
+    .changed-edits > button,
+    .touched-way {
       min-height: 44px;
     }
   }
@@ -1141,15 +1170,8 @@
     position: relative;
     align-items: center;
 
-    /* The way to the lines lies on the row, whose words keep clear of it. */
-    > .button {
-      position: absolute;
-      z-index: 2;
-      inset-inline-end: -8px;
-    }
-
     > .changed:not(:last-child) {
-      padding-inline-end: calc(var(--panel-side) + 72px);
+      padding-inline-end: calc(var(--panel-side) + 64px);
     }
   }
 
@@ -1435,5 +1457,22 @@
     .tab[aria-selected="true"] {
       outline: 1px solid Highlight;
     }
+  }
+}
+
+@property --tabs-past {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0;
+}
+
+@keyframes tabs-past {
+  from {
+    --tabs-past: 0;
+  }
+
+  10%,
+  to {
+    --tabs-past: 16px;
   }
 }

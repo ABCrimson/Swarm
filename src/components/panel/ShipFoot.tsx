@@ -6,6 +6,7 @@
 
 import "#styles/ship.css";
 import {
+  Fragment,
   type RefObject,
   useEffect,
   useEffectEvent,
@@ -34,6 +35,7 @@ import { type ShipProgressRow, stopAwaiting, type UseShipReturn, useShip } from 
 import { escapeForDisplay, escapePathForDisplay, spellInvisibleInCode } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
 import { clock } from "#lib/recorder/clock";
+import { emptyRecordMessage } from "#lib/ship-causal";
 import { plainLead, splitLead } from "#lib/ship-lead";
 import { DESKTOP_ONLY_REASON, hasCapability } from "#lib/tauri";
 import {
@@ -172,6 +174,21 @@ function Mark({ how }: { readonly how: How }): React.ReactElement {
   );
 }
 
+/** A long name that may go on in the next line after each of its parts, and is copied without a break. */
+function Parts({ text }: { readonly text: string }): React.ReactElement {
+  return (
+    <>
+      {text.split(/(?<=[/:])/).map((part, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: a part has no other name than its place
+        <Fragment key={index}>
+          {index > 0 && <wbr />}
+          {part}
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
 function StepList({
   steps,
   rows = null,
@@ -185,6 +202,9 @@ function StepList({
   const known = new Set(["staging", "commit", "push", "compare", LOST]);
   const others = [...said.values()].filter(({ step }) => !known.has(step));
   const all = [...steps, ...others.map(({ step }) => ({ row: step, label: step, command: null }))];
+  const commit = said.get("commit");
+  // Once there is a commit the push has a name for it.
+  const made = (commit?.status === "ok" && commit.detail?.slice(0, 7)) || "<commit>";
   // The first that has not ended is the one that runs, also before the log says so.
   const current =
     rows === null ? undefined : steps.find(({ row }) => said.get(row)?.status !== "ok");
@@ -203,7 +223,11 @@ function StepList({
               {escapeForDisplay(label)}
               <span className="sr-only">{HOW[how]}</span>
             </span>
-            {command !== null && <code dir="ltr">{escapeForDisplay(command)}</code>}
+            {command !== null && (
+              <code dir="ltr">
+                <Parts text={escapeForDisplay(command.replace("<commit>", made))} />
+              </code>
+            )}
             {detail !== null && !isAfter && (
               <span className="said">
                 {status === "error" ? <Lead text={detail} /> : detailOf(row, detail)}
@@ -606,19 +630,21 @@ function Waiting({
     <li>
       <span className="ship-commit">
         <span dir="auto">{escapeForDisplay(subject)}</span>
-        <code>{short(sha)}</code>
-        {count !== null && <span className="said">{files(count)}</span>}
-        {hasMore && (
-          <button
-            type="button"
-            aria-expanded={isOpen}
-            aria-controls={isOpen ? id : undefined}
-            aria-label={`Whole Message Of ${short(sha)}`}
-            onClick={() => setOpen(!isOpen)}
-          >
-            {isOpen ? "Close Message" : "Whole Message"}
-          </button>
-        )}
+        <span className="ship-one">
+          <code>{short(sha)}</code>
+          {count !== null && <span className="said">{files(count)}</span>}
+          {hasMore && (
+            <button
+              type="button"
+              aria-expanded={isOpen}
+              aria-controls={isOpen ? id : undefined}
+              aria-label={`Whole Message Of ${short(sha)}`}
+              onClick={() => setOpen(!isOpen)}
+            >
+              {isOpen ? "Close Message" : "Whole Message"}
+            </button>
+          )}
+        </span>
       </span>
       {isOpen && (
         <pre id={id} className="ship-words">
@@ -779,7 +805,9 @@ function Names({ changes }: { readonly changes: Changes }): React.ReactElement |
               {upstream === null && <span className="said">New There</span>}
               {/* `origin` can be made to lead elsewhere on the same host: the whole address tells. */}
               <p>
-                <code dir="ltr">{escapeForDisplay(remote)}</code>
+                <code dir="ltr">
+                  <Parts text={escapeForDisplay(remote)} />
+                </code>
               </p>
             </>
           )}
@@ -914,7 +942,19 @@ function Summary({ ship }: { readonly ship: UseShipReturn }): React.ReactElement
           </p>
         )}
       </div>
-      <CausalRecord {...{ context, contextState }} onRetry={() => void ship.retryContext()} />
+      {context?.turns.length === 0 && contextState !== "failed" ? (
+        <p className="said">
+          {context.hasUncapturedWebviewActivity
+            ? inOurWords(emptyRecordMessage(context))
+            : "No Turn Is Recorded For This Range. The Summary Is Written Without One."}
+        </p>
+      ) : (
+        <CausalRecord
+          {...{ context, contextState }}
+          said="said"
+          onRetry={() => void ship.retryContext()}
+        />
+      )}
     </details>
   );
 }
@@ -942,7 +982,14 @@ function DoorMenu({
       if (performance.now() - openedRef.current >= ARMING_DELAY_MS) entry.run();
     },
   }));
-  return <Menu label="More Ways To Ship" groups={[read]} {...{ source, onClose }} />;
+  return (
+    <Menu
+      label="More Ways To Ship"
+      groups={[read]}
+      anchor={source.parentElement}
+      {...{ source, onClose }}
+    />
+  );
 }
 
 /**

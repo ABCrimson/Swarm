@@ -501,6 +501,12 @@ it("lies over no question while it is wide", async () => {
   expect(box(".panel").bottom).toBeLessThanOrEqual(box(".dock").top + 1);
 });
 
+it.each([1015, 760])("has room for lines of code at %i px, where it lies over", async (at) => {
+  await page.viewport(at, 844);
+  await press("Panel");
+  expect(box(".panel").width).toBe(480);
+});
+
 it.each([1000, 390])(
   "has no way to be wider at %i px, where it lies over the thread",
   async (at) => {
@@ -583,6 +589,25 @@ it("cuts the folder before the name, and never a part to nothing", async () => {
     for (const [at, part] of parts.entries())
       if (whole[at] !== 0) expect(part.clientWidth).toBeGreaterThanOrEqual(14);
   }
+});
+
+it("shows at which edge its row of tabs goes on, and turns with the wheel", async () => {
+  await press("Panel");
+  const list = find('.panel [role="tablist"]');
+  const fades = () =>
+    ["--tabs-past", "--rail-more"].map((one) => getComputedStyle(list).getPropertyValue(one));
+  await frames(2);
+  expect(fades()).toEqual(["0px", "0px"]);
+  list.style.width = "120px";
+  await frames(2);
+  expect(fades()).toEqual(["0px", "16px"]);
+  list.dispatchEvent(new WheelEvent("wheel", { deltaY: 60, bubbles: true }));
+  await frames(2);
+  expect(list.scrollLeft).toBe(60);
+  expect(fades()).toEqual(["16px", "16px"]);
+  list.scrollLeft = list.scrollWidth;
+  await frames(2);
+  expect(fades()).toEqual(["16px", "0px"]);
 });
 
 it("scrolls the row of tabs where it is too narrow for them, and cuts no ring of the focus", async () => {

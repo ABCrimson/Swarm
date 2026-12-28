@@ -263,7 +263,15 @@ export function Panel({
   return (
     <aside ref={panelRef} className="panel" aria-label="Panel" data-wide={wide}>
       <PanelHead {...{ onClose, wide, onWide }}>
-        <div role="tablist" aria-label="Panel Tabs" onKeyDown={onKeyDown}>
+        <div
+          role="tablist"
+          aria-label="Panel Tabs"
+          onKeyDown={onKeyDown}
+          // A wheel turns one way, and nothing else moves by it here.
+          onWheel={({ currentTarget, deltaX, deltaY }) => {
+            if (deltaX === 0) currentTarget.scrollLeft += deltaY;
+          }}
+        >
           {PANEL_TABS.map((one) => (
             <button
               key={one}

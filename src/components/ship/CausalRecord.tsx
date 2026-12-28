@@ -53,6 +53,8 @@ interface CausalRecordProps {
   readonly context: ShipContext | null;
   readonly contextState: ShipContextState;
   readonly onRetry: () => void;
+  /** The class of what it says in words. */
+  readonly said?: string;
 }
 
 /**
@@ -73,11 +75,12 @@ export function CausalRecord({
   context,
   contextState,
   onRetry,
+  said = CAUSAL_MUTED_CLASS,
 }: CausalRecordProps): React.ReactElement {
   if (contextState === "failed") {
     return (
       <div className="flex items-center gap-2">
-        <span role="alert" className={CAUSAL_MUTED_CLASS}>
+        <span role="alert" className={said}>
           Causal Record Could Not Be Loaded.
         </span>
         <Pill interactive tone="neutral" size="sm" onClick={onRetry}>
@@ -89,14 +92,14 @@ export function CausalRecord({
 
   if (context == null) {
     return (
-      <span role="status" className={CAUSAL_MUTED_CLASS}>
+      <span role="status" className={said}>
         Loading Causal Record…
       </span>
     );
   }
 
   if (context.turns.length === 0) {
-    return <span className={CAUSAL_MUTED_CLASS}>{emptyRecordMessage(context)}</span>;
+    return <span className={said}>{emptyRecordMessage(context)}</span>;
   }
 
   const rows = causalTableRows(context.turns);
@@ -110,7 +113,7 @@ export function CausalRecord({
         </span>
         <span>{pluralize("Turn", context.turns.length)}</span>
       </div>
-      {truncationNote != null && <span className={CAUSAL_MUTED_CLASS}>{truncationNote}</span>}
+      {truncationNote != null && <span className={said}>{truncationNote}</span>}
       {rows.length > 0 && (
         <section
           aria-label="Causal Record Tool Calls"

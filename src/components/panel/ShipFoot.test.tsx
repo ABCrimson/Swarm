@@ -1188,6 +1188,7 @@ describe("while it runs", () => {
     await says("push", "running");
     expect(heading()).toHaveTextContent("Pushing To github.com");
     expect(rows()[1]).toMatch(/c0ffee1$/);
+    expect(rows()[2]).toContain("git push origin c0ffee1:refs/heads/swarm/tides");
     expect(rows()[3]).toMatch(/^Trackgit branch/);
     expect(screen.getByText("Shipping: Pushing To github.com")).toHaveAttribute("role", "status");
     await act(async () => reject(HOOK_FAILED));
@@ -1408,6 +1409,19 @@ describe("Summary For The Compare Page", () => {
     fireEvent.click(screen.getByText("Summary For The Compare Page"));
     await act(async () => {});
   };
+
+  it("says that there is no record in two sentences, as quiet as the rest", async () => {
+    await open();
+    const words = "No Turn Is Recorded For This Range. The Summary Is Written Without One.";
+    expect(screen.getByText(words)).toHaveClass("said", { exact: true });
+  });
+
+  it("speaks of a thread where its record holds nothing of it", async () => {
+    const context = { ...makeContext(id), hasUncapturedWebviewActivity: true };
+    vi.mocked(shipContext).mockResolvedValue(context);
+    await open();
+    expect(screen.getByText(/^This Thread's Activity Is Not Captured/)).toHaveClass("said");
+  });
 
   it("cannot be written where the page may not ask, and says why", async () => {
     vi.mocked(hasCapability).mockReturnValue(false);

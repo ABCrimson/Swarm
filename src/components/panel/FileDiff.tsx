@@ -287,7 +287,7 @@ export function DiffLines({
   );
 }
 
-/** What stands over the lines: what became of the file, beside them. */
+/** What stands over the lines: what became of the file, beside them, and beside the word of its row. */
 function notesOf(
   { status, previousPath, insertions, deletions }: ChangedFile,
   { mode: { from, to } }: PatchFacts,
@@ -300,13 +300,13 @@ function notesOf(
   const isEmpty = lines.length === 0 && isWhole;
   if (status === "added") {
     const isNothing = isEmpty && insertions === 0;
-    notes.push(isNothing ? "New, And Empty" : to === EXECUTABLE ? "New, Executable" : "New");
-    if (isNothing && to === EXECUTABLE) notes.push("Executable");
+    if (isNothing) notes.push("New, And Empty");
+    if (to === EXECUTABLE) notes.push(isNothing ? "Executable" : "New, Executable");
     isTold ||= isNothing;
   }
   if (status === "deleted") {
     const wasNothing = isEmpty && deletions === 0;
-    notes.push(wasNothing ? "Deleted, It Was Empty" : "Deleted");
+    if (wasNothing) notes.push("Deleted, It Was Empty");
     isTold ||= wasNothing;
   }
   if (status === "renamed" && previousPath !== null) {

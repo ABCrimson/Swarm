@@ -282,6 +282,29 @@ describe("what goes in", () => {
   });
 });
 
+describe("a commit that goes along", () => {
+  it("keeps its hash and its message together, and its lack under it", async () => {
+    const withheld = [{ path: "stations/keys.pem", reason: "Looks Like A Private Key" }];
+    const subject = "keep the station list sorted and say why its order matters to the fit";
+    const one = { sha: "f00d123", subject, message: `${subject}\n\nWhy.`, files: 12, withheld };
+    for (let width = 320; width <= 480; width += 20) {
+      show({ changes: at("s1", { unpushed: [one, { ...one, sha: "beef123" }] }) }, width);
+      const row = page.getByRole("button", { name: "Whole Message Of f00d123" }).element();
+      const hash = row.parentElement?.querySelector("code");
+      if (!hash) throw new Error("No hash");
+      expect(Math.abs(box(hash).bottom - box(row).bottom)).toBeLessThan(8);
+    }
+    const [first, second] = host.querySelectorAll<HTMLElement>("li:has(> .ship-commit)");
+    const bad = first?.querySelector(".ship-bad");
+    const words = second?.querySelector(".ship-commit");
+    if (!(first && words && bad)) throw new Error("No commits");
+    // With the 2 px that a line of it has over and under it.
+    expect(box(words).top - box(bad).bottom).toBe(8);
+    expect(box(bad).left - box(first).left).toBe(12);
+    expect(getComputedStyle(bad).borderInlineStartWidth).toBe("1px");
+  });
+});
+
 describe("the button", () => {
   const bar = () => {
     const found = ship.element().closest(".ship-bar");
@@ -314,6 +337,22 @@ describe("the button", () => {
     await settle();
     expect(box(ship.element()).top).toBe(top);
     await expect.element(ship).toHaveAttribute("aria-disabled", "false");
+  });
+
+  it.each([480, 320])("has its menu over it, from its own edge, in %i px", async (width) => {
+    show({ changes: at("s1", { hostSupportsCompare: true }) }, width);
+    body().scrollTop = body().scrollHeight;
+    await settle();
+    await userEvent.click(page.getByRole("button", { name: "More Ways To Ship" }));
+    const menu = page.getByRole("menu", { name: "More Ways To Ship" });
+    await expect.element(menu).toBeVisible();
+    await settle();
+    const [over, door, panel] = [menu.element(), ship.element(), body()].map(box);
+    if (!(over && door && panel)) throw new Error("Nothing to compare");
+    expect(over.left).toBeCloseTo(door.left, 0);
+    expect(over.bottom).toBeLessThanOrEqual(door.top);
+    expect(over.bottom).toBeGreaterThan(door.top - 8);
+    expect(over.right).toBeLessThanOrEqual(panel.right - 20);
   });
 
   it("is 44 px to press on a phone, and its field does not make the page zoom", async () => {

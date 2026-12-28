@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { NUMBER } from "#components/panel/Counts";
 import { TitleField } from "#components/shell/RailRow";
 import { type MenuAct, type ThreadAct, ThreadMenu } from "#components/shell/ThreadMenu";
+import type { MenuEntry } from "#components/ui/Menu";
 import { escapeForDisplay } from "#lib/display-escape";
 import { titled } from "#lib/recorder/marks";
 import { providerName } from "#lib/recorder/words";
@@ -148,6 +149,8 @@ export function ThreadHeader({
   const menuRef = useRef<HTMLButtonElement>(null);
   /** The button that its menu hangs on, while that is open. */
   const [source, setSource] = useState<HTMLElement | null>(null);
+  /** Whether the header had no room for its way to the ship when that menu was opened (spine.css). */
+  const [isShipOut, setShipOut] = useState(false);
   /** The thread whose title is being changed: another one that is opened meanwhile keeps its own. */
   const [renamed, setRenamed] = useState<string | null>(null);
   const isRenamed = renamed === thread.id;
@@ -160,6 +163,15 @@ export function ThreadHeader({
   const back = `Back To Threads${waiting === 0 ? "" : `, ${waiting} ${waiting === 1 ? "Needs" : "Need"} You`}`;
   const branch = thread.branch === null ? null : escapeForDisplay(thread.branch);
   const cut = branch === null || branch.length <= BRANCH_LEAST ? 0 : branch.length - BRANCH_END;
+  const ship = changes?.ship ? SHIP[changes.ship] : null;
+  const ways: MenuEntry[] = [];
+  if (isShipOut && ship?.leads) ways.push({ label: ship.words, run: () => onChanges(true) });
+  if (thread.worktreePath !== null) {
+    ways.push({
+      label: changes?.files ? `Changes, ${figuresOf(changes).shown}` : "Changes",
+      run: () => onChanges(false),
+    });
+  }
   const act = (row: ThreadRow, what: MenuAct): void => {
     if (what === "rename") setRenamed(row.id);
     else onAct(row, what);
@@ -212,7 +224,11 @@ export function ThreadHeader({
         aria-label="Thread Menu"
         aria-haspopup="menu"
         aria-expanded={source !== null}
-        onClick={({ currentTarget }) => setSource(currentTarget)}
+        onClick={({ currentTarget }) => {
+          const drawn = currentTarget.parentElement?.querySelector("[data-ship]");
+          setShipOut(drawn?.checkVisibility?.() === false);
+          setSource(currentTarget);
+        }}
         onKeyDown={(event) => {
           // The Enter that ended a change of the title is still down, and would open the menu.
           if (event.repeat && event.key === "Enter") event.preventDefault();
@@ -229,14 +245,7 @@ export function ThreadHeader({
           rows={rows}
           source={source}
           onRow={false}
-          changes={
-            thread.worktreePath === null
-              ? undefined
-              : {
-                  label: changes?.files ? `Changes, ${figuresOf(changes).shown}` : "Changes",
-                  run: () => onChanges(false),
-                }
-          }
+          ways={ways}
           onAct={act}
           onClose={() => setSource(null)}
         />
