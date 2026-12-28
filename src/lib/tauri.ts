@@ -984,7 +984,8 @@ async function shipCommand<S extends z.ZodType>(
  * `"staged"` preview covers only what is already indexed, exactly what
  * `gitStageCommit` would commit), the `canShip`/`blockers` verdict, the
  * `seal` of what a commit in `mode` would hold, and the commits that a push
- * would send now (`unpushed`). A page that shows the changes reads them after
+ * would send now (`unpushed`, and `unpushedElsewhere` for those that another
+ * branch of `origin` has). A page that shows the changes reads them after
  * it has the seal, and gives the seal back to {@link gitStageCommit}.
  */
 export async function gitShipPreflight(

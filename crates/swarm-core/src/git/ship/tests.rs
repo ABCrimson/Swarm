@@ -3722,27 +3722,175 @@ fn test_a_fetch_from_another_place_hides_no_commit() {
     }
 }
 
+/// Each branch that has commits of the push, as a page tells it.
+fn told(shown: &ShipPreflight) -> Vec<(&str, u32)> {
+    let branches = shown.unpushed_elsewhere.branches.iter();
+    branches
+        .map(|one| (one.branch.as_str(), one.commits))
+        .collect()
+}
+
 /// A ref of `origin` for another branch can be out of date, and anybody can write
-/// one. So it does not take a commit of the thread off the list.
+/// one. So it takes a commit of the thread off the list of names, but it is told
+/// whose word that is, and what the commit holds is looked through all the same.
 #[test]
 fn test_a_ref_of_another_branch_hides_no_commit_of_the_thread() {
     let (_repo, worktree, _bare, registry, id) = push_fixture("seal-ref", "swarm/seal-ref");
     git_in(&worktree, &["update-ref", "refs/remotes/origin/x", "HEAD"]);
     let shown = preflight(&registry, id, StagingMode::All).unwrap();
-    assert_eq!(waiting(&shown), [("feat: work", vec![])], "before a push");
+    assert_eq!(waiting(&shown), [], "before a push");
+    assert_eq!(told(&shown), [("origin/x", 1)]);
+    assert_eq!(shown.unpushed_elsewhere.waiting, 1);
     push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap();
     commit_a_key_and_clean_up(&worktree);
-    git_in(&worktree, &["update-ref", "refs/remotes/origin/x", "HEAD"]);
+    let key = git_in(&worktree, &["rev-parse", "HEAD^"]).stdout_trimmed();
+
+    // Also as the name that stands for another ref.
+    for (name, args) in [
+        ("origin/x", ["update-ref", "refs/remotes/origin/x", "HEAD"]),
+        (
+            "origin/HEAD",
+            [
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/heads/swarm/seal-ref",
+            ],
+        ),
+    ] {
+        git_in(&worktree, &args);
+        let shown = preflight(&registry, id, StagingMode::All).unwrap();
+        assert_eq!(waiting(&shown), []);
+        assert_eq!(told(&shown), [(name, 2)]);
+        let there = &shown.unpushed_elsewhere;
+        assert!(there.all_read && there.waiting == 2);
+        let [bad] = &there.withheld[..] else {
+            panic!("{there:?}")
+        };
+        assert_eq!((&bad.sha, bad.subject.as_str()), (&key, "holds a key"));
+        assert_eq!(bad.branch.as_deref(), Some(name));
+        assert_eq!(skipped_paths(&bad.files), [".env"]);
+        git_in(&worktree, &["update-ref", "-d", "refs/remotes/origin/x"]);
+    }
+}
+
+/// Nobody reads by name what a merge of another branch took over, however much it
+/// is. It is told by branch and number, and holds nothing.
+#[test]
+fn test_a_merge_of_another_branch_is_told_by_its_number() {
+    let (repo, worktree, _bare, registry, id) = push_fixture("seal-taken", "swarm/seal-taken");
+    repo.git(&["checkout", "-q", "-b", "develop"]);
+    for n in 0..60 {
+        repo.git(&["commit", "-q", "--allow-empty", "-m", &format!("d{n}")]);
+    }
+    repo.git(&["push", "-q", "origin", "develop"]);
+    repo.git(&["checkout", "-q", "-b", "of-it"]);
+    repo.git(&["commit", "-q", "--allow-empty", "-m", "beside it"]);
+    repo.git(&["push", "-q", "origin", "of-it"]);
+    let from = |branch: &str| git_in(&worktree, &["merge", "-q", "-m", branch, branch]);
+    from("origin/develop");
+    for is_pushed in [false, true] {
+        let shown = preflight(&registry, id, StagingMode::All).unwrap();
+        let mut own = waiting(&shown);
+        if !is_pushed {
+            assert_eq!(own.pop(), Some(("feat: work", vec![])));
+        }
+        assert_eq!(own, [("origin/develop", vec![])]);
+        assert!(!shown.unpushed_more);
+        // Of two with as many the one that has nothing else comes first.
+        assert_eq!(told(&shown), [("origin/develop", 60), ("origin/of-it", 60)]);
+        let there = &shown.unpushed_elsewhere;
+        assert_eq!((there.waiting, there.more_branches), (60, 0));
+        assert!(there.all_read && there.withheld.is_empty());
+        if !is_pushed {
+            let first = git_in(&worktree, &["rev-parse", "HEAD^1"]).stdout_trimmed();
+            let target = "HEAD^1:refs/heads/swarm/seal-taken";
+            git_in(&worktree, &["push", "-q", "origin", target]);
+            assert_eq!(
+                git_in(&worktree, &["rev-parse", "origin/swarm/seal-taken"]).stdout_trimmed(),
+                first
+            );
+        }
+    }
+
+    // A credential in it holds the push, by its commit and its branch.
+    repo.git(&["checkout", "-q", "develop"]);
+    commit_a_key_and_clean_up(repo.root());
+    repo.git(&["push", "-q", "origin", "develop"]);
+    from("origin/develop");
     let shown = preflight(&registry, id, StagingMode::All).unwrap();
+    assert_eq!(told(&shown), [("origin/develop", 62), ("origin/of-it", 60)]);
+    let [bad] = &shown.unpushed_elsewhere.withheld[..] else {
+        panic!("{:?}", shown.unpushed_elsewhere)
+    };
     assert_eq!(
-        waiting(&shown),
-        [("clean", vec![]), ("holds a key", vec![".env"])]
+        (bad.subject.as_str(), bad.branch.as_deref()),
+        ("holds a key", Some("origin/develop"))
     );
-    assert!(!shown.unpushed_more);
+
+    // A push sends all of them, and then none waits.
+    push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap();
+    let shown = preflight(&registry, id, StagingMode::All).unwrap();
+    assert_eq!(waiting(&shown), []);
+    assert_eq!(told(&shown), []);
+    assert_eq!(shown.unpushed_elsewhere.withheld, []);
+}
+
+/// The look has an end, and says when it came before the last commit.
+#[test]
+fn test_more_commits_of_another_branch_than_are_looked_through_are_told() {
+    let (_repo, worktree, _bare, registry, id) = push_fixture("seal-end", "swarm/seal-end");
+    let head = repo::head_sha(&worktree).unwrap();
+    let who = "committer a <a@example.com> 1700000000 +0000\ndata 0\n";
+    let first = format!("commit refs/remotes/origin/develop\n{who}from {head}\n\n");
+    let other = format!("commit refs/remotes/origin/develop\n{who}\n");
+    let import = |commits: String| {
+        let import = ["fast-import", "--quiet"];
+        let args = crate::git::cli::args_in(&worktree, &import);
+        let ran = crate::git::cli::run_with_stdin(&args, commits.as_bytes(), READ_TIMEOUT);
+        assert!(ran.unwrap().success());
+        git_in(&worktree, &["merge", "-q", "--ff-only", "origin/develop"]);
+        preflight(&registry, id, StagingMode::All).unwrap()
+    };
+    let shown = import(first + &other.repeat(9_998));
+    assert_eq!(told(&shown), [("origin/develop", 10_000)]);
+    assert!(shown.unpushed_elsewhere.all_read);
+    let shown = import(format!(
+        "commit refs/remotes/origin/develop\n{who}from refs/remotes/origin/develop^0\n\n"
+    ));
+    assert_eq!(told(&shown), [("origin/develop", 10_000)]);
+    assert!(!shown.unpushed_elsewhere.all_read);
+}
+
+/// Of a commit whose trees this clone does not have nobody can say what it holds,
+/// so not all were looked through.
+#[test]
+fn test_a_commit_of_another_branch_without_its_trees_is_not_looked_through() {
+    let (repo, worktree, _bare, registry, id) =
+        push_fixture("seal-treeless", "swarm/seal-treeless");
+    write_file(repo.root(), "d/f.txt", "there\n");
+    repo.git(&["checkout", "-q", "-b", "develop"]);
+    repo.git(&["add", "d"]);
+    repo.git(&["commit", "-qm", "theirs"]);
+    repo.git(&["push", "-q", "origin", "develop"]);
+    git_in(&worktree, &["merge", "-q", "-m", "take", "origin/develop"]);
+    let tree = git_in(&worktree, &["rev-parse", "origin/develop^{tree}"]).stdout_trimmed();
+    let object = repo
+        .root()
+        .join(".git/objects")
+        .join(&tree[..2])
+        .join(&tree[2..]);
+    let mut permissions = std::fs::metadata(&object).unwrap().permissions();
+    #[expect(clippy::permissions_set_readonly_false, reason = "a file of this test")]
+    permissions.set_readonly(false);
+    std::fs::set_permissions(&object, permissions).unwrap();
+    std::fs::remove_file(&object).unwrap();
+    let shown = preflight(&registry, id, StagingMode::All).unwrap();
+    assert_eq!(told(&shown), [("origin/develop", 1)]);
+    assert!(!shown.unpushed_elsewhere.all_read);
 }
 
 /// What the thread took over from the base branch waits for nobody, however far
-/// `ahead` counts it.
+/// `ahead` counts it. It is told, because the push takes it along.
 #[test]
 fn test_what_the_base_branch_has_does_not_wait() {
     let (repo, worktree, _bare, registry, id) = push_fixture("seal-merge", "swarm/seal-main");
@@ -3757,6 +3905,8 @@ fn test_what_the_base_branch_has_does_not_wait() {
     assert_eq!(shown.ahead, 4);
     assert_eq!(waiting(&shown), [("take over", vec![])]);
     assert!(!shown.unpushed_more);
+    assert_eq!(told(&shown), [("origin/main", 3)]);
+    assert_eq!(shown.unpushed_elsewhere.waiting, 0);
 }
 
 /// A clone without trees gets one from `origin` when it is asked for. A look at

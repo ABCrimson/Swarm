@@ -331,6 +331,29 @@ const UnpushedCommitSchema = z.object({
 /** A commit that a push would send. */
 export type UnpushedCommit = z.infer<typeof UnpushedCommitSchema>;
 
+/** Zod schema for the commits of a push that another branch of `origin` has. */
+const UnpushedElsewhereSchema = z.object({
+  /** At most 50, those with the most first; the base branch before them. */
+  branches: z.array(z.object({ branch: z.string(), commits: z.int() })),
+  moreBranches: z.int(),
+  /** Those that the base branch lacks, each counted once. */
+  waiting: z.int(),
+  /** The newest 50 with a file that the deny list would have kept out. */
+  withheld: z.array(
+    z.object({
+      sha: z.string(),
+      subject: z.string(),
+      branch: z.string().nullable(),
+      files: z.array(SkippedFileSchema),
+    }),
+  ),
+  /** Whether every one of them was looked through for such files. */
+  allRead: z.boolean(),
+});
+
+/** The commits of a push that another branch of `origin` has, by this clone's word. */
+export type UnpushedElsewhere = z.infer<typeof UnpushedElsewhereSchema>;
+
 /** Zod schema for the full `git_ship_preflight` response. */
 export const ShipPreflightSchema = z.object({
   workerId: z.uuid(),
@@ -357,10 +380,12 @@ export const ShipPreflightSchema = z.object({
   seal: z.string().optional(),
   /** What the commit takes away although the deny list names it. */
   gone: z.array(z.string()).optional(),
-  /** The newest commits that a push would send. */
+  /** The newest commits that a push would send and no branch of `origin` has. */
   unpushed: z.array(UnpushedCommitSchema).optional(),
   /** Whether more than those wait. */
   unpushedMore: z.boolean().optional(),
+  /** What a push would send beside those. */
+  unpushedElsewhere: UnpushedElsewhereSchema.optional(),
 });
 
 /** Ship preflight state for a worker's worktree. */

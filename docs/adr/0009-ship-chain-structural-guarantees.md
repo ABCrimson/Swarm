@@ -80,9 +80,13 @@ hold because the code cannot express the unsafe thing:
 - The deny list governs what SWARM commits. Commits the agent made itself are pushed as they are. They are
   listed in the preflight (`unpushed`) with what the deny list finds in each, also in one whose file a later
   commit took away, so that the page need not offer a push that sends a credential; the command itself does not refuse it.
-  What `origin` has is what this repository last heard. A ref of another branch hides no commit of the thread, and
-  when a push goes to another repository than a fetch, the refs of `origin` hide nothing. A wrong ref for the
-  branch itself or for the base branch is believed, because nobody is asked.
+  What `origin` has is what this repository last heard, because nobody is asked. A commit that another branch has
+  by that word is not listed by name: a merge of `origin/develop` would bury the thread's own work under what
+  others did. It is told by its branch and their number, which holds nothing. But whoever works in the clone can
+  write a ref, so what those commits hold is looked through too, for up to 10,000 commits and one minute, and a
+  page holds the push for a file that looks like a credential, and when not all were looked through. When a push
+  goes to another repository than a fetch, the refs of `origin` count for nothing. A wrong ref for the branch
+  itself or for the base branch is believed.
 - A process that stages a file between the final check and `git commit` is not stopped. With a seal it is told
   afterwards: `asShown` is `false`, so that a page shows the commit before it pushes it.
 - The preflight asks the repository itself, before anybody presses a button. So git starts the programs there that

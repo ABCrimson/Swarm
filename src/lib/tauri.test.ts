@@ -314,6 +314,13 @@ describe("gitShipPreflight", () => {
         gone: [".env"],
         unpushed: [waiting],
         unpushedMore: false,
+        unpushedElsewhere: {
+          branches: [{ branch: "origin/develop", commits: 63 }],
+          moreBranches: 0,
+          waiting: 63,
+          withheld: [{ sha, subject: "feat: x", branch: "origin/develop", files: withheld }],
+          allRead: true,
+        },
       },
     ],
     [

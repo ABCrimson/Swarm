@@ -66,6 +66,7 @@
 
 mod commit;
 mod deny;
+mod elsewhere;
 mod error;
 mod preflight;
 mod push;
@@ -80,6 +81,7 @@ use std::time::Duration;
 pub use self::commit::{CommitOutcome, CommitRequest, StagingMode, stage_and_commit};
 pub use self::deny::SkippedFile;
 pub(in crate::git) use self::deny::{MAX_STAGED_FILE_BYTES, withheld};
+pub use self::elsewhere::{BranchHas, Elsewhere, WithheldElsewhere};
 use self::error::app_error_output;
 pub use self::error::{ShipError, ShipErrorKind, ShipRemedy};
 pub use self::preflight::{ShipPreflight, preflight};

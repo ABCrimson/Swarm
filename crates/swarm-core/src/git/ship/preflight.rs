@@ -9,7 +9,8 @@ use uuid::Uuid;
 
 use super::commit::{StagingMode, deletions, size_basis, staging_candidates};
 use super::deny::{self, SkippedFile};
-use super::seal::{self, Has, Seal, UnpushedCommit};
+use super::elsewhere::Elsewhere;
+use super::seal::{self, Has, Seal, Unpushed, UnpushedCommit};
 use super::status::{self, DiffStat, NUMSTAT_ARGS, StatusSnapshot};
 use super::{
     NOT_A_WORKTREE, PRIMARY_CHECKOUT, ShipError, git, is_protected_branch, many_push_urls,
@@ -76,12 +77,15 @@ pub struct ShipPreflight {
     /// name (`git rm --cached .env`, the old name of a file that was renamed into
     /// one that is skipped).
     pub gone: Vec<String>,
-    /// The newest commits that a push would send, also those older than the
-    /// worktree. When `origin` is pushed to another repository than it is fetched
+    /// The newest commits that a push would send and that no branch of `origin` has,
+    /// also those older than the worktree. When `origin` is pushed to another repository than it is fetched
     /// from, they are all that `HEAD` has.
     pub unpushed: Vec<UnpushedCommit>,
-    /// Whether more wait.
+    /// Whether more of them wait.
     pub unpushed_more: bool,
+    /// The commits that a push would send beside those, because another branch of
+    /// `origin` has them and the thread's own does not.
+    pub unpushed_elsewhere: Elsewhere,
 }
 
 /// Computes the ship preflight for `id`, evaluated for staging `mode`
@@ -226,7 +230,7 @@ pub fn preflight(
         .map(|&path| path.to_owned())
         .collect();
     let seal = Seal::take(wt, &snapshot, mode, &sealed)?.to_string();
-    let (unpushed, unpushed_more) = match &snapshot.oid {
+    let waiting = match &snapshot.oid {
         Some(oid) => {
             // The refs of `origin` tell of the place that is fetched from.
             let fetched = git(wt, &["remote", "get-url", "origin"], READ_TIMEOUT)?;
@@ -245,7 +249,11 @@ pub fn preflight(
             };
             seal::unpushed(wt, oid, &has)?
         }
-        None => (Vec::new(), false),
+        None => Unpushed {
+            commits: Vec::new(),
+            more: false,
+            elsewhere: Elsewhere::nothing(),
+        },
     };
 
     Ok(ShipPreflight {
@@ -268,8 +276,9 @@ pub fn preflight(
         head_sha: snapshot.oid,
         seal,
         gone,
-        unpushed,
-        unpushed_more,
+        unpushed: waiting.commits,
+        unpushed_more: waiting.more,
+        unpushed_elsewhere: waiting.elsewhere,
     })
 }
 

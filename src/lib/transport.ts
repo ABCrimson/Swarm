@@ -268,8 +268,9 @@ export const RPC_DEADLINE_MARGIN_MS = 30_000;
  *   `StatusSnapshot::read`; `ahead_since_base`'s `rev-list --count`;
  *   `deny::partition`'s look at the names with a `~`, `ls-files --stage` and
  *   `cat-file --batch-check`; `preview_diff_stat`'s two `diff --numstat`; the
- *   seal's `ls-files --stage`, `check-attr` and reading of the files; two times
- *   `log` and one `diff-tree` for what waits to be pushed) and 9 reads (`repo::locate` twice,
+ *   seal's `ls-files --stage`, `check-attr` and reading of the files; `log` and
+ *   `diff-tree` for the commits that wait to be pushed, and one budget for all
+ *   that is asked of those that another branch has, `elsewhere`) and 9 reads (`repo::locate` twice,
  *   `--version`, the status' `config` and `sparse-checkout check-rules`,
  *   `resolve_base_branch`'s two queries, `push_urls`,
  *   `remote get-url`; `READ_TIMEOUT` each) = 15 × 60 s + 9 × 15 s. The two index-blob scans run

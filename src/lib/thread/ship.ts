@@ -4,7 +4,7 @@
 
 import { shippableCandidatePaths } from "#lib/ship-message";
 import { rpcDeadlineMs } from "#lib/transport";
-import type { ShipPreflight, StagingMode } from "#store/types";
+import type { ShipPreflight, StagingMode, UnpushedElsewhere } from "#store/types";
 
 /** The last thing a ship said it was doing. */
 export interface ShipStep {
@@ -113,8 +113,39 @@ export function isAllShipped(stand: ShipStand, preflight: ShipPreflight | null):
 
 /** Whether there is a file to commit or a commit to push. */
 function hasMore(preflight: ShipPreflight): boolean {
-  const waiting = preflight.unpushed?.length ?? preflight.ahead;
-  return commitPaths(preflight, "all").length > 0 || waiting > 0;
+  return commitPaths(preflight, "all").length > 0 || waiting(preflight) > 0;
+}
+
+/** How many commits wait. What the thread took over from its base branch waits for nobody. */
+function waiting({ unpushed, unpushedElsewhere, ahead }: ShipPreflight): number {
+  return unpushed === undefined ? ahead : unpushed.length + (unpushedElsewhere?.waiting ?? 0);
+}
+
+/**
+ * The commits of a push that are not listed by name, in a line for each branch
+ * that has them. That it has them is the word of the clone and not of `origin`.
+ */
+export function elsewhereLines({ branches, moreBranches }: UnpushedElsewhere): readonly string[] {
+  const lines = branches.map(
+    ({ branch, commits }) =>
+      `${commits} ${commits === 1 ? "Commit" : "Commits"} That ${branch} Has`,
+  );
+  if (moreBranches === 0) return lines;
+  const rest = moreBranches === 1 ? "1 More Branch Has" : `${moreBranches} More Branches Have`;
+  return [...lines, `${rest} Some Of Them`];
+}
+
+/** Why commits that another branch has hold a push: never their number, only what is in them. */
+function whyNotElsewhere({ withheld, allRead }: UnpushedElsewhere): string | null {
+  const [bad] = withheld;
+  const file = bad?.files[0];
+  if (bad !== undefined && file !== undefined) {
+    const from = bad.branch === null ? "Another Branch" : bad.branch;
+    return `Commit ${bad.sha.slice(0, 7)}, Which ${from} Has, Holds \`${file.path}\`: ${file.reason}. If It May Go Out, Push It By Hand.`;
+  }
+  return allRead
+    ? null
+    : "Not All Commits That Other Branches Have Were Looked Through For Credentials. Look At Them And Push By Hand.";
 }
 
 /**
@@ -125,9 +156,12 @@ export function stillTrue(stand: ShipStand, preflight: ShipPreflight): ShipStand
   if (stand.kind === "none" || stand.kind === "awaiting") return stand;
   const { ship } = stand;
   if (isAllShipped(stand, preflight)) return { kind: "shipped", ship };
-  const { unpushed, unpushedMore } = preflight;
+  const { unpushed, unpushedMore, unpushedElsewhere } = preflight;
   // A commit that `origin` has did arrive, whoever sent it. A list that was cut does not say so.
-  const waits = unpushedMore === true || (unpushed?.some(({ sha }) => sha === ship.sha) ?? true);
+  // One that only another branch has did not get to its own.
+  const isElsewhere = preflight.headSha === ship.sha && (unpushedElsewhere?.waiting ?? 0) > 0;
+  const isListed = unpushed?.some(({ sha }) => sha === ship.sha) ?? true;
+  const waits = unpushedMore === true || isElsewhere || isListed;
   const holds = {
     shipped: false,
     failed: hasMore(preflight),
@@ -162,7 +196,7 @@ export function whyNot(
 ): string | null {
   if (screen.error !== null) return "What Would Be Sent Could Not Be Read. Read It Again.";
   if (preflight === null) return "Reading What Would Be Sent";
-  const { seal, blockers, unpushed, unpushedMore, ahead } = preflight;
+  const { seal, blockers, unpushed, unpushedMore, unpushedElsewhere, ahead } = preflight;
   if (seal === undefined || seal === null) {
     return "This Server Cannot Promise That What You Read Is What It Sends. Update It First.";
   }
@@ -172,16 +206,20 @@ export function whyNot(
     if (unpushed === undefined)
       return "This Server Does Not Say Which Commits Wait. Update It First.";
     if (unpushed.some(({ withheld }) => withheld.length > 0)) {
-      return "An Earlier Commit Holds A File That Looks Like A Credential.";
+      return "An Earlier Commit Holds A File That Looks Like A Credential. If It May Go Out, Push It By Hand.";
     }
     if (unpushed.some(({ files }) => files === null)) {
       return "This Clone Does Not Have The Files Of An Earlier Commit, So Nobody Can Look Into It. Push It By Hand.";
     }
-    if (unpushedMore === true) return "More Commits Are Waiting Than Can Be Shown Here.";
+    if (unpushedMore === true) {
+      return "More Commits Are Waiting Than Can Be Shown Here. Push Them By Hand.";
+    }
+    const elsewhere = unpushedElsewhere && whyNotElsewhere(unpushedElsewhere);
+    if (elsewhere) return elsewhere;
   }
-  // `ahead` counts from the upstream or from where the thread began, `unpushed`
-  // what `origin` lacks: a push without a commit needs both.
-  const waits = pushes && ahead > 0 && (unpushed?.length ?? 0) > 0;
+  // `ahead` counts from the upstream or from where the thread began, the others
+  // what the branch on `origin` lacks: a push without a commit needs both.
+  const waits = pushes && ahead > 0 && waiting(preflight) > 0;
   if (candidates === 0 && !waits) {
     return mode === "staged" ? "Nothing Is Staged." : "Nothing Changed Since The Last Commit.";
   }

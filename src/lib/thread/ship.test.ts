@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   commitPaths,
+  elsewhereLines,
   isAllShipped,
   longestStep,
   type OnScreen,
@@ -176,6 +177,29 @@ describe("whyNot", () => {
     expect(why(waiting, seen, "", 0, false)).toBe("Nothing Changed Since The Last Commit.");
   });
 
+  it("holds what another branch has for what is in it, and never for its number", () => {
+    const branches = [{ branch: "origin/develop", commits: 63 }];
+    const there = { branches, moreBranches: 0, waiting: 63, withheld: [], allRead: true };
+    expect(why({ unpushedElsewhere: there })).toBeNull();
+    expect(why({ ahead: 63, unpushedElsewhere: there }, seen, "", 0)).toBeNull();
+    // Of what the base branch has nothing waits.
+    expect(why({ ahead: 63, unpushedElsewhere: { ...there, waiting: 0 } }, seen, "", 0)).toBe(
+      "Nothing Changed Since The Last Commit.",
+    );
+    const bad = { sha: "0123456789", subject: "wip", branch: "origin/develop", files: [ENV] };
+    const held = { ...there, withheld: [bad] };
+    expect(why({ unpushedElsewhere: held })).toBe(
+      "Commit 0123456, Which origin/develop Has, Holds `.env`: Looks Like A Credential. If It May Go Out, Push It By Hand.",
+    );
+    const nameless = { ...there, withheld: [{ ...bad, branch: null }] };
+    expect(why({ unpushedElsewhere: nameless })).toMatch(
+      /^Commit 0123456, Which Another Branch Has/,
+    );
+    const cut = { ...there, allRead: false };
+    expect(why({ unpushedElsewhere: cut })).toMatch(/^Not All Commits That Other Branches Have/);
+    expect(why({ unpushedElsewhere: held }, seen, "fix", 1, false)).toBeNull();
+  });
+
   it("holds without a seal, a message or anything to send", () => {
     const { seal: _, ...old } = preflight();
     expect(whyNot(old, "all", "fix", seen, 1, true)).toMatch(/^This Server Cannot Promise/);
@@ -186,6 +210,22 @@ describe("whyNot", () => {
     // Ahead of its base, and `origin` has them all under another name.
     expect(why({ ahead: 2 }, seen, "", 0)).toBe("Nothing Changed Since The Last Commit.");
     expect(why({ blockers: ["No `origin` Remote."] })).toBe("No `origin` Remote.");
+  });
+});
+
+describe("elsewhereLines", () => {
+  it("tells the commits of each branch by its name and their number", () => {
+    const branches = [
+      { branch: "origin/develop", commits: 63 },
+      { branch: "origin/x", commits: 1 },
+    ];
+    const there = { branches, moreBranches: 0, waiting: 63, withheld: [], allRead: true };
+    const lines = ["63 Commits That origin/develop Has", "1 Commit That origin/x Has"];
+    expect(elsewhereLines(there)).toEqual(lines);
+    expect(elsewhereLines({ ...there, moreBranches: 1 })[2]).toBe("1 More Branch Has Some Of Them");
+    expect(elsewhereLines({ ...there, moreBranches: 2 })[2]).toBe(
+      "2 More Branches Have Some Of Them",
+    );
   });
 });
 
@@ -236,6 +276,14 @@ describe("stillTrue", () => {
     expect(now(ship({ sha: "h1" }), { unpushed: [] })).toBe("none");
     // Nobody knows which commit it was.
     expect(now(ship(), { unpushed: [] })).toBe("unknown");
+  });
+
+  it("does not say that a commit arrived that only another branch has", () => {
+    const stopped = ship({ sha: "h1", step: { name: "commit", status: "ok", at: 1000 } });
+    const branches = [{ branch: "origin/x", commits: 1 }];
+    const there = { branches, moreBranches: 0, waiting: 1, withheld: [], allRead: true };
+    expect(now(stopped, { unpushedElsewhere: there })).toBe("stopped");
+    expect(now(stopped, { headSha: "h2", unpushedElsewhere: there })).toBe("none");
   });
 
   it("does not say that a commit arrived when the list of those that wait was cut before it", () => {

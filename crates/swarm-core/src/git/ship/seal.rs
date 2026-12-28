@@ -31,6 +31,7 @@ use sha2::{Digest, Sha256};
 
 use super::commit::StagingMode;
 use super::deny::{self, SkippedFile};
+use super::elsewhere::{Elsewhere, elsewhere};
 use super::push::is_object_id;
 use super::status::StatusSnapshot;
 use super::{ShipError, ShipErrorKind, git, reads};
@@ -543,105 +544,113 @@ pub struct UnpushedCommit {
 }
 
 /// As many commits as a person reads before pressing a button.
-const MAX_UNPUSHED: usize = 50;
+pub(super) const MAX_UNPUSHED: usize = 50;
 
-/// What this repository may leave out of the list of [`unpushed`], because the
-/// place that a push goes to has it.
+/// What a push would send, by what this repository last heard of `origin`.
+pub(super) struct Unpushed {
+    /// The newest [`MAX_UNPUSHED`] commits that no ref of `origin` has.
+    pub(super) commits: Vec<UnpushedCommit>,
+    /// Whether there are more of them.
+    pub(super) more: bool,
+    /// Those that another branch has.
+    pub(super) elsewhere: Elsewhere,
+}
+
+/// What is known of the place that a push goes to.
 pub(super) enum Has<'a> {
-    /// What the refs of `origin` say, but those of other branches are not taken
-    /// for a commit of the thread: they can be out of date or written by hand.
+    /// What the refs of `origin` say.
     Origin {
         /// The commit the thread began at.
         base_commit: &'a str,
         /// The branch it pushes, and the one that it is compared with.
         branches: [&'a str; 2],
     },
-    /// Nothing is known of it: `origin` is fetched from another place.
+    /// Nothing: `origin` is fetched from another place.
     Unknown,
 }
 
-/// The newest [`MAX_UNPUSHED`] commits of `head` that the place of the push does
-/// not have, and whether there are more. By what this repository last heard of
-/// `origin`: nobody is asked, also not for the files of a commit in a clone
-/// that left them behind.
-pub(super) fn unpushed(
-    worktree: &Path,
-    head: &str,
-    has: &Has<'_>,
-) -> Result<(Vec<UnpushedCommit>, bool), AppError> {
-    let (mut commits, mut more) = match has {
-        Has::Unknown => log(worktree, &[head])?,
+/// The commits of `head` that the place of the push does not have. Nobody is asked,
+/// also not for the files of a commit in a clone that left them behind.
+pub(super) fn unpushed(worktree: &Path, head: &str, has: &Has<'_>) -> Result<Unpushed, AppError> {
+    let (commits, more, elsewhere) = match *has {
+        Has::Unknown => {
+            let (commits, more) = log(worktree, &[head])?;
+            (commits, more, Elsewhere::nothing())
+        }
         Has::Origin {
             base_commit,
             branches,
         } => {
-            let [own, base] = branches.map(|branch| format!("refs/remotes/origin/{branch}"));
-            // Of a ref that is not there nothing is left out.
-            let of_thread = ["--ignore-missing", head, "--not", base_commit, &own, &base];
-            let (mut commits, more) = log(worktree, &of_thread)?;
-            let (older, more_older) = log(worktree, &[head, "--not", "--remotes=origin"])?;
-            let known: HashSet<String> = commits.iter().map(|(sha, ..)| sha.clone()).collect();
-            commits.extend(older.into_iter().filter(|(sha, ..)| !known.contains(sha)));
-            (commits, more || more_older)
+            let (commits, more) = log(worktree, &[head, "--not", "--remotes=origin"])?;
+            let elsewhere = elsewhere(worktree, head, base_commit, branches)?;
+            (commits, more, elsewhere)
         }
     };
-    more |= commits.len() > MAX_UNPUSHED;
-    commits.truncate(MAX_UNPUSHED);
+    let commits = look_into(worktree, commits)?;
+    Ok(Unpushed {
+        commits,
+        more,
+        elsewhere,
+    })
+}
+
+/// Asks for the files of each commit whose id is on standard input.
+pub(super) const FILES_OF_COMMITS: [&str; 10] = [
+    "diff-tree",
+    "--stdin",
+    // Also one without a file: what is not printed is not known.
+    "--always",
+    "-r",
+    "-z",
+    "--name-status",
+    "--root",
+    "-c",
+    "--no-renames",
+    "--ignore-submodules=none",
+];
+
+/// The files that a commit holds and that the deny list would have kept out.
+pub(super) fn withheld_of(files: &BTreeMap<String, bool>) -> Vec<SkippedFile> {
+    let kept = files.iter().filter(|&(_, &kept)| kept);
+    kept.filter_map(|(path, _)| {
+        deny::withheld(path, false, None).map(|reason| SkippedFile {
+            path: path.clone(),
+            reason: reason.to_owned(),
+        })
+    })
+    .collect()
+}
+
+/// `commits` with what they hold.
+fn look_into(worktree: &Path, commits: Vec<Said>) -> Result<Vec<UnpushedCommit>, AppError> {
     if commits.is_empty() {
-        return Ok((Vec::new(), false));
+        return Ok(Vec::new());
     }
     let asked: Vec<&str> = commits
         .iter()
         .flat_map(|(sha, ..)| [sha.as_str(), "\n"])
         .collect();
     let tree = run_with_env(
-        &reads(
-            worktree,
-            &[
-                "diff-tree",
-                "--stdin",
-                // Also one without a file: what is not printed is not known.
-                "--always",
-                "-r",
-                "-z",
-                "--name-status",
-                "--root",
-                "-c",
-                "--no-renames",
-                "--ignore-submodules=none",
-            ],
-        ),
+        &reads(worktree, &FILES_OF_COMMITS),
         &no_fetch(),
         Some(asked.concat().as_bytes()),
         SCAN_TIMEOUT,
     )?;
     // It stops at the first commit whose trees are not here.
     let files = files_by_commit(&tree.stdout);
-    let commits = commits
+    Ok(commits
         .into_iter()
         .map(|(sha, subject, message)| {
             let own = files.get(&sha);
-            let withheld = own
-                .into_iter()
-                .flatten()
-                .filter(|&(_, &kept)| kept)
-                .filter_map(|(path, _)| {
-                    deny::withheld(path, false, None).map(|reason| SkippedFile {
-                        path: path.clone(),
-                        reason: reason.to_owned(),
-                    })
-                })
-                .collect();
             UnpushedCommit {
                 files: own.map(|all| u32::try_from(all.len()).unwrap_or(u32::MAX)),
                 subject: crate::redact::sanitize(&subject),
                 message: crate::redact::sanitize(message.trim_end()),
-                withheld,
+                withheld: own.map(withheld_of).unwrap_or_default(),
                 sha,
             }
         })
-        .collect();
-    Ok((commits, more))
+        .collect())
 }
 
 /// The id, the subject and the message of a commit.
@@ -685,9 +694,9 @@ fn log(worktree: &Path, range: &[&str]) -> Result<(Vec<Said>, bool), AppError> {
 /// whether the commit holds it. A status (one letter, in a merge one for each
 /// parent) is always followed by its path, so an object id that stands where a
 /// status is due is a commit, and a file may be named like one. Of a merge git
-/// names what neither parent has: the rest is in the commits it merged, which
-/// `origin` has or this list names.
-fn files_by_commit(raw: &[u8]) -> BTreeMap<String, BTreeMap<String, bool>> {
+/// names what neither parent has: the rest is in the commits it merged, which are
+/// looked into by themselves.
+pub(super) fn files_by_commit(raw: &[u8]) -> BTreeMap<String, BTreeMap<String, bool>> {
     let mut all: BTreeMap<String, BTreeMap<String, bool>> = BTreeMap::new();
     let mut commit: Option<String> = None;
     let mut fields = raw
