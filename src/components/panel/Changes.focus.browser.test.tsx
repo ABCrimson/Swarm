@@ -361,6 +361,8 @@ describe("after a press", () => {
     if (part === undefined || view === undefined) return false;
     return part.top >= view.top && part.bottom <= view.bottom;
   };
+  /** WebKit scrolls to what was focused by a timer of its own. */
+  const revealed = () => new Promise((done) => setTimeout(done, 300));
   /** The agent takes this file back. */
   const takes = async (name: string): Promise<void> => {
     show({ changes: { list: listOf(...NAMES.filter((one) => one !== name)) } });
@@ -369,10 +371,13 @@ describe("after a press", () => {
 
   it("moves nobody who has gone on by the wheel since", async () => {
     show({ changes: { list: listOf(...NAMES) } });
-    await userEvent.click(rowOf("f1.py"));
+    const row = rowOf("f1.py").element();
+    await userEvent.click(row);
+    await revealed();
     const view = scroller();
     view.scrollTop = view.scrollHeight;
     await settle();
+    expect(isSeen(row)).toBe(false);
     await takes("f1.py");
     expect(focused()).toEqual(IN_PANEL);
     expect(view.scrollTop).toBeGreaterThan(0);
@@ -383,7 +388,7 @@ describe("after a press", () => {
     show({ changes: { list: listOf(...NAMES) } });
     const row = rowOf("f20.py").element();
     if (row instanceof HTMLElement) row.focus();
-    await settle();
+    await revealed();
     expect(scroller().scrollTop).toBeGreaterThan(0);
     await takes("f20.py");
     expect(focused()).toBe("Whole Thread");
@@ -394,8 +399,7 @@ describe("after a press", () => {
     show({ changes: { list: listOf(...NAMES) } });
     await armed();
     main.element().focus();
-    // WebKit scrolls to what was focused a moment later.
-    await new Promise((done) => setTimeout(done, 300));
+    await revealed();
     scroller().scrollTop = 0;
     await settle();
     // Whatever moves answers nothing for a while.
