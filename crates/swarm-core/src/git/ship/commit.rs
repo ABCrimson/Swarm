@@ -491,7 +491,7 @@ fn still_staged(paths: &[&str]) -> ShipError {
 /// 6. `git commit`, hooks and all. With `expected_seal` the commit is then
 ///    compared with that tree: [`CommitOutcome::as_shown`].
 ///
-/// With `expected_seal` a refusal leaves the index as it was ([`Undo`]). Without
+/// With `expected_seal` a refusal leaves the index as it was (`undo`). Without
 /// one, from an older client, what steps 3 and 4 did to it stays.
 ///
 /// `on_staged` is called at most once, with the number of skipped files,

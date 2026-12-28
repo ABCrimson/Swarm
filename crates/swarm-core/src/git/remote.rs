@@ -215,7 +215,7 @@ const SERVICES: [Service; 4] = [
 
 /// Whether two addresses are certainly one repository: they are alike in scheme,
 /// user of ssh, host, port and whole path, after what git itself makes no
-/// difference of, or they are the two addresses that one of [`SERVICES`] publishes
+/// difference of, or they are the two addresses that one of `SERVICES` publishes
 /// for it. Whatever cannot be read is no: that costs a longer list of commits,
 /// where a wrong yes would hide one.
 #[must_use = "comparing has no side effects"]
