@@ -1,5 +1,6 @@
 // What becomes of an act on the list, judged over generated scripts by docs/threads.md, "The List":
-// two browsers with a clock each and two windows each, over one server whose replies can be lost.
+// three browsers with a clock each, two of them with two windows, over one server whose replies can
+// be lost.
 //
 // The oracle knows no mark that the store leaves in a row. It holds the list of what was pressed and
 // the order in which the server took it, and says after each step what every window shows, what the
@@ -186,7 +187,7 @@ const PRESSES = {
 } as const;
 type What = keyof typeof PRESSES;
 
-/** `w` is a window: 0 and 1 are of the one browser, 2 and 3 of the other. */
+/** `w` is a window: 0 and 1 are of one browser, 2 and 3 of another, 4 is alone in the third. */
 type Op =
   | readonly [w: number, what: What]
   | readonly [w: number, what: "undo", back: number]
@@ -217,10 +218,10 @@ async function world(hasLocks: boolean) {
   let count = 0;
   let row = EMPTY;
   let history: readonly Taken[] = [];
-  const browsers = ["here", "there"].map(
+  const browsers = ["here", "there", "elsewhere"].map(
     (name): Browser => ({ name, storage: new Map(), locks: new Map(), ahead: 0, left: [] }),
   );
-  const pages: (Page | null)[] = [null, null, null, null];
+  const pages: (Page | null)[] = [null, null, null, null, null];
 
   const clockOf = ({ ahead }: Browser): number => now + ahead;
   const shownIn = ({ row, acts, seen }: Page): Row => {
@@ -756,7 +757,7 @@ function script(seed: number): readonly Op[] {
   const { below, one } = dice(seed);
   let w = below(2);
   return Array.from({ length: 6 + below(16) }, (): Op => {
-    if (below(10) < 4) w = below(5) < 3 ? below(2) : below(4);
+    if (below(10) < 4) w = below(5) < 3 ? below(2) : below(5);
     const at = below(100);
     if (at < 32) return [w, one(below(4) > 0 ? PLACES : WHATS)];
     if (at < 47) return [w, "undo", below(4) === 0 ? 1 + below(2) : 0];
@@ -771,7 +772,7 @@ function script(seed: number): readonly Op[] {
     if (at < 94) return [w, "open"];
     if (at < 96) return [w, "leave"];
     if (at < 98) return [w, one(["hide", "show"])];
-    return ["clock", below(2), one([0, 3_600_000, -3_600_000])];
+    return ["clock", below(3), one([0, 3_600_000, -3_600_000])];
   });
 }
 
@@ -832,11 +833,11 @@ afterEach(() => {
   Reflect.deleteProperty(navigator, "locks");
 });
 
-/** The windows of one browser act while they are away, and somebody in the other one before or meanwhile. */
+/** The windows of one browser act while they are away, and somebody in the other two before or meanwhile. */
 function awayScript(seed: number): readonly Op[] {
   const { below, one } = dice(seed);
   const some = (most: number, op: () => Op): Op[] => Array.from({ length: below(most) }, op);
-  const theirs = (): Op => [2, one(WHATS)];
+  const theirs = (): Op => [2 * (1 + below(2)), one(WHATS)];
   const ours = (): Op => {
     const at = below(12);
     const w = below(2);
@@ -889,7 +890,7 @@ it(
       const undos = Array.from({ length: 2 }, (): Op => [below(2), "undo", below(2)]);
       const back = [...one(RETURNS), ["pass", one([1000, 6000])], ...undos] as const;
       const ops = seed % 2 === 0 ? script(seed) : [...awayScript(seed), ...back];
-      const order = mixed([0, 1, 2, 3]);
+      const order = mixed([0, 1, 2, 3, 4]);
       const hasLocks = below(5) > 0;
       if ((await wrong(ops, order, hasLocks)) === null) continue;
       const least = await shortest(ops, (less) => wrong(less, order, hasLocks));
@@ -907,7 +908,7 @@ async function differs(ops: readonly Op[]): Promise<string | null> {
     try {
       const { step, end, row } = await world(true);
       for (const op of [...ops, ...back]) await step(op);
-      await end([0, 1, 2, 3]);
+      await end([0, 1, 2, 3, 4]);
       const { seenSeq: _, ...values } = row();
       ends.set(JSON.stringify(values), back);
     } catch (error) {
@@ -1165,6 +1166,26 @@ describe("an act on the list", () => {
     ];
     expect(await play(ops, false)).toMatchObject({ pinned: true, title: "Tides" });
   });
+
+  it.each([
+    ["at once", 1000],
+    ["after it waited", 6000],
+  ] as const)(
+    "that is saved is known again %s, where its reply was lost and two other browsers did more since",
+    async (_, ms) => {
+      const ops: Op[] = [
+        [0, "lost after"],
+        [0, "settle"],
+        ["pass", 400],
+        [2, "pin"],
+        ["pass", 400],
+        [4, "snooze"],
+        ["pass", ms],
+        [0, "read"],
+      ];
+      expect(await play(ops)).toMatchObject({ pinned: true, snoozedUntil: TOMORROW, said: [] });
+    },
+  );
 
   it("stands where another window acted while the clock was ahead", async () => {
     const ops: Op[] = [

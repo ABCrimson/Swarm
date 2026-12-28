@@ -3,7 +3,7 @@
 // window and every machine that opens this Swarm sees the same list.
 //
 // Pinned, settled and snoozed are one kind of act, and a name is another. A row says when the last
-// act of each kind was done and in which browser, and below it what was last done in another one.
+// act of each kind was done and in which browser, and below it the same of the other browsers.
 // `judge` decides alone what becomes of an act, by the row that it meets:
 //
 // - An act that is done now stands. It writes the fields that the press changed, and no others.
@@ -31,6 +31,8 @@ const UNSAVED = "swarm.facts.";
 const WRITE_AFTER_MS = 400;
 /** The config file is written whole each time, so what nobody touched for longest leaves it first. */
 const MOST_ROWS = 2000;
+/** Of how many other browsers a row says what they did last: where the storage takes nothing, each window is one. */
+const MOST_BROWSERS = 8;
 /** An act that is sent later than this after its press has waited. */
 const WAITED_MS = 5000;
 /** What a browser is called in the rows it writes, for every window of it. */
@@ -129,7 +131,7 @@ const beforeIt = ({ was, part }: Act): Fields => pick(was, Object.keys(part));
 /** JSON has no undefined: a field that is missing holds nothing. */
 const holds = (row: Fields, name: string, other: Fields): boolean =>
   Object.is(row[name] ?? null, other[name] ?? null);
-/** Where a row says when the last act of `kind` was done and in which browser, and the same of the last one in another. */
+/** Where a row says when the last act of `kind` was done and in which browser, and the same of the last one in each other browser. */
 const marksOf = (kind: Kind) =>
   ({ at: `${kind}At`, by: `${kind}By`, over: `${kind}Over` }) as const;
 /** Where it says what the last act was that placed the thread. */
@@ -166,12 +168,14 @@ function timeAfter(kind: Kind, last: number): number {
 }
 const timeIn = (kind: Kind, row: Fields): number => At.parse(row[marksOf(kind).at] ?? null) ?? 0;
 
-/** What `row` says of the last act of `kind` in this browser, and of the last one in another. */
-function lastOf(kind: Kind, row: Fields): { readonly mine: Fields; readonly theirs: Fields } {
+/** What `row` says of the last act of `kind` in this browser, and of the last one in each other browser, the newest first. */
+function lastOf(kind: Kind, row: Fields) {
   const { by, over } = marksOf(kind);
-  const below = isRow(row[over]) ? row[over] : {};
-  if (row[by] === BROWSER) return { mine: row, theirs: below };
-  return { mine: below[by] === BROWSER ? below : {}, theirs: row };
+  const below: unknown = row[over];
+  const all: readonly Fields[] = [row, ...(Array.isArray(below) ? below : [])];
+  const others = all.filter((one) => one[by] !== BROWSER);
+  const [theirs = {}] = others;
+  return { mine: all.find((one) => one[by] === BROWSER) ?? {}, theirs, others };
 }
 
 function factsOf(row: unknown): ThreadFacts {
@@ -234,15 +238,16 @@ function laidOver(row: Fields, act: Act, now: number): Fields {
   );
   if (names.length === 0) return row;
   const { at, by, over } = marksOf(kind);
-  const { mine, theirs } = lastOf(kind, row);
+  const { mine, others } = lastOf(kind, row);
   const last = timeIn(kind, mine);
   if (last >= act.at) act.at = timeAfter(kind, last);
   const values = pick(part, names);
+  const below = others.filter((one) => timeIn(kind, one) > 0).slice(0, MOST_BROWSERS);
   return {
     ...row,
     ...(isWhole && was),
     ...values,
-    ...(timeIn(kind, theirs) > 0 && { [over]: pick(theirs, [at, by, PLACED_AS]) }),
+    ...(below.length > 0 && { [over]: below.map((one) => pick(one, [at, by, PLACED_AS])) }),
     [at]: act.at,
     [by]: BROWSER,
     ...(kind === "placed" && { [PLACED_AS]: wordFor(kind, values) }),

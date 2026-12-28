@@ -512,9 +512,10 @@ that was done twice cannot.
   undo has something to take back.
 - **Pinned, settled and snoozed are one kind of act, and a name is another.** A row says when the last act of each kind
   was done and in which browser (`placedAt` and `placedBy`, `namedAt` and `namedBy`; a browser names itself once, under
-  `swarm.browser`), and in `placedAs` what it did. `placedOver` and `namedOver` say the same of the last act from
-  another browser, so that it is not forgotten under one of this browser. How far a thread was read is no act: it only
-  moves forward, but for the undo of a snooze in a window that is open.
+  `swarm.browser`), and in `placedAs` what it did. `placedOver` and `namedOver` say the same of the last act of each
+  other browser, the newest first, so that a browser knows its own act again whose reply was lost, whoever did more
+  since. They end after `MOST_BROWSERS`: an act under more of them than that is taken for one that was not saved. How far
+  a thread was read is no act: it only moves forward, but for the undo of a snooze in a window that is open.
 - **One function decides what becomes of an act** (`judge`), when it is sent, by the row that it meets:
   - *Done now, it stands.* It writes the fields that the press changed over whatever anybody did before, and leaves the
     others as the server has them.

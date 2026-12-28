@@ -777,6 +777,27 @@ describe("what a window changed that was closed while the server was away", () =
     expect([...now().gaveWay]).toEqual([[A, "Settled"]]);
   });
 
+  it("is known beside the last act of each of eight other browsers, the newest first", async () => {
+    installPageLocks();
+    const { load, update } = await openWindow();
+    for (let browser = 1; browser <= 10; browser++) {
+      await elsewhere((other) => other.update(A, { pinned: browser % 2 === 0 }), 1000);
+    }
+    await load();
+    update(A, SETTLE);
+    await written();
+    const { placedBy, placedOver } = Object(rowOf(A));
+    expect(placedBy).toBe("here");
+    expect(placedOver).toHaveLength(8);
+    expect(placedOver).toMatchObject([
+      { placedAs: "Pinned" },
+      { placedAs: "Changed" },
+      ...Array(6).fill({}),
+    ]);
+    const times = placedOver.map(({ placedAt }: { placedAt: number }) => placedAt);
+    expect(times).toEqual(times.toSorted((a: number, b: number) => b - a));
+  });
+
   it("is told of each thread until somebody was, also when they gave way one after the other", async () => {
     installPageLocks();
     const { load, now, update } = await openWindow();
