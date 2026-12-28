@@ -722,13 +722,25 @@ export function Turn({
   const none = partial ? (folded.length > 0 ? "What Is Loaded" : "") : "No Step Recorded";
   const words = did === "" ? (live ? early : none) : did;
 
+  /** What the way from the message leads to, whose first line stands so far under its upper edge (spine.css). */
+  const wayTo =
+    picked === asked
+      ? "now"
+      : picked === endSeq || answer.some(({ item }) => item.seq === picked)
+        ? "end"
+        : entries.some(({ item }) => item.seq === picked && item.kind === "say")
+          ? "says"
+          : "step";
+
   return (
     <article
       ref={articleRef}
       className="turn"
       data-turn={turn.id}
       // A line to a message that nobody recorded would lead to none.
-      data-way={way && picked !== null && askedSeq !== null && picked !== askedSeq ? "" : undefined}
+      data-way={
+        way && picked !== null && askedSeq !== null && picked !== askedSeq ? wayTo : undefined
+      }
     >
       {/* A message that waited was sent long before its turn began. */}
       <time className="at" dateTime={new Date(sent).toISOString()} title={clockSeconds(sent)}>

@@ -410,13 +410,15 @@
     --asks: calc(296px + var(--fault, 0px) + var(--why, 0px));
   }
 
-  /* An answer that was not sent, or a question that was not read, and why. */
-  .tile:has(.ask-fault) {
+  /* An answer that was not sent, or a question that was not read, and why. Each `:has()` of a tile
+     names the way to what it looks for: one that looks through all of the tile has every row that
+     comes to the transcript match the rules for all other rows again. */
+  .tile:has(> .dock > .ask > .ask-foot > .ask-fault) {
     --fault: 42px;
   }
 
   /* The box for the reason of a denial, at two lines. */
-  .tile:has(.ask-why) {
+  .tile:has(> .dock > .ask > .ask-foot > .ask-why) {
     --why: 64px;
   }
 
@@ -678,7 +680,7 @@
     font-size: 13px;
     line-height: 20px;
 
-    > * + * {
+    > :not(:first-child) {
       margin-top: 12px;
     }
 
@@ -926,7 +928,7 @@
 
   .md,
   .answer {
-    > * + * {
+    > :not(:first-child) {
       margin-top: 12px;
     }
 
@@ -1044,7 +1046,7 @@
     font-size: 13px;
     line-height: 21px;
 
-    > * + * {
+    > :not(:first-child) {
       margin-top: 8px;
     }
   }
@@ -1954,7 +1956,7 @@
       border-inline-start: 2px solid var(--color-spine-faint);
       color: var(--color-fg);
 
-      > * + * {
+      > :not(:first-child) {
         margin-top: 12px;
       }
     }
@@ -2049,7 +2051,7 @@
       }
 
       /* Under the tabs of the panel, which lies over the whole thread. */
-      [data-depth="thread"]:has(.tile > .panel) > & {
+      [data-depth="thread"]:has(> .tile > .panel) > & {
         z-index: 12;
         inset-inline-start: 28px;
       }
@@ -2070,7 +2072,7 @@
         padding-block-end: 0;
       }
 
-      .shell:has(.tile-head):not(:has(.tile > .panel)) > .server {
+      .shell:has(> .tile > .tile-head):not(:has(> .tile > .panel)) > .server {
         inset-block-start: 34px;
       }
     }

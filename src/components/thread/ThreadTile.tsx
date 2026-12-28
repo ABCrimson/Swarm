@@ -681,7 +681,13 @@ export function ThreadTile({
 
   return (
     // A press on its words takes the focus to the tile, never to `<body>`.
-    <main ref={tileRef} className="tile" data-tile={id} tabIndex={-1}>
+    <main
+      ref={tileRef}
+      className="tile"
+      data-tile={id}
+      data-panel={panel.open ? "" : undefined}
+      tabIndex={-1}
+    >
       <ThreadHeader
         {...{ thread, rows, waiting, onBack, onAct }}
         panelOpen={panel.open}

@@ -22,7 +22,7 @@ import { placesIn } from "#lib/thread/places";
 import { marksOf, type SpineMark } from "#lib/thread/spine";
 import { NO_FACTS, type ThreadRow, threadsOf } from "#lib/thread/threads";
 import { turnsOf } from "#lib/thread/turns";
-import { readingPlacesAtom } from "#store/places";
+import { type PanelFrame, readingPlacesAtom } from "#store/places";
 import { type Selected, selectedEventAtom } from "#store/selection";
 import { useThreadFacts } from "#store/thread-facts";
 import { withFingers } from "#test/finger.browser";
@@ -69,6 +69,8 @@ const left = (name: keyof typeof THREADS, seen: number): ThreadRow => ({
   facts: { ...NO_FACTS, seenSeq: seen, seenAt: NOW - 60_000 },
 });
 
+/** The panel beside the thread. */
+let panel: PanelFrame = { open: false, tab: "why" };
 let host: HTMLElement;
 let root: Root;
 let store: ReturnType<typeof createStore>;
@@ -105,7 +107,7 @@ async function open(thread: ThreadRow, mode: "visible" | "hidden" = "visible"): 
         <Activity mode={mode}>
           <div data-frame="threads" data-depth="thread" className="shell">
             <ThreadTile
-              panel={{ open: false, tab: "why" }}
+              panel={panel}
               onPanel={() => {}}
               onGo={() => {}}
               {...{ thread, rows }}
@@ -144,6 +146,7 @@ beforeEach(async () => {
   root = createRoot(host);
 });
 afterEach(async () => {
+  panel = { open: false, tab: "why" };
   root.unmount();
   host.remove();
   document.documentElement.removeAttribute("data-shell");
@@ -848,4 +851,56 @@ describe("the record as a slider", () => {
       });
     },
   );
+});
+
+describe("the rules of a tile", () => {
+  /** Every selector of the page's sheets, each nested one behind what it is nested in. */
+  function selectorsOf(rules: CSSRuleList, within = ""): readonly string[] {
+    return [...rules].flatMap((rule) => {
+      const own = rule instanceof CSSStyleRule ? `${within} ${rule.selectorText}`.trim() : within;
+      const nested = "cssRules" in rule ? selectorsOf(rule.cssRules as CSSRuleList, own) : [];
+      return rule instanceof CSSStyleRule ? [own, ...nested] : nested;
+    });
+  }
+  const selectors = [...document.styleSheets].flatMap(({ cssRules }) => selectorsOf(cssRules));
+
+  // For such a rule an engine matches everything under a parent anew when one child of it comes.
+  it("name what they style after a sibling", () => {
+    expect(selectors.length).toBeGreaterThan(500);
+    expect(selectors.filter((one) => /[+~]\s*\*/.test(one))).toEqual([]);
+  });
+
+  // One that looks through all of a tile has every row matched anew when one row comes.
+  it("look from what holds the transcript only for what stands at a known place in it", () => {
+    const looks = selectors.flatMap((one) => [
+      ...one.matchAll(
+        /(?:\.(?:shell|tile|scroller|sheet|turn-row|turn)|\[data-depth[^\]]*\])(?:\[[^\]]*\]|:not\()*:has\(([^()]*)\)/g,
+      ),
+    ]);
+    expect(looks.length).toBeGreaterThan(3);
+    const wide = looks.filter(([, way = ""]) => !/^(?:\s*[>+~]\s*[^\s>+~]+)+\s*$/.test(way));
+    expect(wide.map(([look]) => look)).toEqual([]);
+  });
+
+  it("lead the way back from the message to the first line of what is selected", async () => {
+    panel = { open: true, tab: "why" };
+    await open(rowOf("invoice-pdf"));
+    const end = first.turn.endSeq;
+    const words = first.items.findLast(({ kind }) => kind === "say")?.seq;
+    const said = first.items.find(({ kind }) => kind === "say")?.seq;
+    for (const seq of [deep, said, words, end]) {
+      if (seq === undefined || seq === null) throw new Error("The turn has not all kinds of rows");
+      select({ thread: id, seq });
+      await frames(20);
+      const picked = find("[data-picked]");
+      const turn = find("[data-way]");
+      const way = getComputedStyle(turn, "::after");
+      const foot =
+        turn.getBoundingClientRect().top +
+        Number.parseFloat(way.top) +
+        Number.parseFloat(way.height);
+      const to = markOf(picked) + tile().getBoundingClientRect().top;
+      expect(Math.abs(foot - to), `event ${seq}`).toBeLessThanOrEqual(1.5);
+    }
+  });
 });

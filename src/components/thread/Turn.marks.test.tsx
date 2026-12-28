@@ -135,6 +135,21 @@ describe("the marks of a turn", () => {
     expect(ways({ ...long, prompt: null }, step.seq)).toBe(0);
   });
 
+  it("says what the way back leads to, by which its foot finds the first line of that", () => {
+    if (long.prompt === null) throw new Error("No message");
+    const asked = { ...long, prompt: { ...long.prompt, seq: long.turn.seq } };
+    const to = (picked: number | null | undefined): string | null => {
+      const { container, unmount } = render(view(asked, { picked: picked ?? null, way: true }));
+      const way = container.querySelector("[data-way]")?.getAttribute("data-way") ?? null;
+      unmount();
+      return way;
+    };
+    expect(to(long.items.find(({ kind }) => kind === "step")?.seq)).toBe("step");
+    expect(to(long.items.find(({ kind }) => kind === "say")?.seq)).toBe("says");
+    expect(to(long.items.findLast(({ kind }) => kind === "say")?.seq)).toBe("end");
+    expect(to(long.turn.endSeq)).toBe("end");
+  });
+
   it("gives a message the time at which it was sent, and not that of its turn", () => {
     if (long.prompt === null) throw new Error("No message");
     const at = Date.UTC(2026, 11, 24, 3, 7);

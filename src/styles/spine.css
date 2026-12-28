@@ -86,7 +86,7 @@
     content: "";
   }
 
-  .sheet:not(:has(> .missing)) .turn-row[data-first]::before {
+  .turn-row[data-first]::before {
     inset-block-start: 17px;
   }
 
@@ -95,9 +95,14 @@
   }
 
   @container tile (width < 600px) {
-    .sheet:not(:has(> .missing)) .turn-row[data-first]::before {
+    .turn-row[data-first]::before {
       inset-block-start: 39px;
     }
+  }
+
+  /* Something stands before the first turn that is here. */
+  .missing ~ .turn-row[data-first]::before {
+    inset-block-start: 0;
   }
 
   /* Where nothing was recorded for long it is open, between two short bars. */
@@ -281,15 +286,15 @@
       --to: 14px;
     }
 
-    .turn:has(.says[data-picked]) {
+    .turn[data-way="says"] {
       --to: 20px;
     }
 
-    .turn:has(> .answer > [data-picked], > .ending[data-picked]) {
+    .turn[data-way="end"] {
       --to: 12px;
     }
 
-    .turn:has(.now[data-picked]) {
+    .turn[data-way="now"] {
       --to: 10px;
     }
 
@@ -486,7 +491,7 @@
   }
 
   /* With less room it lies over the thread, and never over a question: it ends where the dock begins. */
-  .tile:has([data-ask]) > .dock {
+  .tile:has(> .dock > .ask) > .dock {
     anchor-name: --dock;
   }
 
@@ -498,13 +503,13 @@
 
     /* WebKit first lays it out without the anchor. With `0` it would be so high then that nothing
        in it scrolls, and what was read in it would be back at its beginning after every change. */
-    .tile:has([data-ask]) > .panel {
+    .tile:has(> .dock > .ask) > .panel {
       inset-block-end: anchor(--dock top, 100%);
     }
 
     /* An engine without anchors draws the dock over the panel. */
     @supports not (anchor-name: --dock) {
-      .tile:has([data-ask]) > .dock {
+      .tile:has(> .dock > .ask) > .dock {
         position: relative;
         z-index: 12;
         background: var(--color-void);
@@ -513,7 +518,7 @@
   }
 
   @container tile (width >= 1016px) {
-    .tile > .tile-head:has(~ .panel) {
+    .tile[data-panel] > .tile-head {
       max-width: calc(100% - clamp(320px, 100cqi - 696px, 480px));
 
       .tile-line > h1 {
@@ -770,8 +775,12 @@
     }
 
     /* But for a question, which is said and stays to be answered. */
-    .tile:has(> .panel) > :not(.panel, [role="status"], .dock:has([data-ask])) {
+    .tile[data-panel] > :not(.panel, [role="status"]) {
       visibility: hidden;
+    }
+
+    .tile[data-panel] > .dock:has(> .ask) {
+      visibility: visible;
     }
 
     .panel-head {
