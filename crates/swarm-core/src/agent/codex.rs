@@ -395,6 +395,13 @@ impl CodexAdapter {
         }
     }
 
+    /// Gives the handshake `limit`.
+    #[cfg(test)]
+    pub(crate) fn with_handshake_timeout(mut self, limit: Duration) -> Self {
+        self.timeouts.handshake = limit;
+        self
+    }
+
     /// Gives a message `limit` to be acknowledged.
     #[cfg(test)]
     pub(crate) fn with_turn_ack_for_test(mut self, limit: Duration) -> Self {

@@ -26,11 +26,12 @@ use crate::agent::adapter::{AgentSessionSnapshot, TrustTier, TurnOrigin};
 use crate::agent::honesty::{question_faults, turn_faults};
 use crate::agent::strip_ansi;
 use crate::orchestration::{EventLog, OrchestrationEngine};
-use crate::test_support::wait_for;
+use crate::test_support::{GIVE_UP, Met, wait_for};
 
 // ── Harness ──────────────────────────────────────────────────────────
 
-/// How long any single wait in these tests may take before it fails.
+/// How long a call that must not hang may take (see [`GIVE_UP`] for the other
+/// waits).
 const WAIT: Duration = Duration::from_secs(10);
 
 fn fixture(name: &str) -> String {
@@ -78,7 +79,7 @@ impl Recorder {
     }
 
     async fn wait_until(&self, what: &str, done: impl Fn(&Self) -> bool) {
-        let deadline = Instant::now() + WAIT;
+        let deadline = Instant::now() + GIVE_UP;
         while !done(self) {
             assert!(
                 Instant::now() < deadline,
@@ -2103,11 +2104,13 @@ async fn shutdown_mid_turn_synthesizes_exactly_one_settlement() {
 /// The `(cli, grandchild)` pids `grandchild_mid_turn.mjs` writes to
 /// `pids.json` in its working directory before its first delta, and
 /// `hook_at_start.mjs` once its hook runs.
-fn grandchild_pids(cwd: &std::path::Path) -> (u32, u32) {
-    let text = std::fs::read_to_string(cwd.join("pids.json")).expect("the scenario wrote its pids");
+fn grandchild_pids(cwd: &std::path::Path) -> (Met, Met) {
+    let file = cwd.join("pids.json");
+    let text = std::fs::read_to_string(&file).expect("the scenario wrote its pids");
     let pids: Value = serde_json::from_str(&text).expect("pids.json is JSON");
     let pid = |key: &str| {
-        u32::try_from(pids[key].as_u64().expect("a recorded pid")).expect("a pid fits u32")
+        let pid = u32::try_from(pids[key].as_u64().expect("a recorded pid"));
+        Met::wrote(pid.expect("a pid fits u32"), &file)
     };
     (pid("pid"), pid("grandchild"))
 }
@@ -2125,12 +2128,12 @@ async fn shutdown_mid_turn_ends_the_clis_grandchild() {
     send(session.as_ref(), "run a long command").await;
     harness.recorder.wait_for("agent_turn_delta", 1).await;
     let (cli, grandchild) = grandchild_pids(&harness.cwd);
-    assert!(crate::test_support::is_running(grandchild));
+    assert!(grandchild.is_running());
     let since = process::TREE_KILLS.lock().len();
 
     session.shutdown().await.expect("shutdown");
     assert!(
-        !tree_killed(cli, since),
+        !tree_killed(cli.pid, since),
         "the reap after a completed stop killed the CLI's tree"
     );
     crate::test_support::assert_gone(cli, "the CLI").await;
@@ -2159,7 +2162,7 @@ async fn dropping_a_busy_session_ends_the_clis_grandchild() {
     send(session.as_ref(), "run a long command").await;
     harness.recorder.wait_for("agent_turn_delta", 1).await;
     let (cli, grandchild) = grandchild_pids(&harness.cwd);
-    assert!(crate::test_support::is_running(grandchild));
+    assert!(grandchild.is_running());
 
     drop(session);
     crate::test_support::assert_gone(cli, "the CLI").await;
@@ -2288,14 +2291,14 @@ async fn a_teardown_whose_stop_panics_ends_the_clis_grandchild() {
     send(session.as_ref(), "run a long command").await;
     harness.recorder.wait_for("agent_turn_delta", 1).await;
     let (cli, grandchild) = grandchild_pids(&harness.cwd);
-    assert!(crate::test_support::is_running(grandchild));
+    assert!(grandchild.is_running());
     *super::teardown::PANIC_STOP_FOR.lock() = Some(worker_id);
     let since = process::TREE_KILLS.lock().len();
 
     let exit = session.shutdown().await.expect("shutdown");
 
     assert!(
-        tree_killed(cli, since),
+        tree_killed(cli.pid, since),
         "the reap after a stop that panicked did not kill the CLI's tree"
     );
     assert!(
@@ -2531,26 +2534,28 @@ async fn await_turn_completion_resolves_on_settlement_and_on_teardown() {
 #[tokio::test]
 async fn a_handshake_that_never_answers_fails_the_spawn_and_reaps_the_child() {
     let harness = Harness::new();
-    let spec = harness.spec();
-    let pid_file = std::env::temp_dir().join(format!("swarm-fake-claude-{}.pid", spec.worker_id));
-    let started = Instant::now();
-    let error = harness
-        .try_spawn("handshake_silent.mjs", spec)
-        .await
-        .err()
-        .expect("spawn fails");
-    assert!(
-        started.elapsed() < HANDSHAKE_TIMEOUT + Duration::from_secs(5),
-        "bounded by the handshake timeout"
-    );
-    assert!(
-        error
-            .to_string()
-            .contains("Did Not Answer The Session Handshake"),
-        "{error}"
-    );
-    let pid = std::fs::read_to_string(&pid_file).expect("the fake wrote its pid");
-    std::fs::remove_file(&pid_file).ok();
+    // The first limit that the fake comes to run in: on a busy machine node
+    // takes longer to start.
+    let mut limits = [1, 4, 16, 64].into_iter();
+    let pid = loop {
+        let limit = limits.next().expect("the fake never ran");
+        let spec = harness.spec();
+        let pid_file =
+            std::env::temp_dir().join(format!("swarm-fake-claude-{}.pid", spec.worker_id));
+        let error = harness
+            .adapter("handshake_silent.mjs")
+            .with_handshake_timeout(Duration::from_secs(limit))
+            .spawn(spec)
+            .await
+            .err()
+            .expect("spawn fails");
+        let says = format!("Did Not Answer The Session Handshake Within {limit}s");
+        assert!(error.to_string().contains(&says), "{error}");
+        if let Ok(pid) = std::fs::read_to_string(&pid_file) {
+            std::fs::remove_file(&pid_file).ok();
+            break pid;
+        }
+    };
     #[cfg(target_os = "linux")]
     assert!(
         !std::path::Path::new(&format!("/proc/{}", pid.trim())).exists(),
@@ -3861,7 +3866,7 @@ async fn wait_until_reaped(pid: &str) {
     #[cfg(target_os = "linux")]
     {
         let proc_dir = format!("/proc/{}", pid.trim());
-        let deadline = Instant::now() + WAIT;
+        let deadline = Instant::now() + GIVE_UP;
         while std::path::Path::new(&proc_dir).exists() {
             assert!(
                 Instant::now() < deadline,
@@ -3895,7 +3900,7 @@ async fn a_dropped_spawn_future_kills_and_reaps_the_child() {
         spawned = adapter.spawn(spec) => {
             panic!("the silent handshake settled: {}", spawned.is_ok());
         }
-        up = tokio::time::timeout(WAIT, child_is_up) => up.expect("the fake started"),
+        up = tokio::time::timeout(GIVE_UP, child_is_up) => up.expect("the fake started"),
     }
     let pid = std::fs::read_to_string(&pid_file).expect("the fake wrote its pid");
     std::fs::remove_file(&pid_file).ok();
@@ -3917,7 +3922,7 @@ async fn a_dropped_spawn_future_ends_what_a_hook_of_the_cli_runs() {
         spawned = adapter.spawn(harness.spec()) => {
             panic!("the silent handshake settled: {}", spawned.is_ok());
         }
-        up = tokio::time::timeout(WAIT, hook_runs) => up.expect("the hook ran"),
+        up = tokio::time::timeout(GIVE_UP, hook_runs) => up.expect("the hook ran"),
     }
     let (cli, command) = grandchild_pids(&harness.cwd);
     crate::test_support::assert_gone(cli, "the CLI").await;
@@ -3993,9 +3998,9 @@ async fn a_dropped_probe_future_removes_its_private_directory() {
     };
     let dir = tokio::select! {
         report = adapter.probe() => panic!("the held probe settled: {report:?}"),
-        dir = tokio::time::timeout(WAIT, find_held_dir) => dir.expect("the probe started its fake"),
+        dir = tokio::time::timeout(GIVE_UP, find_held_dir) => dir.expect("the probe started its fake"),
     };
-    let deadline = Instant::now() + WAIT;
+    let deadline = Instant::now() + GIVE_UP;
     while dir.exists() {
         assert!(
             Instant::now() < deadline,
@@ -4024,7 +4029,7 @@ async fn a_probe_future_dropped_during_the_directory_create_leaves_no_directory(
     assert!(first.is_pending(), "the probe settled on its first poll");
     // The create finishes on the blocking pool while the future, never
     // polled again, still waits on it.
-    let created = Instant::now() + WAIT;
+    let created = Instant::now() + GIVE_UP;
     while std::fs::read_dir(&root)
         .expect("read the root")
         .next()
@@ -4034,7 +4039,7 @@ async fn a_probe_future_dropped_during_the_directory_create_leaves_no_directory(
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     drop(probe);
-    let deadline = Instant::now() + WAIT;
+    let deadline = Instant::now() + GIVE_UP;
     while std::fs::read_dir(&root)
         .expect("read the root")
         .next()

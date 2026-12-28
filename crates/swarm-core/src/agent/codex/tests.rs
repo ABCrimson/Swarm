@@ -36,7 +36,7 @@ use crate::events::{
     AgentTurnDeltaPayload, AgentTurnSettledPayload, Provenance, WriterMsg,
 };
 use crate::orchestration::{EventLog, OrchestrationEngine};
-use crate::test_support::wait_for;
+use crate::test_support::{Met, wait_for};
 
 /// The thread id every fixture's `thread/start` answers with.
 const THREAD: &str = "019a7c00-0000-7000-8000-000000000001";
@@ -963,32 +963,35 @@ async fn a_looser_applied_sandbox_refuses_the_session() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_handshake_timeout_kills_and_reaps_the_child() {
-    let h = Harness::with_timeouts(
-        "handshake_hang.script",
-        Timeouts {
-            handshake: Duration::from_millis(1500),
-            graceful_exit: Duration::from_millis(200),
-            ..test_timeouts()
-        },
+    // The first limit that the fake comes to run in: on a busy machine node
+    // takes longer to start.
+    let mut limits = [1, 4, 16, 64].into_iter();
+    let (h, pid) = loop {
+        let limit = limits.next().expect("the fake never ran");
+        let h = Harness::with_timeouts(
+            "handshake_hang.script",
+            Timeouts {
+                handshake: Duration::from_secs(limit),
+                graceful_exit: Duration::from_millis(200),
+                ..test_timeouts()
+            },
+        );
+        let spawned = h.adapter.spawn(h.spec(None, None, None)).await;
+        let error = spawned.err().expect("spawn must time out");
+        assert_matches!(&error, AppError::Ai(m) if m.contains("handshake"));
+        if let Some(started) = h.record().first() {
+            let pid = started["pid"].as_u64().expect("the fake records its pid");
+            break (h, u32::try_from(pid).expect("a pid fits u32"));
+        }
+    };
+    assert!(
+        !Met::wrote(pid, &h.scratch.path().join("wire.jsonl")).is_running(),
+        "the hung child {pid} must be killed and reaped before spawn returns"
     );
-    let error = h
-        .adapter
-        .spawn(h.spec(None, None, None))
-        .await
-        .err()
-        .expect("spawn must time out");
-    assert_matches!(&error, AppError::Ai(m) if m.contains("handshake"));
-    #[cfg_attr(
-        not(target_os = "linux"),
-        expect(unused_variables, reason = "read only by the Linux /proc reap check")
-    )]
-    let pid = h.record()[0]["pid"]
-        .as_u64()
-        .expect("the fake records its pid");
     #[cfg(target_os = "linux")]
     assert!(
         !Path::new(&format!("/proc/{pid}")).exists(),
-        "the hung child {pid} must be killed and reaped before spawn returns"
+        "the hung child {pid} must not be left a zombie"
     );
     h.flush().await;
     assert!(h.events().is_empty());
@@ -1033,8 +1036,8 @@ async fn a_server_death_during_initialize_reports_its_stderr() {
     );
 }
 
-/// The fake's pid, once its `{"fake":"started"}` entry is recorded.
-async fn recorded_pid(h: &Harness) -> u32 {
+/// The fake, once its `{"fake":"started"}` entry is recorded.
+async fn recorded_pid(h: &Harness) -> Met {
     let deadline = Instant::now() + WAIT;
     loop {
         if let Some(pid) = h
@@ -1042,7 +1045,7 @@ async fn recorded_pid(h: &Harness) -> u32 {
             .first()
             .and_then(|started| started["pid"].as_u64())
         {
-            return u32::try_from(pid).expect("a pid fits u32");
+            return Met::at(u32::try_from(pid).expect("a pid fits u32"));
         }
         assert!(Instant::now() < deadline, "the fake never recorded its pid");
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1079,10 +1082,7 @@ async fn a_spawn_dropped_mid_handshake_kills_the_child_at_once() {
         "the abandoned child got no graceful exit: {:?}",
         dropped.elapsed()
     );
-    assert!(
-        !crate::test_support::is_running(pid),
-        "the child {pid} is reaped"
-    );
+    assert!(!pid.is_running(), "the child {pid:?} is reaped");
     h.flush().await;
     assert!(h.events().is_empty(), "an abandoned spawn emits nothing");
 }
@@ -1330,10 +1330,7 @@ async fn a_teardown_whose_stop_panics_ends_the_app_server_beneath_its_npm_shim()
             .expect("the fake records its ppid"),
     )
     .expect("a pid fits u32");
-    assert!(
-        crate::test_support::is_running(node),
-        "the app-server runs beneath its shim"
-    );
+    assert!(node.is_running(), "the app-server runs beneath its shim");
     *super::teardown::PANIC_STOP_FOR.lock() = Some(h.worker_id);
     let since = super::process::TREE_KILLS.lock().len();
 

@@ -1305,12 +1305,11 @@ mod tests {
     #[test]
     fn test_run_timeout_terminates_and_reports_a_typed_error() {
         let repo = TempRepo::new("cli-timeout");
-        let started = Instant::now();
+        let hang = "alias.hang=!sleep 60; echo > ended";
         let result = run(
-            &args_in(repo.root(), &["-c", "alias.hang=!sleep 60", "hang"]),
+            &args_in(repo.root(), &["-c", hang, "hang"]),
             Duration::from_millis(300),
         );
-        let elapsed = started.elapsed();
         match result {
             Err(AppError::GitTimeout { command, timeout }) => {
                 assert_eq!(command, "hang");
@@ -1319,8 +1318,8 @@ mod tests {
             other => panic!("expected GitTimeout, got {other:?}"),
         }
         assert!(
-            elapsed < Duration::from_secs(20),
-            "termination must not wait for the 60 s sleep: {elapsed:?}"
+            !repo.root().join("ended").exists(),
+            "termination must not wait for the 60 s sleep"
         );
     }
 
@@ -1576,7 +1575,9 @@ mod tests {
         let hooks = repo.base().join("hooks");
         std::fs::create_dir_all(&hooks).unwrap();
         let hook = hooks.join("pre-commit");
-        std::fs::write(&hook, "#!/bin/sh\nsleep 60\n").unwrap();
+        let ran = hooks.join("ran");
+        let slow = format!("#!/bin/sh\necho 0 > '{}'\nsleep 60\n", ran.display());
+        std::fs::write(&hook, slow).unwrap();
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1584,15 +1585,11 @@ mod tests {
         repo.write("README.md", "changed\n");
 
         let hooks_path = format!("core.hooksPath={}", hooks.display());
-        let result = run(
-            &args_in(
-                repo.root(),
-                &["-c", &hooks_path, "commit", "-a", "-m", "never lands"],
-            ),
-            Duration::from_secs(2),
-        );
-
-        assert_matches!(result, Err(AppError::GitTimeout { .. }), "{result:?}");
+        let args = ["-c", &hooks_path, "commit", "-a", "-m", "never lands"];
+        crate::test_support::pid_of_a_timed_out(&ran, |budget| {
+            let result = run(&args_in(repo.root(), &args), budget);
+            assert_matches!(result, Err(AppError::GitTimeout { .. }), "{result:?}");
+        });
         let index_lock = repo.root().join(".git").join("index.lock");
         assert!(
             !index_lock.exists(),
@@ -1620,50 +1617,44 @@ mod tests {
     /// caller hostage: output is collected up to the drain grace.
     #[test]
     fn test_run_does_not_wait_for_a_grandchild_holding_the_pipes() {
-        let repo = TempRepo::new("cli-grandchild");
-        let started = Instant::now();
-        let out = run(
-            &args_in(
-                repo.root(),
-                &["-c", "alias.bg=!sleep 10 & echo started", "bg"],
-            ),
-            READ_TIMEOUT,
-        )
-        .unwrap();
-        let elapsed = started.elapsed();
+        let (dir, _guard) = crate::test_support::temp_dir("cli-grandchild");
+        let bg = format!(
+            "alias.bg=!{} echo started",
+            crate::test_support::holds_on(&dir)
+        );
+        let out = run(&args_in(&dir, &["-c", &bg, "bg"]), MUTATE_TIMEOUT).unwrap();
+        crate::test_support::assert_held_on(&dir);
         assert!(out.success(), "{}", out.stderr);
         assert!(
             String::from_utf8_lossy(&out.stdout).contains("started"),
             "output written before exit must be kept"
-        );
-        assert!(
-            elapsed < Duration::from_secs(5),
-            "the drain must be bounded, not wait for the 10 s sleep: {elapsed:?}"
         );
     }
 
     /// Nobody knows whether all of a streamed output came when its end did not.
     #[test]
     fn test_a_streamed_output_without_its_end_is_cut() {
-        let repo = TempRepo::new("cli-stream-end");
-        let started = Instant::now();
-        let print = "alias.bg=!sleep 10 & echo started";
+        let (dir, _guard) = crate::test_support::temp_dir("cli-stream-end");
+        let print = format!(
+            "alias.bg=!{} echo started",
+            crate::test_support::holds_on(&dir)
+        );
         let mut seen = Vec::new();
         let ran = run_streamed(
-            &args_in(repo.root(), &["-c", print, "bg"]),
+            &args_in(&dir, &["-c", &print, "bg"]),
             &Bounds {
                 env: Env::Also(&[]),
                 stdin: None,
                 max_stdout: usize::MAX,
-                timeout: READ_TIMEOUT,
+                timeout: MUTATE_TIMEOUT,
             },
             &mut |piece| {
                 seen.extend_from_slice(piece);
                 true
             },
         );
+        crate::test_support::assert_held_on(&dir);
         assert!(ran.unwrap().cut);
         assert_eq!(seen, b"started\n");
-        assert!(started.elapsed() < Duration::from_secs(5));
     }
 }

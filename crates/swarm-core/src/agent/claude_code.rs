@@ -187,10 +187,7 @@ use crate::events::{EventSink, SwarmEvent};
 const MIN_CLI_VERSION: (u32, u32, u32) = (2, 1, 318);
 
 /// Bound on the `initialize` handshake that opens every session.
-#[cfg(not(test))]
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
-#[cfg(test)]
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Bound on the probe's handshake, the CLI's cold start included (about
 /// 1s warm on the 2.1.281 reference machine). Stopping a CLI that answered
@@ -316,6 +313,8 @@ pub struct ClaudeCodeAdapter {
     /// Where each probe's private directory is created: the temp dir,
     /// except in tests, which give each adapter a root of its own.
     probe_root: PathBuf,
+    /// [`HANDSHAKE_TIMEOUT`], but for a test that waits it out.
+    handshake_timeout: Duration,
     /// Each worker's session children not yet reaped (probes take none).
     children: ChildLeases,
 }
@@ -474,6 +473,7 @@ impl ClaudeCodeAdapter {
             prefix_args: Vec::new(),
             resolved: parking_lot::RwLock::new(None),
             probe_root: std::env::temp_dir(),
+            handshake_timeout: HANDSHAKE_TIMEOUT,
             children: ChildLeases::default(),
         }
     }
@@ -494,6 +494,7 @@ impl ClaudeCodeAdapter {
             prefix_args,
             resolved: parking_lot::RwLock::new(None),
             probe_root: std::env::temp_dir(),
+            handshake_timeout: HANDSHAKE_TIMEOUT,
             children: ChildLeases::default(),
         }
     }
@@ -510,6 +511,13 @@ impl ClaudeCodeAdapter {
     #[cfg(test)]
     pub(crate) fn child_leases(&self) -> &ChildLeases {
         &self.children
+    }
+
+    /// Gives a session's handshake `limit`.
+    #[cfg(test)]
+    pub(crate) fn with_handshake_timeout(mut self, limit: Duration) -> Self {
+        self.handshake_timeout = limit;
+        self
     }
 
     /// Creates probe directories under `root` instead of the temp dir, so
@@ -712,7 +720,7 @@ impl ClaudeCodeAdapter {
             .map_err(|error| AppError::Ai(format!("Failed To Start Claude Code: {error:#}")))?;
 
         let init = match tokio::time::timeout(
-            HANDSHAKE_TIMEOUT,
+            self.handshake_timeout,
             handshake(&mut process, false, repo_instructions.append.as_deref()),
         )
         .await
@@ -732,7 +740,7 @@ impl ClaudeCodeAdapter {
                     }
                     _ => format!(
                         "Claude Code Did Not Answer The Session Handshake Within {}s ({stderr})",
-                        HANDSHAKE_TIMEOUT.as_secs()
+                        self.handshake_timeout.as_secs()
                     ),
                 }));
             }

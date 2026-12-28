@@ -568,17 +568,13 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_descendant_holding_the_pipes_cannot_outlast_the_limit() {
-        // The shell exits at once; its background `sleep` keeps stdout open.
-        let started = Instant::now();
-        let outcome = run_cli(
-            "/bin/sh",
-            &[],
-            &["-c", "sleep 10 & echo hi"],
-            Duration::from_millis(500),
-        )
-        .await;
+        // The shell exits at once; what it put behind keeps stdout open.
+        let (dir, _guard) = crate::test_support::temp_dir("probe-pipes");
+        let line = format!("{} echo hi", crate::test_support::holds_on(&dir));
+        let limit = Duration::from_millis(500);
+        let outcome = run_cli("/bin/sh", &[], &["-c", &line], limit).await;
+        crate::test_support::assert_held_on(&dir);
         assert!(matches!(outcome, Err(ProbeFailure::TimedOut)));
-        assert!(started.elapsed() < Duration::from_secs(3));
     }
 
     #[cfg(unix)]

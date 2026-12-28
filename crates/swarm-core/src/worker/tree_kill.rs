@@ -197,8 +197,10 @@ mod tests {
     }
 
     /// Starts git with a command: see `git_args_of_a_sleeper`.
-    fn git_with_a_command(tail: &str) -> (TreeChild, u32) {
-        let (dir, _guard) = crate::test_support::temp_dir("tree");
+    fn git_with_a_command(
+        dir: &std::path::Path,
+        tail: &str,
+    ) -> (TreeChild, crate::test_support::Met) {
         let pidfile = dir.join("pid");
         let mut command = Command::new("git");
         command
@@ -214,7 +216,8 @@ mod tests {
     /// at once, so on Windows no number of a parent leads to the command here.
     #[test]
     fn test_kill_ends_what_a_shell_under_the_child_started() {
-        let (mut git, command) = git_with_a_command("; :");
+        let (dir, _guard) = crate::test_support::temp_dir("tree");
+        let (mut git, command) = git_with_a_command(&dir, "; :");
         kill(&mut git);
         assert!(!git.wait().expect("git is reaped").success());
         crate::test_support::assert_gone_blocking(command, "the command");
@@ -223,11 +226,12 @@ mod tests {
     /// Git's own daemons and what a hook detached go on when git is done.
     #[test]
     fn test_what_a_child_leaves_lives_on_when_it_exits_by_itself() {
-        let (mut git, command) = git_with_a_command(" & :");
+        let (dir, _guard) = crate::test_support::temp_dir("tree");
+        let (mut git, command) = git_with_a_command(&dir, " & :");
         let status = git.wait().expect("git is reaped");
         kill(&mut git);
         drop(git);
-        let runs_on = crate::test_support::is_running(command);
+        let runs_on = command.is_running();
         crate::test_support::end(command);
         assert!(status.success(), "git ends by itself: {status}");
         assert!(runs_on, "the command ended with git");
