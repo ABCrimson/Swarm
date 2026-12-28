@@ -17,7 +17,7 @@ import { page, server, userEvent } from "vitest/browser";
 import { ThreadTile } from "#components/thread/ThreadTile";
 import type { FeedState } from "#lib/recorder/feed";
 import { foldLog } from "#lib/recorder/recording";
-import { bringTo } from "#lib/thread/hold";
+import { bringTo, holdLine } from "#lib/thread/hold";
 import { placesIn, rowIn } from "#lib/thread/places";
 import { marksOf, type SpineMark } from "#lib/thread/spine";
 import { NO_FACTS, type ThreadRow, threadsOf } from "#lib/thread/threads";
@@ -97,6 +97,26 @@ const below = (element: Element): number =>
   element.getBoundingClientRect().top - log().getBoundingClientRect().top;
 const isInSight = (element: Element): boolean =>
   below(element) >= 0 && below(element) < log().clientHeight - 20;
+
+/** The row that is read: looked for by its place, because to ask every row for its own lays out all of them. */
+const read = (): HTMLElement => {
+  const { left, top, width } = log().getBoundingClientRect();
+  for (let y = top + 100; y < top + 400; y += 5) {
+    const row = document.elementFromPoint(left + width / 2, y)?.closest("[data-seq]");
+    if (row instanceof HTMLElement) return row;
+  }
+  throw new Error("No row is in sight");
+};
+/** Scrolls up `times` times by `by`, and each time the words have to go exactly that far. */
+async function scrollUp(times: number, by: number): Promise<void> {
+  for (let notch = 0; notch < times; notch += 1) {
+    const row = read();
+    const at = below(row);
+    log().scrollTop -= by;
+    await frames(3);
+    expect(Math.abs(below(row) - at - by), `notch ${notch}`).toBeLessThan(1);
+  }
+}
 
 /** Draws `thread` in the tile that is there. */
 const draw = (thread: ThreadRow, mode: "visible" | "hidden" = "visible"): void =>
@@ -809,24 +829,42 @@ describe("the record as a slider", () => {
     expect(heights).toEqual(heights.toSorted((a, b) => a - b));
   });
 
-  it("draws what is out of sight, and draws it again after a scroll and in another theme", async () => {
-    await page.viewport(1440, 480);
-    await open(rowOf("invoice-pdf"));
+  /** The colours drawn over the transcript, by how many pixels have each. */
+  const above = (): string => {
     const canvas = tile().querySelector("canvas");
     const pen = canvas?.getContext("2d");
     if (!canvas || !pen) throw new Error("No canvas");
-    /** The colours drawn over the transcript, by how many pixels have each. */
-    const above = (): string => {
-      const edge = (log().offsetTop * canvas.height) / tile().clientHeight;
-      const { data } = pen.getImageData(0, 0, canvas.width, Math.floor(edge));
-      const found = new Map<string, number>();
-      for (let i = 0; i < data.length; i += 4) {
-        if (data[i + 3] !== 255) continue;
-        const colour = data.slice(i, i + 3).join(" ");
-        found.set(colour, (found.get(colour) ?? 0) + 1);
-      }
-      return JSON.stringify([...found]);
-    };
+    const edge = (log().offsetTop * canvas.height) / tile().clientHeight;
+    const { data } = pen.getImageData(0, 0, canvas.width, Math.floor(edge));
+    const found = new Map<string, number>();
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] !== 255) continue;
+      const colour = data.slice(i, i + 3).join(" ");
+      found.set(colour, (found.get(colour) ?? 0) + 1);
+    }
+    return JSON.stringify([...found]);
+  };
+
+  it("draws the way to a message out of sight as soon as its event is selected, though nothing moves", async () => {
+    panel = { open: true, tab: "why" };
+    await page.viewport(1440, 480);
+    await open(rowOf("tides"));
+    await frames(12);
+    const before = above();
+    const { scrollTop } = log();
+    const rowsHere = [...tile().querySelectorAll<HTMLElement>(".turn-row .step[data-seq]")];
+    const row = rowsHere.findLast(isInSight);
+    const prompt = row?.closest(".turn")?.querySelector(".prompt");
+    if (!row || !prompt) throw new Error("No step is in sight");
+    expect(isInSight(prompt)).toBe(false);
+    select({ thread: rowOf("tides").id, seq: Number(row.dataset["seq"]) });
+    await expect.poll(above).not.toBe(before);
+    expect(log().scrollTop).toBe(scrollTop);
+  });
+
+  it("draws what is out of sight, and draws it again after a scroll and in another theme", async () => {
+    await page.viewport(1440, 480);
+    await open(rowOf("invoice-pdf"));
     const atEnd = above();
     // The line and its marks are faint, and one was a wait that nobody has seen.
     expect(JSON.parse(atEnd).length).toBeGreaterThan(1);
@@ -885,6 +923,26 @@ describe("the rules of a tile", () => {
     expect(wide.map(([look]) => look)).toEqual([]);
   });
 
+  /** How far the way back ends from the mark of what is selected. */
+  const missOf = (): number => {
+    const turn = find("[data-way]");
+    const way = getComputedStyle(turn, "::after");
+    const foot =
+      turn.getBoundingClientRect().top + Number.parseFloat(way.top) + Number.parseFloat(way.height);
+    return Math.abs(foot - markOf(find("[data-picked]")) - tile().getBoundingClientRect().top);
+  };
+
+  it("lead the way back to the question that waits", async () => {
+    panel = { open: true, tab: "why" };
+    const asks = rowOf("backfill");
+    if (asks.status.kind !== "needs_you") throw new Error("Nobody asks");
+    await open(asks);
+    select({ thread: asks.id, seq: asks.status.request.seq });
+    await frames(20);
+    expect(find("[data-picked]")).toHaveClass("now");
+    expect(missOf()).toBeLessThanOrEqual(1.5);
+  });
+
   it("lead the way back from the message to the first line of what is selected", async () => {
     panel = { open: true, tab: "why" };
     await open(rowOf("invoice-pdf"));
@@ -895,30 +953,61 @@ describe("the rules of a tile", () => {
       if (seq === undefined || seq === null) throw new Error("The turn has not all kinds of rows");
       select({ thread: id, seq });
       await frames(20);
-      const picked = find("[data-picked]");
-      const turn = find("[data-way]");
-      const way = getComputedStyle(turn, "::after");
-      const foot =
-        turn.getBoundingClientRect().top +
-        Number.parseFloat(way.top) +
-        Number.parseFloat(way.height);
-      const to = markOf(picked) + tile().getBoundingClientRect().top;
-      expect(Math.abs(foot - to), `event ${seq}`).toBeLessThanOrEqual(1.5);
+      expect(missOf(), `event ${seq}`).toBeLessThanOrEqual(1.5);
     }
+  });
+});
+
+describe("the line under a part that is missing", () => {
+  it("begins at the top of the first turn, and else at its message", async () => {
+    const from = (): string => getComputedStyle(find(".turn-row[data-first]"), "::before").top;
+    await open(rowOf("invoice-pdf"));
+    expect(tile().querySelector(".missing")).toBeNull();
+    expect(from()).toBe("17px");
+    // Its beginning is on a page of the log that is not loaded.
+    const loaded = threadEvents.filter(
+      ({ type, payload }) => type !== "worker_spawned" || Object(payload).workerId !== id,
+    );
+    const earlier = { seq: 1, at: 1 };
+    if (feed.state) feed.state = { ...feed.state, recording: foldLog(loaded, NOW), earlier };
+    await open({ ...rowOf("invoice-pdf") });
+    find(".missing");
+    expect(from()).toBe("0px");
+  });
+});
+
+describe("a reader who scrolls up", () => {
+  it("goes as far as they scroll through turns that were never drawn", async () => {
+    await page.viewport(1440, 500);
+    await open(rowOf("invoice-pdf"));
+    // The second one is 120 px lower than is guessed for it.
+    await scrollUp(4, 40);
   });
 });
 
 describe("a turn of many steps, whose fold is open", () => {
   const { id: tides } = THREADS.tides;
-  const turn = turnsOf(recording, tides, null).at(-1)?.id ?? "";
+  // A message that waits stands after the turn that works.
+  const own = turnsOf(recording, tides, null);
+  const turn = own.findLast(({ unstarted }) => unstarted === null)?.id ?? "";
   const newest = recording.log.seqAt(Number.POSITIVE_INFINITY);
   const seqOf = (step: number): number => newest + 1 + 2 * step;
-  /** The log with `count` more steps of the turn that runs. */
-  const grown = (count: number): void => {
+  const SAID =
+    "The rows before it were read twice, because the first pass had left out the leap day, and the second one shows the same sum. I look at the months after it next, and then write down which stations have no gauge at all. So the table can say so where a number would be a guess.";
+  /** The log with `count` more steps of the turn that runs; with `wordy` every eighth one is a few lines that the agent says. */
+  const grown = (count: number, wordy = false): void => {
     const more = Array.from({ length: count }, (_, step) => {
       const toolUseId = `step-${step}`;
-      const payload = { workerId: tides, turnId: turn, toolUseId };
       const at = { ts: NOW + step };
+      if (wordy && step % 8 === 3) {
+        return [0, 1].map((part) => {
+          const content = { type: "text", text: `${step}.${part}. ${SAID}` };
+          const blockIndex = 2 * step + part;
+          const payload = { workerId: tides, turnId: turn, blockIndex, kind: "text", content };
+          return { ...at, seq: seqOf(step) + part, type: "agent_block", payload };
+        });
+      }
+      const payload = { workerId: tides, turnId: turn, toolUseId };
       const input = { command: `pnpm test ${step}` };
       return [
         {
@@ -938,12 +1027,13 @@ describe("a turn of many steps, whose fold is open", () => {
     const known = feed.state;
     if (known !== null) feed.state = { ...known, recording: threadRecording(more, NOW + count) };
   };
-  const opened = async (count: number): Promise<void> => {
-    grown(count);
+  const opened = async (count: number, wordy = false): Promise<void> => {
+    grown(count, wordy);
     await open(rowOf("tides"));
     select({ thread: tides, seq: seqOf(count - 10) });
     await frames(12);
-    expect(tile().querySelectorAll(".step").length).toBeGreaterThanOrEqual(count);
+    const rows = tile().querySelectorAll(".steps [data-seq]");
+    expect(rows.length).toBeGreaterThan(count - 10);
   };
 
   it("has its places read once a frame, after the layout, and of what is on the screen alone", async () => {
@@ -977,6 +1067,16 @@ describe("a turn of many steps, whose fold is open", () => {
     const pages = [...tile().querySelectorAll<HTMLElement>(".steps")];
     expect(pages.length).toBeGreaterThan(14);
     expect(pages.reduce((sum, page) => sum + page.children.length, 0)).toBeGreaterThan(590);
+    /** Which pages the browser has laid out: a row of any other answers that it is not drawn. */
+    const laidOut = (): readonly number[] =>
+      pages.flatMap((page, index) =>
+        page.querySelector(".step")?.checkVisibility({ contentVisibilityAuto: true })
+          ? [index]
+          : [],
+      );
+    // A screen is less than a page, and one more on each side is drawn ahead.
+    expect(laidOut()).toContain(pages.length - 1);
+    expect(laidOut().length).toBeLessThanOrEqual(4);
     const height = (page: HTMLElement): number => page.getBoundingClientRect().height;
     // Its rows are of one line, as was guessed for them: nothing moves when it is laid out.
     const before = pages.map(height);
@@ -986,11 +1086,37 @@ describe("a turn of many steps, whose fold is open", () => {
     await expect.poll(() => isInSight(row)).toBe(true);
     await frames(12);
     expect(isInSight(row)).toBe(true);
+    expect(laidOut()).toContain(pages.findIndex((page) => page.contains(row)));
+    expect(laidOut().length).toBeLessThanOrEqual(5);
     expect(pages.slice(2, -2).map(height)).toEqual(before.slice(2, -2));
     const drawn = marksOf(turnsOf(feed.state?.recording ?? recording, tides, null));
     const place = placesIn(tile(), drawn).places.find(({ mark }) => mark.seq === seqOf(120));
     expect(place?.row).toBe(row);
     expect(Math.abs(markOf(row) - (place?.y ?? 0))).toBeLessThanOrEqual(1.5);
+  });
+
+  it("draws the marks of a page on the line of all others, and leaves the presses on its edge to the rows there", async () => {
+    await opened(200);
+    /** Where a mark begins, from the tile's edge. */
+    const startOf = (row: Element): number => {
+      const { left } = getComputedStyle(row, "::before");
+      const around = row.closest(".steps, .turn")?.getBoundingClientRect().left ?? 0;
+      return around + Number.parseFloat(left) - tile().getBoundingClientRect().left;
+    };
+    const inPage = find(".steps > .step[data-mark]");
+    const prompt = inPage.closest(".turn")?.querySelector(".prompt");
+    expect([startOf(inPage), prompt && startOf(prompt)]).toEqual([4, 4]);
+    // Two pages lie over each other by what the ring of a row needs.
+    const [before, after] = [...tile().querySelectorAll<HTMLElement>(".steps")].slice(-2);
+    const [last, next] = [before?.lastElementChild, after?.firstElementChild];
+    if (!(last instanceof HTMLElement) || !next) throw new Error("No two pages");
+    bringTo(() => last);
+    await frames(20);
+    const { left, bottom } = last.getBoundingClientRect();
+    expect(Math.abs(next.getBoundingClientRect().top - bottom)).toBeLessThan(1);
+    const pressed = (y: number) => document.elementFromPoint(left + 40, y)?.closest("[data-seq]");
+    expect(pressed(bottom - 2)).toBe(last);
+    expect(pressed(bottom + 2)).toBe(next);
   });
 
   it("keeps the line that is read where it is while more steps come", async () => {
@@ -1006,5 +1132,39 @@ describe("a turn of many steps, whose fold is open", () => {
       await frames(1);
       expect(Math.abs(below(row) - at)).toBeLessThan(1);
     }
+  });
+
+  it.each([1440, 700, 390])(
+    "goes as far as its reader scrolls up through pages that were never drawn, %s px wide",
+    async (width) => {
+      await page.viewport(width, 800);
+      await opened(400, true);
+      const guessed = log().scrollHeight;
+      await scrollUp(50, 60);
+      // Pages came whose words are higher than was guessed for them.
+      expect(log().scrollHeight - guessed).toBeGreaterThan(200);
+    },
+  );
+
+  it("ends a hold, though a page that is no longer drawn never finishes what moved in it", async () => {
+    await opened(600);
+    log().scrollTop = -200;
+    await frames(12);
+    const [away] = tile().querySelectorAll<HTMLElement>(".steps");
+    const row = away?.querySelector<HTMLElement>(".step");
+    if (!away || !row) throw new Error("No page is there");
+    away.style.contentVisibility = "visible";
+    row.style.transition = "opacity 1ms 100ms";
+    expect(getComputedStyle(row).opacity).toBe("1");
+    row.style.opacity = "0.5";
+    expect(row.getAnimations().length).toBe(1);
+    away.style.removeProperty("content-visibility");
+    await new Promise((done) => setTimeout(done, 200));
+    holdLine(read());
+    await frames(12);
+    const at = log().scrollTop;
+    log().scrollTop = at - 100;
+    await frames(6);
+    expect(log().scrollTop).toBeCloseTo(at - 100, 0);
   });
 });

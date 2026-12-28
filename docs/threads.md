@@ -478,10 +478,14 @@ a slider, "What Was Recorded" (`Spine.tsx`), that says what a mark is and leads 
   (`standsIn`), and what lies above or below the window is pressed into the ends one after another, on a canvas
   (`SpineEnds.tsx`). `--color-spine-faint` is used there alone, because every event of the ends is also said in words. A
   question or a failure that nobody has seen keeps its colour.
-- **The steps of an open fold stand in pages of 40** (`FoldedSteps` in `Steps.tsx`), and off the screen the browser lays
-  out none of them. `data-from` and `data-to` on a page say which steps it holds, so `places.ts` finds the few that are
+- **The steps of an open fold stand in pages of 40** (`FoldedSteps` in `Steps.tsx`), and farther than a screen away the
+  browser lays out none of them. `data-from` and `data-to` on a page say which steps it holds, so `places.ts` finds the few that are
   in sight and asks no other row for its box: a box asked of a row in a page that is not drawn lays that whole page out.
   A page cuts what reaches past it, so it is as wide as the line at the left and the ring of a row are.
+- **What is read stays when a box above it gets its real height,** by the browser's own scroll anchoring, which holds the
+  first box that it finds in the window. So whatever is as high as a turn and stands before its rows needs
+  `overflow-anchor: none`, as the line of the record has, and a page or a turn is drawn a screen before it comes into sight
+  (`drawnAhead` in `ahead.ts`): WebKit skips it up to the edge, and would hold its upper end.
 - **Where things stand is read once a frame,** after the browser has laid the page out: `onReach` in `useBeyond.ts` tells
   of it from a `ResizeObserver`. A read in a layout effect lays out the whole transcript once for each event.
 - **No rule may look through all of a tile** (`.tile:has(.x)`) **or style whatever follows a sibling** (`* + *`): for

@@ -2,6 +2,7 @@ import { Fragment, useState } from "react";
 import { Markdown } from "#components/thread/Markdown";
 import { StepRow } from "#components/thread/StepRow";
 import { clock, day as dayOf, elapsed } from "#lib/recorder/clock";
+import { drawnAhead } from "#lib/thread/ahead";
 import { type PageOf, paged } from "#lib/thread/pages";
 import { rowMark, type SpineMark } from "#lib/thread/spine";
 import type { TurnItem } from "#lib/thread/turns";
@@ -151,7 +152,7 @@ const SAID_LINES = 1.3;
 
 /**
  * The rows behind a fold, in pages: an event is a render of the page it belongs
- * to, and what is off the screen is not laid out (shell.css). A page says which
+ * to, and what is far off the screen is not laid out (shell.css). A page says which
  * events it holds, so that nobody has to look for a row in it (`placesIn`).
  */
 export function FoldedSteps({
@@ -178,6 +179,7 @@ export function FoldedSteps({
         return (
           <div
             key={page[0]?.key}
+            ref={drawnAhead}
             className="steps"
             data-from={page[0]?.item.seq}
             data-to={page.at(-1)?.item.seq}

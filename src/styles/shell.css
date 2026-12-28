@@ -711,6 +711,12 @@
     position: relative;
     content-visibility: auto;
     contain-intrinsic-block-size: auto 240px;
+    /* As `auto` has it, also where it is drawn ahead (ahead.ts). */
+    contain: content;
+
+    &[data-near] {
+      content-visibility: visible;
+    }
 
     & + & {
       padding-block-start: 56px;
@@ -914,9 +920,15 @@
     padding: 4px 20px 4px var(--axis);
     content-visibility: auto;
     contain-intrinsic-block-size: auto calc(var(--steps) * var(--step));
+    contain: content;
     pointer-events: none;
 
-    &[data-picks] {
+    /* The margins of two of them are one. */
+    & + & {
+      margin-block-start: -8px;
+    }
+
+    &:is([data-picks], [data-near]) {
       content-visibility: visible;
     }
 

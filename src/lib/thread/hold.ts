@@ -16,8 +16,11 @@ const CLEAR_BELOW = 90;
 /** What holds each transcript, or brings it somewhere: a second press takes over from the first. */
 const holds = new WeakMap<Element, AbortController>();
 
+/** A transition in a page that is no longer drawn stays in the list, over and never taken out. */
 const moves = (scroller: Element): boolean =>
-  scroller.getAnimations({ subtree: true }).some((animation) => animation instanceof CSSTransition);
+  scroller
+    .getAnimations({ subtree: true })
+    .some((animation) => animation instanceof CSSTransition && animation.playState !== "finished");
 
 /**
  * Takes `scroller` over, and calls `keep` in every frame before it is painted,

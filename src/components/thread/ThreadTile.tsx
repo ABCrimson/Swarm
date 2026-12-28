@@ -33,6 +33,7 @@ import { appLog } from "#lib/recorder/feed";
 import { neverRan, type Recording } from "#lib/recorder/recording";
 import { spoken, tell } from "#lib/recorder/words";
 import type { LeftOver } from "#lib/thread/actions";
+import { drawnAhead } from "#lib/thread/ahead";
 import { bringTo, holdLine, inSight } from "#lib/thread/hold";
 import { rowKey } from "#lib/thread/keys";
 import { pagesOf, type TurnPage } from "#lib/thread/pages";
@@ -143,6 +144,7 @@ function TurnRow({
   const at = day(askedAt(turn));
   return (
     <div
+      ref={drawnAhead}
       className="turn-row"
       data-first={previous === null ? "" : undefined}
       data-last={last ? "" : undefined}

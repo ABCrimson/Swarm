@@ -89,6 +89,9 @@
     width: 1px;
     background: var(--color-spine);
     content: "";
+    /* It is as high as the turn and stands before every row of it. A browser that keeps what is read in its
+       place would hold its upper end, and each page of steps that gets its height would push the words away. */
+    overflow-anchor: none;
   }
 
   .turn-row[data-first]::before {
