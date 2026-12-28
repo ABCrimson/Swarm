@@ -388,16 +388,22 @@ describe("WorkerStore", () => {
       expect(chunks()).toEqual([]);
     });
 
-    it("keeps the newest 256", () => {
+    it("remembers as many as the kept text has, however small they are", () => {
       const worker = createWorker();
       const { addWorker, appendOutput } = useWorkerStore.getState();
       addWorker(worker);
-      for (let seq = 1; seq <= 300; seq += 1) appendOutput(worker.id, "x", seq);
+      const more = 300;
+      for (let seq = 1; seq <= OUTPUT_BUFFER_CHARS + more; seq += 1) {
+        appendOutput(worker.id, "x", seq);
+        // Nothing arrived, so nothing was asked.
+        appendOutput(worker.id, "", seq);
+      }
 
       const chunks = useWorkerStore.getState().workers.get(worker.id)?.outputChunks;
-      expect(chunks).toHaveLength(256);
-      expect(chunks?.at(0)).toEqual({ seq: 45, start: 44, end: 45 });
-      expect(chunks?.at(-1)).toEqual({ seq: 300, start: 299, end: 300 });
+      expect(chunks).toHaveLength(OUTPUT_BUFFER_CHARS);
+      expect(chunks?.at(0)).toEqual({ seq: more + 1, start: more, end: more + 1 });
+      const end = OUTPUT_BUFFER_CHARS + more;
+      expect(chunks?.at(-1)).toEqual({ seq: end, start: end - 1, end });
     });
 
     it("does nothing for a non-existent worker", () => {

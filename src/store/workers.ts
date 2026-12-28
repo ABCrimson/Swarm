@@ -11,9 +11,6 @@ enableMapSet();
 /** The most code units of PTY output kept per worker; older output is dropped first. */
 export const OUTPUT_BUFFER_CHARS = 10_000;
 
-/** The most `worker_output` events remembered per worker as the origin of kept output. */
-const OUTPUT_CHUNKS = 256;
-
 /**
  * How far past the cut a line break moves it, so the kept output starts on a
  * line: a tenth of the buffer at most is given up for that. Shell, compiler
@@ -136,7 +133,7 @@ export const useWorkerStore = create<WorkerStoreState & WorkerStoreActions>()(
         set((s) => {
           const w = s.workers.get(id);
           if (!w) return;
-          // Read past the draft, which would wrap each of up to 256 entries for every event.
+          // Read past the draft, which would wrap every entry for each event.
           const chunks = original(w)?.outputChunks;
           const start = w.outputReceived ?? w.output?.length ?? 0;
           const end = start + data.length;
@@ -144,9 +141,11 @@ export const useWorkerStore = create<WorkerStoreState & WorkerStoreActions>()(
           w.outputReceived = end;
           w.output = output;
           if (chunks === undefined && seq === undefined) return;
-          const kept = (chunks ?? []).filter((chunk) => chunk.end > end - output.length);
-          if (seq !== undefined) kept.push({ seq, start, end });
-          w.outputChunks = kept.slice(-OUTPUT_CHUNKS);
+          // Each holds at least one code unit, so there are never more than the text has.
+          const first = chunks?.findIndex((chunk) => chunk.end > end - output.length) ?? -1;
+          const kept = first < 0 ? [] : (chunks?.slice(first) ?? []);
+          if (seq !== undefined && end > start) kept.push({ seq, start, end });
+          w.outputChunks = kept;
         });
       },
 

@@ -1568,6 +1568,39 @@ fn test_the_answers_of_a_worker_go_with_it() {
     assert!(registry.claim_answer(&id, Answers { seq: 1, index: 0 }));
 }
 
+/// An answer is claimed when it can be written and not before: one that claims
+/// first and then waits for the writer lets a later answer go ahead of it.
+#[test]
+fn test_an_answer_that_waits_for_the_writer_has_claimed_nothing() {
+    let InputFixture {
+        sink,
+        registry,
+        id,
+        written,
+        ..
+    } = input_fixture();
+    let writer = registry.workers.get(&id).unwrap().pty_writer.clone();
+    let writer = writer.unwrap();
+    let answers = Answers { seq: 7, index: 0 };
+    std::thread::scope(|scope| {
+        let held = writer.lock();
+        let nobody_waits = Arc::strong_count(&writer);
+        scope.spawn(|| {
+            let from = Provenance::default();
+            let source = InputSource::Terminal;
+            do_worker_input(&sink, &registry, id, b"late", source, from, Some(answers)).unwrap();
+        });
+        while Arc::strong_count(&writer) == nobody_waits {
+            std::thread::yield_now();
+        }
+        // It holds the writer now, and has one step to go to the lock.
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(registry.claim_answer(&id, answers), "still free");
+        drop(held);
+    });
+    assert!(written.lock().is_empty(), "somebody else had answered");
+}
+
 #[test]
 fn test_windows_that_answer_at_the_same_time_write_one_answer() {
     let InputFixture {

@@ -276,6 +276,17 @@ describe("useTerminal (via WorkerTerminal)", () => {
     expect(lastInput().write.mock.calls).toEqual([[CURSOR_REPLY, { seq: asked, index: 0 }]]);
   });
 
+  // ConPTY asks first of all, and a program can go on in many small steps.
+  it("knows the place of the first question however many outputs came after it", () => {
+    addWorker("many", "");
+    emitOutput("many", CURSOR_QUERY);
+    const asked = seq;
+    for (let more = 0; more < 300; more += 1) emitOutput("many", ".");
+    render(<WorkerTerminal workerId="many" />);
+    parse(terminals[0]);
+    expect(lastInput().write.mock.calls).toEqual([[CURSOR_REPLY, { seq: asked, index: 0 }]]);
+  });
+
   it("names the same question from every terminal, whether it was open or came later", () => {
     addWorker("two", "");
     render(<WorkerTerminal workerId="two" />);
@@ -328,6 +339,8 @@ describe("useTerminal (via WorkerTerminal)", () => {
       "\u001b[15~",
       "\u001b[I",
       "\u001b[<0;4;4M",
+      // The old report of a mouse ends in the letters of its place, and one is an R.
+      "\u001b[M !R",
       "\u001b",
       "\u001b]",
       "\u001bP",

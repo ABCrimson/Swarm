@@ -24,9 +24,9 @@ export interface Worker {
   outputReceived?: number | undefined;
   /**
    * Which `worker_output` event each stretch of `output` came from, oldest
-   * first and at most the newest 256, with `start` and `end` counted as
-   * `outputReceived` is. A terminal opened later names the event a program's
-   * question stood in from this. What no entry covers has no known event.
+   * first, with `start` and `end` counted as `outputReceived` is. A terminal
+   * opened later names the event a program's question stood in from this. What
+   * no entry covers has no known event.
    */
   outputChunks?: { seq: number; start: number; end: number }[] | undefined;
   /**
