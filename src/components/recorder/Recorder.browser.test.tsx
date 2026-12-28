@@ -4,10 +4,12 @@
 // read from the grip, the fold tabs, the live region and the details card.
 
 import "#test/browser-styles";
+import "#styles/shell.css";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Recorder } from "#components/recorder/Recorder";
+import { ViewDoorsContext } from "#hooks/useViewDoors";
 import type { DomainEvent } from "#lib/event-bus";
 import { watchAbsence } from "#lib/recorder/absence";
 import { type LogSource, PAGE_EVENTS } from "#lib/recorder/feed";
@@ -120,7 +122,8 @@ async function mount(
   height: number,
   props: Partial<React.ComponentProps<typeof Recorder>> = {},
 ) {
-  await page.viewport(Math.max(500, width), height);
+  // Under 760 the window has one column, and a box with room for a gutter has none there either.
+  await page.viewport(Math.max(width < 640 ? 500 : 760, width), height);
   host = document.createElement("div");
   host.style.cssText = `position:fixed;inset:0 auto auto 0;width:${width}px;height:${height}px`;
   document.body.append(host);
@@ -315,7 +318,7 @@ describe("the keyboard", () => {
   });
 
   it("goes from a stretch that opens to the strip, and from a filter to the list", async () => {
-    await mount(700, 760, { source: logOf(fourNights()), live: null });
+    await mount(700, 900, { source: logOf(fourNights()), live: null });
     await page.getByRole("button", { name: "Show All" }).click();
     const cluster = () => host?.querySelector(".rec-cluster");
     await expect.poll(cluster).toBeTruthy();
@@ -425,9 +428,103 @@ describe("a narrow box", () => {
     expect(scroller?.scrollWidth).toBe(width);
     await userEvent.keyboard("{ArrowLeft}{Escape}");
     expect(scroller?.scrollWidth).toBe(width);
-    await page.getByRole("button", { name: "Workers" }).click();
+    await page.getByRole("button", { name: "Threads" }).click();
     const sheet = host?.querySelector(".rec-sheet:not([hidden])");
     await expect.poll(() => sheet?.textContent).toMatch(/Night Desk.*Search Index/s);
+  });
+});
+
+describe("a page beside the threads", () => {
+  const doors = { back: vi.fn(), openThread: vi.fn(), openStep: vi.fn(), newThread: vi.fn() };
+  /** As the shell shows it, in the room that its list of threads leaves. */
+  async function beside(width: number, height: number, source: LogSource = logOf()) {
+    await page.viewport(width < 760 ? Math.max(500, width) : width + 264, height);
+    host = document.createElement("div");
+    host.style.cssText = `position:fixed;inset:0 auto auto 0;width:${width}px;height:${height}px`;
+    document.body.append(host);
+    root = createRoot(host);
+    root.render(
+      <ViewDoorsContext value={doors}>
+        <button type="button">Row</button>
+        <main className="view" data-view="recorder">
+          <Recorder
+            source={source}
+            live={new Set(Object.values(night.workers))}
+            onOpenWorker={doors.openThread}
+            onSpawn={doors.newThread}
+          />
+        </main>
+      </ViewDoorsContext>,
+    );
+    await expect.element(page.getByRole("heading", { level: 1 })).toBeVisible();
+  }
+  const left = (selector: string) => {
+    const element = host?.querySelector(selector);
+    if (element == null) throw new Error(`no ${selector}`);
+    return element.getBoundingClientRect().left;
+  };
+
+  it.each([
+    [1656, 1080],
+    [1176, 900],
+    [760, 768],
+  ])("begins its words on the axis of every page, and fits, at %i by %i", async (width, height) => {
+    await beside(width, height);
+    await expect.element(grip()).toBeVisible();
+    for (const words of ["h1", ".rec-digest", ".rec-lane-name", ".rec-totals h2"]) {
+      expect(left(words), words).toBe(76);
+    }
+    const { fontSize, fontWeight } = getComputedStyle(
+      page.getByRole("heading", { level: 1 }).element(),
+    );
+    expect([fontSize, fontWeight]).toEqual(["13px", "600"]);
+    const scroller = host?.querySelector(".rec-page");
+    expect(scroller?.scrollHeight).toBe(scroller?.clientHeight);
+  });
+
+  it("has a finger's target for all that is pressed in one column, and its title in view", async () => {
+    await beside(390, 780);
+    await focusGrip();
+    const small = () =>
+      // A number in a sentence is as high as its line.
+      [...(host?.querySelectorAll("main button:not(.rec-count)") ?? [])]
+        .filter((button) => button.checkVisibility({ visibilityProperty: true }))
+        .filter((button) => {
+          const { width, height } = button.getBoundingClientRect();
+          return width < 43.5 || height < 43.5;
+        })
+        .map(({ outerHTML }) => outerHTML.slice(0, 120));
+    expect(small()).toEqual([]);
+    // The marks of a lane begin where the target of its name ends.
+    const lane = host?.querySelector(".rec-lane");
+    expect(lane?.getBoundingClientRect().height).toBe(44);
+    await userEvent.keyboard("w");
+    await expect.poll(() => host?.querySelector(".rec-card")).toBeTruthy();
+    expect(small()).toEqual([]);
+    const title = page.getByRole("heading", { level: 1 }).element();
+    expect(title.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+    await page.getByRole("button", { name: "Close The Details" }).click();
+    await page.getByRole("button", { name: "List", exact: true }).click();
+    expect(small()).toEqual([]);
+  });
+
+  it("takes no focus from the list of threads when the log arrives", async () => {
+    const good = logOf();
+    const { promise, resolve } = Promise.withResolvers<void>();
+    await beside(1176, 900, {
+      ...good,
+      read: async (...page) => {
+        await promise;
+        return good.read(...page);
+      },
+    });
+    await expect.element(page.getByText("Reading The Log")).toBeVisible();
+    await expect.element(page.getByRole("heading", { level: 1 })).toHaveFocus();
+    const row = page.getByRole("button", { name: "Row" });
+    (row.element() as HTMLElement).focus();
+    resolve();
+    await expect.element(grip()).toBeVisible();
+    await expect.element(row).toHaveFocus();
   });
 });
 
@@ -443,7 +540,7 @@ describe("the list of a narrow box", () => {
 describe("the sheets of a narrow box", () => {
   it("shows a selection over the strip and gives the focus back when closed", async () => {
     await mount(364, 780);
-    const workers = page.getByRole("button", { name: "Workers" });
+    const workers = page.getByRole("button", { name: "Threads" });
     await workers.click();
     await expect.element(workers).toHaveAttribute("aria-expanded", "true");
     const sheet = host?.querySelector(".rec-sheet");
@@ -544,7 +641,7 @@ describe("some of the workers", () => {
       source: logOf(nightBefore(0)),
       workers: new Set([night.workers["CSV Importer"]]),
     });
-    await expect.element(page.getByText("No Worker Is Loaded Yet")).toBeVisible();
+    await expect.element(page.getByText("No Thread Is Loaded Yet")).toBeVisible();
     await page.getByRole("button", { name: "Load Up To 5,000 Earlier Events" }).click();
     await expect.element(grip()).toBeVisible();
     await expect.poll(() => host?.querySelectorAll(".rec-lane").length).toBe(1);

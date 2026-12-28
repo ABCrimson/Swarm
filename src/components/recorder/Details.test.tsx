@@ -308,8 +308,8 @@ describe("a cause that is not loaded", () => {
     expect(chain()[0]).toMatch(/^Reading Its Cause/);
     await screen.findByText("Agent Turn Started");
     expect(chain()).toEqual([
-      expect.stringMatching(/^Agent Turn StartedWorker 00000000 Dec 24, .*Caused$/),
-      expect.stringMatching(/^Tool WishedWorker 00000000 Dec 24, .*Caused$/),
+      expect.stringMatching(/^Agent Turn StartedThread 00000000 Dec 24, .*Caused$/),
+      expect.stringMatching(/^Tool WishedThread 00000000 Dec 24, .*Caused$/),
       expect.stringMatching(/^Killed/),
     ]);
   });

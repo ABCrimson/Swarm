@@ -491,7 +491,7 @@ describe("needLine", () => {
 
 describe("workerName", () => {
   it("falls back to the id and shows no control characters", () => {
-    expect(workerName(recording, "443b0807-aaaa")).toBe("Worker 443b0807");
+    expect(workerName(recording, "443b0807-aaaa")).toBe("Thread 443b0807");
     expect(workerName(recording, null)).toBe("Swarm");
   });
 });

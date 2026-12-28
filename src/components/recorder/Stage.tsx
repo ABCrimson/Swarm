@@ -36,12 +36,12 @@ function foldWords({ kind, from, to }: Fold): string {
   return kind === "tear" ? "Not Loaded" : elapsed(to - from);
 }
 
-/** The ruler for the strip as it is pulled now. */
-export function useRuler(deck: Deck): Ruler {
+/** The ruler for the strip as it is pulled now; in a `slim` box a tab is as wide as a finger. */
+export function useRuler(deck: Deck, slim: boolean): Ruler {
   const scale = useDeck(deck, (state) => state.scale);
   const offset = useDeck(deck, (state) => state.offset);
   const width = useDeck(deck, (state) => state.width);
-  return rulerOf(scale, offset, width, foldWords);
+  return rulerOf(scale, offset, width, foldWords, slim ? 44 : TAB_ROW);
 }
 
 /**
@@ -664,7 +664,7 @@ function Clusters({
       {clustersOf(recording, from, to, present).map((cluster) => {
         const left = scale.x(cluster.from) - offset;
         const name = spread > DAY_MS ? day(cluster.from) : stamp(cluster.from, spread);
-        const workers = pluralize("Worker", cluster.workers);
+        const workers = pluralize("Thread", cluster.workers);
         const across = Math.max(24, scale.x(cluster.to) - offset - left);
         // Half a word says nothing: a narrow one keeps its words for its label.
         const broad = across >= 96;

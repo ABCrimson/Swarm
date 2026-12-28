@@ -89,10 +89,10 @@ export function runsOn(lane: Lane): string {
   return lane.provider === null ? "An Unnamed Agent" : providerName(lane.provider);
 }
 
-/** A worker's name; the start of its id while its spawn is not loaded. */
+/** A thread's name; the start of its id while its spawn is not loaded. */
 export function workerName(recording: Recording, id: string | null): string {
   if (id === null) return "Swarm";
-  return escapeForDisplay(recording.lanes.get(id)?.name ?? `Worker ${id.slice(0, 8)}`);
+  return escapeForDisplay(recording.lanes.get(id)?.name ?? `Thread ${id.slice(0, 8)}`);
 }
 
 /** A time on the page: with its date when `spread` milliseconds are in view and that is over a day. */

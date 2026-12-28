@@ -446,7 +446,7 @@ describe("what a worker needs", () => {
       "only the shell, its start not loaded",
       [shell],
       { before: true },
-      ["Worker 00000000's Shell Exited"],
+      ["Thread 00000000's Shell Exited"],
     ],
     ["killed", [spawned, session, call, ["worker_killed"]], ALL, []],
   ])("is said once, and as it was: %s", (_, rows, lack, words) => {

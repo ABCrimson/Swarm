@@ -20,7 +20,7 @@ const typed = (seq: number, ts: number): DomainEvent => ({
 });
 
 function Strip({ deck }: { readonly deck: Deck }): React.ReactElement {
-  const ruler = useRuler(deck);
+  const ruler = useRuler(deck, false);
   const { recording, rows } = deck.store.getState();
   return (
     <Stage

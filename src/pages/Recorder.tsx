@@ -3,12 +3,14 @@ import { useShallow } from "zustand/react/shallow";
 import { Recorder as Surface } from "#components/recorder/Recorder";
 import { useChatAsks } from "#hooks/useChatAsks";
 import { useNavigate } from "#hooks/useNavigate";
+import { useViewDoors } from "#hooks/useViewDoors";
 import { useWaitingWorkers } from "#hooks/useWaitingWorkers";
 import { detailPanelOpenAtom, detailTabAtom, selectedWorkerIdAtom } from "#store/ui";
 import { useWorkerStore } from "#store/workers";
 
-/** Recorder page: everything every worker did, from the persisted event log. */
+/** Recorder page: everything every thread did, from the persisted event log. */
 export function Recorder(): React.ReactElement {
+  const doors = useViewDoors();
   const navigate = useNavigate();
   const select = useSetAtom(selectedWorkerIdAtom);
   const setDetailOpen = useSetAtom(detailPanelOpenAtom);
@@ -35,13 +37,14 @@ export function Recorder(): React.ReactElement {
       asking={waiting}
       asks={asks}
       onOpenWorker={(id) => {
+        if (doors !== null) return doors.openThread(id);
         select(id);
         setDetailOpen(true);
         // As from the top bar: what waits is answered in the chat.
         if (waiting.includes(id)) setDetailTab("ai");
         navigate("workers");
       }}
-      onSpawn={() => navigate("workers")}
+      onSpawn={() => (doors === null ? navigate("workers") : doors.newThread())}
     />
   );
 }

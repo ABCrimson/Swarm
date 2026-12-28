@@ -178,9 +178,10 @@ more is an absence. Do not reduce this to `visibilitychange`.
 
 ## Mounting It Elsewhere
 
-`Recorder` (`src/components/recorder/Recorder.tsx`) measures its own box and never the window. Its layout
-changes at 640 and 880 pixels of its own width, by container queries, so it works beside something else. From
-880 on there are three columns under the strip; below 1000 the last one gives width to the middle one, and
+`Recorder` (`src/components/recorder/Recorder.tsx`) measures its own box, so it works beside something else.
+Under 640 pixels of its own width it is `slim`: no gutter, a dock at the foot, a page that scrolls. It is so,
+too, wherever the window has one column (`oneColumnAtom`), because what a finger presses needs 44 pixels and
+lanes that share a height are too low for that. From 880 on there are three columns under the strip; below 1000 the last one gives width to the middle one, and
 below 1180 the buttons of the details stand under their title.
 `workers` narrows it to some workers, `names` names those whose spawn is not loaded, `asking` and `asks` bring
 what the chats know, and `source` gives it another log. Its box needs a height: the container is sized by its parent, not by its content.

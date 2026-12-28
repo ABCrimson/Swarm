@@ -69,12 +69,12 @@ export function ListView({
     <section ref={ref} className="rec-list" aria-label="Recording, As A List" tabIndex={0}>
       <table>
         <caption className="sr-only">
-          Every {whole ? "" : "Loaded "}Mark Of The Recording With Its Time, Worker, Length And Cost
+          Every {whole ? "" : "Loaded "}Mark Of The Recording With Its Time, Thread, Length And Cost
         </caption>
         <thead>
           <tr>
             <th scope="col">Time</th>
-            <th scope="col">Worker</th>
+            <th scope="col">Thread</th>
             <th scope="col">Mark</th>
             <th scope="col">What Happened</th>
             <th scope="col">Lasted</th>

@@ -215,7 +215,7 @@ function Reel({
 
 const KEYS = [
   ["Left, Right", "Previous Or Next Mark From The Playhead"],
-  ["Up, Down", "Keep To One Worker"],
+  ["Up, Down", "Keep To One Thread"],
   ["Shift Left, Shift Right", "One Minute"],
   ["Home, End", "Start Or End Of The Recording"],
   ["Space", "Play Or Pause"],
@@ -224,7 +224,7 @@ const KEYS = [
   ["T", "Stretch To The Selected Chain"],
   ["W", "Next Request Waiting On You"],
   ["Enter", "Into The Details"],
-  ["Escape", "Clear The Selection, Then The Kept Worker"],
+  ["Escape", "Clear The Selection, Then The Kept Thread"],
 ] as const;
 
 /** The strip's keys, as a popover and as the strip's description. */

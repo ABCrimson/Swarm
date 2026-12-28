@@ -1,11 +1,13 @@
 /*
  * The recorder. It sizes itself by its own box (`recorder` container), never
- * by the window, so any shell can mount it at any width. Two breakpoints: 880
- * is where the third column and the two-line lane headers fit, 640 where the
- * gutter does; `Recorder.tsx` reads the same two for what the canvases need.
+ * by the window, so any shell can mount it at any width. 880 is where the third
+ * column and the two-line lane headers fit. Under 640, and wherever the window
+ * has one column, it is `slim`: no gutter, a dock at the foot, and a page that
+ * scrolls. `Recorder.tsx` decides that, for the canvases need it too.
  *
- * Colours are roles of tokens.css only. Everything that moves is under
- * `prefers-reduced-motion: no-preference`; what the playhead moves has no
+ * Its head is the one of every page (view.css), and its words begin on the axis
+ * of that head. Colours are roles of tokens.css only. Everything that moves is
+ * under `prefers-reduced-motion: no-preference`; what the playhead moves has no
  * transition at all, because it follows a pointer.
  */
 
@@ -13,22 +15,21 @@
 @layer components {
   .rec {
     --gutter: 236px;
-    --side: 28px;
+    /* Where a page's words begin and end: the same places as in view.css. */
+    --axis: 76px;
+    --end: 32px;
+    /* What lies under the pointer, and what is chosen. */
+    --lit: color-mix(in oklab, var(--color-fg-bright) 6%, transparent);
+    --chosen: color-mix(in oklab, var(--color-fg-bright) 9%, transparent);
     position: relative;
     display: flex;
     flex-direction: column;
     height: 100%;
-    /* The strip is the one lit thing here, so the shell's particles stay behind a plain ground. */
+    /* The strip is the one lit thing here, so the classic frame's particles stay behind a plain ground. */
     background: var(--color-void);
     container: recorder / size;
     font-size: var(--text-md);
     line-height: var(--text-md--line-height);
-
-    h1 {
-      font: 700 var(--text-2xl) / var(--text-2xl--line-height) var(--font-display);
-      letter-spacing: -0.025em;
-      color: var(--color-fg-bright);
-    }
 
     h2 {
       font-weight: 600;
@@ -52,6 +53,30 @@
     }
   }
 
+  @container view (width < 600px) {
+    .rec {
+      --axis: 44px;
+    }
+  }
+
+  @media (width < 760px) {
+    .rec {
+      --end: 16px;
+    }
+
+    @container view (width < 600px) {
+      .rec {
+        --axis: 28px;
+      }
+    }
+  }
+
+  /* The classic frame has no such axis in a small window. */
+  .rec[data-slim]:not(.view > *) {
+    --axis: 28px;
+    --end: 16px;
+  }
+
   .rec-page {
     flex: 1;
     min-height: 0;
@@ -66,50 +91,64 @@
 
   /* ── Controls ──────────────────────────────────── */
 
+  /* `.swarm-btn` of components.css, closer set. */
   .rec-btn {
+    --tint: 9%;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
     height: 28px;
     padding: 0 10px;
-    border: 1px solid var(--color-border-2);
+    border: 0 solid transparent;
     border-radius: var(--radius-md);
-    background: var(--color-surface-2);
-    color: var(--color-fg);
-    font-size: var(--text-sm);
+    background-color: color-mix(in oklab, var(--color-fg-bright) var(--tint), transparent);
+    color: var(--color-fg-bright);
+    font-size: var(--text-md);
     font-weight: 500;
+    line-height: 20px;
     white-space: nowrap;
     cursor: pointer;
 
     &:hover {
-      background: var(--color-surface-3);
-      border-color: var(--color-border-3);
+      --tint: 15%;
     }
 
-    &:is([aria-pressed="true"], [aria-expanded="true"]) {
-      color: var(--color-fg-bright);
-      border-color: var(--color-border-control);
-      background: var(--color-surface-3);
+    &[aria-expanded="true"] {
+      --tint: 15%;
     }
 
+    /* Chosen as a `.segment` is: a tint, and a foot of ink that is square at its ends. */
     &[aria-pressed="false"] {
-      color: var(--color-fg-muted);
+      --tint: 0%;
+      color: var(--color-fg);
+    }
+
+    &[aria-pressed="false"]:hover {
+      --tint: 6%;
+    }
+
+    &[aria-pressed="true"] {
+      --tint: 9%;
+      border-end-start-radius: 0;
+      border-end-end-radius: 0;
+      box-shadow: inset 0 -2px 0 var(--color-fg-bright);
     }
 
     &[aria-disabled] {
+      background-color: color-mix(in oklab, var(--color-fg-bright) 3%, transparent);
+      color: var(--color-fg-muted);
       cursor: progress;
     }
 
     &[data-quiet] {
-      border-color: transparent;
-      background: none;
-      color: var(--color-fg-muted);
-    }
+      --tint: 0%;
+      color: var(--color-fg);
 
-    &[data-quiet]:hover {
-      background: var(--color-surface-3);
-      color: var(--color-fg-bright);
+      &:hover {
+        --tint: 9%;
+        color: var(--color-fg-bright);
+      }
     }
 
     svg {
@@ -123,25 +162,51 @@
     }
 
     &[data-round] {
-      width: 28px;
+      --drawn: 28px;
+      width: var(--drawn);
+      height: var(--drawn);
       padding: 0;
       border-radius: 50%;
     }
 
     &[data-round="main"] {
-      width: 34px;
-      height: 34px;
-      border-color: var(--color-fg-bright);
-      background: var(--color-fg-bright);
+      --drawn: 34px;
+      background-color: var(--color-fg-bright);
       color: var(--color-void);
     }
 
     &[data-round="main"]:hover {
-      background: var(--color-fg);
+      background-color: color-mix(in oklab, var(--color-fg-bright) 86%, var(--color-void));
     }
 
     &[data-round="main"] svg {
       fill: currentColor;
+    }
+
+    /* A finger's target, of which no more is drawn: the rest is the clear border. */
+    @media (width < 760px) {
+      min-width: 44px;
+      height: 44px;
+      border-block-width: 8px;
+      border-radius: 6px / 14px;
+      background-clip: padding-box;
+
+      &[aria-pressed="true"] {
+        border-end-start-radius: 0;
+        border-end-end-radius: 0;
+      }
+
+      &[data-round] {
+        width: 44px;
+        height: 44px;
+        border-width: calc((44px - var(--drawn)) / 2);
+        border-radius: 50%;
+      }
+    }
+
+    /* The system drops every fill and would paint the clear border as thick as it is. */
+    @media (forced-colors: active) {
+      border: 1px solid;
     }
   }
 
@@ -156,22 +221,26 @@
 
   .rec-group {
     display: flex;
+    gap: 1px;
 
-    .rec-btn {
-      margin-left: -1px;
-      border-radius: 0;
+    .rec-btn:not([aria-pressed], :first-of-type) {
+      border-start-start-radius: 0;
+      border-end-start-radius: 0;
     }
 
-    .rec-btn:first-of-type {
-      margin-left: 0;
-      border-radius: var(--radius-md) 0 0 var(--radius-md);
+    .rec-btn:not([aria-pressed], :last-of-type) {
+      border-start-end-radius: 0;
+      border-end-end-radius: 0;
     }
 
-    .rec-btn:last-of-type {
-      border-radius: 0 var(--radius-md) var(--radius-md) 0;
+    @media (width < 760px) {
+      .rec-btn {
+        padding-inline: 8px;
+      }
     }
 
-    .rec-btn:is(:hover, [aria-pressed="true"], :focus-visible) {
+    /* The ring lies over the neighbour. */
+    .rec-btn:focus-visible {
       position: relative;
       z-index: 1;
     }
@@ -229,40 +298,44 @@
 
   /* ── Head ──────────────────────────────────────── */
 
-  .rec-head {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: start;
-    column-gap: 16px;
-    padding: 22px var(--side) 10px;
+  .rec .page-head {
+    --axis: inherit;
 
-    p {
-      grid-area: 2 / 1 / auto / -1;
-      color: var(--color-fg-muted);
+    /* With the way to what is not loaded the line has one of its own, and the title stays where it is
+       unless there is no room to spare. */
+    @container recorder (height >= 740px) {
+      &:has(> p .rec-btn) {
+        padding-block-start: 10px;
+      }
     }
 
-    /* Clear of the tools above, at the cost of the bare room below. */
-    p:has(.rec-btn) {
-      margin-block: 4px -4px;
-    }
-
-    /* In the line of the range, and no higher than a target has to be. */
-    p .rec-btn {
-      height: 24px;
-      margin-block: -2px;
-      padding: 0 6px;
-      font-size: var(--text-xs);
+    > p:has(.rec-btn) {
+      flex: 1 0 100%;
+      order: 1;
+      margin-inline-start: 0;
+      padding-block-end: 8px;
     }
   }
 
+  .rec[data-slim] .page-head {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 3;
+    background: var(--color-void);
+  }
+
   .rec-tools {
-    grid-area: 1 / 2;
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    /* Taller than the title by less than the title's line has to spare. */
-    margin-bottom: -4px;
-    padding-top: 4px;
+
+    .rec-page > & {
+      padding-inline: var(--axis) var(--end);
+    }
+
+    @media (width < 760px) {
+      row-gap: 0;
+    }
   }
 
   /* ── The brief ─────────────────────────────────── */
@@ -271,13 +344,14 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;
-    padding: 0 var(--side) 14px;
+    padding: 8px var(--end) 16px var(--axis);
     color: var(--color-fg-muted);
   }
 
   .rec-calm {
-    font-size: var(--text-xl);
-    line-height: var(--text-xl--line-height);
+    color: var(--color-fg);
+    font-size: var(--text-lg);
+    line-height: var(--text-lg--line-height);
   }
 
   .rec-headline {
@@ -295,8 +369,8 @@
     }
 
     h2 {
-      font: 700 var(--text-xl) / var(--text-xl--line-height) var(--font-display);
-      letter-spacing: -0.02em;
+      font-size: var(--text-lg);
+      line-height: var(--text-lg--line-height);
       text-wrap: balance;
     }
 
@@ -306,9 +380,6 @@
     }
 
     code {
-      padding: 3px 7px;
-      border-radius: 5px;
-      background: var(--color-surface-2);
       color: var(--color-fg-bright);
       overflow-wrap: anywhere;
     }
@@ -326,8 +397,8 @@
 
   /* What a chat asks beside a request of the log is the second of two headlines. */
   .rec-headline ~ .rec-headline h2 {
-    font-size: var(--text-lg);
-    line-height: var(--text-lg--line-height);
+    font-size: var(--text-md);
+    line-height: var(--text-md--line-height);
   }
 
   .rec-needs {
@@ -342,15 +413,21 @@
       gap: 7px;
       min-height: 24px;
       padding: 1px 8px 1px 6px;
-      border-radius: 6px;
+      border-radius: var(--radius-md);
       color: var(--color-fg);
       text-align: left;
       cursor: pointer;
     }
 
     button:hover {
-      background: var(--color-surface-3);
+      background: var(--lit);
       color: var(--color-fg-bright);
+    }
+
+    @media (width < 760px) {
+      button {
+        min-height: 44px;
+      }
     }
   }
 
@@ -360,10 +437,10 @@
   }
 
   .rec-count {
-    /* A target of 24 pixels in a line of 20. */
+    /* A target of 24 pixels in a line of 20, which a number in a sentence cannot exceed. */
     margin: -2px -4px;
     padding: 2px 4px;
-    border-radius: 5px;
+    border-radius: var(--radius-md);
     color: var(--color-fg-bright);
     font-weight: 600;
     text-decoration: underline;
@@ -372,7 +449,7 @@
     cursor: pointer;
 
     &:hover {
-      background: var(--color-surface-3);
+      background: var(--lit);
     }
 
     /* Pressed it has a plate, which must not lie over the spaces beside it. */
@@ -392,7 +469,7 @@
   .rec-body {
     display: grid;
     grid-template: minmax(300px, 1fr) 44px / var(--gutter) minmax(0, 1fr);
-    padding: 0 var(--side);
+    padding-inline: var(--axis) var(--end);
   }
 
   .rec-page > .rec-body {
@@ -482,10 +559,10 @@
     z-index: 2;
     height: 23px;
     line-height: 23px;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     background: var(--color-fg-bright);
     color: var(--color-void);
-    font-weight: 650;
+    font-weight: 600;
     cursor: ew-resize;
     touch-action: none;
     will-change: transform;
@@ -496,17 +573,17 @@
   }
 
   .rec-tab {
-    /* The playhead's line passes behind it. */
+    /* The playhead's line passes behind it, and does not show through. */
     z-index: 1;
-    border-radius: 5px;
-    background: var(--color-surface-3);
+    border-radius: var(--radius-md);
+    background: color-mix(in oklab, var(--color-fg-bright) 9%, var(--color-void));
     background-clip: padding-box;
     color: var(--color-fg-bright);
     font-weight: 600;
     cursor: pointer;
 
     &:hover {
-      background-color: var(--color-border-2);
+      background-color: color-mix(in oklab, var(--color-fg-bright) 15%, var(--color-void));
     }
 
     &[aria-pressed="false"],
@@ -524,6 +601,14 @@
     &:focus-visible {
       z-index: 3;
     }
+
+    /* The finger's room reaches under the grip and over the times, of which neither is pressed. */
+    @media (width < 760px) {
+      height: 44px;
+      margin-block-start: -10px;
+      border-block: 10px solid transparent;
+      border-radius: 6px / 16px;
+    }
   }
 
   .rec-left {
@@ -533,6 +618,13 @@
 
     &:hover {
       color: var(--color-fg-bright);
+    }
+
+    @media (width < 760px) {
+      min-width: 44px;
+      height: 44px;
+      padding-block-end: 20px;
+      text-align: start;
     }
   }
 
@@ -553,7 +645,7 @@
     justify-content: flex-end;
     padding: 6px 8px;
     border: 1px solid transparent;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     overflow: hidden;
     font-size: var(--text-sm);
     line-height: 1.35;
@@ -574,6 +666,7 @@
     &:hover {
       border-color: var(--color-border-control);
       background: oklch(from var(--color-fg-bright) l c h / 0.06);
+      color: var(--color-fg);
     }
   }
 
@@ -584,9 +677,10 @@
     width: max-content;
     max-width: 300px;
     padding: 7px 10px;
-    border: 1px solid var(--color-border-3);
-    border-radius: var(--radius-md);
-    background: var(--color-surface-1);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    background: var(--color-surface-2);
+    box-shadow: var(--shadow-lift);
     color: var(--color-fg);
     font-size: var(--text-sm);
     line-height: 1.4;
@@ -628,24 +722,29 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-content: center;
-    /* Name and state are one block, further from the next worker's name than from each other:
-       27 pixels in the lowest lane that has both, 31 at the most. */
-    gap: clamp(0px, (100% - 35px) / 2, 4px) 8px;
+    gap: 0 8px;
     width: 100%;
     height: 100%;
     padding: 0 8px;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     text-align: left;
     cursor: pointer;
 
-    &:hover,
-    &[data-on] {
-      background: var(--color-surface-2);
+    &:hover {
+      background: var(--lit);
+    }
+
+    &:is([data-on], [data-kept]) {
+      background: var(--chosen);
     }
 
     &[data-kept] {
-      background: var(--color-surface-3);
       box-shadow: inset 2px 0 0 var(--color-thread);
+    }
+
+    /* The weakest ink does not stand on a tint. */
+    &:is(:hover, [data-on], [data-kept]) :is(.rec-lane-state, .rec-lane-cost) {
+      color: var(--color-fg);
     }
 
     &[aria-disabled] {
@@ -661,7 +760,7 @@
     overflow-x: clip;
     text-overflow: ellipsis;
     white-space: nowrap;
-    line-height: 14px;
+    line-height: 20px;
     font-weight: 600;
     color: var(--color-fg-bright);
   }
@@ -679,7 +778,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: var(--text-sm);
-    line-height: 13px;
+    line-height: 16px;
     color: var(--color-fg-muted);
 
     /* Ten pixels that say the state without its colour: filled, hatched, open, dotted, crossed. */
@@ -742,13 +841,13 @@
     }
 
     .rec-lane:is([data-state="notStarted"], [data-state="unknown"]) & {
-      color: var(--color-fg-dim);
+      color: var(--color-fg-muted);
     }
   }
 
   .rec-lane:is([data-state="notStarted"], [data-state="unknown"]) .rec-lane-name {
     font-weight: 500;
-    color: var(--color-fg-dim);
+    color: var(--color-fg-muted);
   }
 
   .rec-lane[data-single] {
@@ -804,7 +903,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: var(--text-sm);
-    color: var(--color-fg-dim);
+    color: var(--color-fg-muted);
   }
 
   .rec-reel {
@@ -830,7 +929,7 @@
       position: absolute;
       inset: -3px auto -3px 0;
       border: 1.5px solid var(--color-fg-bright);
-      border-radius: 5px;
+      border-radius: var(--radius-md);
       background: oklch(from var(--color-fg-bright) l c h / 0.08);
     }
 
@@ -845,9 +944,10 @@
   .rec-keys {
     margin: auto;
     padding: 18px 22px;
-    border: 1px solid var(--color-border-2);
+    border: 1px solid var(--color-border);
     border-radius: var(--radius-lg);
-    background: var(--color-surface-1);
+    background: var(--color-surface-2);
+    box-shadow: var(--shadow-lift);
     color: var(--color-fg);
 
     &::backdrop {
@@ -874,9 +974,9 @@
 
   .rec-desk {
     display: grid;
-    grid-template-columns: var(--gutter) minmax(0, 1fr) clamp(264px, 26cqw, 440px);
+    grid-template-columns: var(--gutter) minmax(0, 1fr) clamp(264px, 24cqw, 440px);
     height: 190px;
-    margin: 0 var(--side);
+    margin-inline: var(--axis) var(--end);
     padding: 12px 0 12px;
     border-top: 1px solid var(--color-border);
 
@@ -950,13 +1050,9 @@
       width: calc(100% + 8px);
       margin-left: -8px;
       padding: 2.5px 8px;
-      border-radius: 5px;
+      border-radius: var(--radius-md);
       text-align: left;
       cursor: pointer;
-    }
-
-    button:hover {
-      background: var(--color-surface-2);
     }
 
     button:focus-visible {
@@ -965,6 +1061,14 @@
 
     :is(time, time + span) {
       color: var(--color-fg-muted);
+    }
+
+    button:hover {
+      background: var(--lit);
+
+      :is(time, time + span) {
+        color: var(--color-fg);
+      }
     }
 
     span {
@@ -1021,8 +1125,8 @@
     align-content: start;
     gap: 8px;
     transition:
-      opacity 160ms var(--ease-out-cubic),
-      translate 160ms var(--ease-out-cubic);
+      opacity 120ms var(--ease-out-cubic),
+      translate 120ms var(--ease-out-cubic);
 
     @starting-style {
       opacity: 0;
@@ -1140,16 +1244,24 @@
     align-items: center;
     gap: 7px;
     padding: 3px 8px 3px 7px;
-    border: 1px solid var(--color-border-2);
-    border-radius: 6px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
     text-align: left;
     line-height: 1.35;
     white-space: nowrap;
     cursor: pointer;
 
-    &:hover {
+    @media (width < 760px) {
+      min-height: 44px;
+    }
+
+    &:is(button):hover {
       border-color: var(--color-border-control);
-      background: var(--color-surface-2);
+      background: var(--lit);
+
+      small {
+        color: var(--color-fg);
+      }
     }
 
     &[aria-current] {
@@ -1178,8 +1290,8 @@
 
   .rec-link {
     position: relative;
-    min-width: 68px;
-    padding: 0 6px 17px;
+    min-width: 64px;
+    padding: 0 4px 17px;
     text-align: center;
     font-size: var(--text-sm);
     color: var(--color-fg-muted);
@@ -1236,9 +1348,8 @@
   /* ── The list ──────────────────────────────────── */
 
   .rec-list {
-    margin: 0 var(--side) 14px;
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-lg);
+    /* Its words are on the axis; what lies under them reaches 12 px out on both sides. */
+    margin: 0 calc(var(--end) - 12px) 14px calc(var(--axis) - 12px);
     overflow: auto;
     /* What is scrolled to comes to rest under the head and not behind it. */
     scroll-padding-top: 80px;
@@ -1256,16 +1367,18 @@
 
     th {
       padding: 8px 12px;
-      background: var(--color-surface-1);
+      background: var(--color-void);
       text-align: left;
-      font-weight: 600;
+      font-size: var(--text-sm);
+      font-weight: 500;
+      line-height: 16px;
       color: var(--color-fg-muted);
       white-space: nowrap;
     }
 
     td {
       padding: 4px 12px;
-      border-top: 1px solid var(--color-surface-3);
+      border-top: 1px solid var(--color-border);
       color: var(--color-fg-muted);
       white-space: nowrap;
     }
@@ -1299,7 +1412,25 @@
     }
 
     tr[aria-current] {
-      background: var(--color-surface-3);
+      background: var(--chosen);
+
+      td {
+        color: var(--color-fg);
+      }
+
+      button {
+        font-weight: 500;
+      }
+    }
+
+    @media (width < 760px) {
+      td {
+        padding-block: 0;
+      }
+
+      td > button:not(.rec-btn) {
+        min-height: 44px;
+      }
     }
   }
 
@@ -1312,7 +1443,7 @@
     width: auto;
     max-width: none;
     padding-block: 8px;
-    background: var(--color-surface-1);
+    background: var(--color-void);
   }
 
   /* ── Nothing on the strip ──────────────────────── */
@@ -1324,7 +1455,7 @@
     justify-items: start;
     gap: 14px;
     height: 238px;
-    margin: 12px var(--side) 0;
+    margin: 8px var(--end) 0 var(--axis);
     padding: 0 40px;
     border-top: 1px solid var(--color-strip-edge);
     background:
@@ -1341,6 +1472,7 @@
     p {
       max-width: 62ch;
       margin-top: 4px;
+      color: var(--color-fg);
     }
 
     &[data-state="loading"]::before {
@@ -1354,16 +1486,8 @@
   }
 
   @media (prefers-reduced-motion: no-preference) {
-    .rec-btn,
-    .rec-node,
-    .rec-lane {
-      transition:
-        background-color 0.12s var(--ease-out-cubic),
-        border-color 0.12s var(--ease-out-cubic);
-    }
-
     .rec-btn[data-round] {
-      transition: scale 500ms var(--ease-spring);
+      transition: scale 120ms var(--ease-out-cubic);
 
       &:hover {
         scale: 1.06;
@@ -1400,70 +1524,98 @@
 
   /* ── Less room ─────────────────────────────────── */
 
-  @container recorder (width >= 640px) and (height < 740px) {
-    .rec-head {
-      padding-block: 12px 6px;
+  /* Beside the tools the time would break into two lines. */
+  @container recorder (width < 800px) {
+    .rec:not([data-slim]) .rec-page > .page-head {
+      padding-block-start: 10px;
     }
 
-    .rec-brief {
-      gap: 2px;
-      padding-bottom: 10px;
+    .rec-page > .page-head > p {
+      flex: 1 0 100%;
+      order: 1;
+      margin-inline-start: 0;
+      padding-block-end: 4px;
     }
 
-    .rec-desk {
-      /* A short pane has no line to spare for a long fade. */
-      --rec-fade: 8px;
-      height: 164px;
-      padding-block: 10px 4px;
-    }
-
-    .rec-desk li:nth-child(5):not(.rec-chain *, .rec-inside *) {
-      display: none;
-    }
-
-    /* With history that is not loaded the heading has three lines. */
-    .rec-totals strong {
-      font-size: var(--text-xl);
-      line-height: 1.3;
-    }
-
-    .rec-totals p:last-child {
-      margin-top: 2px;
+    .view .rec[data-slim] .page-head > p {
+      margin-inline-start: calc(var(--axis) - 28px);
+      padding-block-end: 0;
     }
   }
 
-  @container recorder (640px <= width < 880px) and (height < 740px) {
-    /* Under two headlines the strip gives up some height before the totals lose their last line. */
-    .rec-body {
-      grid-template-rows: minmax(260px, 1fr) 42px;
-    }
+  @container recorder (height < 740px) {
+    .rec:not([data-slim]) {
+      .rec-brief {
+        padding-top: 4px;
+        gap: 2px;
+        padding-bottom: 10px;
+      }
 
-    .rec-page > .rec-body {
-      flex-basis: 302px;
-    }
+      .rec-desk {
+        /* A short pane has no line to spare for a long fade. */
+        --rec-fade: 8px;
+        height: 164px;
+        padding-block: 10px 4px;
+      }
 
-    /* Under a headline of three rows it gives up its last lines before the page scrolls. */
-    .rec-page > .rec-desk {
-      flex: 0 1 auto;
-      min-height: 116px;
-    }
+      .rec-desk li:nth-child(5):not(.rec-chain *, .rec-inside *) {
+        display: none;
+      }
 
-    .rec-totals h2 {
-      line-height: 18px;
-    }
+      /* With history that is not loaded the heading has three lines. */
+      .rec-totals strong {
+        font-size: var(--text-xl);
+        line-height: 1.3;
+      }
 
-    .rec-totals p:last-child {
-      margin-top: 0;
-    }
+      .rec-totals p:last-child {
+        margin-top: 2px;
+      }
 
-    /* Only read aloud here: with a name a little longer it would push the button to a line of its own. */
-    .rec-headline ~ .rec-headline p {
-      position: absolute;
-      clip-path: inset(50%);
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      white-space: nowrap;
+      .page-head {
+        padding-block-start: 0;
+
+        > p {
+          padding-block-end: 0;
+        }
+      }
+
+      /* Under a long brief the strip gives up some height before the totals lose their last line. */
+      .rec-body {
+        grid-template-rows: minmax(260px, 1fr) 42px;
+      }
+
+      .rec-page > .rec-body {
+        flex-basis: 302px;
+      }
+    }
+  }
+
+  @container recorder (width < 880px) and (height < 740px) {
+    .rec:not([data-slim]) {
+      /* Under a headline of three rows the desk gives up its last lines before the page scrolls. */
+      .rec-page > .rec-desk {
+        flex: 0 1 auto;
+        min-height: 116px;
+      }
+
+      .rec-totals h2 {
+        line-height: 18px;
+      }
+
+      .rec-totals p:last-child {
+        margin-top: 0;
+      }
+
+      /* Only read aloud here: with a name a little longer it would push the button to a line of its own. */
+      .rec-headline ~ .rec-headline p {
+        position: absolute;
+        clip-path: inset(50%);
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        white-space: nowrap;
+      }
     }
   }
 
@@ -1504,6 +1656,10 @@
       grid-template-columns: var(--gutter) minmax(0, 1fr) 200px;
     }
 
+    .rec-moment {
+      padding-right: 16px;
+    }
+
     .rec-just {
       grid-template-columns: auto 104px minmax(0, 1fr);
       column-gap: 10px;
@@ -1518,64 +1674,55 @@
     }
   }
 
-  @container recorder (640px <= width < 880px) {
-    .rec-body,
-    .rec-desk {
-      --gutter: 224px;
-    }
-
-    .rec-desk {
-      grid-template-columns: var(--gutter) minmax(0, 1fr);
-
-      /* The details need the width: with it their facts and their chain are in view. */
-      &:has(.rec-card) {
-        grid-template-columns: minmax(0, 1fr);
+  @container recorder (width < 880px) {
+    .rec:not([data-slim]) {
+      .rec-body,
+      .rec-desk {
+        --gutter: 224px;
       }
 
-      &:has(.rec-card) .rec-totals {
+      .rec-desk {
+        grid-template-columns: var(--gutter) minmax(0, 1fr);
+
+        /* The details need the width: with it their facts and their chain are in view. */
+        &:has(.rec-card) {
+          grid-template-columns: minmax(0, 1fr);
+        }
+
+        &:has(.rec-card) .rec-totals {
+          display: none;
+        }
+      }
+
+      .rec-transport {
+        --gutter: 224px;
+      }
+
+      .rec-hint {
+        visibility: hidden;
+      }
+
+      .rec-moment {
+        padding-right: 0;
+      }
+
+      .rec-just {
+        grid-template-columns: auto 104px minmax(0, 1fr);
+        column-gap: 10px;
+      }
+
+      .rec-list :is(th, td):nth-child(5):not([colspan]) {
         display: none;
       }
     }
-
-    .rec-transport {
-      --gutter: 224px;
-    }
-
-    .rec-hint {
-      visibility: hidden;
-    }
-
-    .rec-moment {
-      padding-right: 0;
-    }
-
-    .rec-just {
-      grid-template-columns: auto 104px minmax(0, 1fr);
-      column-gap: 10px;
-    }
-
-    .rec-list :is(th, td):nth-child(5):not([colspan]) {
-      display: none;
-    }
   }
 
-  @container recorder (width < 640px) {
+  .rec[data-slim] {
     .rec-page {
       display: block;
     }
 
-    .rec-head {
-      --side: 16px;
-      display: block;
-      padding: 14px var(--side) 8px;
-
-      .rec-tools {
-        margin: 6px 0 0;
-      }
-    }
-
     .rec-brief {
-      --side: 16px;
       padding-bottom: 12px;
 
       p code {
@@ -1621,17 +1768,21 @@
       visibility: hidden;
     }
 
-    /* The words lie on the strip, over whatever is folded there, on a plate of their own. */
+    /* The words lie on the strip, over whatever is folded there, on a plate of their own. A finger's
+       target ends where the marks of the lane begin, and no more of it is drawn than the plate. */
     .rec-gutter .rec-lane {
       display: flex;
       align-items: baseline;
       width: auto;
+      min-width: 44px;
       max-width: 68cqw;
-      height: auto;
-      min-height: 24px;
-      padding: 3px 8px 2px 10px;
-      border-radius: 0 0 6px;
+      height: 44px;
+      padding: 2px 8px 2px 12px;
+      border: 0 solid transparent;
+      border-block-end-width: 20px;
+      border-radius: 0 0 6px / 0 0 26px;
       background: var(--color-strip-plate);
+      background-clip: padding-box;
       box-shadow: none;
       pointer-events: auto;
 
@@ -1646,7 +1797,7 @@
       }
     }
 
-    /* Workers start from the top left on: the bottom left is bare. */
+    /* Threads start from the top left on: the bottom left is bare. */
     .rec-gutter:has(> .rec-crowd) {
       display: flex;
       flex-direction: column;
@@ -1658,13 +1809,13 @@
       inset: auto auto 65px;
       margin: auto auto 8px 8px;
       padding: 3px 8px 4px;
-      border-radius: 6px;
+      border-radius: var(--radius-md);
       background: var(--color-strip-plate);
     }
 
     .rec-transport {
       display: block;
-      padding: 10px 16px;
+      padding: 10px var(--end) 10px var(--axis);
     }
 
     .rec-hint {
@@ -1676,7 +1827,6 @@
     }
 
     .rec-list {
-      margin-inline: 16px;
       max-height: 70cqh;
 
       :is(th, td):nth-child(n + 4):not([colspan]) {
@@ -1687,10 +1837,13 @@
         white-space: normal;
       }
     }
+  }
 
+  /* Nothing of the strip to scroll through: it is as wide as the page all the same. */
+  @container recorder (width < 640px) {
     .rec-blank {
       margin-inline: 0;
-      padding: 0 20px;
+      padding: 0 var(--end) 0 var(--axis);
     }
   }
 
@@ -1699,20 +1852,24 @@
   .rec-dock {
     position: relative;
     flex: none;
-    border-top: 1px solid var(--color-border-2);
-    background: var(--color-surface-0);
+    border-top: 1px solid var(--color-border);
+    background: var(--color-void);
   }
 
   .rec-bar {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 8px 16px;
+    gap: 8px;
+    padding: 4px var(--end) 4px var(--axis);
 
     > div:first-child {
       flex: 1;
       display: grid;
       min-width: 0;
+    }
+
+    .rec-play {
+      gap: 0;
     }
 
     time {
@@ -1732,18 +1889,19 @@
     }
   }
 
-  /* A phone's window beside the collapsed sidebar: the counts keep their one line. */
+  /* A phone's window: at 390 the counts keep their one line. */
   @container recorder (width < 400px) {
     .rec-bar {
-      gap: 6px;
-      padding-inline: 10px;
+      gap: 4px;
+      padding-inline: 12px;
 
       > .rec-btn {
         padding-inline: 8px;
       }
 
-      .rec-play {
-        gap: 4px;
+      /* Two lines before half a word. */
+      span {
+        white-space: normal;
       }
     }
   }
@@ -1752,13 +1910,13 @@
     position: absolute;
     inset: auto 0 100%;
     max-height: 50cqh;
-    padding: 14px 16px 16px;
-    border-top: 1px solid var(--color-border-2);
+    padding: 14px var(--end) 16px var(--axis);
+    border-top: 1px solid var(--color-border);
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-    background: var(--color-surface-1);
-    box-shadow: 0 -16px 32px var(--color-veil);
+    background: var(--color-surface-2);
+    box-shadow: var(--shadow-lift);
     overflow: hidden auto;
-    transition: translate 160ms var(--ease-out-cubic);
+    transition: translate 120ms var(--ease-out-cubic);
 
     &:not([hidden]) {
       @starting-style {
@@ -1804,7 +1962,7 @@
     }
 
     .rec-card dt {
-      width: 56px;
+      width: 80px;
     }
 
     .rec-card dl > div:has(> dt:only-child) {

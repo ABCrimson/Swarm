@@ -11,7 +11,10 @@ const FIELD =
  * field that was typed in last, which has it back; in one column a way back stands before it. A finger
  * gets the title: a field would raise its keyboard over the page.
  */
-function PageTitle({ title }: { readonly title: string }): React.ReactElement {
+function PageTitle({
+  title,
+  shownRef,
+}: Pick<PageHeaderProps, "title" | "shownRef">): React.ReactElement {
   const doors = useViewDoors();
   const titleRef = useRef<HTMLHeadingElement>(null);
   /** What had the focus last in this page. */
@@ -21,17 +24,19 @@ function PageTitle({ title }: { readonly title: string }): React.ReactElement {
   useLayoutEffect(() => {
     if (!inShell) return;
     const heading = titleRef.current;
+    // The head before this one went with its page still there. A focus it had went with it.
+    const goesOn = shownRef?.current && document.activeElement !== document.body;
     const page = heading?.closest<HTMLElement>("[data-view]");
     const last = lastRef.current;
     const coarse = globalThis.matchMedia?.("(pointer: coarse)").matches ?? false;
     const back = !coarse && last instanceof HTMLElement && last.matches(FIELD) && last.isConnected;
-    (back ? last : heading)?.focus({ preventScroll: true });
+    if (!goesOn) (back ? last : heading)?.focus({ preventScroll: true });
     const note = ({ target }: FocusEvent): void => {
       lastRef.current = target instanceof Element ? target : null;
     };
     page?.addEventListener("focusin", note);
     return () => page?.removeEventListener("focusin", note);
-  }, [inShell]);
+  }, [inShell, shownRef]);
   return (
     <>
       {doors !== null && (
@@ -53,21 +58,26 @@ function PageTitle({ title }: { readonly title: string }): React.ReactElement {
   );
 }
 
+interface PageHeaderProps {
+  readonly title: string;
+  readonly subtitle?: string;
+  readonly children?: React.ReactNode;
+  readonly actions?: React.ReactNode;
+  /** Whether the page was on screen before this head: one that follows another takes no focus from elsewhere. */
+  readonly shownRef?: React.RefObject<boolean> | undefined;
+}
+
 /** The one head of a page: its title, a line on it or whatever `children` say of what is open, and what can be done on it. */
 export function PageHeader({
   title,
   subtitle,
   children,
   actions,
-}: {
-  readonly title: string;
-  readonly subtitle?: string;
-  readonly children?: React.ReactNode;
-  readonly actions?: React.ReactNode;
-}): React.ReactElement {
+  shownRef,
+}: PageHeaderProps): React.ReactElement {
   return (
     <header className="page-head">
-      <PageTitle title={title} />
+      <PageTitle title={title} shownRef={shownRef} />
       {subtitle !== undefined && <p>{subtitle}</p>}
       {children}
       {actions !== undefined && <div className="page-acts">{actions}</div>}

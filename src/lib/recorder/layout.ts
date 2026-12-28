@@ -35,7 +35,8 @@ export const FOOT = 9;
 /** Under this a lane has no room for a name, and the strip offers stretches of time instead. */
 export const CROWD_BELOW = 14;
 const LANE_MAX = 60;
-const LANE_SLIM = 58;
+/** A finger's target of 44 pixels over the marks, and their height. */
+const LANE_SLIM = 68;
 /** Lanes of a fixed height that would make a page of more boxes than this are a crowd too. */
 const SLIM_BOXES = 3;
 /** Room for a cluster's words under its lanes. */
@@ -268,8 +269,8 @@ export function hitAt(
 const GAP = 4;
 
 /** The width a tab or the grip takes for its words: its style sets it, so nothing has to be measured. */
-export function tabWidth(words: string): number {
-  return Math.max(TAB_ROW, Math.round(words.length * 6.5) + 16);
+export function tabWidth(words: string, least = TAB_ROW): number {
+  return Math.max(least, Math.round(words.length * 6.5) + 16);
 }
 
 /**
@@ -282,6 +283,7 @@ export function placeTabs(
   offset: number,
   width: number,
   wordsFor: (fold: Fold) => string,
+  least = TAB_ROW,
 ): Tab[] {
   const taken: [Tab[], Tab[]] = [[], []];
   const inView = scale.segments.filter(
@@ -290,7 +292,7 @@ export function placeTabs(
   for (const { fold, x0, x1 } of inView.toSorted((a, b) => b.to - b.from - (a.to - a.from))) {
     if (fold === null) continue;
     const words = wordsFor(fold);
-    const w = tabWidth(words);
+    const w = tabWidth(words, least);
     const spots = [(x0 + x1 - w) / 2, x1 - w, x0].map((left) =>
       Math.max(0, Math.min(width - w, left - offset)),
     );
@@ -395,8 +397,9 @@ export function rulerOf(
   offset: number,
   width: number,
   wordsFor: (fold: Fold) => string,
+  least = TAB_ROW,
 ): Ruler {
-  const tabs = placeTabs(scale, offset, width, wordsFor);
+  const tabs = placeTabs(scale, offset, width, wordsFor, least);
   const edges = placeEdges(scale, offset, width, tabs);
   const rows = Math.max(0, ...tabs.map(({ row }) => row + 1));
   const times = edges.some(({ lifted }) => lifted) ? TIME_ROW_LIFTED : TIME_ROW;

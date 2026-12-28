@@ -87,4 +87,28 @@ describe("PageHeader beside the threads", () => {
     await away(rerender);
     expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
   });
+
+  it("leaves the focus where it went meanwhile when it takes the place of another head", async () => {
+    // The log of the recorder arrives while its page is on screen: another head, the same page.
+    const shownRef = { current: false };
+    const beside = (key: string) => (
+      <ViewDoorsContext value={doors}>
+        <button type="button">Row</button>
+        <main data-view="recorder">
+          <PageHeader key={key} title="Recorder" shownRef={shownRef} />
+        </main>
+      </ViewDoorsContext>
+    );
+    const { rerender } = render(beside("blank"));
+    const title = () => screen.getByRole("heading", { level: 1 });
+    expect(title()).toHaveFocus();
+    shownRef.current = true;
+    // It goes with the head that had it, or it would be nowhere.
+    rerender(beside("read"));
+    expect(title()).toHaveFocus();
+    const row = screen.getByRole("button", { name: "Row" });
+    row.focus();
+    rerender(beside("read again"));
+    expect(row).toHaveFocus();
+  });
 });

@@ -153,21 +153,21 @@ describe("the headline", () => {
       "two",
       [...both, ask("a"), ask("b")],
       {},
-      "2 Workers Are Waiting On You",
+      "2 Threads Are Waiting On You",
       /^Probe The Longest, For 4 min/,
     ],
     [
       "two, then a gap",
       [...both, ask("a"), ask("b")],
       { after: true },
-      "2 Workers Were Waiting On You",
+      "2 Threads Were Waiting On You",
       /^Probe The Longest.*, Since 12:02/,
     ],
     [
       "two, and more that may be older",
       [spawned("a"), ask("a"), ask("b")],
       { before: true },
-      "2 Workers Are Waiting On You",
+      "2 Threads Are Waiting On You",
       /^Probe The Longest, For/,
     ],
   ])("says who waits as far as it is known: %s", (_, rows, lack, headline, asked) => {
@@ -186,7 +186,7 @@ describe("the headline", () => {
       live: new Set([...Object.values(IDS), "00000000-0000-4000-8000-00000000000c"]),
     });
     render(<Brief deck={deck} absence={null} room={4} onOpenWorker={vi.fn()} onList={vi.fn()} />);
-    const headline = screen.getByRole("heading", { name: "At Least 2 Workers Are Waiting On You" });
+    const headline = screen.getByRole("heading", { name: "At Least 2 Threads Are Waiting On You" });
     expect(headline.nextElementSibling).toHaveTextContent(/^Probe The Longest Of These, /);
   });
 
@@ -246,7 +246,7 @@ describe("a worker that asks in its chat", () => {
 
   it("is counted with others, over as much of the log as is loaded", () => {
     mount(read(turn, { before: true }), ["a", "b"]);
-    expect(headings()).toEqual(["2 Workers Ask You In Their Chats"]);
+    expect(headings()).toEqual(["2 Threads Ask You In Their Chats"]);
     expect(screen.getByText("The Loaded Log Holds No Open Request Of Theirs")).toBeInTheDocument();
   });
 });

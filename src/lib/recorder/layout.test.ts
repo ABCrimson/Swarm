@@ -71,7 +71,7 @@ describe("stageOf", () => {
     const slim = { height: 780, ruler: 76, slim: true };
     const some = stageOf(recording, ids, slim);
     expect(some.crowded).toBe(false);
-    expect(some.rows.every(({ h }) => h === 58)).toBe(true);
+    expect(some.rows.every(({ h }) => h === 68)).toBe(true);
     const many = stageOf(recording, Array.from({ length: 5 }, () => ids).flat(), slim);
     expect(many.crowded).toBe(true);
     expect(many.height).toBeLessThan(slim.height);

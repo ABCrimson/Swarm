@@ -593,7 +593,7 @@ export class Deck {
     }
     if (lane === null) return;
     this.store.setState({ lane: null });
-    this.#say("All Workers");
+    this.#say("All Threads");
   }
 
   /** The first press on a count selects its first mark, each later one the next. */
@@ -655,7 +655,7 @@ export class Deck {
       ({ lane: { id } }) => id === next,
     );
     if (next === null || state === undefined) {
-      this.#say("All Workers");
+      this.#say("All Threads");
       return;
     }
     const words = spoken(stateLine(recording, state, head.at));

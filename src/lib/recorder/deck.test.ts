@@ -273,7 +273,7 @@ describe("stepping", () => {
     deck.clear();
     expect(state()).toMatchObject({ picked: null, lane: night.workers["Night Desk"] });
     deck.clear();
-    expect(state()).toMatchObject({ lane: null, said: "All Workers" });
+    expect(state()).toMatchObject({ lane: null, said: "All Threads" });
   });
 
   it("walks a count around and says its place in it", () => {
