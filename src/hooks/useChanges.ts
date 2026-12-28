@@ -222,6 +222,7 @@ interface Now {
 /** Who reads one thread. */
 interface Reader {
   readonly thread: string;
+  /** Says nothing any more once {@link isLeft}: who comes back to the thread has another reader. */
   readonly tell: (action: Action) => void;
   now: Now;
   /** Another thread is shown now: nobody sees what this one would still ask for. */
@@ -318,6 +319,7 @@ async function readOnce(reader: Reader, inTurn: Queue): Promise<void> {
   let seal: string | null = null;
   if (hasPlace) {
     const answer = await outcomeOf(gitShipPreflight(thread, mode));
+    if (reader.isLeft) return;
     const preflight = "value" in answer ? answer.value : null;
     const error = "thrown" in answer ? toShipError(answer.thrown) : null;
     seal = preflight?.seal ?? null;
@@ -350,19 +352,24 @@ function readAgain(reader: Reader, inTurn: Queue): Promise<void> {
   return reader.running;
 }
 
-const readerOf = (thread: string, now: Now, send: (said: Said) => void): Reader => ({
-  thread,
-  tell: (action) => send({ of: thread, action }),
-  now,
-  isLeft: false,
-  asked: null,
-  running: null,
-  again: false,
-  began: Number.NEGATIVE_INFINITY,
-  ended: Number.NEGATIVE_INFINITY,
-  wrote: null,
-  since: null,
-});
+function readerOf(thread: string, now: Now, send: (said: Said) => void): Reader {
+  const reader: Reader = {
+    thread,
+    tell: (action) => {
+      if (!reader.isLeft) send({ of: thread, action });
+    },
+    now,
+    isLeft: false,
+    asked: null,
+    running: null,
+    again: false,
+    began: Number.NEGATIVE_INFINITY,
+    ended: Number.NEGATIVE_INFINITY,
+    wrote: null,
+    since: null,
+  };
+  return reader;
+}
 
 /**
  * What `thread` changed. It is read when the thread opens, when a turn of it

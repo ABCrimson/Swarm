@@ -216,7 +216,8 @@ it("drops what was read of a thread that is not shown any more", async () => {
   expect(result.current).toMatchObject({ list: null, seal: null, preflight: null, error: null });
   expect(result.current.open.size).toBe(0);
   await answer("preflight", sealed("s2"));
-  await answer("changes", listOf("fit.py", "x.py"));
+  // Nobody reads on for it.
+  expect(order).toEqual(["preflight", "b preflight"]);
   expect([result.current.list, result.current.preflight]).toEqual([null, null]);
   await answer("b preflight", sealed("b1"));
   await answer("b changes", listOf("b.py"));
@@ -225,6 +226,85 @@ it("drops what was read of a thread that is not shown any more", async () => {
   order.length = 0;
   await act(() => readA());
   expect(order).toEqual([]);
+});
+
+it("says nothing to a thread that was left and is shown again", async () => {
+  const { result, be } = await read("s1", ["fit.py"]);
+  act(() => void result.current.read());
+  await answer("preflight", sealed("s2"));
+  const [old] = waiting.get("changes")?.splice(0) ?? [];
+  be({}, thread({ id: "b" }));
+  be({}, thread());
+  expect(result.current.open.size).toBe(0);
+  act(() => result.current.toggle("fit.py"));
+  await answer("preflight", sealed("s3"));
+  await answer("changes", listOf("fit.py"));
+  // The list that was asked for before the thread was left comes after the new one.
+  await act(async () => old?.resolve(listOf("fit.py") as never));
+  await answer("diff", { patch: PATCH, truncated: false });
+  await answer("diff", { patch: OTHER, truncated: false });
+  expect(result.current.open.get("fit.py")).toEqual({
+    patch: { text: OTHER, truncated: false },
+    error: null,
+    seal: "s3",
+  });
+  expect([result.current.seal, result.current.reading]).toEqual(["s3", false]);
+});
+
+/** Numbers between 0 and 1 that are the same for one `seed` every time. */
+function dice(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = Math.imul(state ^ (state >>> 15), 2_246_822_519) + 1_831_565_813;
+    return ((state ^ (state >>> 13)) >>> 0) / 2 ** 32;
+  };
+}
+
+it("ends every open file with its lines or an error, in whatever order the answers come", async () => {
+  const paths = ["fit.py", "1.py"];
+  for (let seed = 1; seed <= 100; seed += 1) {
+    waiting.clear();
+    const roll = dice(seed);
+    const pick = <T,>(from: readonly T[]): T => from[Math.floor(roll() * from.length)] as T;
+    let seals = 0;
+    const { result, be, unmount } = open();
+    const reply = (): void => {
+      const asked = [...waiting].filter(([, all]) => all.length > 0);
+      if (asked.length === 0) return;
+      const [name, all] = pick(asked);
+      const [one] = all.splice(Math.floor(roll() * all.length), 1);
+      if (one === undefined) return;
+      if (roll() < 0.15) one.reject("Git Timed Out");
+      else if (/changes$/.test(name)) one.resolve(listOf(...paths) as never);
+      else if (name.startsWith("diff")) one.resolve({ patch: PATCH, truncated: false } as never);
+      else {
+        seals += 1;
+        one.resolve(sealed(`s${seals}`) as never);
+      }
+    };
+    for (let step = 0; step < 40; step += 1) {
+      // Two of them may fall into one moment, before anything is drawn.
+      await act(async () => {
+        for (let part = 0; part < 1 + roll() * 2; part += 1) {
+          const what = roll();
+          if (what < 0.6) reply();
+          else if (what < 0.8) result.current.toggle(pick(paths));
+          else if (what < 0.9) void result.current.read();
+          else result.current.setMode(pick(["all", "staged"]));
+        }
+      });
+      if (roll() < 0.3) be({}, thread({ id: pick(["a", "b"]), worktreePath: "/r/w" }));
+    }
+    while ([...waiting.values()].some((all) => all.length > 0)) await act(async () => reply());
+    const { open: files, seal, error, preflightError, reading } = result.current;
+    const stuck = [...files].filter(([, one]) => one.patch === null && one.error === null);
+    expect([seed, reading, stuck]).toEqual([seed, false, []]);
+    if (error === null && preflightError === null) {
+      const old = [...files].filter(([, one]) => one.error === null && one.seal !== seal);
+      expect([seed, old]).toEqual([seed, []]);
+    }
+    unmount();
+  }
 });
 
 it("keeps the list when a later reading fails, and says why", async () => {
@@ -449,7 +529,6 @@ it("a wish for a thread that was left does not become what the next one changed"
   act(() => void result.current.read());
   be({}, thread({ id: "b", worktreePath: "/r/b" }));
   await answer("preflight", sealed("a1"));
-  await answer("changes", listOf("of-a.py"));
   await answer("b preflight", sealed("b1"));
   await answer("b changes", listOf("of-b.py"));
   expect(result.current.list?.files.map(({ path }) => path)).toEqual(["of-b.py"]);
