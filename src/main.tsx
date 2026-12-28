@@ -39,7 +39,7 @@ function AppLoader(): React.ReactElement {
 
 /**
  * Builds a root error callback that keeps React's console report and
- * also records the error on the in-app Logs page (source `react`), so
+ * also records the error in the app's log (source `react`), so
  * a render error an error boundary swallowed is still visible there.
  */
 function reportRenderError(what: string, level: LogLevel) {

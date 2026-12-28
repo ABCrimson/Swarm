@@ -45,7 +45,7 @@ interface ErrorBoundaryState {
  *
  * - The fallback says the error where the children were, and no toast repeats it. The root's
  *   `onCaughtError` (`reportRenderError` in main.tsx) logs it to the console and records it,
- *   with the component stack, on the Logs page, so this boundary does not log it a second time.
+ *   with the component stack, in the app's log, so this boundary does not log it a second time.
  * - "Retry" re-renders the children after 1s, 2s, then 4s. Clicks while
  *   a retry is pending are ignored. Once the children have rendered for
  *   {@link STABLE_RESET_MS} without throwing, the budget refills.

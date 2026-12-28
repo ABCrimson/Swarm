@@ -1,5 +1,5 @@
 // ── Centralized Log Store ────────────────────────────
-// Bounded, immutable in-memory log (newest last) for the Logs page.
+// Bounded, immutable in-memory log (newest last), which `LogViewer` shows on Diagnostics and on the classic Logs page.
 
 import { create } from "zustand";
 import { DEFAULT_APP_SETTINGS } from "#store/ui";
@@ -7,7 +7,7 @@ import { DEFAULT_APP_SETTINGS } from "#store/ui";
 /** Severity level for a log entry. */
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
-/** Every level, in severity order — the Logs page's filter toggles render in this order. */
+/** Every level, in severity order — the filter's toggles stand in this order. */
 export const LOG_LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"];
 
 /** The word for each level, in the log and in its filter. */

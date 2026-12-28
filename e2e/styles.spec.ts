@@ -103,7 +103,7 @@ test.describe("Stylesheet cascade", () => {
 
   test.describe("with a log entry present", () => {
     // Particles on and WebGPU hidden: the particle background writes its
-    // "unavailable" WARN entry to the Logs page.
+    // "unavailable" WARN entry to the log.
     test.use({ reducedMotion: "no-preference" });
 
     test("the log level label is not clipped by its column", async ({ page }) => {
