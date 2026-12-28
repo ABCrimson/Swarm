@@ -388,10 +388,10 @@ describe("how far the thread is on its way out", () => {
     error: null,
     ...over,
   });
-  /** The log holds this ship. */
-  const logged = (record: ShipRecord): void => {
+  /** The log holds these ships. */
+  const logged = (...records: readonly ShipRecord[]): void => {
     if (feed.state === null) throw new Error("No state");
-    const ships = new Map([[record.id, record as never]]);
+    const ships = new Map(records.map((record) => [record.id, record as never]));
     const now = feed.state.recording ?? recording;
     feed.state = { ...feed.state, recording: { ...now, ships } };
   };
@@ -684,6 +684,17 @@ describe("how far the thread is on its way out", () => {
     logged(ship({ end: null, endSeq: null, ok: null, pushedRef: null, step, at: Date.now() }));
     act(() => noteShip(here.id, { ...own, how: "over" }));
     expect(await screen.findByRole("button", { name: "Committed, Not Pushed" })).toBeVisible();
+  });
+
+  it("says Shipped while an older ship that this window knows to be over could still run", async () => {
+    git([], { ...LIST, files: [] });
+    const step = { name: "commit", status: "ok", at: Date.now() } as const;
+    const stopped = { end: null, endSeq: null, ok: null, pushedRef: null, step, sha: "f00d" };
+    logged(ship({ ...stopped, at: Date.now() }), { ...ship({}), id: "two", seq: 9_000_002 });
+    for (const id of ["one", "two"])
+      act(() => noteShip(here.id, { id, at: NOW, how: "over", cmd: null }));
+    show(here);
+    expect(await banner().findByText("Shipped")).toBeVisible();
   });
 
   it("goes to the message box with the way out of a refused push", async () => {

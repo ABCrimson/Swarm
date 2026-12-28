@@ -121,6 +121,30 @@ describe("shipStand", () => {
     expect(standOf(own("runs"), ship({ end: 1100, ok: true })).kind).toBe("shipped");
   });
 
+  it("waits for no ship that this window knows to be over, however many came after it", () => {
+    const made = ship({ sha: "c0ffee", step: { name: "commit", status: "ok", at: 1000 } });
+    const sent = ship({ id: "s2", seq: 20, at: 1500, end: 2000, ok: true, pushedRef: "origin/x" });
+    const own: OwnShip = { id: "s2", at: 1500, how: "over", cmd: null };
+    const standBy = (over: readonly string[]) =>
+      shipStand([made, sent], A, 2001, longest, own, new Set(over));
+    expect(standBy(["s1", "s2"])).toEqual({ kind: "shipped", ship: sent });
+    expect(standBy(["s2"])).toEqual({ kind: "awaiting", ship: made });
+  });
+
+  it("waits for no push of a commit that a newer ship has brought to origin", () => {
+    const made = ship({ sha: "c0ffee", step: { name: "commit", status: "ok", at: 1000 } });
+    const newer = (over: Partial<ShipRecord>) =>
+      standAt(2001, made, ship({ id: "s2", seq: 20, at: 1500, end: 2000, ...over }));
+    expect(newer({ ok: true, sha: "c0ffee", pushedRef: "origin/x" })).toBe("shipped");
+    expect(newer({ ok: true, sha: "f00d", pushedRef: "origin/x" })).toBe("awaiting");
+    expect(newer({ ok: false, sha: "c0ffee" })).toBe("awaiting");
+    // Of one whose commit nobody named, too.
+    expect(newer({ ok: true, sha: null, pushedRef: "origin/x" })).toBe("awaiting");
+    const bare = ship({ step: { name: "commit", status: "ok", at: 1000 } });
+    const sent = ship({ id: "s2", seq: 20, end: 2000, ok: true, pushedRef: "origin/x" });
+    expect(standAt(2001, bare, sent)).toBe("awaiting");
+  });
+
   it("gives a step as long as its command may take, and one it does not know the longest", () => {
     expect(longestStep("push")).toBe(rpcDeadlineMs("git_push"));
     expect(longestStep("staging")).toBe(rpcDeadlineMs("git_stage_commit"));

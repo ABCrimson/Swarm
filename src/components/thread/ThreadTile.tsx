@@ -736,7 +736,8 @@ export function ThreadTile({
   const turn = begun?.turn.outcome === "open" ? begun.id : null;
   const now = useNow(STAND_MS);
   const ownShip = useOwnShips(({ ships }) => ships.get(id));
-  const stand = shipStand(recording?.ships.values() ?? [], id, now, longestStep, ownShip);
+  const over = useOwnShips((s) => s.over);
+  const stand = shipStand(recording?.ships.values() ?? [], id, now, longestStep, ownShip, over);
   const lack = lackOf(known, now);
   const isSeen = panel.open && panel.tab === "changes";
   const isShort = isSeen && thread.worktreePath !== null && lack === "short";

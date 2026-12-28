@@ -557,8 +557,9 @@ which lists what it ran and how that ended; and Family, which tells who started 
   it, and while a part of the log is missing the button is held. A log that begins later than a push may have begun is
   loaded further back while Changes is on screen, and what holds the button says "Reading" only while something reads
   (`lackOf`, `whyNot`): else it names what is missing, beside a button that brings it. What the log cannot say yet this window knows of its own
-  ship alone (`own-ships.ts`): that it runs, that an answer to it was lost, or that it is over. A ship of another window
-  whose commit or push failed has no receipt either, and the failed step is its end. The header and the foot read the
+  ships alone (`own-ships.ts`): that the last one runs, that an answer to it was lost, and which of all of them are over.
+  A ship of another window whose commit or push failed has no receipt either, and the failed step is its end; one that
+  stopped before its push is over once another ship brought that commit to `origin`. The header and the foot read the
   same functions, so neither offers what the other holds.
 - **"Shipped" is said only while git can prove it** (`stillTrue`): the pushed commit is the newest, no commit waits, no
   file stands there otherwise than in it, and the reading that says so began after the last turn (`isCurrent`). It is so

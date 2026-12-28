@@ -121,8 +121,9 @@ const unheard = ({ id, at }: OwnShip, worker: string): ShipRecord => ({
 /**
  * How the ships of `thread` stand at `now`: one that may still run comes before
  * a newer one that ended, which another window may have been refused. `longest`
- * is the most that a step can take ({@link longestStep}). Of its `own` ship this
- * window knows better than the clock whether anything of it goes on.
+ * is the most that a step can take ({@link longestStep}). Of its `own` ship, and
+ * of all of its ships that are `over`, by their ids, this window knows better
+ * than the clock whether anything of them goes on.
  */
 export function shipStand(
   ships: Iterable<ShipRecord>,
@@ -130,6 +131,7 @@ export function shipStand(
   now: number,
   longest: (step: string) => number,
   own?: OwnShip,
+  over: ReadonlySet<string> = new Set(),
 ): ShipStand {
   const all = [...ships].filter((one) => one.worker === thread);
   if (own !== undefined && own.how !== "over") {
@@ -139,7 +141,14 @@ export function shipStand(
   const told = all.filter((one) => !cameToNothing(one)).sort((a, b) => b.seq - a.seq);
   const [ship] = told;
   if (ship === undefined) return { kind: "none" };
-  const running = told.find((one) => one.id !== own?.id && mayRun(one, now, longest));
+  // Whoever stopped before the push has none to make once another ship brought that commit to `origin`.
+  const isOver = ({ id, sha, step }: ShipRecord): boolean =>
+    id === own?.id ||
+    over.has(id) ||
+    (step?.status === "ok" &&
+      sha !== null &&
+      told.some((one) => one.pushedRef !== null && one.sha === sha));
+  const running = told.find((one) => !isOver(one) && mayRun(one, now, longest));
   if (running !== undefined) return { kind: "awaiting", ship: running };
   if (ship.end !== null) return { kind: ship.ok === true ? "shipped" : "failed", ship };
   if (arrived(ship)) return { kind: "shipped", ship };
