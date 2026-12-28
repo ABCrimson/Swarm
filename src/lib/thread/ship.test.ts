@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   commitPaths,
+  ELSEWHERE_SOURCE,
   elsewhereLines,
   isAllShipped,
   longestStep,
@@ -189,14 +190,16 @@ describe("whyNot", () => {
     const bad = { sha: "0123456789", subject: "wip", branch: "origin/develop", files: [ENV] };
     const held = { ...there, withheld: [bad] };
     expect(why({ unpushedElsewhere: held })).toBe(
-      "Commit 0123456, Which origin/develop Has, Holds `.env`: Looks Like A Credential. If It May Go Out, Push It By Hand.",
+      "By What This Clone Says Of origin, origin/develop Has Commit 0123456. It Holds `.env`: Looks Like A Credential. If It May Go Out, Push It By Hand.",
     );
     const nameless = { ...there, withheld: [{ ...bad, branch: null }] };
     expect(why({ unpushedElsewhere: nameless })).toMatch(
-      /^Commit 0123456, Which Another Branch Has/,
+      /^By What This Clone Says Of origin, Another Branch Has Commit 0123456\./,
     );
     const cut = { ...there, allRead: false };
-    expect(why({ unpushedElsewhere: cut })).toMatch(/^Not All Commits That Other Branches Have/);
+    expect(why({ unpushedElsewhere: cut })).toMatch(
+      /^By What This Clone Says Of origin, Other Branches Have .* Not All Were Looked Through/,
+    );
     expect(why({ unpushedElsewhere: held }, seen, "fix", 1, false)).toBeNull();
   });
 
@@ -214,7 +217,8 @@ describe("whyNot", () => {
 });
 
 describe("elsewhereLines", () => {
-  it("tells the commits of each branch by its name and their number", () => {
+  it("tells the commits of each branch by its name and their number, and whose word that is", () => {
+    expect(ELSEWHERE_SOURCE).toBe("By What This Clone Says Of origin");
     const branches = [
       { branch: "origin/develop", commits: 63 },
       { branch: "origin/x", commits: 1 },

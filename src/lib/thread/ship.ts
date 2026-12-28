@@ -122,8 +122,15 @@ function waiting({ unpushed, unpushedElsewhere, ahead }: ShipPreflight): number 
 }
 
 /**
+ * Whose word it is that a branch of `origin` has a commit. Nobody asks `origin`, and
+ * whoever works in the clone, the agent too, can write a ref. It stands with
+ * {@link elsewhereLines} wherever they are shown.
+ */
+export const ELSEWHERE_SOURCE = "By What This Clone Says Of origin";
+
+/**
  * The commits of a push that are not listed by name, in a line for each branch
- * that has them. That it has them is the word of the clone and not of `origin`.
+ * that has them, by {@link ELSEWHERE_SOURCE}.
  */
 export function elsewhereLines({ branches, moreBranches }: UnpushedElsewhere): readonly string[] {
   const lines = branches.map(
@@ -141,11 +148,11 @@ function whyNotElsewhere({ withheld, allRead }: UnpushedElsewhere): string | nul
   const file = bad?.files[0];
   if (bad !== undefined && file !== undefined) {
     const from = bad.branch === null ? "Another Branch" : bad.branch;
-    return `Commit ${bad.sha.slice(0, 7)}, Which ${from} Has, Holds \`${file.path}\`: ${file.reason}. If It May Go Out, Push It By Hand.`;
+    return `${ELSEWHERE_SOURCE}, ${from} Has Commit ${bad.sha.slice(0, 7)}. It Holds \`${file.path}\`: ${file.reason}. If It May Go Out, Push It By Hand.`;
   }
   return allRead
     ? null
-    : "Not All Commits That Other Branches Have Were Looked Through For Credentials. Look At Them And Push By Hand.";
+    : `${ELSEWHERE_SOURCE}, Other Branches Have Commits That Go Along, And Not All Were Looked Through For Credentials. Look At Them And Push By Hand.`;
 }
 
 /**
