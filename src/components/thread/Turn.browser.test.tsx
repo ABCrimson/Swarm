@@ -279,15 +279,18 @@ it("at 1440 px a low turn shows whole files only, and more of them when it is hi
   expect([...host.querySelectorAll(".turn-last figure")].filter(isDrawn)).toHaveLength(1);
 });
 
-it("names beside a turn the first files, as many as have room, and none half", () => {
+it("names beside a turn the first files, as many as have room, and none half", async () => {
   drawAlone(wroteMore(11), 1440, true);
   const edits = host.querySelector<HTMLElement>(".turn-edits");
   if (edits === null) throw new Error("No files");
+  const files = [...edits.querySelectorAll(".turn-file")];
   for (let room = 0; room <= 240; room += 12) {
     edits.style.flex = `0 0 ${room}px`;
-    const drawn = [...edits.querySelectorAll(".turn-file")].map(isDrawn);
     const count = Math.min(9, Math.floor(room / 24));
-    expect(drawn, `${room} px`).toEqual(drawn.map((_, at) => at < count));
+    // WebKit answers a box that grew from nothing some frames later.
+    await expect
+      .poll(() => files.map(isDrawn), { message: `${room} px` })
+      .toEqual(files.map((_, at) => at < count));
   }
 });
 
