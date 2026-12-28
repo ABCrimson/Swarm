@@ -142,6 +142,7 @@ describe("whyNot", () => {
     for (const seal of ["r", null]) {
       const files = [read, { seal, failed: false }];
       expect(why({}, { ...seen, files })).toBe("Reading The Changes Again");
+      expect(why({}, { ...seen, list: seal, files: [] })).toBe("Reading The Changes Again");
     }
   });
 
@@ -166,6 +167,9 @@ describe("whyNot", () => {
     expect(why({ unpushed: [bad] })).toMatch(/^An Earlier Commit Holds A File/);
     expect(why({ unpushedMore: true })).toMatch(/^More Commits Are Waiting/);
     expect(why({ unpushed: [{ ...commit, files: null }] })).toMatch(/^This Clone Does Not Have/);
+    const { unpushed: _, ...old } = preflight();
+    expect(whyNot(old, "all", "fix", seen, 1, true)).toMatch(/^This Server Does Not Say Which/);
+    expect(whyNot(old, "all", "fix", seen, 1, false)).toBeNull();
     // A commit sends nothing, so it may still be made.
     expect(why({ unpushed: [bad] }, seen, "fix", 1, false)).toBeNull();
     const waiting = { ahead: 2, unpushed: [commit, commit] };

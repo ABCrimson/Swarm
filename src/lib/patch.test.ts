@@ -10,6 +10,17 @@ const marked = (patch: string) =>
   );
 
 describe("parsePatch", () => {
+  // Mail and editors take a space from the end of a line, and here it was all there was.
+  it("takes a row without its space for the empty line that it stands for", () => {
+    const lines = parsePatch("@@ -1,3 +1,3 @@\n a\n\n-b\n+c\n")[0]?.lines;
+    expect(lines?.map(({ kind, old, new: now, text }) => [kind, old, now, text])).toEqual([
+      ["same", 1, 1, "a"],
+      ["same", 2, 2, ""],
+      ["del", 3, null, "b"],
+      ["add", null, 3, "c"],
+    ]);
+  });
+
   it("numbers every line on the side that has it, over two hunks", () => {
     const patch = [
       "diff --git a/fit.py b/fit.py",
@@ -267,6 +278,8 @@ describe("a hostile patch", () => {
       "lines of pairs as long as are compared",
       full(`-${"a b ".repeat(499)}\n+${"b a ".repeat(499)}\n`),
     ],
+    // Each pair is as dear as one may be, and there are thousands.
+    ["pairs of two hundred words", full(`-${"a b ".repeat(50)}\n+${"b a ".repeat(50)}\n`)],
     ["one line on each side", full(`-${"a ".repeat(PATCH / 4)}\n+${"b ".repeat(PATCH / 5)}\n`)],
     ["a hunk in every second line", full("@@ -1 +1 @@\n-a b\n")],
   ])("%s, cut at the limit of the read, are lines in one walk", { timeout: 3_000 }, (_, patch) => {

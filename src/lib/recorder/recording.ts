@@ -1811,12 +1811,14 @@ class Folding {
     if (event.type === "commit_created") {
       const sha = text(p.sha);
       if (sha === null) return false;
-      // The newest one still open: a crash leaves an older one open for good.
-      const ship = this.#ships
+      // The event does not name its ship. The step before it said the commit; without that it is
+      // the newest one still open, because a crash leaves an older one open for good.
+      const open = this.#ships
         .values()
-        .filter((open) => open.worker === lane.id && open.end === null)
-        .toArray()
-        .at(-1);
+        .filter((one) => one.worker === lane.id && one.end === null)
+        .toArray();
+      const ship =
+        open.findLast((one) => one.sha === sha) ?? open.findLast((one) => one.sha === null);
       if (ship !== undefined) this.#ships.set(ship.id, { ...ship, commit: seq, sha });
       const detail = { kind: "commit", ship: ship?.id ?? null, sha } as const;
       this.#mark(event, at, { ...detail, from: count(p.seqFrom), to: count(p.seqTo) }, lane.id);
@@ -1846,11 +1848,12 @@ class Folding {
       // A row that comes after the receipt opens nothing again.
       const step: ShipStep | null =
         ship.end === null && name !== null && says ? { name, status, at } : null;
-      const pushedRef = step?.name === "push" && step.status === "ok" ? text(p.detail) : null;
+      const done = step?.status === "ok" ? text(p.detail) : null;
       this.#ships.set(id, {
         ...ship,
         step: step ?? ship.step,
-        pushedRef: pushedRef ?? ship.pushedRef,
+        sha: (step?.name === "commit" ? done : null) ?? ship.sha,
+        pushedRef: (step?.name === "push" ? done : null) ?? ship.pushedRef,
       });
       return true;
     }

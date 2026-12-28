@@ -996,6 +996,34 @@ describe("a ship", () => {
     expect(ended?.error).toMatchObject({ kind: "pushRejected", output: "! [rejected]" });
   });
 
+  it("gives a commit to the ship that made it and not to the one of another window", () => {
+    const of = (shipId: string, event: { type: string; payload: object }) => ({
+      ...event,
+      payload: { ...event.payload, shipId },
+    });
+    const other = "5a1b0000-0000-4000-8000-000000000002";
+    const error = { kind: "changed", message: "No." };
+    const events = [
+      step("staging", "running"),
+      of(other, step("staging", "running")),
+      step("commit", "ok", "c0ffee"),
+      committed,
+      of(other, receipt("error", { error })),
+    ];
+    const { ships, moments } = foldLog(log(...events));
+    expect(ships.get(SHIP)).toMatchObject({ sha: "c0ffee", commit: 4 });
+    expect(ships.get(other)).toMatchObject({ sha: null, commit: null, ok: false });
+    expect(moments.find(({ kind }) => kind === "commit")).toMatchObject({ ship: SHIP });
+  });
+
+  it("takes no message of a step for a commit, and keeps the one it has over a receipt without it", () => {
+    const nothing = foldLog(log(step("commit", "error", "Nothing To Commit"))).ships.get(SHIP);
+    expect(nothing?.sha).toBeNull();
+    const made = [step("commit", "ok", "c0ffee"), committed, step("push", "running")];
+    const { ships } = foldLog(log(...made, receipt("error", { commitSha: null })));
+    expect(ships.get(SHIP)).toMatchObject({ ok: false, sha: "c0ffee" });
+  });
+
   it("keeps where a push went, without a receipt and with one that does not know it", () => {
     const pushed = [step("push", "ok", "origin/swarm/a"), step("compare", "running")];
     const open = foldLog(log(...pushed)).ships.get(SHIP);
