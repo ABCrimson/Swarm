@@ -33,7 +33,7 @@ use serde::Serialize;
 /// | `Config`           | Settings or secret store I/O failed, or a value was refused |
 /// | `Git`              | A `git` invocation failed, or `git` is missing or too old |
 /// | `GitTimeout`       | A `git` invocation exceeded its wall-clock budget         |
-/// | `ThreadRead`       | A thread's files cannot be compared; the text is for the person |
+/// | `ThreadRead`       | A thread's files cannot be compared, or its folder serves no new one; the text is for the person |
 /// | `AgentSessionBusy` | A turn was sent while another was in flight               |
 /// | `AgentSessionStopped` | A person closed the session before it took the turn    |
 /// | `LineTooLong`      | A provider's NDJSON line exceeded the framer's cap        |
@@ -157,8 +157,8 @@ pub enum AppError {
         timeout: std::time::Duration,
     },
 
-    /// A sentence for the person who asked to see a thread: why it cannot
-    /// be shown.
+    /// A sentence for the person who asked to see a thread, or to begin one in
+    /// its folder: why that cannot be.
     #[error("{0}")]
     ThreadRead(String),
 

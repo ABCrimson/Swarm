@@ -10,7 +10,7 @@
 //! only on Unix) is decoded lossily and then matches no file, so
 //! staging it fails rather than staging something else.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::ops::AddAssign;
@@ -38,48 +38,50 @@ const MAX_LINKS: usize = 63;
 /// The most that a listing of the worktree may say here.
 const MAX_LISTING: usize = 256 * 1024 * 1024;
 
-/// Refuses a worktree in which `git status`, `git add` or `git commit` would go
-/// to another machine: to compare a submodule, and to look into a repository
-/// that it does not know, git opens the `.git` there and goes where it leads. In
-/// a submodule it starts `git status`, which does the same with the repositories
-/// below it. On Windows that can be a share, to which the user's login is offered.
+/// Refuses a worktree in which `git status`, `git add`, `git commit` or `git
+/// worktree remove` would go to another machine: to compare a submodule, and to look
+/// into a repository that it does not know, git opens the `.git` there and goes where
+/// it leads. On Windows that can be a share, to which the user's login is offered.
 /// No option of git's stops it, so this comes before the first command that looks
-/// at the worktree.
+/// at the worktree. What is below a submodule is not looked at, because git starts
+/// nothing there ([`NOT_INTO_SUBMODULES`]).
 ///
-/// What finds the folders goes nowhere: `git ls-files --stage` loads the index
-/// alone, `git ls-files --others` is told the shared directory
+/// The worktree's own `.git` is not looked at here: it belongs to the repository
+/// ([`crate::git::belongs`]).
+///
+/// What finds the folders goes nowhere that a folder says: `git ls-files --stage`
+/// loads the index alone, `git ls-files --others` is told the shared directory
 /// (`GIT_COMMON_DIR`), so it does not ask a folder for its own, and that it may
-/// trust no repository but this one ([`trusting_only`]), and below a submodule
-/// nothing but directories is listed.
+/// trust no repository but this one ([`ask_for_others`]). Only a machine that the
+/// user's own `safe.directory` names is looked up, because git compares the folder
+/// with it.
 ///
 /// What it does not see: a drive letter that stands for a share, a link inside a
-/// local path that leads to one, a link below a submodule, what the
-/// configuration, the alternates or `core.worktree` of a submodule name, and a
-/// `.git` that is swapped after this looked at it.
+/// local path that leads to one, what the configuration, the alternates or
+/// `core.worktree` of a submodule name, and a `.git` that is swapped after this
+/// looked at it.
 ///
 /// # Errors
 ///
-/// [`ShipErrorKind::Unknown`], with the folder's name; what a listing failed
-/// with; or [`ShipErrorKind::Timeout`].
-pub(super) fn stays_on_this_machine(worktree: &Path) -> Result<(), ShipError> {
+/// [`ShipErrorKind::Unknown`] without an output, with the folder's name; what a
+/// listing failed with; or [`ShipErrorKind::Timeout`].
+pub(crate) fn stays_on_this_machine(worktree: &Path) -> Result<(), ShipError> {
     if !cfg!(windows) {
         // No path names a machine here.
         return Ok(());
     }
-    let root = worktree.canonicalize().map_err(AppError::from)?;
+    let root = match worktree.canonicalize() {
+        // Git says so then, and goes nowhere.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        root => root.map_err(AppError::from)?,
+    };
     let until = Instant::now() + SCAN_TIMEOUT;
     let mut known = Known::of(root.clone(), until);
     let (submodules, unknown) = folders_with_a_repository(worktree, &root, until)?;
-    for folder in unknown {
-        stays_here(&root, &folder, &mut known)?;
-    }
-    for folder in submodules {
-        stays_here(&root, &folder, &mut known)?;
-        for inner in repositories_below(&root, &folder, until).map_err(timed)? {
-            stays_here(&root, &inner, &mut known)?;
-        }
-    }
-    Ok(())
+    unknown
+        .iter()
+        .chain(&submodules)
+        .try_for_each(|folder| stays_here(&root, folder, &mut known))
 }
 
 /// The refusal of [`stays_on_this_machine`] for one folder.
@@ -90,7 +92,7 @@ fn stays_here(root: &Path, folder: &[u8], known: &mut Known) -> Result<(), ShipE
     Err(ShipError::new(
         ShipErrorKind::Unknown,
         format!(
-            "The Repository In `{}` Leads Git To Another Machine, `{elsewhere}` — Move Its `.git` Out Of The Worktree, Then Refresh Preflight.",
+            "The Repository In `{}` Leads Git To Another Machine, `{elsewhere}` — Move Its `.git` Out Of The Worktree, Then Refresh.",
             String::from_utf8_lossy(folder)
         ),
     ))
@@ -140,36 +142,44 @@ fn folders_with_a_repository(
         meta.starts_with(b"160000 ").then(|| path.to_vec())
     });
     let unknown = if may_list_others() {
-        let trust = trusting_only(worktree);
-        let ask = ["ls-files", "--others", "--exclude-standard", "-z"];
-        let others = list(&[&trust.each_ref().map(String::as_str)[..], &ask[..]].concat())?;
+        let others = list(&ask_for_others(worktree).each_ref().map(String::as_str))?;
         let folders = others.iter().filter_map(|path| path.strip_suffix(b"/"));
         folders.map(<[u8]>::to_vec).collect()
     } else {
-        repositories_below(root, b"", until).map_err(timed)?
+        repositories_below(root, until).map_err(timed)?
     };
     Ok((submodules.collect(), unknown))
 }
 
-/// Options with which git trusts `worktree` alone, whatever the user's
-/// `safe.directory` says. Git for Windows goes to a share that a `.git` file names
-/// when that setting allows it, and `*`, which many people have, allows every one.
-/// The folder is then no repository to git if nobody answers there, so it is not
-/// even listed. An empty value takes back what stood before it. The worktree gets
-/// no trust by this that it did not have: git was asked about it before.
-pub(super) fn trusting_only(worktree: &Path) -> [String; 4] {
+/// Lists what git does not know in `worktree`, a repository as `folder/`, and trusts
+/// `worktree` alone, whatever the user's `safe.directory` says. Git for Windows goes
+/// to a share that a `.git` file names when that setting allows it, and `*`, which
+/// many people have, allows every one. The folder is then no repository to git if
+/// nobody answers there, so it is not even listed. An empty value takes back what
+/// stood before it. The worktree gets no trust by this that it did not have: git
+/// was asked about it before.
+pub(super) fn ask_for_others(worktree: &Path) -> [String; 8] {
     let own = format!("safe.directory={}", worktree.display());
-    ["-c".into(), "safe.directory=".into(), "-c".into(), own]
+    [
+        "-c",
+        "safe.directory=",
+        "-c",
+        &own,
+        "ls-files",
+        "--others",
+        "--exclude-standard",
+        "-z",
+    ]
+    .map(str::to_owned)
 }
 
-/// The folders below `top`, a folder of `root` or `root` itself (empty), that
-/// hold a `.git`, found without git, no link followed: an older git goes where a
-/// `.git` file leads while it lists them. Ignored ones are among them, though git
-/// does not look into those. A folder that cannot be listed is passed over; git
-/// cannot list it either.
-fn repositories_below(root: &Path, top: &[u8], until: Instant) -> io::Result<Folders> {
+/// The folders below `root` that hold a `.git`, found without git, no link followed:
+/// an older git goes where a `.git` file leads while it lists them. Ignored ones are
+/// among them, though git does not look into those. A folder that cannot be listed
+/// is passed over; git cannot list it either.
+fn repositories_below(root: &Path, until: Instant) -> io::Result<Folders> {
     let mut found = Vec::new();
-    let mut waiting = vec![top.to_vec()];
+    let mut waiting = vec![Vec::new()];
     while let Some(folder) = waiting.pop() {
         in_time(until)?;
         let Ok(entries) = fs::read_dir(below(root, &folder)) else {
@@ -180,7 +190,7 @@ fn repositories_below(root: &Path, top: &[u8], until: Instant) -> io::Result<Fol
             let name = entry.file_name();
             let name = name.to_string_lossy();
             if name.eq_ignore_ascii_case(".git") {
-                if folder != top {
+                if !folder.is_empty() {
                     found.push(folder.clone());
                 }
             } else if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
@@ -219,7 +229,7 @@ fn leads_to(root: &Path, folder: &[u8], known: &mut Known) -> Result<Option<Stri
             return Err(ShipError::new(
                 ShipErrorKind::Unknown,
                 format!(
-                    "The Repository In `{}` Has A Name That This System Does Not Have — Rename It, Then Refresh Preflight.",
+                    "The Repository In `{}` Has A Name That This System Does Not Have — Rename It, Then Refresh.",
                     String::from_utf8_lossy(folder),
                 ),
             ));
@@ -313,9 +323,9 @@ pub(super) struct StatusEntry {
     pub worktree: u8,
     /// An unmerged (conflicted) path.
     pub unmerged: bool,
-    /// A submodule that has the commit checked out that the index names, with
-    /// changes of its own beside it, which `git add` leaves as they are.
-    pub is_only_dirty_inside: bool,
+    /// A submodule. It is changed when another commit is checked out in it than the
+    /// index names; what is not committed there is not looked for.
+    pub is_submodule: bool,
 }
 
 impl StatusEntry {
@@ -323,6 +333,14 @@ impl StatusEntry {
         self.index == b'?'
     }
 }
+
+/// Keeps git from comparing the files of a submodule, which it does by a `git
+/// status` there. That one obeys the configuration of the submodule's own repository,
+/// and an agent can put any repository into that folder, with a clean filter that is
+/// a program. A commit takes no more of a submodule than the commit that is checked
+/// out in it. The option overrules `ignore` in `.gitmodules`, which an agent can
+/// write too, and `diff.ignoreSubmodules`: [`is_ignored_submodule`] asks for both.
+pub(super) const NOT_INTO_SUBMODULES: &str = "--ignore-submodules=dirty";
 
 /// Branch state and changed paths from one `git status --porcelain=v2
 /// --branch -z --untracked-files=all` call — the one query that replaces
@@ -369,6 +387,7 @@ impl StatusSnapshot {
                 "--branch",
                 "-z",
                 "--untracked-files=all",
+                NOT_INTO_SUBMODULES,
             ],
             SCAN_TIMEOUT,
         )?;
@@ -379,8 +398,27 @@ impl StatusSnapshot {
             )));
         }
         let mut snapshot = Self::parse(&output.stdout);
+        snapshot.take_back_ignored_submodules(worktree)?;
         snapshot.take_back_what_is_left_out(worktree)?;
         Ok(snapshot)
+    }
+
+    /// Takes the submodules back that somebody told git not to call changed.
+    fn take_back_ignored_submodules(&mut self, worktree: &Path) -> Result<(), AppError> {
+        let is_changed =
+            |entry: &StatusEntry| entry.is_submodule && !entry.unmerged && entry.worktree != b'.';
+        if !self.entries.iter().any(is_changed) {
+            return Ok(());
+        }
+        let is_ignored = is_ignored_submodule(worktree)?;
+        for entry in &mut self.entries {
+            if is_changed(entry) && is_ignored(&entry.path) {
+                entry.worktree = b'.';
+            }
+        }
+        self.entries
+            .retain(|entry| (entry.index, entry.worktree) != (b'.', b'.'));
+        Ok(())
     }
 
     /// Takes the deletions back that a sparse checkout made: see [`sparse`].
@@ -448,7 +486,7 @@ impl StatusSnapshot {
                     index: b'?',
                     worktree: b'?',
                     unmerged: false,
-                    is_only_dirty_inside: false,
+                    is_submodule: false,
                 }),
                 _ => {}
             }
@@ -479,8 +517,7 @@ impl StatusSnapshot {
         let Some(&[index, worktree]) = parts.next() else {
             return;
         };
-        // `N...`, or for a submodule `S` and whether its commit, its files and
-        // its untracked files changed.
+        // `N...`, or for a submodule `S` and what changed of it.
         let (Some(submodule), Some(path)) = (parts.next(), parts.nth(fields - 4)) else {
             return;
         };
@@ -490,7 +527,7 @@ impl StatusSnapshot {
             index,
             worktree,
             unmerged: kind == Some(b"u"),
-            is_only_dirty_inside: submodule.starts_with(b"S."),
+            is_submodule: submodule.starts_with(b"S"),
         });
     }
 
@@ -576,6 +613,44 @@ impl StatusSnapshot {
     }
 }
 
+/// Whether git is told to leave the submodule at a path out of what is changed. The
+/// configuration says it for one (`submodule.<name>.ignore`) before `.gitmodules`
+/// does, and `diff.ignoreSubmodules` says it for those of which neither says a thing.
+fn is_ignored_submodule(worktree: &Path) -> Result<impl Fn(&str) -> bool, AppError> {
+    let told = |args: &[&str], stdin: &[u8]| -> Result<Vec<(String, String)>, AppError> {
+        let ask = [&["config"], args, &["-z", "--get-regexp"]].concat();
+        let keys = r"^(submodule\..*\.(path|ignore)|diff\.ignoresubmodules)$";
+        let ask = [&ask[..], &[keys]].concat();
+        let output = cli::run_with_stdin(&reads(worktree, &ask), stdin, READ_TIMEOUT)?;
+        let records = output.stdout.split(|&byte| byte == 0);
+        let said = records.filter_map(|record| {
+            let said = decode(record);
+            let (key, value) = said.split_once('\n')?;
+            Some((key.to_owned(), value.to_owned()))
+        });
+        Ok(said.collect())
+    };
+    let modules = open_regular(&worktree.join(".gitmodules"))
+        .and_then(|(mut file, _)| read_at_most(&mut file, MAX_GIT_FILE));
+    let modules = modules.ok().flatten().unwrap_or_default();
+    let modules = told(&["--file", "-"], &modules)?;
+    let config = told(&[], b"")?;
+    let last = |said: &[(String, String)], key: &str| {
+        let mut said = said.iter().rev();
+        said.find_map(|(said, how)| (said == key).then(|| how == "all"))
+    };
+    let of_all = last(&config, "diff.ignoresubmodules").unwrap_or(false);
+    let of_one: HashMap<String, bool> = modules
+        .iter()
+        .filter_map(|(key, path)| {
+            let key = format!("{}.ignore", key.strip_suffix(".path")?);
+            let how = last(&config, &key).or_else(|| last(&modules, &key))?;
+            Some((path.clone(), how))
+        })
+        .collect();
+    Ok(move |path: &str| of_one.get(path).copied().unwrap_or(of_all))
+}
+
 fn decode(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
@@ -614,8 +689,15 @@ impl AddAssign for DiffStat {
 
 /// Options every numstat query shares: NUL-separated verbatim paths,
 /// renames split into delete + add (so a preview and the final commit
-/// count the same way), and no user textconv or external diff programs.
-pub(super) const NUMSTAT_ARGS: [&str; 4] = ["--numstat", "-z", "--no-renames", "--no-textconv"];
+/// count the same way), no user textconv or external diff programs, and no
+/// look into a submodule.
+pub(super) const NUMSTAT_ARGS: [&str; 5] = [
+    "--numstat",
+    "-z",
+    "--no-renames",
+    "--no-textconv",
+    NOT_INTO_SUBMODULES,
+];
 
 /// Runs a numstat-producing git command (`args` must include
 /// [`NUMSTAT_ARGS`]) in `worktree`, counting only the paths `keep`
@@ -707,14 +789,11 @@ mod tests {
         repo.write("a/plain.txt", "x\n");
         let root = repo.root().canonicalize().unwrap();
         let until = Instant::now() + SCAN_TIMEOUT;
-        let below = |top: &[u8]| {
-            let mut found = repositories_below(&root, top, until).unwrap();
-            found.sort();
-            found
-        };
-        assert_eq!(below(b""), [&b"a/b"[..], b"new"]);
-        assert_eq!(below(b"a"), [b"a/b"]);
-        assert!(below(b"new").is_empty() && below(b"not/there").is_empty());
+        let mut found = repositories_below(&root, until).unwrap();
+        found.sort();
+        assert_eq!(found, [&b"a/b"[..], b"new"]);
+        let nothing = repositories_below(&root.join("not/there"), until);
+        assert_eq!(nothing.unwrap().len(), 0);
     }
 
     #[test]

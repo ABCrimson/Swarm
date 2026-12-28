@@ -49,6 +49,7 @@ use crate::events::{
     EventSink, InputSource, Provenance, SwarmEvent, WorkerInputPayload, WorkerKilledPayload,
     WorkerSpawnedPayload, WorkerStatePayload, WorktreeCreatedPayload, WorktreeRemovedPayload,
 };
+use crate::git::ship::ShipErrorKind;
 use crate::git::{self, RemoveOutcome, RepoLocks};
 
 /// A worker's git worktree: what [`do_spawn_worker`] records on the
@@ -63,16 +64,20 @@ struct WorktreeIsolation {
 impl WorktreeIsolation {
     /// Creates and locks a fresh worktree for `worker_id`.
     ///
-    /// Resolves the repository's toplevel from `repo_root_input` and its
-    /// `HEAD`, `git worktree add`s a new `swarm/<slug>-<id8>` branch at
+    /// Resolves the checkout and the repository from `repo_root_input`
+    /// ([`git::belongs::begin_from`]: of another worker's worktree, the
+    /// repository that worker has) and the checkout's `HEAD`, `git
+    /// worktree add`s a new `swarm/<slug>-<id8>` branch at
     /// `<worktrees_root>/<repo>-<hash8>/w-<id8>` (the page knows a
-    /// worktree of SWARM's by this form), then `git worktree
+    /// worktree of Swarm's by this form), then `git worktree
     /// lock`s it with the worker's id as the reason, so an orphan can be
     /// attributed. Every mutating git call is serialized per repository
     /// through `repo_locks`.
     ///
     /// # Errors
     ///
+    /// [`AppError::ThreadRead`] for a folder in a worker's worktree that
+    /// does not belong to its repository any more, before git runs there.
     /// [`AppError::Git`] or [`AppError::GitTimeout`] from any step. A
     /// refused or timed-out add rolls itself back (see
     /// [`git::worktree::add`]). If the lock fails after the add
@@ -84,8 +89,11 @@ impl WorktreeIsolation {
         worker_name: &str,
         repo_root_input: &str,
     ) -> Result<Self, AppError> {
-        let repo_root = git::repo::discover_toplevel(Path::new(repo_root_input))?;
-        let base_commit = git::repo::head_sha(&repo_root)?;
+        let git::belongs::Origin {
+            checkout,
+            repo_root,
+        } = git::belongs::begin_from(Path::new(repo_root_input))?;
+        let base_commit = git::repo::head_sha(&checkout)?;
 
         let id8 = short_id8(worker_id);
         let branch = format!("swarm/{}-{id8}", git::slugify(worker_name));
@@ -103,6 +111,7 @@ impl WorktreeIsolation {
         repo_locks.run_serialized(&repo_root, || {
             git::worktree::add(&repo_root, &worktree_path, &branch, &base_commit)
         })?;
+        git::belongs::remember(&repo_root, &worktree_path);
         let isolation = Self {
             repo_root: repo_root.display().to_string(),
             worktree_path: worktree_path.display().to_string(),
@@ -132,6 +141,10 @@ impl WorktreeIsolation {
         let repo_root = Path::new(&self.repo_root);
         let worktree_path = Path::new(&self.worktree_path);
 
+        if let Err(reason) = ask_whether_git_may_look(repo_root, worktree_path) {
+            tracing::warn!(%worker_id, path = %self.worktree_path, reason = reason.1, "rollback: worktree kept; manual cleanup needed");
+            return;
+        }
         if let Err(e) = repo_locks.run_serialized(repo_root, || {
             git::worktree::unlock(repo_root, worktree_path)
         }) {
@@ -169,6 +182,10 @@ enum WorktreeDisposition {
     /// git refused because the worktree has uncommitted or untracked
     /// changes; it stays on disk.
     PreservedDirty,
+    /// It does not belong to its repository any more ([`git::belongs`]), or a
+    /// repository inside it leads to another machine, so git was not run in it
+    /// and it stays on disk, locked.
+    PreservedAstray,
     /// The unlock or the removal failed for another reason.
     Failed,
 }
@@ -179,6 +196,7 @@ impl WorktreeDisposition {
         match self {
             Self::Removed => "removed",
             Self::PreservedDirty => "preserved_dirty",
+            Self::PreservedAstray => "preserved_astray",
             Self::Failed => "failed",
         }
     }
@@ -382,6 +400,8 @@ fn worktrees_root(registry: &WorkerRegistry) -> Result<PathBuf, AppError> {
 ///
 /// - [`AppError::RegistryFull`]: the registry is at capacity; nothing
 ///   was created.
+/// - [`AppError::ThreadRead`]: `repo_root` is in the worktree of a worker
+///   that does not belong to its repository any more.
 /// - [`AppError::Git`] or [`AppError::GitTimeout`]: repo discovery,
 ///   `HEAD` resolution, or `worktree add`/`lock` failed or exceeded its
 ///   budget (only with `repo_root`).
@@ -635,7 +655,10 @@ pub fn do_resize_worker(
 ///    Windows master's drop closes the pseudoconsole.
 /// 4. If the worker was isolated: unlocks and `git worktree remove`s its
 ///    worktree (never `--force`) and emits `worktree_removed` with the
-///    disposition (`removed`/`preserved_dirty`/`failed`). After a clean
+///    disposition (`removed`/`preserved_dirty`/`preserved_astray`/`failed`).
+///    One that does not belong to its repository any more
+///    ([`git::belongs`]), or that holds a repository that leads to
+///    another machine, is left as it is. After a clean
 ///    removal only, deletes the isolation branch if it still points at
 ///    the worker's base commit (see
 ///    `delete_isolation_branch_if_unchanged`).
@@ -699,6 +722,24 @@ pub fn do_kill_worker(
     Ok(())
 }
 
+/// Whether git may look into a worktree that is to be removed: it does so to find
+/// what is not saved, and goes where the `.git` of the worktree and of each
+/// repository inside it lead. If not, what happens to it instead, and why.
+fn ask_whether_git_may_look(
+    repo_root: &Path,
+    worktree_path: &Path,
+) -> Result<(), (WorktreeDisposition, String)> {
+    match git::belongs::astray(repo_root, worktree_path) {
+        Ok(None) => {}
+        Ok(Some(why)) => return Err((WorktreeDisposition::PreservedAstray, why.to_string())),
+        Err(e) => return Err((WorktreeDisposition::Failed, e.to_string())),
+    }
+    git::ship::stays_on_this_machine(worktree_path).map_err(|e| match (e.kind, e.output) {
+        (ShipErrorKind::Unknown, None) => (WorktreeDisposition::PreservedAstray, e.message),
+        (_, output) => (WorktreeDisposition::Failed, output.unwrap_or(e.message)),
+    })
+}
+
 /// Unlocks and removes a killed worker's worktree, then deletes its
 /// branch after a clean removal if it is unchanged. Returns the
 /// disposition, the worktree's `HEAD` before removal, and a reason for
@@ -711,6 +752,11 @@ fn remove_worktree(
     branch: &str,
     base_commit: Option<&str>,
 ) -> (WorktreeDisposition, Option<String>, Option<String>) {
+    if let Err((disposition, reason)) = ask_whether_git_may_look(repo_root, worktree_path) {
+        tracing::error!(%worker_id, path = %worktree_path.display(), %reason, "worktree not removed");
+        return (disposition, None, Some(reason));
+    }
+
     // Once removed, the directory is gone and `HEAD` no longer resolves.
     let head_commit = git::repo::head_sha(worktree_path).ok();
 

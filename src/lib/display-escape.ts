@@ -2,7 +2,7 @@
 // show (the SEC-4 escaping contract): escape such a string here rather than
 // writing a second copy. Two forms share one escaper: `escapeForDisplay` for
 // free text and `escapePathForDisplay` for a value the call site knows is a
-// path. `escapeInvisibleInCode` spells the same invisible characters the same
+// path, which spells a character of a Windows path in its own way. `escapeInvisibleInCode` spells the same invisible characters the same
 // way in text shown as code, keeping its line structure and its backslashes;
 // `spellInvisibleInCode` returns that text with the runs that are spellings,
 // and `spellInvisibleInRow` the one-line form a log row shows, so a view can
@@ -195,7 +195,18 @@ function keptInvisibles(value: string): ReadonlySet<number> {
   return kept;
 }
 
-function escapeWith(value: string, pathAware: boolean): string {
+/** `<U+202E>`: how a path of Windows spells a character, where a backslash is a separator. */
+function spelledAsCodePoint(char: string): string {
+  const hex = (char.codePointAt(0) ?? 0).toString(16).toUpperCase();
+  return `<U+${hex.padStart(4, "0")}>`;
+}
+
+/** The walk that every form shares: which backslashes are doubled, by what follows them, and how a character is spelled. */
+function escapeWith(
+  value: string,
+  isDoubled: (chars: readonly string[], next: number) => boolean,
+  spell: (char: string) => string,
+): string {
   // Most text holds neither: one native scan, and the walk below would return it unchanged.
   if (!NEEDS_ESCAPE.test(value)) return value;
   const kept = keptInvisibles(value);
@@ -205,10 +216,10 @@ function escapeWith(value: string, pathAware: boolean): string {
   let out = "";
   let offset = 0;
   for (const [index, char] of chars.entries()) {
-    if (char === "\\") out += !pathAware || startsEscape(chars, index + 1) ? "\\\\" : "\\";
+    if (char === "\\") out += isDoubled(chars, index + 1) ? "\\\\" : "\\";
     else {
       const spelled = !kept.has(offset) && (INVISIBLE.test(char) || piled.has(offset));
-      out += spelled ? spellingOf(char) : char;
+      out += spelled ? spell(char) : char;
     }
     offset += char.length;
   }
@@ -229,7 +240,7 @@ function escapeWith(value: string, pathAware: boolean): string {
  * backslash and n (`\\n`).
  */
 export function escapeForDisplay(value: string): string {
-  return escapeWith(value, false);
+  return escapeWith(value, () => true, spellingOf);
 }
 
 /** A letter of a script that is written from right to left. */
@@ -249,28 +260,35 @@ export function nameInSentence(name: string): string {
 export const escapeLines = (value: string): string =>
   value.split("\n").map(escapeForDisplay).join("\n");
 
+/** A path that only Windows has: it begins with a drive, or with a server and its share. */
+const WINDOWS_PATH = /^(?:[A-Za-z]:|\\\\)/;
+
+/** Whether `path` begins as only one of Windows does, in which `escapePathForDisplay` leaves each backslash as it is. */
+export const isWindowsPath = (path: string): boolean => WINDOWS_PATH.test(path);
+
 /**
  * The same escaping for a value the call site knows is a path (a worktree
- * path, a project root, a file path from the backend), so a Windows path
- * reads `C:\Users\me\Swarm` instead of `C:\\Users\\me\\Swarm`. Every control,
- * format, bidi, zero-width, tag, variation-selector, separator and other
- * default-ignorable character is spelled exactly as `escapeForDisplay` spells it.
+ * path, a project root, a file path from the backend), so that a Windows path
+ * reads as a person knows it, `C:\new\Swarm` and `\\server\share`.
  *
- * The rule that keeps the output unambiguous: a literal backslash is doubled
- * only where the character after it would make it read as the start of an
- * escape, that is, when it is followed by another backslash, by `n`, `r` or
- * `t`, by `u` plus four hex digits or `{`, or by a character this function
- * itself escapes (whose escape begins with a backslash). Any other backslash,
- * including one at the end of the value, stays single. A reader decodes `\\`
- * as one backslash, `\n`, `\r`, `\t`, `\uXXXX` and `\u{X…}` as the escapes,
- * and every other backslash as itself, which recovers the input exactly: the
- * directory `new` in `C:\new` shows as `C:\\new`, never as `C:` plus a
- * newline, and a literal `C:\u202E` shows as `C:\\u202E`, never as a
- * right-to-left override. The call site chooses this form; the function never
- * guesses from the content whether a string is a path.
+ * In a path with a drive or a server (`isWindowsPath`) a backslash is only ever a
+ * separator, and none is doubled. What `escapeForDisplay` spells is spelled
+ * `<U+202E>` there: no file name on Windows can hold `<` or `>`. A path that
+ * holds the text `<U+` all the same shows that `<` as `<U+003C>`.
+ *
+ * Every other path is spelled as `escapeForDisplay` spells it, and a backslash
+ * is doubled only where the character after it would make it read as the start
+ * of an escape: before another backslash, `n`, `r` or `t`, before `u` plus four
+ * hex digits or `{`, and before a character this function spells. At the
+ * beginning, where two would name a server, that one is spelled `\u005C`.
+ *
+ * Both forms can be read back to the path itself, whatever it holds.
  */
 export function escapePathForDisplay(value: string): string {
-  return escapeWith(value, true);
+  if (isWindowsPath(value)) {
+    return escapeWith(value.replaceAll("<U+", "<U+003C>U+"), () => false, spelledAsCodePoint);
+  }
+  return escapeWith(value, startsEscape, spellingOf).replace(/^\\\\/, "\\u005C");
 }
 
 /**

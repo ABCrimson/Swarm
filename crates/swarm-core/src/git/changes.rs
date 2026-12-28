@@ -195,6 +195,8 @@ const CAPS: Caps = Caps {
 };
 
 /// What `worktree` holds now, beside `base`, the full id of the commit it began at.
+/// Git goes where the `.git` there says, so the caller has asked
+/// [`super::belongs`] first, also for [`file_diff`].
 ///
 /// Blocks for up to a minute; async callers run it inside
 /// `tokio::task::spawn_blocking`.

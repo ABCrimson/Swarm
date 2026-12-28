@@ -149,7 +149,7 @@ describe("RequestCard", () => {
 
   it.each([
     ["/home/dev/\u05D0\u05D1/\u05D2-x", ["/", "home/", "dev/", "\u05D0\u05D1/", "\u05D2-x"]],
-    ["C:\\dev\\sea\u202Eforth", ["C:\\", "dev\\", "sea\\u202Eforth"]],
+    ["C:\\dev\\new\\sea\u202Eforth", ["C:\\", "dev\\", "new\\", "sea<U+202E>forth"]],
   ])(
     "lets the path %j break after its separators, and draws each name in its own direction",
     (cwd, parts) => {

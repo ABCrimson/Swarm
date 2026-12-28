@@ -270,8 +270,9 @@ export const RPC_DEADLINE_MARGIN_MS = 30_000;
  *   `repo::locate` and `repo::head_sha` for the index that a refusal puts back;
  *   `READ_TIMEOUT` each) = 24 × 60 s + 4 × 600 s + 16 × 15 s, plus the margin.
  *   The `ls-files` of a refusal takes the place of what no longer runs.
- *   A submodule that changed costs one read more for each seal, which the sum
- *   does not hold. The first partition measures index blobs (2 scans) and the
+ *   A submodule that changed costs one read more for each seal, and all of them two
+ *   `config` more for each status, here and in a preflight, which the sum does not
+ *   hold. The first partition measures index blobs (2 scans) and the
  *   second seal lists the index and the attributes only for "staged" mode, `add`
  *   and the removal run only for "all", and the seals and `made` only for a call with `expectedSeal`, so no
  *   single call runs every one; the deadline takes the union because it does

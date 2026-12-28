@@ -33,7 +33,7 @@ use super::commit::StagingMode;
 use super::deny::{self, SkippedFile};
 use super::elsewhere::{Elsewhere, elsewhere};
 use super::push::is_object_id;
-use super::status::StatusSnapshot;
+use super::status::{NOT_INTO_SUBMODULES, StatusSnapshot};
 use super::{ShipError, ShipErrorKind, git, reads};
 use crate::error::AppError;
 use crate::git::cli::{GitOutput, SCAN_TIMEOUT, run_with_env, run_with_stdin};
@@ -115,9 +115,7 @@ pub(super) fn gone(snapshot: &StatusSnapshot) -> BTreeSet<&str> {
 
 /// Whether `after`, read when everything was staged, holds something that was
 /// not sealed: a change in the index that neither `paths` nor `gone` names, or
-/// in "all" mode a path of `paths` that still differs on disk. A submodule
-/// with changes of its own differs for ever, and `git add` leaves them as they
-/// are; one whose checked out commit is not the staged one does not pass.
+/// in "all" mode a path of `paths` that still differs on disk.
 pub(super) fn strange(
     after: &StatusSnapshot,
     paths: &BTreeSet<&str>,
@@ -132,10 +130,7 @@ pub(super) fn strange(
             b'R' => entry.orig_path.as_deref(),
             _ => None,
         };
-        let stale = mode == StagingMode::All
-            && entry.worktree != b'.'
-            && paths.contains(path)
-            && !entry.is_only_dirty_inside;
+        let stale = mode == StagingMode::All && entry.worktree != b'.' && paths.contains(path);
         stale || (staged && !(sealed(path) && source.is_none_or(sealed)))
     })
 }
@@ -300,8 +295,7 @@ pub(super) fn unlike_what_was_shown(
             "--no-ext-diff",
             "--no-textconv",
             "--no-renames",
-            // What is not committed in a submodule stays there.
-            "--ignore-submodules=dirty",
+            NOT_INTO_SUBMODULES,
         ],
         None,
     )?;
@@ -757,10 +751,9 @@ mod tests {
         assert!(told(entry("MM", "a.py"), StagingMode::All, &all));
         // A shown file that `git add` did not take.
         assert!(told("? a.py\0".to_owned(), StagingMode::All, &all));
-        // Files inside a submodule are not committed. The commit in it is.
-        let submodule = |own: &str| format!("1 .M {own} 160000 160000 160000 a b a.py\0");
-        assert!(!told(submodule("S.MU"), StagingMode::All, &all));
-        assert!(told(submodule("SC.."), StagingMode::All, &all));
+        // Another commit is checked out in a submodule than the one that is staged.
+        let submodule = "1 .M SC.. 160000 160000 160000 a b a.py\0".to_owned();
+        assert!(told(submodule, StagingMode::All, &all));
         // A rename whose old name nobody read.
         let renamed = "2 R. N... 100644 100644 100644 a b R100 a.py\0c.py\0".to_owned();
         assert!(told(renamed, StagingMode::All, &all));

@@ -14,7 +14,7 @@ use super::undo::Undo;
 use super::{
     RepoLocks, ShipError, ShipErrorKind, ShipRemedy, ShipWorktreeInfo, current_branch, git,
     guard_not_primary_checkout, literal_pathspecs, mutate, resolve_live_branch,
-    worktree_info_for_worker,
+    worktree_that_belongs,
 };
 use crate::error::AppError;
 use crate::git::cli::{
@@ -483,9 +483,11 @@ fn listed(paths: &[&str]) -> String {
 /// Stages (per `request.mode`) and commits, with Swarm's trailers (see
 /// `trailers`). In order:
 ///
-/// 1. The primary-checkout guard — before anything touches the tree —
-///    then the branch checked out now, which the commit lands on (never
-///    the branch recorded at spawn, which the agent may have left).
+/// 1. Whether the worktree still belongs to its repository
+///    ([`crate::git::belongs`]) and the primary-checkout guard — before
+///    anything touches the tree — then the branch checked out now, which
+///    the commit lands on (never the branch recorded at spawn, which the
+///    agent may have left).
 /// 2. One status snapshot; refuses unresolved merge conflicts ("all"
 ///    mode would otherwise stage conflict markers as resolved).
 ///    Before it, `status::stays_on_this_machine`.
@@ -536,10 +538,11 @@ fn listed(paths: &[&str]) -> String {
 /// * [`ShipErrorKind::IdentityMissing`] / [`ShipErrorKind::HookFailed`]
 ///   — `git commit` itself failed.
 /// * [`ShipErrorKind::Timeout`] — a git call exceeded its budget.
-/// * [`ShipErrorKind::Unknown`] — merge conflicts, a repository in the
-///   worktree that leads git to another machine, a sealed file that cannot be
-///   read or that is staged with another text than it has, a failed unstage or stage, a denied file still staged, or any other
-///   git failure.
+/// * [`ShipErrorKind::Unknown`] — a worktree that does not belong to its
+///   repository any more, merge conflicts, a repository in the worktree that
+///   leads git to another machine, a sealed file that cannot be read or that
+///   is staged with another text than it has, a failed unstage or stage, a
+///   denied file still staged, or any other git failure.
 pub fn stage_and_commit(
     registry: &WorkerRegistry,
     repo_locks: &RepoLocks,
@@ -547,7 +550,7 @@ pub fn stage_and_commit(
     request: &CommitRequest,
     on_staged: impl FnOnce(usize),
 ) -> Result<CommitOutcome, ShipError> {
-    let info = worktree_info_for_worker(registry, id)?;
+    let info = worktree_that_belongs(registry, id)?;
     let mut undo = None;
     let result = commit_in(&info, repo_locks, request, on_staged, &mut undo);
     result.map_err(|mut error| {

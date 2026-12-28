@@ -408,7 +408,9 @@ pub struct WorktreeCreatedPayload {
 /// worktree. `disposition` records the outcome — `"removed"` on
 /// success, `"preserved_dirty"` when git refused because the worktree
 /// had uncommitted/untracked changes (the safety guarantee: SWARM
-/// never deletes work), or `"failed"` for a genuine error (e.g. the
+/// never deletes work), `"preserved_astray"` when no git ran there
+/// because the worktree does not belong to its repository any more
+/// ([`crate::git::belongs`]), or `"failed"` for a genuine error (e.g. the
 /// worktree path was already gone out-of-band).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -419,12 +421,13 @@ pub struct WorktreeRemovedPayload {
     pub worktree_path: String,
     /// Branch that was checked out in the worktree.
     pub branch: String,
-    /// `"removed"`, `"preserved_dirty"`, or `"failed"`.
+    /// `"removed"`, `"preserved_dirty"`, `"preserved_astray"`, or `"failed"`.
     pub disposition: String,
     /// `HEAD` commit sha of the worktree at removal time, when known.
     pub head_commit: Option<String>,
     /// Human-readable reason, populated for `"preserved_dirty"` (git's
-    /// own refusal message) and `"failed"` (the error).
+    /// own refusal message), `"preserved_astray"` (what is wrong and
+    /// what to do) and `"failed"` (the error).
     pub reason: Option<String>,
 }
 

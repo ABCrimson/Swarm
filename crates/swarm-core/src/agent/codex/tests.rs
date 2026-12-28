@@ -6616,7 +6616,7 @@ async fn spawn_refuses_an_empty_or_relative_cwd() {
         };
         assert_eq!(
             detail,
-            format!("Agent Session Needs An Absolute, Existing Working Directory (Got {cwd:?})")
+            format!("Agent Session Needs An Absolute, Existing Working Directory (Got \"{cwd}\")")
         );
     }
     // The fake records `started` the moment it runs, so nothing recorded

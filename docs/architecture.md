@@ -112,7 +112,7 @@ at the repository root; run cargo from there. The frontend uses Node subpath imp
 | `events`, `orchestration` | The `SwarmEvent` enum and `EventSink`; the single-writer `OrchestrationEngine` and its SQLite `EventLog`. |
 | `worker` | `handle` (config, state), `lifecycle` (spawn, pause, resume, resize, input, kill), `pty`, `proc` (piped children and the NDJSON framer), `tree_kill` (starts a child with a process tree of its own, and ends that), `registry`. |
 | `agent` | `adapter` (trait pair, capabilities), `claude_code`, `codex`, `snapshot` (a session as a list shows it, an open question and how it ends), `delivery` (how far a line to a provider got), `child_leases` (unreaped provider children a kill waits on), `scheduler`, `registry`. |
-| `git` | `cli` (runner, probe), `repo`, `worktree`, `remote`, `ship/*`, `causal`, and `changes` with `sealed`, `index_file` and `inside` (a worktree compared without obeying its repository). |
+| `git` | `cli` (runner, probe), `repo`, `worktree`, `belongs` (whether a worktree still leads to its repository), `remote`, `ship/*`, `causal`, and `changes` with `sealed`, `index_file` and `inside` (a worktree compared without obeying its repository). |
 | `session` | `manager` (in memory), `persist` (`sessions.json`). |
 | `bus` | `channel` (topic registry), `router` (a send becomes an event). |
 | `config`, `state_file`, `stores`, `paths`, `clock`, `error`, `lock`, `metrics`, `protocol`, `redact`, `secrets` | Settings file, atomic JSON files, the webview's three store files (settings, snapshots, templates), data-directory paths, epoch timestamps, `AppError`, the single-instance lock, sampling, `swarmd` frames, secret redaction and size capping for surfaced text, the API key's store (OS keychain, or `swarm-secrets.json`). |
@@ -333,7 +333,7 @@ A spawn with `repoRoot` set and `isolation` of `worktree` (the default) runs in 
 
 ```text
 spawn_worker(config)
-  reserve capacity ─▶ discover_toplevel(repoRoot) ─▶ head_sha
+  reserve capacity ─▶ belongs::begin_from(repoRoot): checkout, repository, shared directory ─▶ head_sha
   ─▶ git worktree add -b swarm/<slug>-<id8>  <worktrees_root>/<repo>-<hash8>/w-<id8>   (CREATE_TIMEOUT)
   ─▶ git worktree lock  (reason: the worker id)
   ─▶ spawn_pty(cwd = worktree) ─▶ register ─▶ emit worker_spawned, then worktree_created
@@ -344,8 +344,11 @@ spawn_worker(config)
 
 kill_worker(id)
   mark closing + wait for attaches ─▶ shut the provider session down
-  ─▶ kill + reap shell ─▶ git worktree unlock ─▶ git worktree remove   (never --force; REMOVE_TIMEOUT)
-  disposition: removed | preserved_dirty (git refused: modified or untracked files) | failed (anything else)
+  ─▶ kill + reap shell ─▶ belongs::astray? stays_on_this_machine? (if not: nothing below runs, and all
+     stays, locked)
+  ─▶ git worktree unlock ─▶ git worktree remove   (never --force; REMOVE_TIMEOUT)
+  disposition: removed | preserved_dirty (git refused: modified or untracked files)
+    | preserved_astray (git would go to another repository or machine) | failed (anything else)
   removed and the branch tip == base_commit ─▶ git branch -d   (never -D)   else the branch stays
   emit worktree_removed, worker_killed
 ```
@@ -353,8 +356,32 @@ kill_worker(id)
 `worktrees_root` defaults to `~/.swarm/worktrees`. Every mutating call runs under `RepoLocks`, keyed by
 the canonical repo toplevel, with one retry after 200 ms on lock contention. A startup `git --version`
 probe requires 2.32 or newer (a `system_log` event reports otherwise, and `startup_notices` keeps it for clients that attach later), and a startup
-`git worktree prune` runs against `default_repo_root`. With no `repoRoot` the spawn is unisolated, as
+`git worktree prune` runs against `default_repo_root` (for a worker's worktree, against its repository). With no `repoRoot` the spawn is unisolated, as
 a plain shell at `cwd`. `WorkerConfig`: `name, shell, cwd, env, rows, cols, repoRoot, isolation`.
+
+**A worktree must still belong to the repository it was made from** (`git/belongs.rs`). Git run there goes
+where its `.git` file says, and the agent can write that file: to a repository whose hooks and configuration
+git then obeys, or on Windows to a share, which is offered the user's login. So every command that runs git in
+such a worktree asks first: Ship, `worker_changes`, `worker_file_diff`, the kill and the rollback of a spawn.
+The answer compares the texts of three files with what Swarm knows by itself, the worktree's path and the
+repository's shared directory, and opens nothing because a file names it: `<worktree>/.git`, a regular file, must
+name an entry of the shared directory's `worktrees/`, and that entry's `gitdir` this worktree and its `commondir`
+the shared directory. A new place where git runs in a worktree must call `astray`. The refusal says which of
+them is wrong and how to mend it (the texts are in
+[api.md](api.md#a-worktree-that-swarm-runs-no-git-in)). A repository that a person moved is
+refused too, until something stands at its old path: its new place is written only in files that an agent can
+write. A worker without a worktree of its own works in the person's folder, and is not asked about.
+
+**A worker's worktree is no repository of another worker.** A person can choose one as the folder of a new
+worker, so `belongs` knows every worktree that Swarm made, from the spawn and at a start from the log's
+`worktree_created` rows. It asks the same question first, begins the new one at the commit checked out there,
+and records the repository that the first worker has. So git never runs in the first worktree for the second
+worker, whatever the first agent writes later.
+
+Not covered: a `.git` that is swapped between this look and git's own is not seen. An agent that may write into
+the repository's shared directory, which a commit of its own needs, can change the configuration and the hooks
+there, as any program of the user can. Another repository that stands inside a worker's worktree is not one
+that Swarm made: a person who chooses that very folder for a new worker has git obey it.
 
 ### Ship Chain
 
@@ -380,10 +407,17 @@ the mechanics ([ADR-0009](adr/0009-ship-chain-structural-guarantees.md)). The lo
   once a file, the index, the head or the branch is another (`git/ship/seal.rs`). The push compares the branch
   and its tip in the same way, never takes them as what to push, and a caller that gives none of this ships
   what is there when it runs.
+- **Ship runs no git in a worktree that left its repository** (`worktree_that_belongs`, see
+  [Worktree Isolation](#worktree-isolation)): each command refuses it before anything else.
 - **Ship asks the repository itself**, unlike [Reading A Worktree](#reading-a-worktree), because its filters,
   hooks and configuration make the commit. It ignores `git replace`, since a push sends the real object. On
   Windows no command looks at the worktree before the `.git` of each submodule and nested repository was read
   as text: one that names another machine stops the ship (`stays_on_this_machine`).
+- **Ship starts no git in a submodule but to read its `HEAD`.** An agent can put any repository into that
+  folder, and `git status` there would run the programs that it names. Every comparison has
+  `--ignore-submodules=dirty` (`NOT_INTO_SUBMODULES`), so a submodule counts as changed when another commit is
+  checked out in it, which is all that a commit takes, and never for its files. `submodule.<name>.ignore = all`
+  and `diff.ignoreSubmodules = all`, which that option overrules, are asked for apart.
 - **Deny list:** a credential-shaped name (the case-insensitive heuristic `name_deny_reason` in
   `git/ship/deny.rs`; the exact list is in api.md under `SkippedFile`); `secret` anywhere in the path but as the beginning of an ordinary word (`secretary`); a file over 5 MiB, measured on the bytes the commit would contain (the index blob in `staged` mode, via `git ls-files --stage` and `git cat-file --batch-check`; the working-tree file `all` mode is about to stage; the index blob again in the final check before `git commit`; the guard holds for what Swarm stages, before hooks run, because a pre-commit hook runs inside `git commit` and can stage a file it never measured); an untracked nested git repository, which `git add` would commit as a gitlink with no `.gitmodules`; an untracked `.claude/settings.json`; on Windows a name that opens another file, whose short name it is (`ENV~1`). Denied paths
   are returned as `skipped[]` with a Title Case reason and never committed. A deletion is not
@@ -518,8 +552,8 @@ nothing is promised.
 
 Not covered:
 
-- Git goes to wherever the repository's own files lead it, also to another machine: the worktree's `.git` file,
-  the `commondir` of its git directory, `objects/info/alternates` and those of the alternates, the files that
+- Git goes to wherever the repository's own files lead it, also to another machine, but for the worktree's `.git`
+  and the `commondir` of its entry, which are [checked before](#worktree-isolation): `objects/info/alternates` and those of the alternates, the files that
   its configuration includes and that these include (`include.path`, `includeIf.<condition>.path`), the worktree
   and the storage of references that it names (`core.worktree`, `extensions.refStorage`), and a link in the
   place of any of them.
@@ -1142,7 +1176,7 @@ total.
 | `read_file` / `write_file` commands | Absolute paths, canonicalized (symlinks, 8.3 short names) before the scope and deny checks; reads limited to the data directory and `$HOME`, writes to the data directory and `~/.swarm`; `swarm-config.json` and `swarm-secrets.json` (the API key), every path under `<data dir>/codex-home/` (the Codex workers' homes), the daemon token and its temp form, and eighteen home credential stores (`~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.config/gh`, `~/.claude`, `~/.codex`, `~/.git-credentials`, `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.cargo/credentials`, `~/.cargo/credentials.toml`, `~/.config/gcloud`, `~/AppData/Roaming/GitHub CLI`, `~/AppData/Roaming/gcloud`) are never accessible; the app's own state files in the data directory (`swarm-events.db`, `sessions.json`, `daemon.lock`, `swarm-settings.json`, `swarm-snapshots.json`, `swarm-templates.json`, and names with those prefixes) are never writable; Windows writes refuse `:`, a trailing `.` or space and device names; `Denied` remotely ([ADR-0035](adr/0035-ai-tool-approval-and-fs-scope.md)). |
 | Webview AI tools | Every tool that acts on the machine, `kill_worker` included, needs the user's per-call answer inside its own `execute`; session grants are exact to tool, worker and arguments ([ADR-0035](adr/0035-ai-tool-approval-and-fs-scope.md)). |
 | Provider permissions | Closed trust tiers, no bypass modes ([ADR-0015](adr/0015-trust-tiers-closed-vocabulary.md)). |
-| Git | No force push, no hook bypass, deny list, primary-checkout guard, secret redaction; a thread's changes are read without obeying its repository ([Reading A Worktree](#reading-a-worktree)) ([ADR-0009](adr/0009-ship-chain-structural-guarantees.md), [ADR-0012](adr/0012-single-git-runner.md)). |
+| Git | No force push, no hook bypass, deny list, primary-checkout guard, secret redaction; no git in a worktree that left its repository ([Worktree Isolation](#worktree-isolation)); a thread's changes are read without obeying its repository ([Reading A Worktree](#reading-a-worktree)) ([ADR-0009](adr/0009-ship-chain-structural-guarantees.md), [ADR-0012](adr/0012-single-git-runner.md)). |
 | Data files | Atomic writes, quarantine of damaged files, owner-only config and token ([ADR-0026](adr/0026-rust-owns-config-and-sessions.md)). |
 
 See [SECURITY.md](../SECURITY.md) for the reporting policy.

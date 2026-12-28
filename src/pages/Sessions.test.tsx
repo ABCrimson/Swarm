@@ -339,13 +339,13 @@ describe("Sessions — export and templates", () => {
     await user.click(screen.getByRole("button", { name: "Export Metrics" }));
 
     expect(toast.success).toHaveBeenCalledWith(
-      String.raw`Session Exported To C:\\new\a\u202Edm.md`,
+      String.raw`Session Exported To C:\new\a<U+202E>dm.md`,
     );
     expect(toast.success).toHaveBeenCalledWith(
-      String.raw`Session Exported To C:\\new\b\u202Enosj.json`,
+      String.raw`Session Exported To C:\new\b<U+202E>nosj.json`,
     );
     expect(toast.success).toHaveBeenCalledWith(
-      String.raw`Metrics Exported To C:\\new\c\u202Evsc.csv`,
+      String.raw`Metrics Exported To C:\new\c<U+202E>vsc.csv`,
     );
   });
 

@@ -181,6 +181,7 @@ impl Runtime {
 
         let db_path = paths.data_dir.join(EVENT_LOG_FILE);
         let engine = EventLog::open(&db_path)
+            .inspect(remember_worktrees)
             .and_then(|log| OrchestrationEngine::try_start(log, Some(db_path), emit))
             .map_err(RuntimeStartError::EventLog)?;
         let sink = engine.sink();
@@ -459,6 +460,21 @@ fn sessions_notice(loaded: &Result<LoadReport, AppError>) -> Option<SystemLogPay
     })
 }
 
+/// Has [`git::belongs`] know the worktrees of the workers in `log`: a person can
+/// choose one as the folder of a new worker.
+fn remember_worktrees(log: &EventLog) {
+    let made = log.payloads_of("worktree_created").unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "cannot read which worktrees were made");
+        Vec::new()
+    });
+    for payload in made {
+        let path = |key: &str| Some(std::path::Path::new(payload.get(key)?.as_str()?));
+        if let (Some(repo_root), Some(worktree)) = (path("repoRoot"), path("worktreePath")) {
+            git::belongs::remember(repo_root, worktree);
+        }
+    }
+}
+
 /// Probes `git` and prunes stale worktree entries of the configured
 /// default repository, off the startup path (both shell out to `git`).
 /// A missing or too-old `git` is kept in `notices` and reported on the
@@ -502,7 +518,9 @@ fn spawn_git_startup(
         }
 
         if let Some(repo_root) = default_repo_root {
-            match git::worktree::prune(std::path::Path::new(&repo_root)) {
+            // Never in a worker's worktree, where git would go where the `.git` says.
+            let repository = git::belongs::repository_of(std::path::Path::new(&repo_root));
+            match git::worktree::prune(&repository) {
                 Ok(pruned) => tracing::info!(%repo_root, pruned, "startup worktree prune complete"),
                 Err(e) => tracing::warn!(%repo_root, error = %e, "startup worktree prune failed"),
             }

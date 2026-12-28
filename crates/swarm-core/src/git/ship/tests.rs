@@ -8,7 +8,9 @@ use std::path::Path;
 use uuid::Uuid;
 
 use super::*;
-use crate::git::test_support::{TempRepo, git_in, install_hook, link_dir, write_file};
+use crate::git::test_support::{
+    TempRepo, arm, git_in, install_hook, lead_astray, link_dir, write_file,
+};
 use crate::worker::handle::{WorkerHandle, WorkerState};
 use crate::worker::registry::PushRecord;
 
@@ -16,13 +18,13 @@ use crate::worker::registry::PushRecord;
 /// `repo`'s current `HEAD`.
 fn register(registry: &WorkerRegistry, repo: &TempRepo, worktree: &Path, branch: &str) -> WorkerId {
     let base_commit = repo::head_sha(repo.root()).unwrap();
-    register_at(registry, repo, worktree, branch, &base_commit)
+    register_at(registry, repo.root(), worktree, branch, &base_commit)
 }
 
 /// [`register`] with an explicit recorded base commit.
 fn register_at(
     registry: &WorkerRegistry,
-    repo: &TempRepo,
+    repo_root: &Path,
     worktree: &Path,
     branch: &str,
     base_commit: &str,
@@ -36,7 +38,7 @@ fn register_at(
         pty_writer: None,
         child: None,
         worktree_path: Some(worktree.display().to_string()),
-        repo_root: Some(repo.root().display().to_string()),
+        repo_root: Some(repo_root.display().to_string()),
         branch: Some(branch.to_owned()),
         base_commit: Some(base_commit.to_owned()),
         last_shipped_seq: None,
@@ -1546,7 +1548,7 @@ fn test_preflight_errors_when_the_base_commit_is_gone() {
     let registry = WorkerRegistry::new();
     let id = register_at(
         &registry,
-        &repo,
+        repo.root(),
         &worktree,
         "swarm/gone-abcd1234",
         "0000000000000000000000000000000000000001",
@@ -2698,7 +2700,7 @@ fn test_a_repository_behind_the_name_of_a_device_stops_the_ship() {
         assert_eq!(
             error.message,
             format!(
-                "The Repository In `lib` Leads Git To Another Machine, `{named}` — Move Its `.git` Out Of The Worktree, Then Refresh Preflight."
+                "The Repository In `lib` Leads Git To Another Machine, `{named}` — Move Its `.git` Out Of The Worktree, Then Refresh."
             )
         );
     }
@@ -2708,7 +2710,7 @@ fn test_a_repository_behind_the_name_of_a_device_stops_the_ship() {
 #[test]
 fn test_a_repository_that_leads_to_another_machine_stops_the_ship() {
     type Put = fn(&Path);
-    let ways: [(&str, Put); 6] = [
+    let ways: [(&str, Put); 5] = [
         ("lib", |wt| {
             std::fs::remove_dir_all(with_submodule(wt)).unwrap();
             write_file(wt, "lib/.git", &format!("gitdir: {AWAY}\n"));
@@ -2722,14 +2724,6 @@ fn test_a_repository_that_leads_to_another_machine_stops_the_ship() {
         ("a/new", |wt| {
             write_file(wt, "a/new/.git/HEAD", "ref: refs/heads/main\n");
             write_file(wt, "a/new/.git/commondir", AWAY);
-        }),
-        // Git starts `git status` in a submodule, which looks into this one.
-        ("lib/a/new", |wt| {
-            write_file(
-                &with_submodule(wt),
-                "a/new/.git",
-                &format!("gitdir: {AWAY}\n"),
-            );
         }),
         // Git goes through a junction as through a directory.
         ("j", |wt| {
@@ -2751,13 +2745,158 @@ fn test_a_repository_that_leads_to_another_machine_stops_the_ship() {
             assert_eq!(
                 error.message,
                 format!(
-                    "The Repository In `{folder}` Leads Git To Another Machine, `localhost` — Move Its `.git` Out Of The Worktree, Then Refresh Preflight."
+                    "The Repository In `{folder}` Leads Git To Another Machine, `localhost` — Move Its `.git` Out Of The Worktree, Then Refresh."
                 ),
                 "{nth}"
             );
         }
         assert_eq!(repo::head_sha(&worktree).unwrap(), head);
     }
+}
+
+/// Git obeys the repository that `.git` names, and an agent can write that file.
+#[test]
+fn test_a_worktree_that_leads_to_another_repository_is_not_shipped() {
+    let (repo, worktree, registry, id) = fixture("ship-astray", "swarm/astray");
+    write_file(&worktree, "README.md", "changed\n");
+    let (other, marker) = lead_astray(&worktree);
+    let refs = |repo: &TempRepo| repo.git(&["for-each-ref"]).stdout;
+    let before = [refs(&repo), refs(&other)];
+    let refused = [
+        preflight(&registry, id, StagingMode::All).unwrap_err(),
+        commit(&registry, id, &request(StagingMode::All, "feat: x")).unwrap_err(),
+        push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap_err(),
+        compare_url(&registry, id, "x", "").unwrap_err(),
+    ];
+    for error in refused {
+        let told = (error.kind, error.message.as_str(), error.output);
+        let astray = crate::git::belongs::Astray::GitFile.to_string();
+        assert_eq!(told, (ShipErrorKind::Unknown, astray.as_str(), None));
+    }
+    assert!(!marker.exists(), "a program of the other repository ran");
+    assert_eq!([refs(&repo), refs(&other)], before);
+
+    // Moved out and repaired, as the refusal says, it ships again.
+    std::fs::rename(worktree.join(".git"), repo.base().join("moved-out")).unwrap();
+    repo.git(&["worktree", "repair"]);
+    preflight(&registry, id, StagingMode::All).unwrap();
+}
+
+/// The worktree is whole there and git works in it. The person is told what is wrong
+/// and not what git says of a folder that is gone.
+#[test]
+fn test_a_repository_that_was_moved_away_is_named_by_the_refusal() {
+    let (repo, worktree, registry, id) = fixture("ship-moved", "swarm/moved");
+    write_file(&worktree, "README.md", "changed\n");
+    let new = repo.base().join("renamed");
+    std::fs::rename(repo.root(), &new).unwrap();
+    let path = worktree.display().to_string();
+    git_in(&new, &["worktree", "repair", &path]);
+    git_in(&worktree, &["status"]);
+    let refused = [
+        preflight(&registry, id, StagingMode::All).unwrap_err(),
+        commit(&registry, id, &request(StagingMode::All, "feat: x")).unwrap_err(),
+        push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap_err(),
+        compare_url(&registry, id, "x", "").unwrap_err(),
+    ];
+    for error in refused {
+        assert_eq!((error.kind, error.output), (ShipErrorKind::Unknown, None));
+        assert_eq!(
+            error.message,
+            "No Repository Is At The Path That This Worktree Was Made From, So Swarm Runs No Git In The Worktree — Move The Repository Back, Or Put A Link To It There, Then Refresh."
+        );
+    }
+    link_dir(&new, repo.root());
+    commit(&registry, id, &request(StagingMode::All, "feat: x")).unwrap();
+}
+
+/// An agent can put a repository of its own into the folder of a submodule, whose
+/// configuration names programs, and write into `.gitmodules` that git is to look.
+#[test]
+fn test_no_program_of_a_repository_in_a_submodules_folder_runs() {
+    let (_repo, worktree, registry, id) = fixture("ship-sub-evil", "swarm/sub-evil");
+    let lib = with_submodule(&worktree);
+    let modules = "[submodule \"lib\"]\n\tpath = lib\n\turl = ./lib\n\tignore = none\n";
+    write_file(&worktree, ".gitmodules", modules);
+    git_in(&worktree, &["add", ".gitmodules"]);
+    git_in(&worktree, &["commit", "-qm", "modules"]);
+    let same_size = std::fs::read_to_string(lib.join("README.md")).unwrap();
+    let same_size = same_size.to_uppercase();
+    let theirs = TempRepo::new("ship-sub-theirs");
+    let marker = arm(&theirs, &lib);
+    write_file(&lib, ".gitattributes", "* filter=evil\n");
+    let config = theirs.root().join(".git/config");
+    std::fs::copy(config, lib.join(".git/config")).unwrap();
+    write_file(&lib, "README.md", "HELLO\n");
+    let ran = || std::fs::remove_file(&marker).is_ok();
+    git_in(&worktree, &["status"]);
+    assert!(ran(), "what is to be avoided");
+
+    // Of a file with the size that it had, only the filter can say whether it changed.
+    write_file(&lib, "README.md", &same_size);
+    write_file(&worktree, "README.md", "changed\n");
+    git_in(&worktree, &["diff", "HEAD", "--numstat"]);
+    assert!(ran(), "what is to be avoided");
+    let (_, request) = sealed(&registry, id, StagingMode::All);
+    assert!(!ran(), "preflight");
+    let outcome = commit(&registry, id, &request).unwrap();
+    assert!(!ran(), "commit");
+    assert_eq!(committed_paths(&worktree, &outcome.sha), ["README.md"]);
+
+    // What is not committed in there is no change of this worktree.
+    let nothing = preflight(&registry, id, StagingMode::All).unwrap();
+    assert_eq!((nothing.unstaged.len(), nothing.can_ship), (0, false));
+    commit_in_submodule(&lib);
+    let _ = std::fs::remove_file(&marker);
+    for (mode, change) in [(StagingMode::All, "a.txt"), (StagingMode::Staged, "b.txt")] {
+        write_file(&worktree, change, "x\n");
+        git_in(&worktree, &["add", change]);
+        write_file(&lib, "README.md", &format!("{change}\n"));
+        let (shown, request) = sealed(&registry, id, mode);
+        assert_eq!(shown.staged, [change]);
+        let outcome = commit(&registry, id, &request).unwrap();
+        assert_eq!(outcome.as_shown, Some(true));
+        let committed = committed_paths(&worktree, &outcome.sha);
+        assert_eq!(
+            committed.contains(&"lib".to_owned()),
+            mode == StagingMode::All
+        );
+        let _ = push(&registry, &RepoLocks::new(), id, Expected::default());
+        assert!(!ran(), "{mode:?}");
+    }
+}
+
+/// A person can tell git to leave a submodule out of what is changed, in the
+/// configuration also against `.gitmodules`. A commit leaves it out as well.
+#[test]
+fn test_a_submodule_that_git_is_told_to_ignore_is_not_shipped() {
+    let (_repo, worktree, registry, id) = fixture("ship-sub-ignore", "swarm/sub-ignore");
+    let lib = with_submodule(&worktree);
+    let modules =
+        |ignore: &str| format!("[submodule \"a.lib\"]\n\tpath = lib\n\turl = ./lib\n{ignore}");
+    write_file(&worktree, ".gitmodules", &modules("\tignore = all\n"));
+    git_in(&worktree, &["add", ".gitmodules"]);
+    git_in(&worktree, &["commit", "-qm", "modules"]);
+    commit_in_submodule(&lib);
+    let unstaged = || preflight(&registry, id, StagingMode::All).unwrap().unstaged;
+    assert_eq!(unstaged().len(), 0);
+    git_in(&worktree, &["config", "submodule.a.lib.ignore", "none"]);
+    assert_eq!(unstaged(), ["lib"]);
+    git_in(&worktree, &["config", "submodule.a.lib.ignore", "all"]);
+    write_file(&worktree, ".gitmodules", &modules(""));
+    assert_eq!(unstaged(), [".gitmodules"]);
+    let (_, request) = sealed(&registry, id, StagingMode::All);
+    let outcome = commit(&registry, id, &request).unwrap();
+    assert_eq!(outcome.as_shown, Some(true));
+    assert_eq!(committed_paths(&worktree, &outcome.sha), [".gitmodules"]);
+
+    // The word for all submodules holds where none is said for the one.
+    git_in(&worktree, &["config", "--unset", "submodule.a.lib.ignore"]);
+    assert_eq!(unstaged(), ["lib"]);
+    git_in(&worktree, &["config", "diff.ignoreSubmodules", "all"]);
+    assert_eq!(unstaged().len(), 0);
+    git_in(&worktree, &["config", "submodule.a.lib.ignore", "none"]);
+    assert_eq!(unstaged(), ["lib"]);
 }
 
 /// A git that trusts every directory goes to the share, finds nobody, and says
@@ -2767,15 +2906,13 @@ fn test_a_repository_that_leads_to_another_machine_stops_the_ship() {
 fn test_a_git_that_trusts_every_directory_still_names_the_folder_that_leads_away() {
     let (_repo, worktree, _registry, _id) = fixture("ship-trust", "swarm/trust");
     write_file(&worktree, "new/.git", &format!("gitdir: {AWAY}\n"));
-    let listed = |more: &[&str]| {
-        let ask = ["ls-files", "--others", "--exclude-standard"];
-        let args = [&["-c", "safe.directory=*"], more, &ask[..]].concat();
-        git_in(&worktree, &args)
-    };
-    assert_eq!(listed(&[]).stdout_trimmed(), "", "what is to be avoided");
-    let trust = super::status::trusting_only(&worktree);
-    let trust = trust.each_ref().map(String::as_str);
-    assert_eq!(listed(&trust).stdout_trimmed(), "new/");
+    let listed =
+        |ask: &[&str]| git_in(&worktree, &[&["-c", "safe.directory=*"], ask].concat()).stdout;
+    let ask = super::status::ask_for_others(&worktree);
+    let ask = ask.each_ref().map(String::as_str);
+    let from = ask.iter().position(|&arg| arg == "ls-files").unwrap();
+    assert_eq!(listed(&ask[from..]), b"", "what is to be avoided");
+    assert_eq!(listed(&ask), b"new/\0");
 }
 
 #[test]
@@ -3313,7 +3450,7 @@ fn sparse_fixture(tag: &str) -> (TempRepo, std::path::PathBuf, WorkerRegistry, W
     git_in(&worktree, &["commit", "-qm", "theirs"]);
     git_in(&worktree, &["checkout", "-q", &branch]);
     let registry = WorkerRegistry::new();
-    let id = register_at(&registry, &repo, &worktree, &branch, &second);
+    let id = register_at(&registry, repo.root(), &worktree, &branch, &second);
     (repo, worktree, registry, id)
 }
 
@@ -4106,7 +4243,7 @@ fn test_preflight_fetches_nothing_to_look_into_a_commit() {
 
     let registry = WorkerRegistry::new();
     let base = repo::head_sha(&cwt).unwrap();
-    let id = register_at(&registry, &repo, &cwt, "swarm/part", &base);
+    let id = register_at(&registry, &clone, &cwt, "swarm/part", &base);
     let shown = preflight(&registry, id, StagingMode::All).unwrap();
     assert!(!mark.exists(), "`origin` was asked");
     let told: Vec<_> = shown
