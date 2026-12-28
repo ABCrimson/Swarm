@@ -286,11 +286,11 @@ async function world(hasLocks: boolean) {
     }
     const told = KINDS.flatMap((kind): Untold[] => {
       const last = [...gaveWay].findLast((act) => act.kind === kind && !act.isTaken);
-      if (last === undefined || looks(pick(next, kind)) === looks(last.saw)) return [];
-      const same = all.filter((taken) => taken.act.kind === kind);
-      // What gave way in a window that did more since is not told: the person knows what they did last.
-      if (same.some(({ act }) => act.browser === browser && act.n > last.n)) return [];
-      const theirs = same.findLast(({ act }) => act.browser !== browser);
+      if (last === undefined) return [];
+      const since = acts.filter((act) => act.kind === kind && act.n > last.n);
+      const saw: Values = Object.assign({}, last.saw, ...since.map(({ part }) => part));
+      if (looks(pick(next, kind)) === looks(saw)) return [];
+      const theirs = all.findLast(({ act }) => act.kind === kind && act.browser !== browser);
       return theirs === undefined ? [] : [new Set([theirs.did])];
     });
     const read = { row, history: history.length };
@@ -1065,6 +1065,28 @@ describe("an act on the list", () => {
       said: ["Pinned"],
     });
   });
+
+  it.each([
+    ["a snooze", "pin", "snooze", { pinned: false, snoozedUntil: TOMORROW }, ["Settled"]],
+    ["a pin", "snooze", "pin", { pinned: true, snoozedUntil: null }, ["Settled"]],
+    ["an unpin", "snooze", "unpin", { settledAt: START + 1000 }, ["Settled"]],
+    // The thread stands as the person has it on the screen.
+    ["what takes it back", "settle", "bring back", { settledAt: null }, []],
+  ] as const)(
+    "that gave way is told also under %s that stands, where that leaves out what the person saw",
+    async (_, away, now, stands, said) => {
+      const ops: Op[] = [
+        [0, "cut"],
+        [0, away],
+        ["pass", 1000],
+        [2, "settle"],
+        ["pass", 6000],
+        [0, now],
+        [0, "join"],
+      ];
+      expect(await play([...ops, ["pass", 1000]])).toMatchObject({ ...stands, said });
+    },
+  );
 
   it("stands where another window acted while the clock was ahead", async () => {
     const ops: Op[] = [

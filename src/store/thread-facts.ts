@@ -249,12 +249,9 @@ function laidOver(row: Fields, act: Act, now: number): Fields {
   };
 }
 
-/** What was done in another browser, that `act` gave way to; undefined where the thread stands in `row` as the person saw it, or by what they did later. */
-function meanwhile({ kind, at, part, was }: Act, row: Fields): Meanwhile | undefined {
-  const { mine, theirs } = lastOf(kind, row);
-  if (timeIn(kind, mine) > at || looksOf(kind, { ...was, ...part }) === looksOf(kind, row)) {
-    return undefined;
-  }
+/** What was last done in another browser, by the `row` that an act gave way to. */
+function meanwhile(kind: Kind, row: Fields): Meanwhile {
+  const { theirs } = lastOf(kind, row);
   // What an earlier version did has left no word.
   const word = MeanwhileSchema.safeParse(kind === "placed" ? theirs[PLACED_AS] : null);
   return word.success ? word.data : wordFor(kind, theirs);
@@ -360,7 +357,8 @@ function layAll(all: ReadonlyMap<string, unknown>, acts: readonly Act[]) {
   const next = new Map(all);
   /** What each one was laid over, for its undo. */
   const backs = new Map<Act, Fields | undefined>();
-  const gaveWay = new Map<string, Act>();
+  /** The last act of each kind that gave way, and what to. */
+  const gaveWay = new Map<string, readonly [Act, Meanwhile]>();
   for (const act of acts) {
     const { id, kind, at, part } = act;
     const row = rowIn(id, next);
@@ -369,7 +367,7 @@ function layAll(all: ReadonlyMap<string, unknown>, acts: readonly Act[]) {
       if (at > 0 && timeIn(kind, lastOf(kind, row).mine) === at) continue;
       const verdict = judge(act, row, now);
       if (verdict === "gives way") {
-        if (act.isTaken !== true) gaveWay.set(`${kind} ${id}`, act);
+        if (act.isTaken !== true) gaveWay.set(`${kind} ${id}`, [act, meanwhile(kind, row)]);
         backs.set(act, undefined);
       }
       if (verdict !== "stands") continue;
@@ -381,9 +379,11 @@ function layAll(all: ReadonlyMap<string, unknown>, acts: readonly Act[]) {
     next.set(id, { ...laid, changedAt: Math.max(factsOf(row).changedAt, now) });
   }
   const told = new Map<string, Meanwhile>();
-  for (const act of gaveWay.values()) {
-    const what = meanwhile(act, rowIn(act.id, next));
-    if (what !== undefined) told.set(act.id, what);
+  for (const [{ id, kind, at, was, part }, what] of gaveWay.values()) {
+    // The person knows what they did after it.
+    const since = acts.filter((act) => act.id === id && act.at > at);
+    const saw: Fields = Object.assign({ ...was, ...part }, ...since.map((act) => act.part));
+    if (looksOf(kind, saw) !== looksOf(kind, rowIn(id, next))) told.set(id, what);
   }
   return { next, backs, told };
 }

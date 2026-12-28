@@ -523,8 +523,8 @@ that was done twice cannot.
     two clocks say.
 - **An act that gave way is told, and no other one.** The notice names what the other browser did last (`sayWhatGaveWay`),
   once, when somebody sees the window, and after a notice that can still be undone. Nothing is said where the thread
-  stands as the person saw it after the press, nor where they did more later in this browser. A second press does it
-  after all.
+  stands as the person saw it after the press, with what they did later in this browser on top: a pin that gave way is
+  told also when the snooze after it stands. A second press does it after all.
 - **An undo is an act too,** and is judged like any other. It gives back what stood there before the press, in the
   fields that this press changed and nobody changed since. What was never sent leaves nothing to send. An undo in a
   window that is closed before it is saved does not take back how far the thread was read.

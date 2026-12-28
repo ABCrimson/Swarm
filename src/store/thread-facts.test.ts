@@ -754,13 +754,27 @@ describe("what a window changed that was closed while the server was away", () =
     comeBack();
     await elsewhere((other) => other.update(A, theirs));
     // The write that tells it failed: nothing is told twice, and nothing is forgotten.
-    update("b", { pinned: true });
+    update("b", theirs);
     vi.mocked(writeConfig).mockRejectedValueOnce(away);
     await load();
     expect(now().gaveWay.size).toBe(0);
     await load();
     expect([...now().gaveWay]).toEqual([[A, what]]);
     expect(rowOf(A)).toMatchObject(theirs);
+  });
+
+  it("is told with what an earlier version did, which left no word, also under a later act that stands", async () => {
+    installPageLocks();
+    const { load, now, update } = await openWindow();
+    goAway();
+    update(A, { pinned: true });
+    await vi.advanceTimersByTimeAsync(60_000);
+    server = { [A]: { ...NO_FACTS, settledAt: NOW } };
+    update(A, { snoozedUntil: NOW + 9e6, settledAt: null });
+    comeBack();
+    await load();
+    expect(rowOf(A)).toMatchObject({ pinned: false, settledAt: null, snoozedUntil: NOW + 9e6 });
+    expect([...now().gaveWay]).toEqual([[A, "Settled"]]);
   });
 
   it("is told of each thread until somebody was, also when they gave way one after the other", async () => {
