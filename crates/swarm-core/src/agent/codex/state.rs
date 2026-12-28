@@ -364,16 +364,21 @@ impl Inner {
 
     /// Whether what Codex started ends with it also when it exits by itself. On
     /// Unix always: a program that a command detached has left the group. A job
-    /// on Windows holds that one too, so there only when the worker is killed,
-    /// when a turn or a command still runs, or when no session was announced,
-    /// which nobody worked in.
+    /// on Windows holds that one too, so there only when it may not run on
+    /// ([`Self::leaves_programs`]).
     pub(super) fn takes_leftovers(&self) -> bool {
-        cfg!(unix)
-            || self.killed
-            || !self.announced
-            || self.turn != TurnSlot::Idle
-            || self.unasked.is_some()
-            || !self.running_calls.is_empty()
+        cfg!(unix) || !self.leaves_programs()
+    }
+
+    /// Whether a program that a command detached runs on when the session ends:
+    /// not when the worker is killed, when a turn or a command still runs, or when
+    /// no session was announced, which nobody worked in.
+    pub(super) fn leaves_programs(&self) -> bool {
+        !self.killed
+            && self.announced
+            && self.turn == TurnSlot::Idle
+            && self.unasked.is_none()
+            && self.running_calls.is_empty()
     }
 
     /// `turn_id` is the turn of the message `send_turn` took last. Writes its

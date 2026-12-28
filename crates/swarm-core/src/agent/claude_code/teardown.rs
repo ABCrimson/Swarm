@@ -53,7 +53,9 @@ pub(super) async fn teardown(shared: &Arc<Shared>, stop: Stop) -> ExitSummary {
 
 /// How long teardown waits for the reader to handle the CLI's last lines once
 /// the CLI is dead. They are in the pipe by then, so this is reached only when
-/// a process that escaped the tree kill holds the pipe open.
+/// another process holds the pipe open: a program that an idle CLI, which exited
+/// by itself, left running and a shutdown leaves on purpose ([`Stop::Graceful`]),
+/// or one that escaped the tree kill.
 const OUTPUT_DRAIN_LIMIT: Duration = Duration::from_secs(1);
 
 /// Claims the child, stops it and its process tree and reaps the child in
@@ -147,7 +149,12 @@ async fn run_teardown(shared: Arc<Shared>, stop: Stop) {
         .await
         .is_err()
     {
-        tracing::warn!(worker_id = %shared.worker_id, "claude code: something holds the dead CLI's stdout open; what it still writes is not read");
+        // An idle CLI exits 0 at stdin EOF; one that was killed does not.
+        if stop == Stop::Graceful && !busy && summary.exit_code == Some(0) {
+            tracing::debug!(worker_id = %shared.worker_id, "claude code: a program that the CLI left running holds its stdout open; what it still writes is not read");
+        } else {
+            tracing::warn!(worker_id = %shared.worker_id, "claude code: something holds the dead CLI's stdout open; what it still writes is not read");
+        }
     }
     end_what_is_left(&shared).await;
 

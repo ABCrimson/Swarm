@@ -106,8 +106,10 @@ async fn run_teardown(shared: Arc<Shared>, grace: Duration) -> ExitSummary {
 
 /// How long teardown waits for the reader to handle Codex's last lines once
 /// Codex is dead. They are in the pipe by then, so this is reached only when
-/// a process that escaped the tree kill holds the pipe open. Short, because an
-/// app close waits for it ([`super::Timeouts::graceful_exit`]).
+/// another process holds the pipe open: a program that an idle Codex, which
+/// exited by itself, left running and a shutdown leaves on purpose
+/// ([`Inner::leaves_programs`]), or one that escaped the tree kill. Short,
+/// because an app close waits for it ([`super::Timeouts::graceful_exit`]).
 const OUTPUT_DRAIN_LIMIT: Duration = Duration::from_millis(500);
 
 /// The body of [`teardown`].
@@ -120,16 +122,16 @@ const OUTPUT_DRAIN_LIMIT: Duration = Duration::from_millis(500);
 /// [`crate::agent::child_leases::ChildLease`], all in one blocking task
 /// ([`stop_tree`] or [`stop_tree_and_leftovers`], then [`reap`]), and waits
 /// until the reader has handled what Codex wrote up to its death
-/// ([`OUTPUT_DRAIN_LIMIT`]). Until then the turns, the questions and an unacknowledged message stay open:
-/// Codex works on while it is being stopped, so a command it still ran is in
-/// the log, and a `turn/completed` it still wrote settles its turn as Codex
-/// said. [`end_what_is_left`] then ends the rest, and, only for a session
-/// whose start was announced, this emits `agent_session_exited`. A stop that
-/// panics is logged ([`step_output`]) and the child's tree is still killed and
-/// the child reaped; a reap whose task panics is logged and the teardown goes
-/// on with no exit status.
+/// ([`OUTPUT_DRAIN_LIMIT`]). Until then the turns, the questions and an
+/// unacknowledged message stay open: Codex works on while it is being stopped,
+/// so a command it still ran is in the log, and a `turn/completed` it still
+/// wrote settles its turn as Codex said. [`end_what_is_left`] then ends the
+/// rest, and, only for a session whose start was announced, this emits
+/// `agent_session_exited`. A stop that panics is logged ([`step_output`]) and
+/// the child's tree is still killed and the child reaped; a reap whose task
+/// panics is logged and the teardown goes on with no exit status.
 async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
-    let (child, home_lease, writer, announced, takes_leftovers) = {
+    let (child, home_lease, writer, announced, takes_leftovers, leaves_programs) = {
         let mut inner = shared.state.lock();
         inner.closing = true;
         (
@@ -138,6 +140,7 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
             inner.writer.take(),
             inner.announced,
             inner.takes_leftovers(),
+            inner.leaves_programs(),
         )
     };
 
@@ -198,7 +201,12 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
         .await
         .is_err()
     {
-        tracing::warn!(worker_id = %shared.worker_id, "codex adapter: something holds the dead Codex's stdout open; what it still writes is not read");
+        // An idle Codex exits 0 at stdin EOF; one that was killed does not.
+        if leaves_programs && exit.exit_code == Some(0) {
+            tracing::debug!(worker_id = %shared.worker_id, "codex adapter: a program that Codex left running holds its stdout open; what it still writes is not read");
+        } else {
+            tracing::warn!(worker_id = %shared.worker_id, "codex adapter: something holds the dead Codex's stdout open; what it still writes is not read");
+        }
     }
     end_what_is_left(shared, announced).await;
 

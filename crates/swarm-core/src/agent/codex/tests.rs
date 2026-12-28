@@ -23,7 +23,7 @@ use super::protocol::{
     VERIFIED_CODEX_VERSION,
 };
 use super::reader::{handle_line, permission_id};
-use super::state::ApprovalKind;
+use super::state::{ApprovalKind, Deed, Inner, RunningCall, Unasked};
 use super::tier::{NO_CWD_EXE_LOOKUP_ENV, child_env, policy, verify_effective_policy};
 use super::*;
 use crate::agent::AgentSessionRegistry;
@@ -1859,10 +1859,74 @@ async fn a_shutdown_mid_turn_ends_the_command_though_codex_exits_by_itself() {
     crate::test_support::assert_gone(command, "the command").await;
 }
 
+/// Codex can end a command long after its turn. One that still runs then ends
+/// with a shutdown too, though no turn runs any more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shutdown_ends_a_command_that_outlived_its_turn() {
+    let h = Harness::new("leaves_a_command_after_its_turn.script");
+    let session = h.spawn().await;
+    let command = left_running(&h.home().join("clone.pid")).await;
+    let turn = session.send_turn("run".into()).await.expect("accepted");
+    tokio::time::timeout(WAIT, session.await_turn_completion(turn))
+        .await
+        .expect("the turn settles")
+        .expect("await");
+
+    let exit = session.shutdown().await.expect("shutdown");
+    assert_eq!(exit.exit_code, Some(0), "Codex exits by itself");
+    crate::test_support::assert_gone(command, "the command").await;
+}
+
+/// On Windows only a session that is idle, and whose worker nobody killed,
+/// leaves running what Codex left. On Unix no session does.
+#[test]
+fn each_sign_of_work_or_a_kill_takes_what_codex_left() {
+    type Show = fn(&mut Inner);
+
+    let idle = || {
+        let mut inner = Inner::new(None, None);
+        inner.announced = true;
+        inner
+    };
+    assert!(idle().leaves_programs());
+    assert_eq!(idle().takes_leftovers(), cfg!(unix), "an idle session");
+    let signs: [(&str, Show); 5] = [
+        ("a kill", |inner| inner.killed = true),
+        ("no announcement", |inner| inner.announced = false),
+        ("a message's turn", |inner| inner.turn = TurnSlot::Starting),
+        ("a turn of Codex's own", |inner| {
+            inner.unasked = Some(Unasked {
+                id: "t".to_owned(),
+                started_at_ms: 0,
+                cancelling: false,
+            });
+        }),
+        ("a call that runs", |inner| {
+            inner.running_calls.push(RunningCall {
+                turn_id: "t".to_owned(),
+                item_id: "c".to_owned(),
+                deed: Deed::Other,
+                from: Provenance::default(),
+            });
+        }),
+    ];
+    for (sign, show) in signs {
+        let mut inner = idle();
+        show(&mut inner);
+        assert!(!inner.leaves_programs(), "{sign}");
+        assert!(inner.takes_leftovers(), "{sign}");
+    }
+}
+
 /// An editor or a server that a command detached outlives an idle Codex that
 /// exits by itself. A kill ends it where nothing leaves the tree: on Windows.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+/// That it holds Codex's stdout after a shutdown is nothing to warn of.
+#[tokio::test]
 async fn a_detached_program_outlives_a_codex_that_was_only_shut_down() {
+    let logged = crate::test_support::capture_logs(
+        tracing::Level::DEBUG,
+        tracing_subscriber::fmt::format::FmtSpan::NONE,
+    );
     for killed in [false, true] {
         for h in [
             Harness::new("leaves_a_program.script"),
@@ -1883,6 +1947,14 @@ async fn a_detached_program_outlives_a_codex_that_was_only_shut_down() {
                 assert!(runs_on, "the program ended with Codex (killed: {killed})");
             }
             assert_eq!(exit.expect("an exit").exit_code, Some(0));
+        }
+        if !killed {
+            let logged = logged.text();
+            assert!(logged.contains("left running holds its stdout"), "{logged}");
+            assert!(
+                !logged.contains("holds the dead Codex's stdout"),
+                "{logged}"
+            );
         }
     }
 }

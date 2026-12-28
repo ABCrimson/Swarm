@@ -2141,9 +2141,14 @@ async fn shutdown_mid_turn_ends_the_clis_grandchild() {
 }
 
 /// An idle CLI exits by itself when its stdin closes. What a command put behind
-/// it runs on after a shutdown, and ends with a kill.
+/// it runs on after a shutdown, and ends with a kill. That it holds the CLI's
+/// stdout after a shutdown is nothing to warn of.
 #[tokio::test]
 async fn a_kill_ends_what_an_idle_cli_left_running_and_a_shutdown_does_not() {
+    let logged = crate::test_support::capture_logs(
+        tracing::Level::DEBUG,
+        tracing_subscriber::fmt::format::FmtSpan::NONE,
+    );
     for killed in [false, true] {
         let harness = Harness::new();
         let session = harness.spawn("leaves_a_command.mjs").await;
@@ -2161,6 +2166,9 @@ async fn a_kill_ends_what_an_idle_cli_left_running_and_a_shutdown_does_not() {
             let runs_on = command.is_running();
             crate::test_support::end(command);
             assert!(runs_on, "the command ended with the CLI");
+            let logged = logged.text();
+            assert!(logged.contains("left running holds its stdout"), "{logged}");
+            assert!(!logged.contains("holds the dead CLI's stdout"), "{logged}");
         }
         assert_eq!(exit.expect("an exit").exit_code, Some(0));
     }
