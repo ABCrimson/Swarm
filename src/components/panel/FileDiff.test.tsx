@@ -1,6 +1,6 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { renderToString } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DiffLines, FileDiff } from "#components/panel/FileDiff";
 import { diffTexts, parsePatch } from "#lib/patch";
 import type { ChangedFile } from "#lib/thread/changes";
@@ -96,13 +96,34 @@ describe("a long patch", () => {
 
   it("keeps the room of the lines that are not drawn yet", () => {
     const first = renderToString(drawn(Array.from({ length: 1000 }, () => "a")));
-    expect(first.match(/class="diff-line"/g)).toHaveLength(400);
-    expect(first).toContain('style="block-size:12000px"');
+    expect(first.match(/class="diff-line"/g)).toHaveLength(100);
+    expect(first).toContain('style="block-size:18000px"');
   });
 
-  it("begins a page after so many letters, also where they are few lines", () => {
+  it("begins a page after so many letters, also where they are few lines", async () => {
     render(drawn(Array.from({ length: 10 }, () => "a".repeat(5000))));
-    expect(document.querySelectorAll(".diff-page")).toHaveLength(2);
+    expect(document.querySelectorAll(".diff-page")).toHaveLength(1);
+    await expect.poll(() => document.querySelectorAll(".diff-page").length).toBe(2);
+  });
+
+  it("goes on once a frame has shown what stands there, and draws none of that again", async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (next: FrameRequestCallback) => frames.push(next));
+    const lines = Array.from({ length: 1000 }, () => "a");
+    render(drawn(lines));
+    const pages = () => [...document.querySelectorAll(".diff-page")];
+    const rest = () => document.querySelector<HTMLElement>(".diff > div:last-child")?.style;
+    const [first] = pages();
+    await act(async () => {});
+    expect(pages()).toHaveLength(1);
+    const heights: (string | undefined)[] = [];
+    for (let step = 0; step < 3; step += 1) {
+      await act(async () => frames.shift()?.(0));
+      heights.push(`${pages().length} ${rest()?.blockSize}`);
+    }
+    expect(heights).toEqual(["5 10000px", "9 2000px", "10 "]);
+    expect(frames).toEqual([]);
+    expect(pages()[0]).toBe(first);
   });
 
   it("lays out a line that turns round in smaller pieces", () => {

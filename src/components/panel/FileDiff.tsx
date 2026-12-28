@@ -23,9 +23,8 @@ const PIECE = 2000;
 const TURNING_PIECE = 500;
 /** A letter that is written from right to left. */
 const TURNS = /[\u05BE-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
-/** Drawn at once, and with each further step while the page stays quick. */
-const FIRST_LINES = 400;
-const NEXT_LINES = 800;
+/** How many pages one step draws. The first draws one, which is higher than a window. */
+const STEP_PAGES = 4;
 /** The height of a line, as the sheet has it. */
 const LINE_HEIGHT = 20;
 
@@ -254,9 +253,42 @@ function Page({ rows }: { readonly rows: readonly Row[] }): React.ReactElement {
 }
 
 /**
- * The lines of a patch, told apart by sign, bar and element. The rest of a long one is drawn in steps,
- * between which the page answers.
+ * The pages from `from` on: some of them, and the rest once a frame has shown those. Without that frame
+ * React draws two steps in one. Each step holds the next one, so none draws again what stands there.
  */
+function Steps({
+  pages,
+  from,
+}: {
+  readonly pages: readonly (readonly Row[])[];
+  readonly from: number;
+}): React.ReactElement {
+  const [goesOn, setGoesOn] = useState(false);
+  const to = from === 0 ? 1 : from + STEP_PAGES;
+  const next = pages[to]?.[0]?.index;
+  const isLast = next === undefined;
+  useEffect(() => {
+    if (isLast) return;
+    const shown = requestAnimationFrame(() => startTransition(() => setGoesOn(true)));
+    return () => cancelAnimationFrame(shown);
+  }, [isLast]);
+  const lines = (pages.at(-1)?.at(-1)?.index ?? -1) + 1;
+  return (
+    <>
+      {pages.slice(from, to).map((page) => (
+        <Page key={page[0]?.index} rows={page} />
+      ))}
+      {!isLast &&
+        (goesOn ? (
+          <Steps pages={pages} from={to} />
+        ) : (
+          <div style={{ blockSize: (lines - next) * LINE_HEIGHT }} />
+        ))}
+    </>
+  );
+}
+
+/** The lines of a patch, told apart by sign, bar and element. */
 export function DiffLines({
   hunks,
   wide,
@@ -268,20 +300,9 @@ export function DiffLines({
   /** What the last line says when the patch was cut. */
   readonly cut: string | null;
 }): React.ReactElement {
-  const [most, setMost] = useState(FIRST_LINES);
-  const rows = rowsOf(hunks);
-  const pages = pagesOf(rows);
-  const drawn = pages.filter(([first]) => first !== undefined && first.index < most);
-  const left = rows.length - 1 - (drawn.at(-1)?.at(-1)?.index ?? -1);
-  useEffect(() => {
-    if (left > 0) startTransition(() => setMost((count) => count + NEXT_LINES));
-  }, [left]);
   return (
     <div className="diff" dir="ltr" data-wide={wide} style={{ "--diff-digits": digitsOf(hunks) }}>
-      {drawn.map((page) => (
-        <Page key={page[0]?.index} rows={page} />
-      ))}
-      {left > 0 && <div style={{ blockSize: left * LINE_HEIGHT }} />}
+      <Steps pages={pagesOf(rowsOf(hunks))} from={0} />
       {cut !== null && <p className="diff-note">{cut}</p>}
     </div>
   );
