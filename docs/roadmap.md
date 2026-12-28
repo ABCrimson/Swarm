@@ -141,7 +141,7 @@ Wave 2 design acceptance A1-A9, condensed:
 
 ### Risks And Open Decisions
 
-- Q2: how Windows PTY children join a job object. Windows makes the children with pipes in theirs, which is an attribute of the start; `portable-pty` starts the shell itself and takes no attribute from its caller, so what a shell starts first would be outside a job that it is put in afterwards. It needs a start in `portable-pty` that names the job, or a pseudoconsole of our own.
+- Q2: how Windows PTY children join a job object. Windows makes the children with pipes in theirs, which is an attribute of the start; `portable-pty` starts the shell itself and takes no attribute from its caller, so what a shell starts first would be outside a job that it is put in afterwards. It needs a start in `portable-pty` that names the job, or a pseudoconsole of our own. Until then a Swarm that is killed within milliseconds of a shell's start can leave that shell and its `conhost.exe` running, which keeps the worktree's folder in use until somebody ends the shell; a shell that was already up ends with its terminal.
 - Q5: observability stays local; no telemetry leaves the machine unless the owner adopts opt-in telemetry.
 - Q11: whether to adopt pnpm's `permissions` setting.
 - Q12: Tauri 3 alpha bumps land in their own commit at the release open.

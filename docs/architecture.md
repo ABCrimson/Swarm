@@ -874,8 +874,10 @@ page whose `lastSeq` is still 0 when its socket drops (before the first replay e
 misses what happens to the sessions until it is back. `useWorkerEvents` reads
 `list_workers` at every attach. The list adds the workers the store lacks, but none whose `worker_killed` was heard,
 and takes away each one that the store held when the list was asked for and the list lacks: a daemon that was killed
-took its workers with it and logged no `worker_killed`. Worktrees have no list of their own (a worker's row names its
-worktree), and agent metadata exists only in the page that spawned the worker.
+has no workers when it is back and logged no `worker_killed`. Their shells end with their terminals, but on Windows
+one that had only just been started can stay ([roadmap](roadmap.md#risks-and-open-decisions), Q2). Worktrees have no
+list of their own (a worker's row names its worktree), and agent metadata exists only in the page that spawned the
+worker.
 
 `useAgentSessionEvents` reads `list_agent_sessions` at every attach too, with five more tries when that fails
 and then a toast with a Retry, and `hydrate` in `src/store/agent-sessions.ts` merges it: the list is newer
