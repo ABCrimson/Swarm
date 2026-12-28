@@ -29,7 +29,7 @@ export function Swarm({
   const listed = useWorkerStore((s) => s.listed);
   const count = pluralize("Thread", running);
   return (
-    <div className="flex h-full flex-col overflow-hidden">
+    <div className="page">
       <PageHeader
         title="Swarm"
         {...(listed && running > 0 && { subtitle: `${count}${needs(waiting)}` })}

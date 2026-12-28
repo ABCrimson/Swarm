@@ -268,7 +268,7 @@ export function Sessions(): React.ReactElement {
   };
 
   return (
-    <div ref={pageRef} className="flex h-full flex-col overflow-hidden">
+    <div ref={pageRef} className="page">
       <PageHeader title="Sessions" actions={<SessionActions />} />
       <div className="page-bar">
         <fieldset className={SEGMENT_LIST_CLASS}>

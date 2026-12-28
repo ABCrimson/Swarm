@@ -81,7 +81,7 @@ export function Tools(): React.ReactElement {
     ]);
 
   return (
-    <div ref={pageRef} className="flex h-full flex-col overflow-hidden">
+    <div ref={pageRef} className="page">
       <PageHeader
         title="Tools"
         subtitle="What The Built-In Claude Chat May Call. Claude Code And Codex Bring Their Own"

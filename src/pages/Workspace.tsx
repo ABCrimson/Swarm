@@ -10,7 +10,7 @@ import { WorkspacePanel } from "#components/workspace/WorkspacePanel";
  */
 export function Workspace(): React.ReactElement {
   return (
-    <div className="flex h-full flex-col overflow-hidden">
+    <div className="page">
       <WorkspacePanel />
     </div>
   );

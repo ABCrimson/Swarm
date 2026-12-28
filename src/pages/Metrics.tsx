@@ -4,7 +4,7 @@ import { Measures } from "#components/metrics/Measures";
 /** The measures of this computer and of the app's own chat. */
 export function Metrics(): React.ReactElement {
   return (
-    <div className="flex h-full flex-col overflow-hidden">
+    <div className="page">
       <PageHeader title="Metrics" />
       <div className="page-body">
         <Measures />

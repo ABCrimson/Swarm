@@ -979,7 +979,7 @@ export function Settings(): React.ReactElement {
   const maxWorkersSync = useAtomValue(maxWorkersSyncAtom);
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
+    <div className="page">
       <PageHeader
         title="Settings"
         subtitle={

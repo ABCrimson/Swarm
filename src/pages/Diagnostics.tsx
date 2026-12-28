@@ -29,7 +29,7 @@ export function Diagnostics(): React.ReactElement {
   // It goes through a save dialog, which only the desktop has.
   const canExport = hasCapability("workspaceBrowsing");
   return (
-    <div className="flex h-full flex-col overflow-hidden">
+    <div className="page">
       <PageHeader
         title="Diagnostics"
         subtitle={moment === null ? "Now" : clockSeconds(moment)}
