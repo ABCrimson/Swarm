@@ -36,7 +36,7 @@ hold because the code cannot express the unsafe thing:
   `secret` anywhere in the path, but not as the beginning of an ordinary word such as `secretary`), a file over 5 MiB, an untracked nested git repository (`git add`
   would commit it as a gitlink with no `.gitmodules`), an
   untracked `.claude/settings.json`, or on Windows a name that opens another file because it is its short
-  name (`ENV~1` for `.env`) never reaches a commit SWARM makes. The size limit is measured on
+  name (`ENV~1` for `.env`) never reaches a commit Swarm makes. The size limit is measured on
   the bytes the commit would contain: the index blob in `staged` mode, the working-tree file `all`
   mode is about to stage, and the index blob again in the final pre-commit check in both modes. In
   `staged` mode a denied path already in the index is unstaged with `git restore --staged`, and if that
@@ -78,7 +78,7 @@ hold because the code cannot express the unsafe thing:
 
 - `last_shipped_*` is in memory only; after a restart the seq range falls back to the worker's
   `worktree_created` row.
-- The deny list governs what SWARM commits. Commits the agent made itself are pushed as they are. They are
+- The deny list governs what Swarm commits. Commits the agent made itself are pushed as they are. They are
   listed in the preflight (`unpushed`) with what the deny list finds in each, also in one whose file a later
   commit took away, so that the page need not offer a push that sends a credential; the command itself does not refuse it.
   What `origin` has is what this repository last heard, because nobody is asked. A commit that another branch has
@@ -108,5 +108,5 @@ See [Ship Chain](../architecture.md#ship-chain).
 
 The 5 MiB size guard is not absolute. The final check measures the index before `git commit` runs, and
 a pre-commit hook runs inside `git commit`, so a hook can `git add` a file the guard never measured.
-The guard holds for what SWARM stages, before hooks run. The statement above about a process that stages a
+The guard holds for what Swarm stages, before hooks run. The statement above about a process that stages a
 file between the final check and `git commit` includes such hooks.

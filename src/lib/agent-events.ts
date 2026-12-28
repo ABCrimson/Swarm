@@ -245,7 +245,7 @@ export const AgentPermissionRequestPayloadSchema = z.object({
   denialSubclass: z.string().nullish(),
   /**
    * Human-readable text: the provider's denial message (SWARM's own
-   * `Not Supported By The SWARM Host` when SWARM refused the ask), or the
+   * `Not Supported By The Swarm Host` when SWARM refused the ask), or the
    * dialog text of a pending request.
    */
   message: z.string().nullish(),

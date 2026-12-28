@@ -2141,7 +2141,7 @@ fn web_bundle() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("index.html"),
-        "<!doctype html><title>SWARM</title>",
+        "<!doctype html><title>Swarm</title>",
     )
     .unwrap();
     std::fs::create_dir(dir.path().join("assets")).unwrap();
@@ -2163,7 +2163,7 @@ async fn test_serve_ui_security_headers_caching_and_fallbacks() {
 
     let (status, headers, body) = http_get(server.addr, "/", &host).await;
     assert_eq!(status, 200);
-    assert!(body.contains("<title>SWARM</title>"));
+    assert!(body.contains("<title>Swarm</title>"));
     assert_eq!(
         header(&headers, "content-security-policy"),
         Some(swarmd::serve_ui::CSP)
@@ -2204,7 +2204,7 @@ async fn test_serve_ui_security_headers_caching_and_fallbacks() {
     // Client-side routes fall back to index.html.
     let (status, _, body) = http_get(server.addr, "/workers/abc", &host).await;
     assert_eq!(status, 200);
-    assert!(body.contains("<title>SWARM</title>"));
+    assert!(body.contains("<title>Swarm</title>"));
 
     // Hashed assets are immutable; a missing one is a real 404.
     let (status, headers, _) = http_get(server.addr, "/assets/app-1234.js", &host).await;
@@ -2271,7 +2271,7 @@ async fn test_serve_ui_a_missing_file_is_a_404_and_only_a_route_gets_index_html(
     ] {
         let (status, headers, body) = http_get(server.addr, path, &host).await;
         assert_eq!(status, 404, "{path}");
-        assert!(!body.contains("<title>SWARM</title>"), "{path}: {body}");
+        assert!(!body.contains("<title>Swarm</title>"), "{path}: {body}");
         assert_eq!(
             header(&headers, "cache-control"),
             Some("no-store"),
@@ -2292,7 +2292,7 @@ async fn test_serve_ui_a_missing_file_is_a_404_and_only_a_route_gets_index_html(
     for path in ["/workers/abc", "/settings/"] {
         let (status, headers, body) = http_get(server.addr, path, &host).await;
         assert_eq!(status, 200, "{path}");
-        assert!(body.contains("<title>SWARM</title>"), "{path}: {body}");
+        assert!(body.contains("<title>Swarm</title>"), "{path}: {body}");
         assert_eq!(
             header(&headers, "cache-control"),
             Some("no-cache"),
@@ -2735,7 +2735,7 @@ fn test_second_daemon_on_the_same_data_dir_exits_75() {
 
     let (code, _, stderr) = run(&["--bind", "127.0.0.1:0", "--data-dir", path_str(dir.path())]);
     assert_eq!(code, Some(75), "{stderr}");
-    assert!(stderr.contains("SWARM Is Already Running"), "{stderr}");
+    assert!(stderr.contains("Swarm Is Already Running"), "{stderr}");
     assert!(
         stderr.contains("swarmd"),
         "the message names the holding shell: {stderr}"
@@ -2764,7 +2764,7 @@ fn test_log_file_receives_logs_and_fatal_errors() {
     assert_eq!(code, Some(75), "{stderr}");
     let text = std::fs::read_to_string(&log).unwrap();
     assert!(text.contains("swarmd started"), "{text}");
-    assert!(text.contains("SWARM Is Already Running"), "{text}");
+    assert!(text.contains("Swarm Is Already Running"), "{text}");
     assert!(
         !text.contains('\u{1b}'),
         "no ANSI escapes in a log file: {text}"

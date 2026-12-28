@@ -1339,7 +1339,7 @@ fn test_kill_preserves_dirty_worktree_instead_of_deleting_it() {
     );
     assert!(
         worktree.join("scratch.txt").exists(),
-        "SWARM never force-removes"
+        "Swarm never force-removes"
     );
 }
 

@@ -160,7 +160,7 @@ describe("useWorkerEvents", () => {
 
     it("logs a failed load and keeps working", async () => {
       const error = vi.spyOn(console, "error").mockImplementation(() => {});
-      mockListWorkers.mockRejectedValue(new Error("Not Connected To The SWARM Daemon."));
+      mockListWorkers.mockRejectedValue(new Error("Not Connected To The Swarm Daemon."));
       renderHook(() => useWorkerEvents());
 
       await waitFor(() =>

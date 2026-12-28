@@ -410,7 +410,7 @@ describe("event-bus", () => {
       vi.useFakeTimers();
       const error = vi.spyOn(console, "error").mockImplementation(() => {});
       vi.spyOn(console, "debug").mockImplementation(() => {});
-      invokeMock.mockRejectedValue(new Error("Not Connected To The SWARM Daemon."));
+      invokeMock.mockRejectedValue(new Error("Not Connected To The Swarm Daemon."));
       await connectEventBus();
       const seen: number[] = [];
       onEvent("worker_spawned", (e) => seen.push(e.seq));

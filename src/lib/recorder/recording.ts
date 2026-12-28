@@ -289,7 +289,7 @@ export interface PermissionRequest {
 }
 
 /** A ship as the log tells it. */
-export interface Ship extends ShipRecord {
+interface Ship extends ShipRecord {
   /** The seq of its `commit_created`. */
   readonly commit: number | null;
 }

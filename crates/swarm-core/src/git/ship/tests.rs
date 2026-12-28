@@ -4239,7 +4239,7 @@ fn test_a_file_that_git_stores_larger_than_the_limit_is_told_so() {
         assert_eq!(refused.kind, ShipErrorKind::Unknown);
         assert_eq!(
             refused.message,
-            "1 File Is Larger Than 5 MB As Git Stores It, So Nothing Was Committed — Move The File Listed Below Out Of The Worktree, Or Commit It By Hand, Then Read The Changes Again."
+            "1 File Is Larger Than 5 MB As Git Stores It, So Nothing Was Committed — Commit It By Hand, Or Move The File Listed Below Out Of The Worktree (The Next Commit Then Deletes It, If Git Has It Already), And Read The Changes Again."
         );
         assert_eq!(refused.output.as_deref(), Some("big.csv"));
         assert_eq!(staged(), "");

@@ -9,7 +9,7 @@ import { expect, test } from "./fixtures.ts";
 // the palette without a Tauri bridge, so these specs stick to navigation.
 
 test.describe("Command Palette", () => {
-  test("opens with Ctrl+K, labeled as the SWARM Command Palette", async ({ app }) => {
+  test("opens with Ctrl+K, labeled as the Swarm Command Palette", async ({ app }) => {
     const palette = await app.openPalette();
     await expect(palette.getByPlaceholder("Type A Command Or Search…")).toBeFocused();
   });

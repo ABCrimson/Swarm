@@ -15,7 +15,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "SWARM Orchestrator",
+        "title": "Swarm",
         "width": 1440,
         "height": 900,
         "minWidth": 800,
@@ -51,7 +51,7 @@
     "copyright": "Copyright (c) 2026 Albert Badalov",
     "category": "DeveloperTool",
     "shortDescription": "Run teams of AI coding agents.",
-    "longDescription": "SWARM Orchestrator runs teams of AI coding agents (Claude Code and Codex) in isolated worktrees, with a replayable event log, as a desktop app or a headless daemon.",
+    "longDescription": "Swarm runs teams of AI coding agents (Claude Code and Codex) in isolated worktrees, with a replayable event log, as a desktop app or a headless daemon.",
     "linux": {
       "deb": {
         "depends": ["zenity"],
@@ -62,7 +62,11 @@
       "minimumSystemVersion": "15.4"
     },
     "windows": {
-      "minimumWebview2Version": "136.0.0.0"
+      "minimumWebview2Version": "136.0.0.0",
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
+      }
     }
   },
   "plugins": {

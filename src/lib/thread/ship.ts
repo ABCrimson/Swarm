@@ -47,7 +47,7 @@ export type ShipStand =
   | { readonly kind: "failed"; readonly ship: ShipRecord };
 
 /** Between two steps a window asks for the next one, which takes a moment. */
-export const BETWEEN_STEPS_MS = 30_000;
+const BETWEEN_STEPS_MS = 30_000;
 
 /** The command that says a step in the log, `ship_progress`. */
 const COMMANDS: ReadonlyMap<string, string> = new Map([

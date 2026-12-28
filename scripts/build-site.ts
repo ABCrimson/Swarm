@@ -5,36 +5,39 @@
 // at GitHub). Each page is rendered with marked into
 // the site/_template.html shell and written to dist-site/<name>.html, so the
 // published URLs (./architecture.html, ./api.html, ...) stay stable. Each page
-// gets a contents list built from its h2/h3 headings, a permalink per h2/h3,
-// previous/next links in the nav's order and an edit link.
+// gets a contents list built from its h2/h3 headings, a permalink per h2/h3, a
+// mark on the line per h2, previous/next links in the list's order and an edit
+// link.
 // site/index.html is copied with the latest release (package.json's version,
 // dated from its CHANGELOG.md heading) and the head metadata of metaTags
-// filled in, alongside the shared assets.
-// dist-site/404.html is the template shell, listed in no nav and without the
+// filled in, alongside the shared assets, the pictures of site/img (`pnpm
+// pictures` takes them) and the fonts with their licences, which come from the
+// installed Fontsource packages. site/site.css gets the places of the marks.
+// dist-site/404.html is the template shell, in no list and without the
 // footer that holds the pager and the edit link, marked noindex, with every
 // local href and src rewritten to root-absolute
 // /Swarm/ (a regex in notFound, not SITE_URL), because GitHub Pages serves it
 // for a miss at any depth.
 //
 // The build fails rather than publish a page that drifted: a placeholder that
-// is missing or repeated, a nav that does not list every page, a landing-page
-// nav that differs from the template's, a link from a doc to a heading anchor
+// is missing or repeated, a list of pages (the template's `nav.rail`) that does
+// not name every page by its H1, a link from a doc to a heading anchor
 // or from the landing page to an anchor that does not exist, a relative doc
 // link or a `blob/main/` link to a file that does not exist in the repo, a doc
 // link to a `javascript:` URL, a heading that takes an id the page shell owns,
-// a LEGACY_IDS entry whose heading is gone, unrendered emphasis, a
-// landing-page doc card whose title is not its page's H1, a version in the
-// landing page's claims section that CHANGELOG.md does not release on that date,
-// a CHANGELOG.md with no [Unreleased] section, a "proposed next version" that
-// is repeated, not newer than the release or already released, a missing
-// asset, an element, url(), image-set() or @import that would load from an
-// absolute or protocol-relative URL (see checkNoExternalResources, a
-// best-effort drift scan; the page's Content-Security-Policy is what blocks a
-// cross-origin load), a page whose Content-Security-Policy tag is missing,
-// repeated, not right after the charset or preceded by anything but the
-// doctype, <html>, <head> and the charset, hand-written markup the policy
-// refuses (see checkInlineCsp), or site script that opens a connection (see
-// checkNoExternalScript).
+// a LEGACY_IDS entry whose heading is gone, unrendered emphasis, a landing page
+// whose doc cards are not one for each page, by its H1, a release version on the
+// landing page that is not the latest (what the page says of it has to be read
+// again), a CHANGELOG.md with no [Unreleased] section, a "proposed next
+// version" that is repeated, not newer than the release or already released, a
+// missing asset, picture or font, a picture that no page shows, an element,
+// url(), image-set() or @import that would load from an absolute or
+// protocol-relative URL (see checkNoExternalResources, a best-effort drift scan;
+// the page's Content-Security-Policy is what blocks a cross-origin load), a page
+// whose Content-Security-Policy tag is missing, repeated, not right after the
+// charset or preceded by anything but the doctype, <html>, <head> and the
+// charset, or hand-written markup the policy refuses or a script of any kind
+// (see checkInlineCsp): the site has none.
 //
 // Run with `pnpm build:site` (Node runs this erasable TypeScript natively).
 
@@ -65,19 +68,31 @@ const TITLE = "PAGE_TITLE";
 const DESCRIPTION = "PAGE_DESCRIPTION";
 const EDIT_URL = "EDIT_URL";
 const CONTENT = "<!-- CONTENT -->";
-const TOC = "<!-- TOC -->";
 const PAGER = "<!-- PAGER -->";
 const LATEST_RELEASE = "<!-- LATEST_RELEASE -->";
 
 /** Copied into dist-site/ beside the pages; each must exist. */
 const ASSETS = [
+  "favicon.ico",
   "favicon.svg",
+  "mark.svg",
   "apple-touch-icon.png",
   "og.png",
   ".nojekyll",
-  "site.css",
-  "site.js",
 ] as const;
+
+/**
+ * The faces of src/components/shell/ThreadShell.tsx that the site sets, from the
+ * installed packages into dist-site/fonts/, each package with its licence.
+ */
+const FONTS = {
+  "@fontsource-variable/hanken-grotesk": [
+    "hanken-grotesk-latin-wght-normal.woff2",
+    "hanken-grotesk-latin-wght-italic.woff2",
+    "hanken-grotesk-latin-ext-wght-normal.woff2",
+  ],
+  "@fontsource/ibm-plex-mono": ["ibm-plex-mono-latin-400-normal.woff2"],
+} as const;
 
 /** Where the site is served; the one place a page names its own origin. */
 const SITE_URL = "https://abcrimson.github.io/Swarm/";
@@ -86,7 +101,7 @@ const META = "<!-- META -->";
 /**
  * The per-page head metadata that repeats the title and description: canonical
  * and Open Graph URLs, the social card, the tint of the browser chrome (the
- * `--bg` branches in site.css) and the iOS icon. `url` is null for the 404
+ * `--ground` branches in site.css) and the iOS icon. `url` is null for the 404
  * page, which names no canonical address of its own. Both values arrive
  * escaped. site/index.html gets the same tags through its own META
  * placeholder, from its `<meta name="description">`.
@@ -102,8 +117,8 @@ function metaTags(title: string, description: string, url: string | null): strin
     ...(url === null ? [] : [`<meta property="og:url" content="${url}">`]),
     `<meta property="og:image" content="${SITE_URL}og.png">`,
     '<meta name="twitter:card" content="summary_large_image">',
-    '<meta name="theme-color" media="(prefers-color-scheme: light)" content="oklch(0.975 0.007 266)">',
-    '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="oklch(0.165 0.028 266)">',
+    '<meta name="theme-color" media="(prefers-color-scheme: light)" content="oklch(0.968 0.002 230)">',
+    '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="oklch(0.188 0.004 230)">',
     '<link rel="apple-touch-icon" href="./apple-touch-icon.png">',
   ].join("\n");
 }
@@ -249,26 +264,33 @@ function fillOnce(html: string, placeholder: string, value: string, file: string
   return parts.join(value);
 }
 
-const NAV = /<nav class="nav"[\s\S]*?<\/nav>/;
+const NAV = /<nav class="rail"[\s\S]*?<\/nav>/;
 
 /**
- * Fails unless the page's `<nav class="nav">` links every docs page once, and
- * no other `./*.html` but the index. Returns the pages in nav order, which is
- * also the previous/next reading order.
+ * Fails unless the template's list of pages (`<nav class="rail">`) links every
+ * docs page once, by its H1, and no other `./*.html`. Returns the pages in the
+ * list's order, which is also the previous/next reading order.
  */
-function checkNav(html: string, pages: readonly string[], file: string): string[] {
+function checkNav(html: string, titles: ReadonlyMap<string, string>, file: string): string[] {
   const nav = html.match(NAV)?.[0] ?? "";
-  const order = [...nav.matchAll(/href="\.\/([\w-]+)\.html"/g)].map((m) => m[1] as string);
-  const linked = new Set(order);
-  const missing = pages.filter((page) => !linked.has(page));
-  const stale = [...linked].filter((page) => page !== "index" && !pages.includes(page));
-  if (missing.length > 0 || stale.length > 0 || linked.size !== order.length) {
+  const links = [...nav.matchAll(/<a href="\.\/([\w-]+)\.html">([\s\S]*?)<\/a>/g)].map(
+    ([, page = "", label = ""]) => [page, label] as const,
+  );
+  const labels = new Map(links);
+  const missing = [...titles.keys()].filter((page) => !labels.has(page));
+  const stale = [...labels.keys()].filter((page) => !titles.has(page));
+  const misnamed = links
+    .filter(([page, label]) => titles.has(page) && label !== escapeHtml(titles.get(page) ?? ""))
+    .map(([page, label]) => `${page} is "${label}", its H1 "${titles.get(page)}"`);
+  if (missing.length + stale.length + misnamed.length > 0 || labels.size !== links.length) {
     throw new Error(
       `${file}: nav is out of sync with docs/*.md (missing: ${missing.join(", ") || "none"}; ` +
-        `no such page: ${stale.join(", ") || "none"}; each page once: ${linked.size === order.length})`,
+        `no such page: ${stale.join(", ") || "none"}; ` +
+        `not called by its H1: ${misnamed.join(", ") || "none"}; ` +
+        `each page once: ${labels.size === links.length})`,
     );
   }
-  return order.filter((page) => page !== "index");
+  return [...labels.keys()];
 }
 
 /** Marks the current page's nav link; fails unless exactly one link matches. */
@@ -286,7 +308,7 @@ function markCurrent(html: string, name: string, file: string): string {
  * doctype, `<html>`, `<head>` and the charset. A tag written above `<head>`
  * still loads first: the parser opens an implicit head for it.
  */
-const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'inline-speculation-rules'; base-uri 'none'; form-action 'none'; object-src 'none'">`;
+const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">`;
 const HEAD_START = `<head>\n<meta charset="utf-8">\n${CSP}\n`;
 
 /**
@@ -307,11 +329,9 @@ function checkCsp(html: string, file: string): void {
 }
 
 /**
- * Markup the policy refuses without a trace: a `<style>` element, a `style=`
- * or `on*=` attribute, a `javascript:` URL in href, src, action, formaction
- * or xlink:href, and any inline classic, module or
- * import-map script (speculation rules and JSON data blocks excepted; style
- * falls back to default-src 'self'; script-src has no 'unsafe-inline'). A
+ * Markup the policy refuses without a trace (a `<style>` element, a `style=` or
+ * `on*=` attribute, a `javascript:` URL in href, src, action, formaction or
+ * xlink:href), and any `<script>`: every page reads and works without one. A
  * Markdown link to a `javascript:` URL is refused in rewriteHref instead.
  * Run only over markup a person wrote: the hand-written
  * shells and the raw HTML in docs, never rendered prose, where a heading such
@@ -319,13 +339,10 @@ function checkCsp(html: string, file: string): void {
  */
 function checkInlineCsp(html: string, file: string): void {
   const bad =
-    /<style\b/i.exec(html) ??
+    /<(?:style|script)\b/i.exec(html) ??
     /<[a-z][^>]*\s(?:style|on[a-z]+)\s*=/i.exec(html) ??
-    /<script\b(?![^>]*\b(?:src\s*=|type\s*=\s*["']?(?:speculationrules|application\/(?:ld\+)?json)\b))/i.exec(
-      html,
-    ) ??
     /<[a-z][^>]*\s(?:href|src|action|formaction|xlink:href)\s*=\s*["']?\s*javascript:/i.exec(html);
-  if (bad) throw new Error(`${file}: markup the Content-Security-Policy refuses: ${bad[0]}`);
+  if (bad) throw new Error(`${file}: markup that the site does not take: ${bad[0]}`);
 }
 
 /** An absolute URL with any scheme (`https://`, `ftp://`) or a protocol-relative one (`//`). */
@@ -366,26 +383,6 @@ function checkNoExternalResources(text: string, file: string): void {
   ).exec(text);
   if (css) throw new Error(`${file}: loads a resource from another origin: ${css[0]}`);
 }
-
-/**
- * A best-effort drift scan; the page's Content-Security-Policy is what blocks
- * a cross-origin load. Fails if script names another origin: fetch(),
- * import(), importScripts() or sendBeacon() given an absolute or
- * protocol-relative URL literal, a static `import … from` one, or any
- * `new WebSocket`, `EventSource`, `Worker` or `SharedWorker`.
- */
-function checkNoExternalScript(text: string, file: string): void {
-  const hit =
-    new RegExp(
-      `\\b(?:fetch|import|importScripts|sendBeacon)\\s*\\(\\s*[\`'"]\\s*${ABSOLUTE}|\\bimport\\b[^;]*?\\bfrom\\s*['"]\\s*${ABSOLUTE}|\\bimport\\s*['"]\\s*${ABSOLUTE}`,
-      "i",
-    ).exec(text) ?? /\bnew\s+(?:WebSocket|EventSource|Worker|SharedWorker)\s*\(/.exec(text);
-  if (hit) throw new Error(`${file}: opens a connection from script: ${hit[0]}`);
-}
-
-/** The bodies of the inline `<script>` elements in a hand-written page. */
-const inlineScripts = (html: string): string[] =>
-  [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1] ?? "");
 
 /** The first sentence of a paragraph, as plain text, cut to a search-snippet length. */
 function metaDescription(text: string): string {
@@ -473,8 +470,10 @@ interface RenderedPage {
   /** The H1 as plain text, for `<title>` and the doc-card check. */
   title: string;
   description: string;
-  /** The hero (H1 and lead paragraph) plus the page body. */
-  content: string;
+  /** The H1 and the lead paragraph. */
+  hero: string;
+  /** What follows them, each h2 with its mark. */
+  body: string;
   headings: Heading[];
   ids: Set<string>;
   /** Links to headings: [target page, anchor] pairs to validate once every page is rendered. */
@@ -483,10 +482,9 @@ interface RenderedPage {
 
 /**
  * Renders docs/<name>.md. `shellIds` are the ids site/_template.html already
- * uses (`content`, `copy-status`); a heading or legacy alias that takes one
- * fails the build, since two elements would then share an id and whichever
- * comes first wins it (main#content for #content, but the heading itself for
- * #copy-status, which sits in the footer).
+ * uses (`content`, `pages`); a heading or legacy alias that takes one
+ * fails the build, since two elements would then share an id and the shell's,
+ * which comes first, wins it.
  */
 function renderPage(
   name: string,
@@ -582,10 +580,18 @@ function renderPage(
         const language = CODE_LANGUAGES.get(word);
         const label = language === undefined ? "Code" : `${language} Code`;
         const cls = word === "" ? "" : ` class="language-${escapeHtml(word)}"`;
+        // The mono face has no box-drawing glyphs, and a second face among its
+        // letters would put a drawing out of line.
+        const drawn = /[\u2500-\u25ff]/.test(text) ? " drawn" : "";
         return (
-          `<div class="code"><pre tabindex="0" role="group" aria-label="${label}">` +
+          `<div class="code${drawn}"><pre tabindex="0" role="group" aria-label="${label}">` +
           `<code${cls}>${escapeHtml(text)}\n</code></pre></div>\n`
         );
+      },
+      // A name (a file, a command, a field) stays in one piece in a table's cell.
+      codespan({ text }) {
+        const name = /^\S{1,40}$/.test(text) ? ' class="name"' : "";
+        return `<code${name}>${escapeHtml(text)}</code>`;
       },
       link(token) {
         // Rewrite in place, then fall through to marked's own link renderer.
@@ -696,14 +702,42 @@ function renderPage(
         ? open
         : `${open}<span id="${legacy}" class="legacy-anchor"></span>`;
     });
-  const hero =
-    `<header class="doc-hero">\n  <h1>${titleHtml}</h1>\n` +
-    (dek ? `  <p class="dek">${dek}</p>\n` : "") +
-    "</header>\n";
-  const content = `${hero}<div class="prose">\n${body}</div>\n`;
-  checkEmphasis(content, file);
+  const hero = `${mark("you m-first")}\n<h1>${titleHtml}</h1>\n${dek ? `<p class="dek">${dek}</p>\n` : ""}`;
+  checkEmphasis(hero + body, file);
 
-  return { title, description, content, headings, ids, anchors };
+  return { title, description, hero, body: markSections(body), headings, ids, anchors };
+}
+
+/** A stroke on the page's line. The headings say the same, so it is not read out. */
+const mark = (kind: string): string => `<span class="m m-${kind}" aria-hidden="true"></span>`;
+
+/**
+ * Puts a mark before each h2: a stroke of 6 to 18 px, as long as its section
+ * has words, on the logarithmic scale the app has for a command's time.
+ */
+function markSections(body: string): string {
+  const [before = "", ...sections] = body.split(/(?=<div class="heading"><h2 )/);
+  const lengths = sections.map((html) => Math.log1p(stripTags(html).split(/\s+/).length));
+  const most = Math.max(...lengths);
+  return (
+    before +
+    sections
+      .map((html, i) => `${mark(String(Math.round(6 + (12 * (lengths[i] ?? 0)) / most)))}\n${html}`)
+      .join("")
+  );
+}
+
+/**
+ * The rules that tell each mark of a page how many stand before it and after
+ * it, for the page with the most.
+ */
+function markPlaces(pages: readonly string[]): string {
+  const most = Math.max(...pages.map((html) => html.match(/<span class="m\b/g)?.length ?? 0));
+  return Array.from(
+    { length: most },
+    (_, i) =>
+      `.m:nth-child(${i + 1} of .m) {\n  --n: ${i};\n}\n\n.m:nth-last-child(${i + 1} of .m) {\n  --k: ${i};\n}`,
+  ).join("\n\n");
 }
 
 /** The in-page contents list: h2 entries with their h3 entries nested under them. */
@@ -749,7 +783,7 @@ function renderPager(name: string, order: readonly string[], titles: Map<string,
  */
 function checkDocCards(index: string, titles: Map<string, string>, file: string): void {
   // Every link in the Documentation section is a card, whatever its attributes.
-  const list = index.match(/<section class="section doc-list"[\s\S]*?<\/section>/)?.[0] ?? "";
+  const list = index.match(/<section class="pages"[\s\S]*?<\/section>/)?.[0] ?? "";
   const cards = [
     ...list.matchAll(/<a\b[^>]*\shref="\.\/([\w-]+)\.html"[^>]*>([\s\S]*?)<\/a>/g),
   ].map(
@@ -770,7 +804,7 @@ function checkDocCards(index: string, titles: Map<string, string>, file: string)
 
 /**
  * The latest release: package.json's version, dated by its CHANGELOG.md
- * heading. CHANGELOG.md must keep an `## [Unreleased]` section, which the hero
+ * heading. CHANGELOG.md must keep an `## [Unreleased]` section, which the header
  * links to. The landing page may carry one `<data value>` naming a proposed
  * next version: it is optional, more than one is an error, and a present one
  * must be newer than the release and not yet a CHANGELOG release.
@@ -809,39 +843,32 @@ function latestRelease(index: string, changelog: string, file: string): string {
     );
     if (released.includes(nextVersion)) {
       throw new Error(
-        `${file}: the hero says ${nextVersion} is unreleased work, but CHANGELOG.md already releases it`,
+        `${file}: the page says ${nextVersion} is unreleased work, but CHANGELOG.md already releases it`,
       );
     }
   }
   const tag = `v${escapeHtml(version)}`;
-  return `<a href="${REPO}/releases/tag/${tag}">${tag}</a>, published <time datetime="${date}">${date}</time>`;
+  return `<a href="${REPO}/releases/tag/${tag}">${tag}</a>, of <time datetime="${date}">${date}</time>`;
 }
 
 /**
- * Fails unless every `vX.Y.Z` in the landing page's claims section (its claim
- * tags and the sentence that explains them) is a dated CHANGELOG.md release,
- * and every `vX.Y.Z (YYYY-MM-DD)` there carries that release's date. A version
- * elsewhere on the page, such as a dependency's, is not a SWARM release claim.
+ * Fails unless every release the landing page names or links (`v0.14.1`, a
+ * download's `SWARM.Orchestrator_0.14.1_x64.dmg`) is package.json's version.
+ * The page says in words what that release has and has not, so a new one fails
+ * the build until a person has read them again. Another product's version is
+ * written without the `v`.
  */
-function checkReleaseClaims(index: string, changelog: string, file: string): void {
-  const claimsHtml = index.match(/<section class="section claims"[\s\S]*?<\/section>/)?.[0];
-  if (claimsHtml === undefined) throw new Error(`${file}: no <section class="section claims">`);
-  const dates = new Map(
-    [...changelog.matchAll(/^## \[([^\]]+)\] - (\d{4}-\d{2}-\d{2})$/gm)].map(
-      ([, version = "", date = ""]) => [version, date],
-    ),
-  );
-  const claims = claimsHtml.matchAll(
-    /\bv(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)(?: \((\d{4}-\d{2}-\d{2})\))?/g,
-  );
-  const problems = [...claims].flatMap(([claim, version = "", date]) => {
-    const released = dates.get(version);
-    if (released === undefined) return [`${claim}: no "## [${version}] - YYYY-MM-DD" release`];
-    if (date !== undefined && date !== released) return [`${claim}: released ${released}`];
-    return [];
+function checkReleaseClaims(index: string, file: string): void {
+  const named = index.matchAll(/\bv(\d+\.\d+\.\d+[\w.+-]*)|Orchestrator_(\d+\.\d+\.\d+[^_]*)_/g);
+  const stale = [...named].flatMap(([, tag, download]) => {
+    const version = (tag ?? download ?? "").replace(/[.+-]+$/, "");
+    return version === pkg.version ? [] : [version];
   });
-  if (problems.length > 0) {
-    throw new Error(`${file}: versions out of sync with CHANGELOG.md:\n  ${problems.join("\n  ")}`);
+  if (stale.length > 0) {
+    throw new Error(
+      `${file}: names ${[...new Set(stale)].join(", ")}, and the latest release is ${pkg.version}: ` +
+        "read what the page says of the last release again",
+    );
   }
 }
 
@@ -868,10 +895,9 @@ if (pages.length === 0) throw new Error("docs/: no pages found");
 
 const missingAssets = ASSETS.filter((asset) => !existsSync(join(siteDir, asset)));
 if (missingAssets.length > 0) throw new Error(`site/: missing ${missingAssets.join(", ")}`);
-for (const asset of ["site.css", "site.js", "favicon.svg"]) {
+for (const asset of ["site.css", "favicon.svg", "mark.svg"]) {
   checkNoExternalResources(read(join(siteDir, asset)), `site/${asset}`);
 }
-checkNoExternalScript(read(join(siteDir, "site.js")), "site/site.js");
 
 const template = read(join(siteDir, "_template.html"));
 const index = read(join(siteDir, "index.html"));
@@ -879,24 +905,14 @@ for (const [file, html] of [
   ["site/_template.html", template],
   ["site/index.html", index],
 ] as const) {
-  for (const script of inlineScripts(html)) checkNoExternalScript(script, file);
   checkInlineCsp(html, file);
   checkBlobLinks(html, file);
 }
-const order = checkNav(template, pages, "site/_template.html");
-checkNav(index, pages, "site/index.html");
-// The landing page repeats the template's nav by hand; order, labels and any
-// other link must match, so every page shows one navigation.
-if (index.match(NAV)?.[0] !== template.match(NAV)?.[0]) {
-  throw new Error(
-    `site/index.html: its <nav class="nav"> differs from site/_template.html's; the two must be identical`,
-  );
-}
-
 /** Ids the page shell already uses; no heading may take one. */
 const shellIds = new Set(template.matchAll(/\sid="([^"]+)"/g).map(([, id = ""]) => id));
 const rendered = new Map(pages.map((page) => [page, renderPage(page, pages, shellIds)]));
 const titles = new Map([...rendered].map(([page, { title }]) => [page, title]));
+const order = checkNav(template, titles, "site/_template.html");
 
 // Every heading anchor a page links to must exist on the target page.
 const broken = [...rendered].flatMap(([page, { anchors }]) =>
@@ -924,13 +940,13 @@ if (indexBroken.length > 0) {
 
 checkDocCards(index, titles, "site/index.html");
 const changelog = read(join(root, "CHANGELOG.md"));
-checkReleaseClaims(index, changelog, "site/index.html");
+checkReleaseClaims(index, "site/index.html");
 const indexDescription = index.match(/<meta name="description" content="([^"]*)">/)?.[1];
 if (indexDescription === undefined) {
   throw new Error('site/index.html: no <meta name="description">');
 }
 // The description is already escaped, as metaTags expects; og:title is the
-// bare site name, without the " · SWARM Orchestrator" a docs page appends.
+// bare name, without the page's own before it.
 let indexHtml = fillOnce(
   index,
   LATEST_RELEASE,
@@ -940,7 +956,7 @@ let indexHtml = fillOnce(
 indexHtml = fillOnce(
   indexHtml,
   META,
-  metaTags("SWARM Orchestrator", indexDescription, SITE_URL),
+  metaTags("Swarm", indexDescription, SITE_URL),
   "site/index.html",
 );
 checkCsp(indexHtml, "site/index.html");
@@ -949,25 +965,20 @@ checkNoExternalResources(indexHtml, "site/index.html");
 // The content goes in last, so text in a doc can never be mistaken for a
 // placeholder of the shell.
 const output = new Map(
-  [...rendered].map(([page, { title, description, content, headings }]) => {
+  [...rendered].map(([page, { title, description, hero, body, headings }]) => {
     const file = "site/_template.html";
     let html = fillOnce(template, TITLE, escapeHtml(title), file);
     html = fillOnce(html, DESCRIPTION, escapeHtml(description), file);
     html = fillOnce(
       html,
       META,
-      metaTags(
-        `${escapeHtml(title)} · SWARM Orchestrator`,
-        escapeHtml(description),
-        `${SITE_URL}${page}.html`,
-      ),
+      metaTags(`${escapeHtml(title)}, Swarm`, escapeHtml(description), `${SITE_URL}${page}.html`),
       file,
     );
     html = fillOnce(html, EDIT_URL, `${EDIT}docs/${page}.md`, file);
-    html = fillOnce(html, TOC, renderToc(headings), file);
     html = fillOnce(html, PAGER, renderPager(page, order, titles), file);
     html = markCurrent(html, page, file);
-    html = fillOnce(html, CONTENT, content, file);
+    html = fillOnce(html, CONTENT, `${hero}${renderToc(headings)}\n${body}`, file);
     checkCsp(html, `dist-site/${page}.html`);
     checkNoExternalResources(html, `dist-site/${page}.html`);
     return [page, html];
@@ -983,7 +994,7 @@ const notFound = ((): string => {
   const description = "This page does not exist; the documentation index lists every page.";
   let html = fillOnce(template, TITLE, title, file);
   html = fillOnce(html, DESCRIPTION, description, file);
-  html = fillOnce(html, META, metaTags(`${title} · SWARM Orchestrator`, description, null), file);
+  html = fillOnce(html, META, metaTags(`${title}, Swarm`, description, null), file);
   const footers = html.match(/<footer class="doc-foot">[\s\S]*?<\/footer>/g) ?? [];
   if (footers.length !== 1) {
     throw new Error(
@@ -991,26 +1002,59 @@ const notFound = ((): string => {
     );
   }
   html = html.replace(footers[0] ?? "", "");
-  html = fillOnce(html, TOC, "", file);
   html = fillOnce(
     html,
     CONTENT,
-    `<h1>${title}</h1>\n<p>No page lives at this address. It may have been renamed or removed.</p>\n` +
-      '<p><a href="./index.html">Back To The SWARM Orchestrator Index</a></p>',
+    `${mark("you m-first")}\n<h1>${title}</h1>\n` +
+      '<p class="dek">No page has this address. It may have been renamed or removed.</p>\n' +
+      '<p><a href="./index.html">Back To The First Page</a></p>',
     file,
   );
   html = html.replace(/\b(href|src)="\.\//g, `$1="/Swarm/`);
+  html = html.replace(/\bsrcset="[^"]+"/g, (set) => set.replaceAll("./", "/Swarm/"));
   checkCsp(html, "dist-site/404.html");
   checkNoExternalResources(html, "dist-site/404.html");
   return html;
 })();
 
+const css = fillOnce(
+  read(join(siteDir, "site.css")),
+  "/* MARKS */",
+  markPlaces([indexHtml, ...output.values()]),
+  "site/site.css",
+);
+
+// Every picture the landing page names is in site/img, and no other; every font
+// site.css names comes from a package.
+const pictures = readdirSync(join(siteDir, "img")).map((name) => `img/${name}`);
+const shown = new Set(indexHtml.matchAll(/"\.\/(img\/[^"]+)"/g).map(([, path = ""]) => path));
+const fonts = Object.entries(FONTS).flatMap(([name, files]) => {
+  const dir = join(root, "node_modules", name);
+  return [
+    ...files.map((file) => [join(dir, "files", file), file] as const),
+    [join(dir, "LICENSE"), `${basename(name)}-LICENSE.txt`] as const,
+  ];
+});
+const named = new Set(css.matchAll(/url\("\.\/fonts\/([^"]+)"\)/g).map(([, file = ""]) => file));
+const problems = [
+  ...[...shown].filter((path) => !pictures.includes(path)).map((path) => `site/${path}: missing`),
+  ...pictures.filter((path) => !shown.has(path)).map((path) => `site/${path}: shown nowhere`),
+  ...fonts.filter(([from]) => !existsSync(from)).map(([from]) => `${from}: missing`),
+  ...[...named]
+    .filter((file) => fonts.every(([, to]) => to !== file))
+    .map((file) => `site/site.css: fonts/${file} is not in FONTS`),
+];
+if (problems.length > 0) throw new Error(`Pictures and fonts:\n  ${problems.join("\n  ")}`);
+
 rmSync(outDir, { recursive: true, force: true });
-mkdirSync(outDir, { recursive: true });
+for (const dir of ["img", "fonts"]) mkdirSync(join(outDir, dir), { recursive: true });
 for (const [page, html] of output) writeFileSync(join(outDir, `${page}.html`), html);
 writeFileSync(join(outDir, "index.html"), indexHtml);
 writeFileSync(join(outDir, "404.html"), notFound);
 for (const asset of ASSETS) copyFileSync(join(siteDir, asset), join(outDir, asset));
+for (const picture of pictures) copyFileSync(join(siteDir, picture), join(outDir, picture));
+for (const [from, to] of fonts) copyFileSync(from, join(outDir, "fonts", to));
+writeFileSync(join(outDir, "site.css"), css);
 
 console.log(
   `dist-site/: index.html + ${pages.length} pages (${pages.join(", ")}) at v${pkg.version}`,

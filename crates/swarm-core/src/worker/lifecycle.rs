@@ -738,7 +738,7 @@ fn remove_worktree(
             (WorktreeDisposition::Removed, None)
         }
         Ok(RemoveOutcome::Preserved { reason }) => {
-            tracing::info!(%worker_id, %path, %reason, "worktree preserved (dirty); SWARM never force-removes");
+            tracing::info!(%worker_id, %path, %reason, "worktree preserved (dirty); Swarm never force-removes");
             (WorktreeDisposition::PreservedDirty, Some(reason))
         }
         Err(e) => {

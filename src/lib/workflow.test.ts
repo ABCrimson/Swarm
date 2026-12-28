@@ -40,7 +40,7 @@ describe("parseWorkflow", () => {
 
   it("rejects a file without nodes, naming the field", () => {
     expect(() => parseWorkflow(JSON.stringify({ id: "x", name: "y", edges: [] }))).toThrow(
-      "Not A SWARM Workflow File (Invalid Value At nodes)",
+      "Not A Swarm Workflow File (Invalid Value At nodes)",
     );
   });
 

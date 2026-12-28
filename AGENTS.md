@@ -1,4 +1,4 @@
-# AGENTS.md — Swarm Orchestrator
+# AGENTS.md — Swarm
 
 The house rules for every agent and contributor working in this repo. This
 file is canonical; `CLAUDE.md` only imports it.
@@ -209,10 +209,13 @@ before reporting done, and say which items you could not run.
 
 `docs/*.md` is the only source for the GitHub Pages site. `pnpm build:site`
 renders it into `site/_template.html` and writes `dist-site/`; never commit
-generated HTML. A new page needs a nav link in `site/_template.html` and
-`site/index.html`, and one card in the Documentation section of
-`site/index.html` whose `<strong>` is the page's H1 (the build fails
-otherwise), plus a row in README.md's Docs table (nothing checks that one).
+generated HTML. A new page needs a link in the list of `site/_template.html`
+and a card in the Documentation section of `site/index.html`, each called by
+the page's H1 (the build fails otherwise), plus a row in README.md's Docs table
+(nothing checks that one). The front page says in words what the last release
+has and has not, so a new version fails the build until they are read again. Its
+pictures show the built app: take them again when what they show changes (`pnpm
+build && pnpm pictures`; nothing checks that one).
 
 Content rules:
 

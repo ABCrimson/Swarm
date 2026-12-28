@@ -1,5 +1,5 @@
 //! [`stage_and_commit`]: deny-list enforcement, staging, and the commit
-//! itself, with SWARM's trailers.
+//! itself, with Swarm's trailers.
 
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
@@ -182,7 +182,7 @@ fn restore_staged_args(worktree: &Path) -> Vec<String> {
 }
 
 /// Argv for `git commit --file=- --cleanup=whitespace --trailer=…` — the
-/// message arrives on stdin; `--trailer` merges SWARM's trailers into any
+/// message arrives on stdin; `--trailer` merges Swarm's trailers into any
 /// trailer block the message already ends with (and honors `trailer.*`
 /// config) instead of starting a second one. `--cleanup=whitespace` is
 /// what git already uses for a message it does not open in an editor;
@@ -200,7 +200,7 @@ fn commit_args(worktree: &Path, trailers: &[String]) -> Vec<String> {
     args
 }
 
-/// SWARM's trailers for `request`: `Swarm-Seq-Range: <from>..<to>` and
+/// Swarm's trailers for `request`: `Swarm-Seq-Range: <from>..<to>` and
 /// `Co-Authored-By: <identity>`.
 fn trailers(request: &CommitRequest) -> Vec<String> {
     let mut trailers = Vec::with_capacity(2);
@@ -468,9 +468,9 @@ fn still_staged(paths: &[&str]) -> ShipError {
 /// To ignore such a file is no way on when git has it already.
 fn stored_too_large(paths: &[&str]) -> ShipError {
     let lead = match paths.len() {
-        1 => "1 File Is Larger Than 5 MB As Git Stores It, So Nothing Was Committed — Move The File Listed Below Out Of The Worktree, Or Commit It By Hand, Then Read The Changes Again.".to_owned(),
+        1 => "1 File Is Larger Than 5 MB As Git Stores It, So Nothing Was Committed — Commit It By Hand, Or Move The File Listed Below Out Of The Worktree (The Next Commit Then Deletes It, If Git Has It Already), And Read The Changes Again.".to_owned(),
         count => format!(
-            "{count} Files Are Larger Than 5 MB As Git Stores Them, So Nothing Was Committed — Move The Files Listed Below Out Of The Worktree, Or Commit Them By Hand, Then Read The Changes Again."
+            "{count} Files Are Larger Than 5 MB As Git Stores Them, So Nothing Was Committed — Commit Them By Hand, Or Move The Files Listed Below Out Of The Worktree (The Next Commit Then Deletes Those That Git Has Already), And Read The Changes Again."
         ),
     };
     ShipError::new(ShipErrorKind::Unknown, lead).with_output(Some(listed(paths)))
@@ -480,7 +480,7 @@ fn listed(paths: &[&str]) -> String {
     crate::redact::truncate(&paths.join("\n"), crate::redact::MAX_OUTPUT_BYTES)
 }
 
-/// Stages (per `request.mode`) and commits, with SWARM's trailers (see
+/// Stages (per `request.mode`) and commits, with Swarm's trailers (see
 /// `trailers`). In order:
 ///
 /// 1. The primary-checkout guard — before anything touches the tree —

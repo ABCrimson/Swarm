@@ -3,7 +3,7 @@
 // walk over the lines, and git's own counts say which of them are content.
 
 /** How a line of the file ends. `none`: it is the last one, and no line end follows. */
-export type LineEnd = "lf" | "crlf" | "none";
+type LineEnd = "lf" | "crlf" | "none";
 
 export interface PatchLine {
   readonly kind: "same" | "add" | "del";

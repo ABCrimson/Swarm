@@ -1,6 +1,6 @@
 # Architecture
 
-> The current-state reference for SWARM Orchestrator: how the system is put together **at this
+> The current-state reference for Swarm: how the system is put together **at this
 > commit**. Why it is shaped this way, and what each part replaced, is in the decision records under
 > [`docs/adr/`](adr/README.md); links below point at them. Wire contracts (command arguments, event
 > payloads, `swarmd` frames) are in [api.md](api.md), the operator guide for the daemon is in
@@ -42,7 +42,7 @@
 
 ## System overview
 
-SWARM Orchestrator supervises many coding agents at once. A **worker** is a shell on a real
+Swarm supervises many coding agents at once. A **worker** is a shell on a real
 pseudo-terminal, optionally given its own git worktree, optionally driving a provider agent (Claude
 Code or Codex) over a structured protocol. Everything that happens is an **event** on one ordered
 stream backed by a SQLite log, which the UI renders, a PR body cites, and a headless daemon replays to
@@ -52,19 +52,19 @@ It is a Tauri 3 desktop app (alpha, `tauri-runtime-wry`) with a React 19 fronten
 core also runs headless as `swarmd`:
 
 ```text
-   ┌─────────────────────────── React 19 frontend (src/) ───────────────────────────┐
+   ┌─────────────────────────── React 19 frontend (src/) ────────────────────────────┐
    │  pages · components · hooks · Zustand/Jotai stores · event bus · WebGPU canvas  │
-   └───────────────┬───────────────────────────────────────────────┬─────────────────┘
-        Tauri IPC  │ invoke() / listen("swarm://events")           │ WebSocket /ws  (pnpm build:web)
-   ┌───────────────┴──────────────┐                 ┌──────────────┴───────────────┐
-   │ swarm-desktop  (src-tauri/)  │                 │ swarmd  (crates/swarmd)      │
-   │ forwarders · plugins · window│                 │ auth · replay · rpc · UI dir │
-   └───────────────┬──────────────┘                 └──────────────┬───────────────┘
-                   └──────────────────┬───────────────────────────┘
-                     ┌────────────────┴────────────────┐
-                     │ swarm-core  (crates/swarm-core) │  Tauri-free
-                     │ Runtime · Registry · engine · … │
-                     └─────────────────────────────────┘
+   └───────────────┬────────────────────────────────┬────────────────────────────────┘
+        Tauri IPC  │ invoke() / listen()            │ WebSocket /ws  (pnpm build:web)
+   ┌───────────────┴───────────────┐ ┌──────────────┴───────────────┐
+   │ swarm-desktop  (src-tauri/)   │ │ swarmd  (crates/swarmd)      │
+   │ forwarders · plugins · window │ │ auth · replay · rpc · UI dir │
+   └───────────────┬───────────────┘ └──────────────┬───────────────┘
+                   └────────────────┬───────────────┘
+                   ┌────────────────┴────────────────┐
+                   │ swarm-core  (crates/swarm-core) │  Tauri-free
+                   │ Runtime · Registry · engine · … │
+                   └─────────────────────────────────┘
 ```
 
 Principles that hold throughout:
@@ -89,9 +89,9 @@ Principles that hold throughout:
 | `crates/swarmd/` | The headless daemon: `auth`, `cli`, `exposure` (the plaintext exposure gate), `ws`, `serve_ui`, `stall` (the HTTP write-stall watch), and per-user service units in `service/`. |
 | `src-tauri/` | `swarm-desktop`, the Tauri shell: `lib.rs`, `startup.rs`, `lifecycle.rs`, `message_box.rs`, `quit_guard.rs`, `attention.rs`, `dialog_grants.rs`, `build.rs` (ACL manifest), `commands/{mod,native,command_list}.rs`, the test-only contract checks `capability_contract.rs`, `config_contract.rs` and `frontend_contract.rs`, `capabilities/default.json`, `tauri.conf.json`. |
 | `src/` | The frontend. `boot.ts` → `main.tsx` → `App.tsx`; `components/`, `hooks/`, `lib/`, `store/`, `pages/`, `workers/elk.worker.ts`, `styles/`, `test/`. |
-| `e2e/` | Playwright specs against the web build; no Tauri backend (the transcript, recorder, thread and rail specs stand one in at the IPC boundary, `e2e/tauri-ipc.ts`), and `serve-ui.spec.ts`, `thread.serve-ui.spec.ts` and `thread-history.serve-ui.spec.ts` drive the `--mode web` bundle against a stand-in for the `swarmd` socket (`e2e/swarmd-ws.ts`). Chromium by default locally, WebKit and Firefox as opt-in projects; CI runs the Chromium and WebKit projects with `--shuffle` ([e2e.md](e2e.md)). |
+| `e2e/` | Playwright specs against the web build; no Tauri backend (the transcript, recorder, thread and rail specs stand one in at the IPC boundary, `e2e/tauri-ipc.ts`), and `serve-ui.spec.ts`, `thread.serve-ui.spec.ts` and `thread-history.serve-ui.spec.ts` drive the `--mode web` bundle against a stand-in for the `swarmd` socket (`e2e/swarmd-ws.ts`). `pictures.ts` (`pnpm pictures`) takes the site's pictures of the app the same way. Chromium by default locally, WebKit and Firefox as opt-in projects; CI runs the Chromium and WebKit projects with `--shuffle` ([e2e.md](e2e.md)). |
 | `biome-plugins/` | The raw-OKLCH GritQL plugins, their fixtures and `check-raw-oklch.ts` (`pnpm check:raw-oklch`). |
-| `scripts/`, `site/` | The React Compiler gate (`check-react-compiler.ts`), the first screen's weight gate (`check-first-screen.ts`), `sync-reference-repos.ts` (pinned upstream sources into the gitignored `.repos/`) and the documentation site build. |
+| `scripts/`, `site/` | The React Compiler gate (`check-react-compiler.ts`), the first screen's weight gate (`check-first-screen.ts`), the mark's files (`make-mark.ts`, `pnpm mark`), `sync-reference-repos.ts` (pinned upstream sources into the gitignored `.repos/`) and the documentation site build. |
 | `docs/` | This file, [api.md](api.md), [daemon.md](daemon.md), [adr/](adr/README.md), and the rest. |
 
 The Rust workspace (`Cargo.toml`, `Cargo.lock`, `clippy.toml`, `deny.toml`, `rust-toolchain.toml`) is
@@ -383,7 +383,7 @@ the mechanics ([ADR-0009](adr/0009-ship-chain-structural-guarantees.md)). The lo
   Windows no command looks at the worktree before the `.git` of each submodule and nested repository was read
   as text: one that names another machine stops the ship (`stays_on_this_machine`).
 - **Deny list:** a credential-shaped name (the case-insensitive heuristic `name_deny_reason` in
-  `git/ship/deny.rs`; the exact list is in api.md under `SkippedFile`); `secret` anywhere in the path but as the beginning of an ordinary word (`secretary`); a file over 5 MiB, measured on the bytes the commit would contain (the index blob in `staged` mode, via `git ls-files --stage` and `git cat-file --batch-check`; the working-tree file `all` mode is about to stage; the index blob again in the final check before `git commit`; the guard holds for what SWARM stages, before hooks run, because a pre-commit hook runs inside `git commit` and can stage a file it never measured); an untracked nested git repository, which `git add` would commit as a gitlink with no `.gitmodules`; an untracked `.claude/settings.json`; on Windows a name that opens another file, whose short name it is (`ENV~1`). Denied paths
+  `git/ship/deny.rs`; the exact list is in api.md under `SkippedFile`); `secret` anywhere in the path but as the beginning of an ordinary word (`secretary`); a file over 5 MiB, measured on the bytes the commit would contain (the index blob in `staged` mode, via `git ls-files --stage` and `git cat-file --batch-check`; the working-tree file `all` mode is about to stage; the index blob again in the final check before `git commit`; the guard holds for what Swarm stages, before hooks run, because a pre-commit hook runs inside `git commit` and can stage a file it never measured); an untracked nested git repository, which `git add` would commit as a gitlink with no `.gitmodules`; an untracked `.claude/settings.json`; on Windows a name that opens another file, whose short name it is (`ENV~1`). Denied paths
   are returned as `skipped[]` with a Title Case reason and never committed. A deletion is not
   denied by its name, so a ship can remove a tracked secret.
 - **Trailers:** `Swarm-Seq-Range: <from>..<to>` (omitted when unknown or degenerate) and the configured
@@ -624,7 +624,7 @@ session reach its `Arc<dyn AgentSession>` through the
   every further one under that id until their calls have completed; the rows say `by: "provider"` with the reason in
   `note`. Codex also announces only one of two commands that share an id. The adapter writes the other one's
   `agent_tool_call` from its question or its completion, so that each result has its call.
-- **Session state has three owners:** the provider CLI owns the conversation (SWARM keeps an opaque
+- **Session state has three owners:** the provider CLI owns the conversation (Swarm keeps an opaque
   `SessionKey` and the cwd), the event log owns normalised history, the registry owns the live process.
 - **Piped substrate** (`worker/proc.rs`, [ADR-0014](adr/0014-piped-stdio-for-json-providers.md)):
   `Stdio::piped()`, a bounded `mpsc(4096)`, `NdjsonFramer` with a 10 MiB line cap (`LineTooLong`), the last
@@ -745,7 +745,7 @@ with a `StoreError` object.
 - `lifecycle.rs`: the app's `swarm-lifecycle` plugin. Its `on_cleanup_before_exit` hook, which every exit path reaches (including `restart` on the main thread, which skips `RunEvent::Exit`), first saves each webview store file with an unsaved change, then runs `Runtime::shutdown` once (2.5 s for agent sessions and at most 1 s to end in the log what they left open, then the event drain, which waits for the writer's backlog) on a scoped helper thread through the Tokio handle captured at registration, so it is safe when `exit` runs it on a Tokio worker; then it drops the release-log guard so the teardown's own lines are flushed. See [ADR-0033](adr/0033-cleanup-hook-teardown-and-command-acl.md).
 - `quit_guard.rs`: while the worker registry is not empty, closing `main`, a user's exit
   (`RunEvent::ExitRequested` with no code) and, on macOS, Cmd+Q / the app menu's Quit are held and a native
-  dialog asks "Quit SWARM Orchestrator?" ("N Workers Will Be Stopped"). Every registered worker holds the
+  dialog asks "Quit Swarm?" ("N Workers Will Be Stopped"). Every registered worker holds the
   quit; the message counts those whose shell has not exited (idle shells included, so it never says agents are
   running) and names exited workers only when no other is left. "Quit" closes `main`, so no window freezes on
   screen while the cleanup hook blocks the main thread; `exit(0)` is the fallback with no window. "Keep

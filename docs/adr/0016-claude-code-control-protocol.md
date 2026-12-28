@@ -46,8 +46,8 @@ Rewrite the adapter for the control protocol of 2.1.28x (oldest supported CLI: `
 - **Cancel.** The `interrupt` control request; the CLI aborts the turn and writes its `result`
   ("Turn Cancelled") while the session stays usable. The process is killed only if no acknowledgement
   arrives in 5 s or no result in a further 10 s. `cancel_granularity` is `Graceful`.
-- **Turn ownership.** Each prompt is written with the SWARM turn id as its `uuid`, which the CLI
-  echoes (`command_lifecycle`, `user_message_uuid`). Frames of turns SWARM did not start (a
+- **Turn ownership.** Each prompt is written with the Swarm turn id as its `uuid`, which the CLI
+  echoes (`command_lifecycle`, `user_message_uuid`). Frames of turns Swarm did not start (a
   background-task notice, a scheduled wake-up, a resumed session's leftovers) are dropped, and
   background tasks, scheduled prompts and the tools that start later turns are switched off for the
   child ([ADR-0038](0038-agent-provider-trust-model.md)). Subagent frames carry `parent_tool_use_id` and are
