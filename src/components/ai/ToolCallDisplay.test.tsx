@@ -50,7 +50,7 @@ describe("ToolCallDisplay", () => {
       "transition-[color]",
       "duration-150",
       "ease-(--ease-out)",
-      "group-hover/summary:text-fg-muted",
+      "group-hover/summary:text-fg",
     );
     // The open tint drew nothing (1.01:1 on the card), so the card has none.
     for (const element of container.querySelectorAll("*")) {

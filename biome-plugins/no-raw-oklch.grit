@@ -162,14 +162,6 @@ predicate known_raw_oklch($color) {
     },
     and {
       $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]ai[/\x5C]ModelSelector\.tsx",
-      $color <: r"(?s)0\.55_0\.03_220\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]ai[/\x5C]ModelSelector\.tsx",
-      $color <: r"(?s)0\.58_0\.03_220\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]ai[/\x5C]ModelSelector\.tsx",
       $color <: r"(?s)0\.72_0\.20_290\).*"
     },
     and {
@@ -274,10 +266,6 @@ predicate known_raw_oklch($color) {
     },
     and {
       $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]ai[/\x5C]ToolCallDisplay\.tsx",
-      $color <: r"(?s)0\.55_0\.03_220\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]ai[/\x5C]ToolCallDisplay\.tsx",
       $color <: r"(?s)0\.65_0\.06_220\).*"
     },
     and {
@@ -307,10 +295,6 @@ predicate known_raw_oklch($color) {
     and {
       $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]ai[/\x5C]WorkerAIPanel\.tsx",
       $color <: r"(?s)0\.20_0\.08_205/0\.6\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]ai[/\x5C]WorkerAIPanel\.tsx",
-      $color <: r"(?s)0\.58_0\.04_220\).*"
     },
     and {
       $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]ai[/\x5C]WorkerAIPanel\.tsx",

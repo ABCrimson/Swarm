@@ -331,7 +331,7 @@ const SUMMARY_STATES =
 
 /** The open and close arrow, brighter while the summary is hovered. */
 const CHEVRON =
-  "ml-auto text-[14px] text-[oklch(0.55_0.03_220)] transition-[color] duration-150 ease-(--ease-out) group-hover/summary:text-fg-muted";
+  "ml-auto text-[14px] text-fg-muted transition-[color] duration-150 ease-(--ease-out) group-hover/summary:text-fg";
 
 // ── Component ───────────────────────────────────────
 

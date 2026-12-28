@@ -86,6 +86,7 @@
     "@vitest/browser-playwright": "5.2.0-beta.3",
     "@vitest/coverage-v8": "5.2.0-beta.3",
     "@webgpu/types": "0.1.74",
+    "axe-core": "4.14.1-canary.a2d21d2",
     "jsdom": "31.3.0",
     "knip": "6.59.0",
     "oxc-transform-react": "0.164.0",

@@ -75,6 +75,8 @@ export interface Shell {
   readonly lastSeq: number;
   /** Opens a thread from its row. */
   open(name: string): Promise<void>;
+  /** Opens a page beside the threads from the palette, and gives its `<main>`. */
+  view(title: string): Promise<Locator>;
   /** Back to the classic view. */
   leave(): Promise<void>;
   enter(): Promise<void>;
@@ -179,6 +181,13 @@ export async function openShell(
       // By its row: the rail has a button that is called "New Thread" too.
       await rail.locator("[data-thread]").filter({ hasText: name }).click();
       await expect(tile.getByRole("heading", { level: 1, name })).toBeVisible();
+    },
+    async view(title) {
+      const palette = await app.openPalette();
+      await palette.getByRole("option", { name: `Open ${title}`, exact: true }).click();
+      const view = page.getByRole("main", { name: title, exact: true });
+      await expect(view.getByRole("heading", { level: 1, name: title })).toBeVisible();
+      return view;
     },
     async leave() {
       await rail.getByRole("button", { name: "Classic View" }).click();

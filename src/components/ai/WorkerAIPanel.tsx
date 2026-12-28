@@ -41,7 +41,7 @@ const TOOLBAR =
   "flex shrink-0 items-center gap-2 border-b border-border bg-[oklch(0.10_0.02_220/0.9)] px-2 py-1.5 backdrop-blur-[8px]";
 
 const FLOW_INDICATOR =
-  "flex shrink-0 items-center gap-1.5 whitespace-nowrap font-sans text-[11px] text-[oklch(0.58_0.04_220)]";
+  "flex shrink-0 items-center gap-1.5 whitespace-nowrap font-sans text-[11px] text-fg-muted";
 
 const FLOW_DOT = "size-1.5 shrink-0 rounded-full bg-lime";
 

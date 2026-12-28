@@ -240,6 +240,7 @@ snapshots:
 				"@vitest/browser-playwright": "5.2.0-beta.3",
 				"@vitest/coverage-v8": "5.2.0-beta.3",
 				"@webgpu/types": "0.1.74",
+				"axe-core": "4.14.1-canary.a2d21d2",
 				"jsdom": "31.3.0",
 				"knip": "6.59.0",
 				"node": "runtime:28.0.0-nightly20261227c756b94216",
@@ -3946,6 +3947,11 @@ snapshots:
 				"estree-walker": "3.0.3",
 				"js-tokens": "10.0.0",
 			},
+		},
+
+		"axe-core@4.14.1-canary.a2d21d2": {
+			"integrity": "sha512-TJx5ah0z0uSggcRYycqB05/x89f+V7/3ylGdnpIZDEmrXJbZFoLaDeeXK2PLQjuLD1fDdLUepdLMJoPcV0azVw==",
+			"engines": {"node": ">=4"},
 		},
 
 		"bcp-47-match@3.0.0": {
