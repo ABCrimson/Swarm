@@ -477,6 +477,35 @@ describe("how far the thread is on its way out", () => {
     }
   });
 
+  it("a button of the head that goes with the focus on it gives that to Panel beside it", async () => {
+    git(["fit.py"]);
+    const { state } = feed;
+    const shown = show(here);
+    const offer = await screen.findByRole("button", { name: "Ship" });
+    act(() => offer.focus());
+    working();
+    again(shown, { ...here });
+    expect(button("Ship")).toBeNull();
+    expect(toggle()).toHaveFocus();
+    // The counts go once nothing differs any more.
+    act(() => button(/^Changes:/)?.focus());
+    git([], { ...LIST, files: [] });
+    feed.state = state;
+    again(shown, { ...here });
+    await waitFor(() => expect(button(/^Changes:/)).toBeNull());
+    expect(toggle()).toHaveFocus();
+    // Who is elsewhere stays there.
+    git(["fit.py"]);
+    act(() => void window.dispatchEvent(new Event("blur")));
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await screen.findByRole("button", { name: "Ship" });
+    act(() => slider().focus());
+    working();
+    again(shown, { ...here });
+    expect(button("Ship")).toBeNull();
+    expect(slider()).toHaveFocus();
+  });
+
   it("offers no ship by what was read before the last one ended", async () => {
     git(["fit.py"]);
     const shown = show(here);

@@ -1,8 +1,9 @@
-import { useRef, useState } from "react";
+import { type ComponentProps, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { NUMBER } from "#components/panel/Counts";
 import { TitleField } from "#components/shell/RailRow";
 import { type MenuAct, type ThreadAct, ThreadMenu } from "#components/shell/ThreadMenu";
 import type { MenuEntry } from "#components/ui/Menu";
+import { coverOf } from "#hooks/useHandOff";
 import { escapeForDisplay } from "#lib/display-escape";
 import { titled } from "#lib/recorder/marks";
 import { providerName } from "#lib/recorder/words";
@@ -63,15 +64,36 @@ function figuresOf({ added, removed, files, partly }: HeaderChanges): {
   };
 }
 
+/** A button that what happens can take away. It gives the focus that it had to the one of the panel, which stays, or to the panel where that covers it. */
+function MayGo({
+  panelRef,
+  ...props
+}: Omit<ComponentProps<"button">, "ref" | "type"> & {
+  readonly panelRef: RefObject<HTMLButtonElement | null>;
+}): React.ReactElement {
+  const ref = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const button = ref.current;
+    // Before it leaves the page: the rail takes a focus that is nowhere.
+    return () => {
+      const to = panelRef.current;
+      if (document.activeElement === button) (coverOf(to) ?? to)?.focus({ preventScroll: true });
+    };
+  }, [panelRef]);
+  return <button {...props} ref={ref} type="button" />;
+}
+
 /** The lines that came and went, which open Changes and close them, and the last word on the ship. */
 function OnItsWay({
   changes,
   isOpen,
+  panelRef,
   onChanges,
   onClose,
 }: {
   readonly changes: HeaderChanges;
   readonly isOpen: boolean;
+  readonly panelRef: RefObject<HTMLButtonElement | null>;
   readonly onChanges: (ship: boolean) => void;
   readonly onClose: () => void;
 }): React.ReactElement {
@@ -80,8 +102,8 @@ function OnItsWay({
   return (
     <>
       {changes.files > 0 && (
-        <button
-          type="button"
+        <MayGo
+          panelRef={panelRef}
           className="button plain tile-counts"
           aria-label={said}
           aria-expanded={isOpen}
@@ -96,18 +118,18 @@ function OnItsWay({
               {minus !== null && <span data-kind="del">{`\u2212${minus}`}</span>}
             </>
           )}
-        </button>
+        </MayGo>
       )}
       {ship?.leads === false && <span className="tile-ship">{ship.words}</span>}
       {ship?.leads === true && (
-        <button
-          type="button"
+        <MayGo
+          panelRef={panelRef}
           className={changes.ship === "offer" ? "button tile-ship" : "button plain tile-ship"}
           data-ship={changes.ship}
           onClick={() => onChanges(true)}
         >
           {ship.words}
-        </button>
+        </MayGo>
       )}
     </>
   );
@@ -147,6 +169,7 @@ export function ThreadHeader({
   readonly onChanges: (ship: boolean) => void;
 }): React.ReactElement {
   const menuRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLButtonElement>(null);
   /** The button that its menu hangs on, while that is open. */
   const [source, setSource] = useState<HTMLElement | null>(null);
   /** Whether the header had no room for its way to the ship when that menu was opened (spine.css). */
@@ -216,7 +239,9 @@ export function ThreadHeader({
           </span>
         )}
       </div>
-      {changes && <OnItsWay {...{ changes, onChanges }} isOpen={changesOpen} onClose={onPanel} />}
+      {changes && (
+        <OnItsWay {...{ changes, onChanges, panelRef }} isOpen={changesOpen} onClose={onPanel} />
+      )}
       <button
         ref={menuRef}
         type="button"
@@ -250,7 +275,13 @@ export function ThreadHeader({
           onClose={() => setSource(null)}
         />
       )}
-      <button type="button" className="button" aria-expanded={panelOpen} onClick={onPanel}>
+      <button
+        ref={panelRef}
+        type="button"
+        className="button"
+        aria-expanded={panelOpen}
+        onClick={onPanel}
+      >
         Panel
       </button>
     </header>

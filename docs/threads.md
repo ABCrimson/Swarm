@@ -582,7 +582,8 @@ which lists what it ran and how that ended; and Family, which tells who started 
   leaves the page or is disabled while it has the focus, by its own press or by an answer that comes, gives it to the
   heading of its part. The guard watches the page and not React, so a new button needs nothing. It takes the focus back
   from the rail, which takes any that is nowhere in the same change. The heading is brought into sight only where the
-  control was in sight or was just pressed: who has gone on by the wheel since reads on where they are.
+  control was in sight or was just pressed: who has gone on by the wheel since reads on where they are. What the head of
+  the thread says of its changes goes with a turn, and gives the focus to "Panel" beside it (`MayGo`).
 - **One thing at a time has the scroller** (`hold.ts`): a jump goes through `bringTo`, and whatever opens or closes
   around a line through `holdLine` or `holdReading`. Each takes over from the one before, and a reader who scrolls ends
   it. Whoever sets `scrollTop` calls `letGo` first, or two pull at one transcript.
