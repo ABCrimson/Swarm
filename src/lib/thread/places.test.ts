@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { drawnOf, nearest, placesIn } from "#lib/thread/places";
+import { drawnOf, nearest, placesIn, topOf } from "#lib/thread/places";
 import type { MarkKind, SpineMark } from "#lib/thread/spine";
 
 /** A tile of 900 px: a header of 48, a transcript to 700, and the message box under it. */
@@ -181,6 +181,21 @@ describe("an open fold", () => {
     };
     const few = count(5);
     expect(count(50) - few).toBeLessThanOrEqual(10);
+  });
+
+  it("answers for a row of a page that is not drawn with the place of that page", () => {
+    fold(5);
+    const view = log.getBoundingClientRect();
+    const placeOf = (seq: number): number => {
+      const row = log.querySelector<HTMLElement>(`[data-seq="${seq}"]`);
+      if (row === null) throw new Error(`No row ${seq}`);
+      return topOf(row, view);
+    };
+    // The page before the last begins at the upper edge, and each is 1,120 px high.
+    expect(placeOf(3 * 40 + 2)).toBe(148 + 2 * 28);
+    expect(placeOf(40 + 30)).toBe(148 - 2 * 1120);
+    log.querySelectorAll(".steps")[1]?.setAttribute("data-picks", "");
+    expect(placeOf(40 + 30)).toBe(148 - 2 * 1120 + 30 * 28);
   });
 });
 

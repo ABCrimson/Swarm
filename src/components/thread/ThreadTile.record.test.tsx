@@ -243,3 +243,21 @@ it("says of nothing that it runs while the server is away, on its row or beside 
   expect(seen()).toEqual([true, "Running"]);
   expect(said()).toMatch(/Running make C$/);
 });
+
+it("says of every turn of a thread in the home folder that its files are kept there", async () => {
+  const input = { file_path: "/w/notes.md", old_string: "a", new_string: "b" };
+  const log = threeTurns().map((event): DomainEvent => {
+    const more = {
+      agent_session_started: { inHome: true },
+      agent_tool_call: { name: "Edit", input },
+      agent_turn_settled: { status: "error", error: "Cancelled" },
+    }[event.type];
+    return { ...event, payload: { ...Object(event.payload), ...more } };
+  });
+  invoke.mockImplementation(whole(log));
+  render(tileOf(log, 101));
+  await wait();
+  const ends = [...document.querySelectorAll(".ending p")].map((end) => end.textContent);
+  expect(ends).toHaveLength(3);
+  for (const end of ends) expect(end).toMatch(/1 Changed File Kept In The Home Folder\.$/);
+});
