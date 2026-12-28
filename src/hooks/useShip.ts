@@ -631,9 +631,9 @@ async function refreshPreflight(
   }
 }
 
-/** Numbers the fetches of causal records, and keeps for each worker the newest that loaded: an older answer that comes after it is dropped. */
+/** Numbers the fetches of causal records, and keeps for each view the newest that it was given: an older answer that comes after it is dropped. */
 let contextTickets = 0;
-const loadedContext = new Map<string, number>();
+const loadedContext = new WeakMap<ShipDispatch, number>();
 
 /**
  * Best-effort causal record fetch. A failure never surfaces as a ship
@@ -652,8 +652,8 @@ async function fetchContext(
   const ticket = contextTickets;
   try {
     const context = await shipContext(workerId);
-    if (ticket < (loadedContext.get(workerId) ?? 0)) return;
-    loadedContext.set(workerId, ticket);
+    if (ticket < (loadedContext.get(dispatch) ?? 0)) return;
+    loadedContext.set(dispatch, ticket);
     dispatch({ type: "contextLoaded", context });
   } catch (err) {
     console.error("useShip: ship_context failed", err);

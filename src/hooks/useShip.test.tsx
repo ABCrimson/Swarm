@@ -1967,6 +1967,24 @@ describe("a ship beside the page that shows it", () => {
     });
   });
 
+  it("shows the record that this view asked for, also when one for a view that is gone came first", async () => {
+    const finish = heldPush();
+    const gone = await beside();
+    const running = gone.result.current.commitAndPush();
+    await act(async () => {});
+    gone.unmount();
+    const own = Promise.withResolvers<ShipContext>();
+    mockShipContext.mockReturnValueOnce(own.promise);
+    const { result } = await beside();
+    expect(result.current.contextState).toBe("loading");
+    await act(async () => {
+      finish();
+      await running;
+    });
+    await act(async () => own.resolve(makeContext()));
+    expect(result.current.contextState).toBe("ready");
+  });
+
   it("what was typed goes when the view was left before the ship ended, also from the view that came after it", async () => {
     const finish = heldPush();
     const { result, unmount } = await beside();
