@@ -11,6 +11,7 @@
 
   /* The thread's axis (`.tile-head` in shell.css), so a title moves for nothing. */
   .page-head,
+  .page-bar,
   .page-body,
   .view-wait,
   .view > .broken {
@@ -20,6 +21,7 @@
 
   @container view (width < 600px) {
     .page-head,
+    .page-bar,
     .page-body,
     .view-wait,
     .view > .broken {
@@ -70,6 +72,12 @@
     flex-wrap: wrap;
     gap: 8px;
     margin-inline-start: auto;
+  }
+
+  /* What stands between the head and what scrolls: which part of the page is shown. */
+  .page-bar {
+    flex: none;
+    padding-block: 4px 12px;
   }
 
   /* A window with room for the list needs no way back to it. Both classes: either sheet may load last. */
@@ -142,6 +150,41 @@
     overflow-wrap: anywhere;
   }
 
+  /* The menu of a line. */
+  .line-more {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 4px;
+    color: var(--color-fg);
+    cursor: pointer;
+
+    &:is(:hover, [aria-expanded="true"]) {
+      background-color: color-mix(in oklab, var(--color-fg-bright) 9%, transparent);
+      color: var(--color-fg-bright);
+    }
+
+    > svg {
+      width: 16px;
+      height: 16px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2.5;
+      stroke-linecap: round;
+    }
+
+    /* A finger's target, of which no more is drawn. */
+    @media (width < 760px) {
+      width: 44px;
+      height: 44px;
+      border: 8px solid transparent;
+      border-radius: 12px;
+      background-clip: padding-box;
+    }
+  }
+
   .line-end {
     flex: none;
     margin-inline-start: auto;
@@ -191,6 +234,7 @@
   /* ── One column ────────────────────────────────── */
   @media (width < 760px) {
     .page-head,
+    .page-bar,
     .page-body,
     .view-wait,
     .view > .broken {
@@ -199,6 +243,7 @@
 
     @container view (width < 600px) {
       .page-head,
+      .page-bar,
       .page-body,
       .view-wait,
       .view > .broken {

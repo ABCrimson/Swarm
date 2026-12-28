@@ -1,17 +1,13 @@
-// SessionCard's actions menu in real Chromium and WebKit (vitest.config.ts,
+// The menu of a session's line in real Chromium and WebKit (vitest.config.ts,
 // project `browser`). The jsdom suite runs it against a popover shim; here
-// the engine owns the top layer, the queued `toggle` event that moves focus
-// to the first item, light dismiss and the focus return. ModelSelector's twin
-// already covers the generic popover contract; this one proves the menu's
-// own: first-item focus on open, the roving keys, Tab closing it, Escape
-// returning focus to the trigger, and the right-click path through
-// `showPopover({ source })`, which opens the menu only once the right button
-// is released (`openContextMenu` in `#lib/context-menu`), so the press cannot
-// light-dismiss it, and that focuses the first item again when the menu is
-// already open.
+// the engine owns the top layer, light dismiss and the focus return. The menu
+// is the shared `Menu`; this suite proves what the line makes of it:
+// first-item focus on open, the roving keys, Tab closing it, Escape returning
+// focus to the trigger, and the right-click path, which opens the menu only
+// once the right button is released (`openContextMenu` in
+// `#lib/context-menu`), so the press cannot light-dismiss it, and which
+// focuses the first item again when the menu is already open.
 //
-// No layout assertions: the anchored placement is Tailwind utilities, and this
-// suite imports no stylesheet, so they would be inert here.
 // `#lib/tauri` is mocked in spy mode: every export keeps its real
 // implementation until a case stubs it.
 
@@ -45,9 +41,10 @@ function mount(): void {
             updatedAt: "2026-01-15T10:30:00.000Z",
           }}
           isActive={false}
-          now={Date.parse("2026-01-15T10:30:00.000Z")}
           onActivate={vi.fn()}
-          onExport={vi.fn()}
+          onSnapshot={vi.fn()}
+          onExportMarkdown={vi.fn()}
+          onExportJson={vi.fn()}
           onCreateTemplate={vi.fn()}
           onDelete={vi.fn()}
         />
@@ -59,7 +56,7 @@ function mount(): void {
   });
 }
 
-// The card formats its time with Temporal, which an engine may lack (the app
+// The line formats its time with Temporal, which an engine may lack (the app
 // installs the same polyfill in src/boot.ts).
 beforeAll(ensureTemporal);
 
@@ -96,7 +93,7 @@ const CONTEXTMENU_ON_PRESS = server.browser === "webkit" || server.platform !== 
 const RIGHT_PRESS_LIGHT_DISMISSES = server.browser === "webkit";
 
 const trigger = () => page.getByRole("button", { name: 'Actions For Session "Test Session"' });
-/** The menu, open or not: a closed popover is outside the accessibility tree. */
+/** The menu, which is there while it is asked for. */
 const menu = () =>
   page.getByRole("menu", { name: 'Actions For Session "Test Session"', includeHidden: true });
 const item = (name: string) => page.getByRole("menuitem", { name });
@@ -114,44 +111,44 @@ describe("SessionCard actions menu (real browser)", () => {
 
     await openFromKeyboard();
 
-    await expect.element(item("Export As JSON")).toHaveFocus();
+    await expect.element(item("Use This Session")).toHaveFocus();
   });
 
   it("moves focus with the arrow keys, Home and End", async () => {
     mount();
     await openFromKeyboard();
-    await expect.element(item("Export As JSON")).toHaveFocus();
+    await expect.element(item("Use This Session")).toHaveFocus();
 
     await userEvent.keyboard("{ArrowDown}");
-    await expect.element(item("Save As Template")).toHaveFocus();
+    await expect.element(item("Take A Snapshot")).toHaveFocus();
     await userEvent.keyboard("{End}");
-    await expect.element(item("Delete Session")).toHaveFocus();
+    await expect.element(item("Delete This Session")).toHaveFocus();
     await userEvent.keyboard("{ArrowDown}");
-    await expect.element(item("Export As JSON")).toHaveFocus();
+    await expect.element(item("Use This Session")).toHaveFocus();
     await userEvent.keyboard("{ArrowUp}");
-    await expect.element(item("Delete Session")).toHaveFocus();
+    await expect.element(item("Delete This Session")).toHaveFocus();
     await userEvent.keyboard("{Home}");
-    await expect.element(item("Export As JSON")).toHaveFocus();
+    await expect.element(item("Use This Session")).toHaveFocus();
   });
 
   it("closes on Tab", async () => {
     mount();
     await openFromKeyboard();
-    await expect.element(item("Export As JSON")).toHaveFocus();
+    await expect.element(item("Use This Session")).toHaveFocus();
 
     await userEvent.keyboard("{Tab}");
 
-    await expect.element(menu()).not.toBeVisible();
+    await expect.element(menu()).not.toBeInTheDocument();
   });
 
   it("closes on Escape and returns focus to the trigger", async () => {
     mount();
     await openFromKeyboard();
-    await expect.element(item("Export As JSON")).toHaveFocus();
+    await expect.element(item("Use This Session")).toHaveFocus();
 
     await userEvent.keyboard("{Escape}");
 
-    await expect.element(menu()).not.toBeVisible();
+    await expect.element(menu()).not.toBeInTheDocument();
     await expect.element(trigger()).toHaveFocus();
   });
 
@@ -162,12 +159,12 @@ describe("SessionCard actions menu (real browser)", () => {
     // The target is not focusable, so only the popover's light dismiss can close the menu.
     await userEvent.click(page.getByText("Elsewhere"));
 
-    await expect.element(menu()).not.toBeVisible();
+    await expect.element(menu()).not.toBeInTheDocument();
   });
 
   it(`delivers contextmenu ${CONTEXTMENU_ON_PRESS ? "on the press" : "on the release"} of a right-click here`, async () => {
     mount();
-    const card = page.getByRole("button", { name: /^Test Session/ });
+    const card = page.getByRole("button", { name: /^\d\d:\d\d ?Test Session/ });
     const buttonsAtContextMenu: number[] = [];
     const listening = new AbortController();
     onTestFinished(() => listening.abort());
@@ -231,45 +228,43 @@ describe("SessionCard actions menu (real browser)", () => {
     const listening = new AbortController();
     onTestFinished(() => listening.abort());
     const { signal } = listening;
-    menu()
-      .element()
-      .addEventListener(
-        "beforetoggle",
-        (event) => {
-          if (event instanceof ToggleEvent) sequence.push(event.newState);
-        },
-        { signal },
-      );
+    // On its way down: it does not bubble, and the menu is there only once it is asked for.
+    document.addEventListener(
+      "beforetoggle",
+      (event) => {
+        if (event instanceof ToggleEvent) sequence.push(event.newState);
+      },
+      { capture: true, signal },
+    );
     document.addEventListener("pointerup", () => sequence.push("pointerup"), {
       capture: true,
       signal,
     });
 
-    await userEvent.click(page.getByRole("button", { name: /^Test Session/ }), {
+    await userEvent.click(page.getByRole("button", { name: /^\d\d:\d\d ?Test Session/ }), {
       button: "right",
     });
 
     await expect.element(menu()).toBeVisible();
-    await expect.element(item("Export As JSON")).toHaveFocus();
+    await expect.element(item("Use This Session")).toHaveFocus();
     expect(sequence).toEqual(["pointerup", "open"]);
   });
 
-  // A second right-click on the card while the menu is open: in Chromium the
-  // press leaves it open and moves focus to the card, and `showPopover()` on
-  // an open popover fires no `toggle`, so the card focuses the first item
-  // itself. In WebKit the press closes the menu and the release reopens it.
+  // A second right-click on the line while the menu is open: in Chromium the
+  // press leaves it open and moves focus to the line, so the line opens
+  // another. In WebKit the press closes the menu and the release reopens it.
   it("focuses the first item again on a second right-click on the card with the menu open", async () => {
     mount();
-    const card = page.getByRole("button", { name: /^Test Session/ });
+    const card = page.getByRole("button", { name: /^\d\d:\d\d ?Test Session/ });
     await userEvent.click(card, { button: "right" });
-    await expect.element(item("Export As JSON")).toHaveFocus();
+    await expect.element(item("Use This Session")).toHaveFocus();
     await userEvent.keyboard("{End}");
-    await expect.element(item("Delete Session")).toHaveFocus();
+    await expect.element(item("Delete This Session")).toHaveFocus();
 
     await userEvent.click(card, { button: "right" });
 
     await expect.element(menu()).toBeVisible();
-    await expect.element(item("Export As JSON")).toHaveFocus();
+    await expect.element(item("Use This Session")).toHaveFocus();
   });
 
   // The keyboard's `contextmenu` carries no held button, so the card opens the
@@ -286,14 +281,14 @@ describe("SessionCard actions menu (real browser)", () => {
       async () => {
         mount();
         page
-          .getByRole("button", { name: /^Test Session/ })
+          .getByRole("button", { name: /^\d\d:\d\d ?Test Session/ })
           .element()
           .focus();
 
         await userEvent.keyboard(keys);
 
         await expect.element(menu()).toBeVisible();
-        await expect.element(item("Export As JSON")).toHaveFocus();
+        await expect.element(item("Use This Session")).toHaveFocus();
       },
     );
   }

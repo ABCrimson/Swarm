@@ -1,3 +1,4 @@
+import "./sessions.css";
 import { Activity, useActionState, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "#components/layout/PageHeader";
@@ -7,14 +8,14 @@ import { SessionList } from "#components/session/SessionList";
 import { TemplateSelector } from "#components/session/TemplateSelector";
 import { Button } from "#components/ui/Button";
 import { ConfirmDialog } from "#components/ui/ConfirmDialog";
+import { Input } from "#components/ui/Input";
 import { SEGMENT_LIST_CLASS, SEGMENT_TAB_CLASS } from "#components/ui/Tabs";
 import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
 import { exportAsMarkdown, saveToFile, sessionFileSlug } from "#lib/export";
-import { pluralizeWorkers } from "#lib/format";
+import { pluralize } from "#lib/format";
 import { errorMessage } from "#lib/is-error";
 import { deleteSession, exportSessionToFile } from "#lib/session-lifecycle";
 import { createSnapshot } from "#lib/snapshots";
-import { DESKTOP_ONLY_REASON, hasCapability } from "#lib/tauri";
 import {
   applyTemplate,
   createTemplateFromSession,
@@ -27,7 +28,7 @@ import type { Session, SessionTemplate } from "#store/types";
 type SessionView = "list" | "search" | "templates";
 
 const VIEWS = [
-  { id: "list", label: "List" },
+  { id: "list", label: "Sessions" },
   { id: "search", label: "Search" },
   { id: "templates", label: "Templates" },
 ] as const satisfies readonly { readonly id: SessionView; readonly label: string }[];
@@ -39,13 +40,16 @@ function focusOnMount(element: HTMLInputElement | null): void {
 
 // ── Actions (module level: each one owns its try/catch and its toast) ──
 
-async function deleteSessionWithReport(session: Session): Promise<void> {
+/** Whether it is gone. */
+async function deleteSessionWithReport(session: Session): Promise<boolean> {
   try {
     await deleteSession(session.id);
-    toast.success(`Session "${escapeForDisplay(session.name)}" Deleted`);
   } catch (err) {
     toast.error(`Failed To Delete Session: ${escapeForDisplay(errorMessage(err))}`);
+    return false;
   }
+  toast.success(`Session "${escapeForDisplay(session.name)}" Deleted`);
+  return true;
 }
 
 async function deleteTemplateWithReport(template: SessionTemplate): Promise<void> {
@@ -57,9 +61,7 @@ async function deleteTemplateWithReport(template: SessionTemplate): Promise<void
   }
 }
 
-async function exportSessionJson(id: string): Promise<void> {
-  const session = useSessionStore.getState().sessions.get(id);
-  if (session == null) return;
+async function exportSessionJson(session: Session): Promise<void> {
   try {
     const path = await exportSessionToFile(session);
     if (path != null) toast.success(`Session Exported To ${escapePathForDisplay(path)}`);
@@ -92,8 +94,16 @@ async function snapshotSession(session: Session): Promise<void> {
   }
 }
 
+/** `act` on the session called `id` as it is now, if it is still there. */
+function on(act: (session: Session) => Promise<void>): (id: string) => void {
+  return (id) => {
+    const session = useSessionStore.getState().sessions.get(id);
+    if (session !== undefined) void act(session);
+  };
+}
+
 /**
- * Applies `template` (a new session plus one worker per spec) and reports
+ * Applies `template` (a new session plus one thread per spec) and reports
  * honestly: an empty template, a total spawn failure and a partial one
  * each get their own message rather than a blanket success.
  */
@@ -105,23 +115,23 @@ async function applyTemplateWithReport(template: SessionTemplate): Promise<void>
     const spawned = workerIds.length;
     if (total === 0) {
       toast.warning(
-        `Template "${escapeForDisplay(template.name)}" Has No Workers — Created An Empty Session`,
+        `Template "${escapeForDisplay(template.name)}" Starts No Threads — Created An Empty Session`,
       );
     } else if (spawned === 0) {
       toast.error(
-        `Template "${escapeForDisplay(template.name)}" Failed — 0 Of ${total} Workers Spawned`,
+        `Template "${escapeForDisplay(template.name)}" Failed — 0 Of ${total} Threads Started`,
         {
           description: failures.join("; "),
         },
       );
     } else if (spawned < total) {
       toast.warning(
-        `Template "${escapeForDisplay(template.name)}" Partially Applied — ${spawned} Of ${total} Workers Spawned`,
+        `Template "${escapeForDisplay(template.name)}" Partially Applied — ${spawned} Of ${total} Threads Started`,
         { description: failures.join("; ") },
       );
     } else {
       toast.success(
-        `Template "${escapeForDisplay(template.name)}" Applied — ${pluralizeWorkers(spawned)} Spawned`,
+        `Template "${escapeForDisplay(template.name)}" Applied — ${pluralize("Thread", spawned)} Started`,
       );
     }
   } catch (err) {
@@ -160,7 +170,7 @@ async function saveSessionAsTemplate(session: Session, form: FormData): Promise<
   if (name === "") return failure("Enter A Template Name.");
   const template = createTemplateFromSession(session, { name, description });
   if (template.workerConfigs.length === 0) {
-    return failure("This Session Has No Workers To Save As A Template.");
+    return failure("This Session Has No Threads To Save As A Template.");
   }
   try {
     await saveUserTemplate(template);
@@ -173,46 +183,50 @@ async function saveSessionAsTemplate(session: Session, form: FormData): Promise<
 
 // ── Page ─────────────────────────────────────────────
 
+/** Gives the focus to the first of `targets` that can take it. */
+function focusFirst(...targets: readonly (HTMLElement | null | undefined)[]): void {
+  for (const target of targets) {
+    target?.focus();
+    if (target != null && document.activeElement === target) return;
+  }
+}
+
 /**
- * Sessions page: the session list, history search and template views,
- * plus session create/import, snapshots and export (Markdown and JSON).
+ * The sessions by day, a search over them, and the templates. What is done to
+ * a session is in the menu of its line; the head makes a new one or takes one
+ * from a file.
  *
- * Each view sits in an `<Activity>`, so switching views hides the others
- * instead of unmounting them — a search query, its date range and the
- * list's scroll position survive a round trip through another view.
+ * Each view sits in an `<Activity>` with a scroller of its own, so switching
+ * hides the others instead of unmounting them: a search, its dates and the
+ * place in the list are there on the way back.
  */
 export function Sessions(): React.ReactElement {
   const [view, setView] = useState<SessionView>("list");
   const [templateSourceId, setTemplateSourceId] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [templateToDelete, setTemplateToDelete] = useState<SessionTemplate | null>(null);
-  const templateOpenerRef = useRef<HTMLElement | null>(null);
-  // Every export goes through a native save dialog; without one the buttons
-  // stay visible but disabled, described by the reason.
-  const canExportFiles = hasCapability("workspaceBrowsing");
-  const exportReasonId = useId();
-  // Snapshots and templates live in local store files, which only the
-  // desktop transport offers.
-  const canUseLocalStores = hasCapability("localStores");
+  const pageRef = useRef<HTMLDivElement>(null);
 
-  // The session menu has already returned focus to its trigger; remember it
-  // so closing the form hands focus back instead of dropping it to <body>.
-  const openTemplateForm = (id: string): void => {
-    templateOpenerRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setTemplateSourceId(id);
-  };
+  /** The buttons of the lines on screen that open their menus, by session. */
+  const menuButtons = (): Map<string, HTMLElement> =>
+    new Map(
+      [...(pageRef.current?.querySelectorAll<HTMLElement>("[data-session]") ?? [])].flatMap(
+        (line) => {
+          const button = line.querySelector<HTMLElement>('[aria-haspopup="menu"]');
+          return button === null ? [] : [[line.dataset["session"] ?? "", button] as const];
+        },
+      ),
+    );
+  const viewButton = (): HTMLElement | null | undefined =>
+    pageRef.current?.querySelector<HTMLElement>('.page-bar [aria-pressed="true"]');
 
+  // The form has the focus: it goes back to the line it was asked for on, or
+  // where another view hides that, to the name of the view.
   const closeTemplateForm = (): void => {
-    const opener = templateOpenerRef.current;
-    templateOpenerRef.current = null;
-    if (opener?.isConnected) opener.focus();
+    focusFirst(menuButtons().get(templateSourceId ?? ""), viewButton());
     setTemplateSourceId(null);
   };
   const setActiveSession = useSessionStore((s) => s.setActiveSession);
-  const activeSession = useSessionStore((s) =>
-    s.activeSessionId == null ? undefined : s.sessions.get(s.activeSessionId),
-  );
   const templateSource = useSessionStore((s) =>
     templateSourceId == null ? undefined : s.sessions.get(templateSourceId),
   );
@@ -220,6 +234,20 @@ export function Sessions(): React.ReactElement {
   const deleteTarget = useSessionStore((s) =>
     deleteId == null ? undefined : s.sessions.get(deleteId),
   );
+
+  /** The line leaves with its button, which has the focus: the line beside it takes it. */
+  const handleDelete = async (session: Session): Promise<void> => {
+    const buttons = [...menuButtons()];
+    const at = buttons.findIndex(([id]) => id === session.id);
+    if (!(await deleteSessionWithReport(session))) return;
+    // Wherever a person has gone meanwhile, it stays.
+    if (document.activeElement !== document.body) return;
+    focusFirst(
+      buttons[at + 1]?.[1],
+      buttons[at - 1]?.[1],
+      pageRef.current?.querySelector<HTMLElement>(".page-acts button"),
+    );
+  };
 
   const handleTemplateSelect = (template: SessionTemplate) => {
     setView("list");
@@ -232,65 +260,24 @@ export function Sessions(): React.ReactElement {
   };
 
   return (
-    <div className="flex h-full flex-col overflow-auto">
-      <PageHeader title="Sessions" />
-      <div className="flex min-h-0 flex-1 flex-col gap-6 px-7 pb-6">
-        <div className="glass-panel flex flex-wrap items-center justify-between gap-4 rounded-lg border border-border p-3">
-          <SessionActions />
-
-          <div className="flex flex-wrap items-center gap-2">
-            <fieldset className={`m-0 ${SEGMENT_LIST_CLASS}`}>
-              <legend className="sr-only">View</legend>
-              {VIEWS.map(({ id, label }) => (
-                <ViewToggle
-                  key={id}
-                  label={label}
-                  active={view === id}
-                  onClick={() => setView(id)}
-                />
-              ))}
-            </fieldset>
-
-            {/* Actions on the active session */}
-            {activeSession != null && (
-              <div className="ml-2 flex items-center gap-1 border-l border-border pl-2">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={!canUseLocalStores}
-                  aria-describedby={canUseLocalStores ? undefined : exportReasonId}
-                  onClick={() => void snapshotSession(activeSession)}
-                >
-                  Snapshot
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={!canExportFiles}
-                  aria-describedby={canExportFiles ? undefined : exportReasonId}
-                  onClick={() => void exportSessionMarkdown(activeSession)}
-                >
-                  Export MD
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={!canExportFiles}
-                  aria-describedby={canExportFiles ? undefined : exportReasonId}
-                  onClick={() => void exportSessionJson(activeSession.id)}
-                >
-                  Export JSON
-                </Button>
-              </div>
-            )}
-            {activeSession != null && (!canExportFiles || !canUseLocalStores) && (
-              <span id={exportReasonId} className="text-fg-dim text-xs">
-                {DESKTOP_ONLY_REASON}
-              </span>
-            )}
-          </div>
-        </div>
-
+    <div ref={pageRef} className="flex h-full flex-col overflow-hidden">
+      <PageHeader title="Sessions" actions={<SessionActions />} />
+      <div className="page-bar">
+        <fieldset className={SEGMENT_LIST_CLASS}>
+          <legend className="sr-only">View</legend>
+          {VIEWS.map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              className={SEGMENT_TAB_CLASS}
+              aria-pressed={view === id}
+              data-label={label}
+              onClick={() => setView(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </fieldset>
         {templateSource != null && (
           <TemplateForm
             key={templateSource.id}
@@ -298,59 +285,59 @@ export function Sessions(): React.ReactElement {
             onDone={closeTemplateForm}
           />
         )}
-
-        {deleteTarget != null && (
-          <ConfirmDialog
-            title="Delete Session?"
-            confirmLabel="Delete Session"
-            onClose={(confirmed) => {
-              setDeleteId(null);
-              if (confirmed) void deleteSessionWithReport(deleteTarget);
-            }}
-          >
-            "{escapeForDisplay(deleteTarget.name)}" Will Be Deleted. This Cannot Be Undone.
-          </ConfirmDialog>
-        )}
-
-        {templateToDelete != null && (
-          <ConfirmDialog
-            title="Delete Template?"
-            confirmLabel="Delete Template"
-            onClose={(confirmed) => {
-              setTemplateToDelete(null);
-              if (!confirmed) return;
-              // The pressed Delete button unmounts with its card, and the re-read hides the
-              // other cards for a moment, so focus moves to a control that stays.
-              document
-                .querySelector<HTMLElement>('button[aria-label="Close Template Selector"]')
-                ?.focus();
-              void deleteTemplateWithReport(templateToDelete);
-            }}
-          >
-            "{escapeForDisplay(templateToDelete.name)}" Will Be Deleted. This Cannot Be Undone.
-          </ConfirmDialog>
-        )}
-
-        <div className="min-h-0 flex-1">
-          <Activity mode={view === "list" ? "visible" : "hidden"}>
-            <SessionList
-              onDelete={setDeleteId}
-              onExport={(id) => void exportSessionJson(id)}
-              onCreateTemplate={openTemplateForm}
-            />
-          </Activity>
-          <Activity mode={view === "search" ? "visible" : "hidden"}>
-            <HistorySearch onResultSelect={handleSearchResultSelect} />
-          </Activity>
-          <Activity mode={view === "templates" ? "visible" : "hidden"}>
-            <TemplateSelector
-              onSelect={handleTemplateSelect}
-              onDelete={setTemplateToDelete}
-              onClose={() => setView("list")}
-            />
-          </Activity>
-        </div>
       </div>
+
+      {deleteTarget != null && (
+        <ConfirmDialog
+          title="Delete Session?"
+          confirmLabel="Delete Session"
+          onClose={(confirmed) => {
+            setDeleteId(null);
+            if (confirmed) void handleDelete(deleteTarget);
+          }}
+        >
+          "{escapeForDisplay(deleteTarget.name)}" Will Be Deleted. This Cannot Be Undone.
+        </ConfirmDialog>
+      )}
+
+      {templateToDelete != null && (
+        <ConfirmDialog
+          title="Delete Template?"
+          confirmLabel="Delete Template"
+          onClose={(confirmed) => {
+            setTemplateToDelete(null);
+            if (!confirmed) return;
+            // The pressed Delete button leaves with its line, and the re-read hides the
+            // others for a moment, so the focus moves to a control that stays.
+            focusFirst(viewButton());
+            void deleteTemplateWithReport(templateToDelete);
+          }}
+        >
+          "{escapeForDisplay(templateToDelete.name)}" Will Be Deleted. This Cannot Be Undone.
+        </ConfirmDialog>
+      )}
+
+      <Activity mode={view === "list" ? "visible" : "hidden"}>
+        <div className="page-body">
+          <SessionList
+            onSnapshot={on(snapshotSession)}
+            onExportMarkdown={on(exportSessionMarkdown)}
+            onExportJson={on(exportSessionJson)}
+            onCreateTemplate={setTemplateSourceId}
+            onDelete={setDeleteId}
+          />
+        </div>
+      </Activity>
+      <Activity mode={view === "search" ? "visible" : "hidden"}>
+        <div className="page-body">
+          <HistorySearch onResultSelect={handleSearchResultSelect} />
+        </div>
+      </Activity>
+      <Activity mode={view === "templates" ? "visible" : "hidden"}>
+        <div className="page-body">
+          <TemplateSelector onSelect={handleTemplateSelect} onDelete={setTemplateToDelete} />
+        </div>
+      </Activity>
     </div>
   );
 }
@@ -359,7 +346,7 @@ export function Sessions(): React.ReactElement {
  * The inline "Save As Template" form for one session (keyed by it, so
  * opening it for another session starts fresh and focuses the name).
  * Submission is a form action: while the save is pending the submit
- * button is disabled, so Enter plus a click can never save twice.
+ * button is held, so Enter plus a click can never save twice.
  */
 function TemplateForm({
   session,
@@ -368,9 +355,7 @@ function TemplateForm({
   readonly session: Session;
   readonly onDone: () => void;
 }): React.ReactElement {
-  const nameId = useId();
-  const descriptionId = useId();
-  const errorId = useId();
+  const id = useId();
   const [state, saveAction, saving] = useActionState(
     async (_previous: TemplateFormState, form: FormData) => {
       const next = await saveSessionAsTemplate(session, form);
@@ -379,71 +364,54 @@ function TemplateForm({
     },
     INITIAL_TEMPLATE_FORM,
   );
-
-  const labelClass = "text-xs font-medium text-fg-muted";
   const errorProps =
-    state.error != null ? { "aria-invalid": true, "aria-describedby": errorId } : {};
+    state.error != null ? { "aria-invalid": true, "aria-describedby": `${id}-error` } : {};
 
   return (
     <form
       action={saveAction}
-      aria-label={`Save "${escapeForDisplay(session.name)}" As A Template`}
-      className="flex flex-wrap items-center gap-3 rounded-lg border border-plasma/30 bg-plasma/8 p-3"
+      aria-labelledby={`${id}-title`}
+      className="template-form"
       onKeyDown={(e) => {
         if (e.key === "Escape") onDone();
       }}
     >
-      <label htmlFor={nameId} className={labelClass}>
-        Template Name
-      </label>
-      <input
-        id={nameId}
-        name="name"
-        type="text"
-        required
-        ref={focusOnMount}
-        defaultValue={state.name ?? session.name}
-        className="swarm-input h-8 flex-1 text-sm"
-        {...errorProps}
-      />
-      <label htmlFor={descriptionId} className={labelClass}>
-        Description
-      </label>
-      <input
-        id={descriptionId}
-        name="description"
-        type="text"
-        placeholder="Optional"
-        defaultValue={state.description}
-        className="swarm-input h-8 flex-1 text-sm"
-      />
-      <Button type="submit" variant="primary" size="sm" loading={saving}>
-        Save Template
-      </Button>
-      <Button variant="ghost" size="sm" onClick={onDone}>
-        Cancel
-      </Button>
+      <p id={`${id}-title`} className="line-title">
+        Save "{escapeForDisplay(session.name)}" As A Template
+      </p>
+      <div>
+        <label htmlFor={`${id}-name`}>Template Name</label>
+        <Input
+          id={`${id}-name`}
+          name="name"
+          required
+          ref={focusOnMount}
+          defaultValue={state.name ?? session.name}
+          {...errorProps}
+        />
+      </div>
+      <div>
+        <label htmlFor={`${id}-description`}>Description</label>
+        <Input
+          id={`${id}-description`}
+          name="description"
+          placeholder="Optional"
+          defaultValue={state.description}
+        />
+      </div>
+      <div className="template-form-acts">
+        <Button variant="ghost" size="sm" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button type="submit" variant="primary" size="sm" loading={saving}>
+          Save Template
+        </Button>
+      </div>
       {state.error != null && (
-        <span id={errorId} role="alert" className="basis-full text-rose text-xs">
+        <p id={`${id}-error`} role="alert" className="session-problem">
           {state.error}
-        </span>
+        </p>
       )}
     </form>
-  );
-}
-
-function ViewToggle({
-  label,
-  active,
-  onClick,
-}: {
-  readonly label: string;
-  readonly active: boolean;
-  readonly onClick: () => void;
-}): React.ReactElement {
-  return (
-    <button type="button" aria-pressed={active} onClick={onClick} className={SEGMENT_TAB_CLASS}>
-      {label}
-    </button>
   );
 }

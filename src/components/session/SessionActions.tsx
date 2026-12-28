@@ -45,11 +45,11 @@ async function importSession(): Promise<void> {
 }
 
 /**
- * Action bar for creating and importing sessions: "New Session" opens an
- * inline form, "Import" reads a session JSON file through the native
- * dialog (`#lib/session-lifecycle`) and is disabled while one is running,
- * and for good, with the reason beside it, on a transport without native
- * file dialogs (the `pnpm build:web` page).
+ * What the head of the page does: "New Session" opens an inline form, "Import"
+ * reads a session JSON file through the native dialog
+ * (`#lib/session-lifecycle`) and is held while one is running, and for good,
+ * with the reason beside it, on a transport without native file dialogs (the
+ * `pnpm build:web` page).
  */
 export function SessionActions(): React.ReactElement {
   const [naming, setNaming] = useState(false);
@@ -65,7 +65,7 @@ export function SessionActions(): React.ReactElement {
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <>
       {naming ? (
         <NewSessionForm onClose={closeForm} />
       ) : (
@@ -96,11 +96,11 @@ export function SessionActions(): React.ReactElement {
         Import
       </Button>
       {!canImportFiles && (
-        <span id={importReasonId} className="text-fg-dim text-xs">
+        <span id={importReasonId} className="line-note self-center">
           {DESKTOP_ONLY_REASON}
         </span>
       )}
-    </div>
+    </>
   );
 }
 
@@ -124,7 +124,7 @@ function NewSessionForm({ onClose }: { readonly onClose: () => void }): React.Re
   return (
     <form
       action={createAction}
-      className="flex items-center gap-2"
+      className="session-new"
       onKeyDown={(e) => {
         if (e.key === "Escape") onClose();
       }}
@@ -138,7 +138,6 @@ function NewSessionForm({ onClose }: { readonly onClose: () => void }): React.Re
         autoFocus
         aria-invalid={state.error != null || undefined}
         aria-describedby={state.error != null ? errorId : undefined}
-        className="w-48"
       />
       <Button type="submit" variant="primary" size="sm" loading={creating}>
         Create
@@ -147,7 +146,7 @@ function NewSessionForm({ onClose }: { readonly onClose: () => void }): React.Re
         Cancel
       </Button>
       {state.error != null && (
-        <span id={errorId} role="alert" className="text-xs text-[oklch(0.72_0.20_25)]">
+        <span id={errorId} role="alert" className="session-problem">
           {state.error}
         </span>
       )}

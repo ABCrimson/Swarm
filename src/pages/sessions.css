@@ -1,0 +1,278 @@
+/*
+ * The page of sessions: a diary, whose days stand at the left of what was done
+ * on them, or over it in a narrow view. The forms it shares with other pages
+ * are in view.css.
+ */
+@layer components {
+  /* ── A day ─────────────────────────────────────── */
+  .day {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr);
+    align-items: start;
+    max-width: 960px;
+
+    & + & {
+      margin-block-start: 24px;
+    }
+
+    /* It stays beside a day that is longer than the window. */
+    > h2 {
+      position: sticky;
+      inset-block-start: 0;
+      padding-block: 6px;
+      color: var(--color-fg-bright);
+      font-size: 13px;
+      line-height: 20px;
+      font-weight: 600;
+    }
+  }
+
+  /* ── A session ─────────────────────────────────── */
+  .lines > .session {
+    gap: 0;
+    padding-inline: 0;
+    /* Off screen a line is not drawn; its height is guessed until it was. */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 32px;
+  }
+
+  .session-use {
+    display: flex;
+    flex: 1 1 0;
+    align-items: baseline;
+    gap: 0 12px;
+    min-width: 0;
+    padding: 6px 8px;
+    border-radius: 6px;
+    text-align: start;
+    cursor: pointer;
+
+    /* Inside: what lies outside a line is not drawn with it. */
+    &:focus-visible {
+      outline-offset: -2px;
+    }
+
+    > time:first-child {
+      flex: none;
+      width: 44px;
+      color: var(--color-fg-muted);
+      font: 400 12px / 20px var(--font-mono);
+    }
+
+    &[aria-current] .line-title {
+      font-weight: 500;
+    }
+  }
+
+  .lines > .session:is(:hover, :focus-within, :has([aria-current])) time {
+    color: var(--color-fg);
+  }
+
+  .session-words {
+    display: flex;
+    flex: 1 1 0;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 12px;
+    min-width: 0;
+  }
+
+  .session > .line-more {
+    align-self: start;
+    margin-block: 2px;
+    margin-inline-end: 2px;
+  }
+
+  /* ── The search ────────────────────────────────── */
+  .search-fields {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) repeat(3, 148px);
+    align-items: end;
+    gap: 12px;
+    max-width: 960px;
+  }
+
+  .search-fields,
+  .template-form {
+    label {
+      display: block;
+      margin-block-end: 4px;
+      color: var(--color-fg);
+      font-size: 12px;
+      line-height: 16px;
+    }
+  }
+
+  .hits-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 28px;
+    margin-block: 16px 4px;
+    color: var(--color-fg);
+    font-size: 12px;
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .hits-none {
+    color: var(--color-fg-bright);
+    font-size: 13px;
+    line-height: 20px;
+  }
+
+  .hit-words {
+    display: grid;
+    flex: 1 1 0;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .session-use mark {
+    background-color: color-mix(in oklab, var(--color-amber) 24%, transparent);
+    color: var(--color-fg-bright);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  /* ── The templates ─────────────────────────────── */
+  .lines > .template {
+    align-items: start;
+    gap: 24px;
+    padding-block: 10px;
+  }
+
+  .template-words {
+    display: grid;
+    flex: 1 1 0;
+    gap: 2px;
+    min-width: 0;
+    max-width: 72ch;
+  }
+
+  .template-starts {
+    color: var(--color-fg);
+    font-size: 12px;
+    line-height: 16px;
+    overflow-wrap: anywhere;
+  }
+
+  .template-acts {
+    display: flex;
+    flex: none;
+    gap: 4px;
+    margin-inline-start: auto;
+  }
+
+  /* ── The two forms ─────────────────────────────── */
+  .session-new {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+
+    > .swarm-input {
+      width: 220px;
+    }
+  }
+
+  .template-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 8px 12px;
+    max-width: 960px;
+    margin-block-start: 12px;
+    padding-block: 12px;
+    border-block: 1px solid var(--color-border);
+
+    > p {
+      grid-column: 1 / -1;
+    }
+  }
+
+  .template-form-acts {
+    display: flex;
+    gap: 8px;
+    padding-block: 2px;
+  }
+
+  .session-problem {
+    color: var(--color-rose);
+    font-size: 12px;
+    line-height: 16px;
+    overflow-wrap: anywhere;
+  }
+
+  /* ── A narrow view ─────────────────────────────── */
+  @container view (width < 760px) {
+    .day {
+      grid-template-columns: minmax(0, 1fr);
+
+      > h2 {
+        position: static;
+      }
+    }
+
+    .search-fields {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+
+      > input {
+        grid-column: 1 / -1;
+      }
+    }
+
+    .template-form {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  @media (width < 760px) {
+    .page-bar .segment {
+      flex: 1 1 0;
+    }
+
+    .session-use {
+      min-height: 44px;
+      padding-block: 12px;
+    }
+
+    .session > .line-more {
+      margin: 0;
+    }
+
+    .session-new {
+      flex: 1 0 100%;
+
+      > .swarm-input {
+        flex: 1 1 100%;
+      }
+
+      /* A file waits until the name is typed: beside it is no room. */
+      ~ button {
+        display: none;
+      }
+    }
+  }
+
+  @container view (width < 480px) {
+    .search-fields {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+
+      > :last-child {
+        grid-column: 1 / -1;
+      }
+    }
+
+    /* The two buttons of a template go under its words. */
+    .lines > .template {
+      flex-wrap: wrap;
+      gap: 0;
+      padding-block: 12px 4px;
+
+      > .template-words {
+        flex-basis: 100%;
+      }
+    }
+  }
+}

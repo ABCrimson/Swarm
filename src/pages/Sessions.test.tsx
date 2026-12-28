@@ -1,8 +1,9 @@
 import "#test/top-layer-shim";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createSnapshot } from "#lib/snapshots";
 import type { applyTemplate, UserTemplatesResult } from "#lib/templates";
 import { BUILT_IN_TEMPLATES } from "#lib/templates";
 import { Sessions } from "#pages/Sessions";
@@ -36,6 +37,8 @@ vi.mock(import("#lib/session-lifecycle"), async (importOriginal) => ({
   ...(await importOriginal()),
   deleteSession: (id) => mockDeleteSession(id),
 }));
+
+vi.mock(import("#lib/snapshots"), { spy: true });
 
 const mockSaveToFile = vi.fn<(...args: unknown[]) => Promise<string | null>>();
 vi.mock(import("#lib/export"), async (importOriginal) => ({
@@ -72,9 +75,14 @@ async function renderPage() {
   });
 }
 
-/** Opens a session card's menu item (the menu is a popover jsdom renders hidden). */
-function chooseMenuItem(name: string): void {
-  fireEvent.click(screen.getAllByRole("menuitem", { name, hidden: true })[0] as HTMLElement);
+/** Chooses `name` in the menu of the session called `of`. */
+async function choose(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+  of = "Research Sprint",
+): Promise<void> {
+  await user.click(screen.getByRole("button", { name: `Actions For Session "${of}"` }));
+  await user.click(screen.getByRole("menuitem", { name: new RegExp(`^${name}`) }));
 }
 
 beforeEach(() => {
@@ -83,6 +91,14 @@ beforeEach(() => {
   resetStores();
   mockSaveUserTemplate.mockReset().mockResolvedValue(undefined);
   mockSaveToFile.mockReset().mockResolvedValue(null);
+  vi.mocked(createSnapshot)
+    .mockReset()
+    .mockImplementation(async (session) => ({
+      id: crypto.randomUUID(),
+      sessionId: session.id,
+      timestamp: "2026-09-01T12:00:00.000Z",
+      data: { session, workers: {} },
+    }));
   mockApplyTemplate.mockReset();
   userTemplates = Promise.resolve({ templates: [], failed: false });
 });
@@ -92,18 +108,21 @@ afterEach(() => {
 });
 
 describe("Sessions — local stores need the local-stores capability", () => {
-  it("disables Snapshot and Save As Template, with the reason, in the browser build", async () => {
+  it("holds the snapshot and the template, with the reason, in the browser build", async () => {
     web.on = true;
-    const session = addSession();
-    useSessionStore.getState().setActiveSession(session.id);
+    const user = userEvent.setup();
+    addSession();
     await renderPage();
 
-    const snapshot = screen.getByRole("button", { name: "Snapshot" });
-    expect(snapshot).toBeDisabled();
-    expect(snapshot).toHaveAccessibleDescription("Available In The Desktop App Only");
-    const item = screen.getAllByRole("menuitem", { name: "Save As Template", hidden: true })[0];
-    expect(item).toHaveAttribute("aria-disabled", "true");
-    chooseMenuItem("Save As Template");
+    await choose(user, "Take A Snapshot");
+    // It does nothing, so the menu stays, with the reason in it.
+    for (const name of [/^Take A Snapshot/, /^Save As Template/]) {
+      const item = screen.getByRole("menuitem", { name });
+      expect(item).toHaveAttribute("aria-disabled", "true");
+      expect(item).toHaveTextContent("Available In The Desktop App Only");
+      await user.click(item);
+    }
+    expect(createSnapshot).not.toHaveBeenCalled();
     expect(screen.queryByRole("form")).not.toBeInTheDocument();
   });
 });
@@ -125,7 +144,7 @@ describe("Sessions — Save As Template", () => {
     addSession({ workerIds: [WORKER_ID] });
     await renderPage();
 
-    chooseMenuItem("Save As Template");
+    await choose(user, "Save As Template");
     const form = screen.getByRole("form", { name: 'Save "Research Sprint" As A Template' });
     const name = within(form).getByRole("textbox", { name: "Template Name" });
     expect(name).toHaveValue("Research Sprint");
@@ -152,11 +171,11 @@ describe("Sessions — Save As Template", () => {
     addSession({ workerIds: ["0a0b0c0d-0e0f-4a1b-8c2d-3e4f5a6b7c8d"] });
     await renderPage();
 
-    chooseMenuItem("Save As Template");
+    await choose(user, "Save As Template");
     await user.click(screen.getByRole("button", { name: "Save Template" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "This Session Has No Workers To Save As A Template.",
+      "This Session Has No Threads To Save As A Template.",
     );
     expect(mockSaveUserTemplate).not.toHaveBeenCalled();
     expect(screen.getByRole("textbox", { name: "Template Name" })).toHaveAttribute(
@@ -178,7 +197,7 @@ describe("Sessions — Save As Template", () => {
     addSession({ workerIds: [WORKER_ID] });
     await renderPage();
 
-    chooseMenuItem("Save As Template");
+    await choose(user, "Save As Template");
     await user.type(screen.getByRole("textbox", { name: "Template Name" }), "{Enter}");
     await user.click(screen.getByRole("button", { name: /Save Template/ }));
 
@@ -195,14 +214,12 @@ describe("Sessions — Save As Template", () => {
     await renderPage();
 
     const trigger = screen.getByRole("button", { name: 'Actions For Session "Research Sprint"' });
-    trigger.focus();
-    chooseMenuItem("Save As Template");
+    await choose(user, "Save As Template");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("form")).not.toBeInTheDocument();
     expect(trigger).toHaveFocus();
 
-    trigger.focus();
-    chooseMenuItem("Save As Template");
+    await choose(user, "Save As Template");
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("form")).not.toBeInTheDocument();
     expect(trigger).toHaveFocus();
@@ -214,43 +231,71 @@ describe("Sessions — views", () => {
     const user = userEvent.setup();
     await renderPage();
 
-    expect(screen.getByRole("button", { name: "List" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Sessions" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     await user.click(screen.getByRole("button", { name: "Search" }));
     expect(screen.getByRole("button", { name: "Search" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: "List" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "Sessions" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
   });
 
-  it("keeps a search query across a round trip through another view", async () => {
+  it("keeps a search behind the list and behind the templates", async () => {
     const user = userEvent.setup();
     await renderPage();
-
     await user.click(screen.getByRole("button", { name: "Search" }));
-    await user.type(screen.getByRole("searchbox", { name: "Search Sessions" }), "sprint");
-    await user.click(screen.getByRole("button", { name: "List" }));
+    await user.type(screen.getByRole("searchbox"), "tides");
+    await user.click(screen.getByRole("button", { name: "Sessions" }));
+    await user.click(screen.getByRole("button", { name: "Templates" }));
     await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.getByRole("searchbox")).toHaveValue("tides");
+  });
+});
 
-    expect(screen.getByRole("searchbox", { name: "Search Sessions" })).toHaveValue("sprint");
+describe("Sessions — the menu of a line", () => {
+  it("acts on the session whose menu was opened, not on the one in use", async () => {
+    const user = userEvent.setup();
+    const [used, other] = [addSession({ name: "Used" }), addSession({ name: "Other" })];
+    useSessionStore.getState().setActiveSession(used.id);
+    await renderPage();
+    await user.click(screen.getByRole("button", { name: 'Actions For Session "Other"' }));
+    const menu = within(await screen.findByRole("menu"));
+    await user.click(menu.getByRole("menuitem", { name: "Take A Snapshot" }));
+    await waitFor(() =>
+      expect(createSnapshot).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ id: other.id }),
+      ),
+    );
+    expect(toast.success).toHaveBeenCalledWith("Snapshot Created");
+  });
+
+  it("uses the session it was opened on", async () => {
+    const user = userEvent.setup();
+    const [used, other] = [addSession({ name: "Used" }), addSession({ name: "Other" })];
+    useSessionStore.getState().setActiveSession(used.id);
+    await renderPage();
+    await choose(user, "Use This Session", "Other");
+    expect(useSessionStore.getState().activeSessionId).toBe(other.id);
   });
 });
 
 describe("Sessions — export and templates", () => {
-  it("disables every file export and says why when the transport cannot browse files", async () => {
+  it("holds every file export and says why when the transport cannot browse files", async () => {
     web.on = true;
     const user = userEvent.setup();
-    const session = addSession();
-    useSessionStore.getState().setActiveSession(session.id);
+    addSession();
     await renderPage();
 
-    for (const name of ["Export MD", "Export JSON"]) {
-      const button = screen.getByRole("button", { name });
-      expect(button).toBeDisabled();
-      expect(button).toHaveAccessibleDescription("Available In The Desktop App Only");
-      await user.click(button);
+    await choose(user, "Export As Markdown");
+    for (const name of [/^Export As Markdown/, /^Export As JSON/]) {
+      const item = screen.getByRole("menuitem", { name });
+      expect(item).toHaveAttribute("aria-disabled", "true");
+      expect(item).toHaveTextContent("Available In The Desktop App Only");
+      await user.click(item);
     }
-    chooseMenuItem("Export As JSON");
-    expect(
-      screen.getAllByRole("menuitem", { name: "Export As JSON", hidden: true })[0],
-    ).toHaveAttribute("aria-disabled", "true");
     expect(mockSaveToFile).not.toHaveBeenCalled();
   });
 
@@ -262,30 +307,28 @@ describe("Sessions — export and templates", () => {
       name: "Analyst",
       startedAt: "2026-09-01T12:00:00.000Z",
     });
-    const session = addSession({ workerIds: [WORKER_ID] });
-    useSessionStore.getState().setActiveSession(session.id);
+    addSession({ workerIds: [WORKER_ID] });
     mockSaveToFile.mockRejectedValue(new Error("disk\u202E full"));
     mockSaveUserTemplate.mockRejectedValue(new Error("store\u2066 locked"));
     await renderPage();
 
-    await user.click(screen.getByRole("button", { name: "Export MD" }));
+    await choose(user, "Export As Markdown");
     expect(toast.error).toHaveBeenCalledWith(String.raw`Export Failed: disk\u202E full`);
 
-    chooseMenuItem("Save As Template");
+    await choose(user, "Save As Template");
     await user.click(screen.getByRole("button", { name: "Save Template" }));
     expect((await screen.findByRole("alert")).textContent).toBe(
       String.raw`Failed To Save Template: store\u2066 locked`,
     );
   });
 
-  it("exports the active session as Markdown under a filesystem-safe name", async () => {
+  it("exports a session as Markdown under a filesystem-safe name", async () => {
     const user = userEvent.setup();
-    const session = addSession({ name: 'Q3: "Big" Plan' });
-    useSessionStore.getState().setActiveSession(session.id);
+    addSession({ name: 'Q3: "Big" Plan' });
     mockSaveToFile.mockResolvedValue("C:\\out\\q3-big-plan.md");
     await renderPage();
 
-    await user.click(screen.getByRole("button", { name: "Export MD" }));
+    await choose(user, "Export As Markdown", 'Q3: "Big" Plan');
 
     expect(mockSaveToFile).toHaveBeenCalledWith(
       expect.stringContaining('# Session: Q3: "Big" Plan'),
@@ -302,15 +345,14 @@ describe("Sessions — export and templates", () => {
   it("shows the path each export was saved to escaped as a path", async () => {
     const user = userEvent.setup();
     const rlo = String.fromCodePoint(0x202e);
-    const session = addSession({ name: "Plan" });
-    useSessionStore.getState().setActiveSession(session.id);
+    addSession({ name: "Plan" });
     mockSaveToFile
       .mockResolvedValueOnce(`C:\\new\\a${rlo}dm.md`)
       .mockResolvedValueOnce(`C:\\new\\b${rlo}nosj.json`);
     await renderPage();
 
-    await user.click(screen.getByRole("button", { name: "Export MD" }));
-    await user.click(screen.getByRole("button", { name: "Export JSON" }));
+    await choose(user, "Export As Markdown", "Plan");
+    await choose(user, "Export As JSON", "Plan");
 
     expect(toast.success).toHaveBeenCalledWith(
       String.raw`Session Exported To C:\new\a<U+202E>dm.md`,
@@ -336,18 +378,18 @@ describe("Sessions — export and templates", () => {
     mockApplyTemplate.mockResolvedValue({
       session,
       workerIds: [],
-      failures: ["Coder: Worker Limit Reached"],
+      failures: ["Coder: Thread Limit Reached"],
     });
     const template = BUILT_IN_TEMPLATES[0] as SessionTemplate;
     await renderPage();
 
     await user.click(screen.getByRole("button", { name: "Templates" }));
-    await user.click(screen.getByRole("button", { name: new RegExp(`^${template.name}`) }));
+    await user.click(screen.getByRole("button", { name: `Start ${template.name}` }));
 
     await vi.waitFor(() => {
       expect(toast.error).toHaveBeenCalledWith(
-        `Template "${template.name}" Failed — 0 Of ${template.workerConfigs.length} Workers Spawned`,
-        { description: "Coder: Worker Limit Reached" },
+        `Template "${template.name}" Failed — 0 Of ${template.workerConfigs.length} Threads Started`,
+        { description: "Coder: Thread Limit Reached" },
       );
     });
     expect(useSessionStore.getState().activeSessionId).toBe(session.id);
@@ -371,11 +413,11 @@ describe("Sessions — export and templates", () => {
     await renderPage();
 
     await user.click(screen.getByRole("button", { name: "Templates" }));
-    await user.click(await screen.findByRole("button", { name: /^Legacy Empty/ }));
+    await user.click(await screen.findByRole("button", { name: "Start Legacy Empty" }));
 
     await vi.waitFor(() => {
       expect(toast.warning).toHaveBeenCalledWith(
-        'Template "Legacy Empty" Has No Workers — Created An Empty Session',
+        'Template "Legacy Empty" Starts No Threads — Created An Empty Session',
       );
     });
     expect(toast.error).not.toHaveBeenCalled();
@@ -397,20 +439,21 @@ describe("Sessions — Trojan Source", () => {
     await renderPage();
 
     await user.click(screen.getByRole("button", { name: "Templates" }));
-    await user.click(await screen.findByText(String.raw`a\u202Eb`));
+    await user.click(await screen.findByRole("button", { name: String.raw`Start a\u202Eb` }));
 
     await vi.waitFor(() => {
       expect(toast.warning).toHaveBeenCalledWith(
-        String.raw`Template "a\u202Eb" Has No Workers — Created An Empty Session`,
+        String.raw`Template "a\u202Eb" Starts No Threads — Created An Empty Session`,
       );
     });
   });
 
   it("shows the session name in the Save As Template form's label as escaped data", async () => {
+    const user = userEvent.setup();
     addSession({ name: "a\u202Eb" });
     await renderPage();
 
-    chooseMenuItem("Save As Template");
+    await choose(user, "Save As Template", String.raw`a\u202Eb`);
 
     expect(
       screen.getByRole("form", { name: String.raw`Save "a\u202Eb" As A Template` }),
@@ -419,17 +462,17 @@ describe("Sessions — Trojan Source", () => {
 });
 
 describe("Sessions — templates in the browser build", () => {
-  it("disables template cards with the reason and applies nothing", async () => {
+  it("holds every template with the reason and applies nothing", async () => {
     web.on = true;
     const user = userEvent.setup();
     await renderPage();
 
     await user.click(screen.getByRole("button", { name: "Templates" }));
     const template = BUILT_IN_TEMPLATES[0] as SessionTemplate;
-    const card = screen.getByRole("button", { name: new RegExp(`^${template.name}`) });
-    expect(card).toBeDisabled();
-    expect(card).toHaveAccessibleDescription("Available In The Desktop App Only");
-    await user.click(card);
+    const start = screen.getByRole("button", { name: `Start ${template.name}` });
+    expect(start).toBeDisabled();
+    expect(start).toHaveAccessibleDescription("Available In The Desktop App Only");
+    await user.click(start);
 
     expect(mockApplyTemplate).not.toHaveBeenCalled();
   });
@@ -441,7 +484,7 @@ describe("deleting a session", () => {
     await userEvent.click(
       screen.getByRole("button", { name: `Actions For Session "${session.name}"` }),
     );
-    await userEvent.click(screen.getByRole("menuitem", { name: "Delete Session" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Delete This Session" }));
     return screen.getByRole("alertdialog", { name: "Delete Session?" });
   }
 
@@ -460,6 +503,25 @@ describe("deleting a session", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Delete Session" }));
     expect(mockDeleteSession).toHaveBeenCalledExactlyOnceWith(session.id);
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("hands the focus to the line beside the one that left, and to New Session after the last", async () => {
+    mockDeleteSession.mockImplementation(async (id) => {
+      act(() => useSessionStore.getState().removeSession(id));
+    });
+    const [first, second] = [
+      addSession({ name: "First", updatedAt: "2026-09-02T12:00:00.000Z" }),
+      addSession({ name: "Second" }),
+    ];
+    const confirm = async (dialog: HTMLElement) =>
+      userEvent.click(within(dialog).getByRole("button", { name: "Delete Session" }));
+    await confirm(await askToDelete(second));
+    const left = screen.getByRole("button", { name: 'Actions For Session "First"' });
+    await waitFor(() => expect(left).toHaveFocus());
+
+    cleanup();
+    await confirm(await askToDelete(first));
+    await waitFor(() => expect(screen.getByRole("button", { name: "New Session" })).toHaveFocus());
   });
 
   it("deletes nothing on Cancel, and can ask again", async () => {
@@ -515,7 +577,7 @@ describe("deleting a template", () => {
     expect(toast.success).toHaveBeenCalledWith(String.raw`Template "a\u202Eb" Deleted`);
     expect(mockApplyTemplate).not.toHaveBeenCalled();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Close Template Selector" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Templates" })).toHaveFocus();
   });
 
   it("deletes nothing on Cancel", async () => {
