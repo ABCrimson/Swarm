@@ -74,6 +74,7 @@ mod seal;
 mod status;
 #[cfg(test)]
 mod tests;
+mod undo;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

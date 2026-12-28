@@ -50,7 +50,8 @@ hold because the code cannot express the unsafe thing:
   what would be committed is compared with the files themselves: `git status` calls a file unchanged by a mark,
   or by its size and time. Of a file that a sparse checkout leaves out, or that is marked "skip worktree" and not on
   the disk, both take the entry of the index; any other file that is not there is a deletion. A refusal
-  names a way on that loses no text. The seal is an optional comparison and never an input, so an older client
+  names a way on that loses no text, and leaves the index as it was; only the objects that nothing names stay
+  until `git gc`. The seal is an optional comparison and never an input, so an older client
   works as it did.
 - **Push resolves its own facts.** `git_push` takes no sha to send. `expectedBranch` and `expectedSha` are
   compared with the branch checked out now and its tip, and only refuse. It uses the branch checked out now

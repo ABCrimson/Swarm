@@ -210,7 +210,7 @@ fn field(hash: &mut Sha256, bytes: &[u8]) {
 /// The settings for an index of our own. The first would mark every entry as
 /// unchanged, the second leave a part of it in the repository, the third have a
 /// program say what changed.
-const OWN_INDEX: [&str; 6] = [
+pub(super) const OWN_INDEX: [&str; 6] = [
     "-c",
     "core.ignoreStat=false",
     "-c",
@@ -341,7 +341,7 @@ pub(super) fn mark(worktree: &Path, path: &str) -> Result<Option<&'static str>, 
     })
 }
 
-fn failed(command: &str, output: &GitOutput) -> AppError {
+pub(super) fn failed(command: &str, output: &GitOutput) -> AppError {
     AppError::Git(format!("git {command} failed: {}", output.stderr.trim()))
 }
 

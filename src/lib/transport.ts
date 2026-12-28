@@ -234,21 +234,23 @@ export const RPC_DEADLINE_MARGIN_MS = 30_000;
  * its own, plus {@link RPC_DEADLINE_MARGIN_MS}. Counted from the
  * daemon source (`crates/swarm-core/src`), each call once:
  *
- * - `git_stage_commit` (`stage_and_commit` in `git/ship/commit.rs`): 21 of
+ * - `git_stage_commit` (`stage_and_commit` in `git/ship/commit.rs`): 24 of
  *   `SCAN_TIMEOUT` (`stays_on_this_machine`'s `ls-files --stage` and
  *   `--others`; `StatusSnapshot::read` twice; in each of two
  *   `deny::partition` runs the look at the names with a `~` and
  *   `index_blob_sizes`' `ls-files --stage` and `cat-file --batch-check`; the
  *   `ls-files --stage`, `check-attr` and the reading of the files of two seals;
  *   `update-index --force-remove`; `unlike_what_was_shown`'s `ls-tree`,
- *   `update-index` and `diff`; then `commit_diff_stat`'s `show --numstat`), 4 mutations (the
+ *   `update-index` and `diff`; then `commit_diff_stat`'s `show --numstat`; after a
+ *   refusal two `ls-files` and `update-index --index-info`), 4 mutations (the
  *   `restore --staged`, `add`, `add --sparse` and `commit` `mutate` calls; `MUTATE_TIMEOUT`
- *   each) and 14 reads (`repo::locate` in `guard_not_primary_checkout`,
+ *   each) and 16 reads (`repo::locate` in `guard_not_primary_checkout`,
  *   `resolve_live_branch`'s `symbolic-ref`, `repo::locate` and `--version` in
  *   `stays_on_this_machine`, `config` and `sparse-checkout check-rules` for each
  *   status, `write-tree`, `repo::head_sha`, then `made`'s
  *   `show`, `stripspace`, `interpret-trailers` and `symbolic-ref`;
- *   `READ_TIMEOUT` each) = 21 × 60 s + 4 × 600 s + 14 × 15 s, plus the margin.
+ *   `repo::locate` and `repo::head_sha` for the index that a refusal puts back;
+ *   `READ_TIMEOUT` each) = 24 × 60 s + 4 × 600 s + 16 × 15 s, plus the margin.
  *   The `ls-files` of a refusal takes the place of what no longer runs.
  *   A submodule that changed costs one read more for each seal, which the sum
  *   does not hold. The first partition measures index blobs (2 scans) and the
@@ -297,9 +299,9 @@ export function rpcDeadlineMs(cmd: string): number {
   switch (cmd) {
     case "git_stage_commit":
       return (
-        21 * GIT_SCAN_BUDGET_MS +
+        24 * GIT_SCAN_BUDGET_MS +
         4 * GIT_MUTATE_BUDGET_MS +
-        14 * GIT_READ_BUDGET_MS +
+        16 * GIT_READ_BUDGET_MS +
         RPC_DEADLINE_MARGIN_MS
       );
     case "git_push":

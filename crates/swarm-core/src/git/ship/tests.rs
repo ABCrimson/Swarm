@@ -3984,7 +3984,75 @@ fn test_a_file_that_is_staged_meanwhile_stops_the_commit() {
     let refused = commit(&registry, id, &request).unwrap_err();
     assert_eq!(refused.kind, ShipErrorKind::Changed);
     let staged = git_in(&worktree, &["diff", "--cached", "--name-only"]);
-    assert_eq!(staged.stdout_trimmed(), "more.txt\nnew.txt");
+    assert_eq!(staged.stdout_trimmed(), "more.txt", "what the other staged");
+}
+
+/// A refusal takes back what was staged for the commit, whatever it was, and what
+/// was staged before stands as it did.
+#[test]
+fn test_a_refusal_leaves_the_index_as_it_was() {
+    for mode in [StagingMode::All, StagingMode::Staged] {
+        let (repo, worktree, registry, id) = fixture("seal-undo", "swarm/seal-undo");
+        for path in ["a.txt", "b.txt", "c.txt", "d/e.txt", "f", "marked.txt"] {
+            write_file(&worktree, path, "one\ntwo\nthree\n");
+        }
+        git_in(&worktree, &["add", "-A"]);
+        git_in(&worktree, &["commit", "-qm", "files"]);
+        // Staged and unstaged, a rename, a folder for a file and a file for a folder.
+        write_file(&worktree, "a.txt", "staged\n");
+        git_in(&worktree, &["mv", "b.txt", "g.txt"]);
+        write_file(&worktree, ".env", "KEY=1\n");
+        git_in(&worktree, &["add", "-f", "a.txt", ".env"]);
+        git_in(
+            &worktree,
+            &["update-index", "--assume-unchanged", "marked.txt"],
+        );
+        if mode == StagingMode::All {
+            write_file(&worktree, "a.txt", "later\n");
+            std::fs::rename(worktree.join("c.txt"), worktree.join("h.txt")).unwrap();
+            std::fs::remove_dir_all(worktree.join("d")).unwrap();
+            write_file(&worktree, "d", "a file\n");
+            std::fs::remove_file(worktree.join("f")).unwrap();
+            write_file(&worktree, "f/new.txt", "in a folder\n");
+        }
+        let (_, request) = sealed(&registry, id, mode);
+        let state = || {
+            [
+                &["ls-files", "-v", "--stage"][..],
+                &["status", "--porcelain=v2", "--untracked-files=all"],
+                &["for-each-ref"],
+                &["rev-parse", "HEAD"],
+            ]
+            .map(|args| git_in(&worktree, args).stdout_trimmed())
+        };
+        let before = state();
+        install_hook(&repo, "pre-commit", "#!/bin/sh\necho no >&2\nexit 1\n");
+        let refused = commit(&registry, id, &request).unwrap_err();
+        assert_eq!(refused.kind, ShipErrorKind::HookFailed);
+        assert_eq!(refused.output.as_deref(), Some("no"));
+        assert_eq!(state(), before, "{mode:?}");
+        let git_dir = repo::locate(&worktree).unwrap().git_dir;
+        assert!(!git_dir.join("index.lock").exists());
+
+        // The seal is still good, and what follows is a commit like any other.
+        install_hook(&repo, "pre-commit", "#!/bin/sh\n");
+        let outcome = commit(&registry, id, &request).unwrap();
+        assert_eq!(outcome.as_shown, Some(true));
+        assert_eq!(skipped_paths(&outcome.skipped), [".env"]);
+    }
+}
+
+/// An older client gives no seal, and what was staged for it stays, as it did.
+#[test]
+fn test_a_refusal_without_a_seal_leaves_the_files_staged() {
+    let (repo, worktree, registry, id) = fixture("ship-undo-old", "swarm/ship-undo-old");
+    write_file(&worktree, "new.txt", "new\n");
+    install_hook(&repo, "pre-commit", "#!/bin/sh\nexit 1\n");
+    let (_, mut request) = sealed(&registry, id, StagingMode::All);
+    request.expected_seal = None;
+    commit(&registry, id, &request).unwrap_err();
+    let staged = git_in(&worktree, &["diff", "--cached", "--name-only"]);
+    assert_eq!(staged.stdout_trimmed(), "new.txt");
 }
 
 /// A page shows a staged file as it is on disk, so that counts when it changes

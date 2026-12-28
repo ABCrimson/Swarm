@@ -10,8 +10,9 @@ use super::deny::{self, SizeBasis, SkippedFile};
 use super::error::output_text;
 use super::seal::{self, Seal, Unlike};
 use super::status::{self, DiffStat, NUMSTAT_ARGS, StatusSnapshot};
+use super::undo::Undo;
 use super::{
-    RepoLocks, ShipError, ShipErrorKind, ShipRemedy, current_branch, git,
+    RepoLocks, ShipError, ShipErrorKind, ShipRemedy, ShipWorktreeInfo, current_branch, git,
     guard_not_primary_checkout, literal_pathspecs, mutate, resolve_live_branch,
     worktree_info_for_worker,
 };
@@ -490,8 +491,8 @@ fn still_staged(paths: &[&str]) -> ShipError {
 /// 6. `git commit`, hooks and all. With `expected_seal` the commit is then
 ///    compared with that tree: [`CommitOutcome::as_shown`].
 ///
-/// A refusal after step 4 leaves the files staged, and the next preflight shows
-/// them so.
+/// With `expected_seal` a refusal leaves the index as it was ([`Undo`]). Without
+/// one, from an older client, what steps 3 and 4 did to it stays.
 ///
 /// `on_staged` is called at most once, with the number of skipped files,
 /// when staging has ended: just before `git commit` runs (its hooks can
@@ -529,6 +530,25 @@ pub fn stage_and_commit(
     on_staged: impl FnOnce(usize),
 ) -> Result<CommitOutcome, ShipError> {
     let info = worktree_info_for_worker(registry, id)?;
+    let mut undo = None;
+    let result = commit_in(&info, repo_locks, request, on_staged, &mut undo);
+    result.map_err(|mut error| {
+        if let Some(undo) = undo {
+            undo.after(&mut error, repo_locks, &info.repo_root);
+        }
+        error
+    })
+}
+
+/// [`stage_and_commit`] in the worktree of `info`. `undo` is there from before the
+/// first change to the index, when the caller gave a seal.
+fn commit_in(
+    info: &ShipWorktreeInfo,
+    repo_locks: &RepoLocks,
+    request: &CommitRequest,
+    on_staged: impl FnOnce(usize),
+    undo: &mut Option<Undo>,
+) -> Result<CommitOutcome, ShipError> {
     let wt = info.worktree_path.as_path();
     let repo_root = info.repo_root.as_path();
 
@@ -597,6 +617,27 @@ pub fn stage_and_commit(
         .map(|file| file.path.as_str())
         .filter(|path| staged.contains(path) && !staged_deletions.contains(path))
         .collect();
+    let gone_from_disk: HashSet<&str> = before
+        .entries
+        .iter()
+        .filter(|entry| entry.worktree == b'D')
+        .map(|entry| entry.path.as_str())
+        .collect();
+    // In "staged" mode the index has them already.
+    let to_stage = survivors
+        .iter()
+        .map(String::as_str)
+        .filter(|path| request.mode == StagingMode::All && pending.contains(path));
+    let (mut to_remove, to_add): (Vec<&str>, Vec<&str>) =
+        to_stage.partition(|path| gone_from_disk.contains(path));
+    let adding: HashSet<&str> = to_add.iter().copied().collect();
+    to_remove.extend(before.worktree_rename_sources_of(&adding));
+
+    if let Some(seal) = &seal {
+        let touched = [&denied_staged, &to_remove, &to_add].into_iter().flatten();
+        let touched = touched.map(|&path| path.to_owned()).collect();
+        *undo = Some(Undo::keep(wt, seal.head(), touched)?);
+    }
     if !denied_staged.is_empty() {
         let output = mutate(
             repo_locks,
@@ -610,46 +651,31 @@ pub fn stage_and_commit(
         }
     }
 
-    if request.mode == StagingMode::All {
-        let gone_from_disk: HashSet<&str> = before
-            .entries
-            .iter()
-            .filter(|entry| entry.worktree == b'D')
-            .map(|entry| entry.path.as_str())
-            .collect();
-        let (mut to_remove, to_add): (Vec<&str>, Vec<&str>) = survivors
-            .iter()
-            .map(String::as_str)
-            .filter(|path| pending.contains(path))
-            .partition(|path| gone_from_disk.contains(path));
-        let adding: HashSet<&str> = to_add.iter().copied().collect();
-        to_remove.extend(before.worktree_rename_sources_of(&adding));
-        if !to_remove.is_empty() {
-            let paths: Vec<&str> = to_remove.iter().flat_map(|&path| [path, "\0"]).collect();
-            let output = mutate(
-                repo_locks,
-                repo_root,
-                &remove_args(wt),
-                Some(paths.concat().as_bytes()),
-                SCAN_TIMEOUT,
-            )?;
-            if !output.success() {
-                return Err(stage_failure(&output));
-            }
+    if !to_remove.is_empty() {
+        let paths: Vec<&str> = to_remove.iter().flat_map(|&path| [path, "\0"]).collect();
+        let output = mutate(
+            repo_locks,
+            repo_root,
+            &remove_args(wt),
+            Some(paths.concat().as_bytes()),
+            SCAN_TIMEOUT,
+        )?;
+        if !output.success() {
+            return Err(stage_failure(&output));
         }
-        if !to_add.is_empty() {
-            let paths = literal_pathspecs(to_add);
-            let add = |sparse| {
-                let args = add_args(wt, sparse);
-                mutate(repo_locks, repo_root, &args, Some(&paths), MUTATE_TIMEOUT)
-            };
-            let mut output = add(false)?;
-            if !output.success() && output.raw_stderr().contains(OUTSIDE_THE_CHECKOUT) {
-                output = add(true)?;
-            }
-            if !output.success() {
-                return Err(stage_failure(&output));
-            }
+    }
+    if !to_add.is_empty() {
+        let paths = literal_pathspecs(to_add);
+        let add = |sparse| {
+            let args = add_args(wt, sparse);
+            mutate(repo_locks, repo_root, &args, Some(&paths), MUTATE_TIMEOUT)
+        };
+        let mut output = add(false)?;
+        if !output.success() && output.raw_stderr().contains(OUTSIDE_THE_CHECKOUT) {
+            output = add(true)?;
+        }
+        if !output.success() {
+            return Err(stage_failure(&output));
         }
     }
 
