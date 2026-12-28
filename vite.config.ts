@@ -81,17 +81,14 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
           // Rolldown's codeSplitting groups define the vendor chunks and one
           // of the app's own. A group also takes its modules' dependencies
           // unless it says otherwise, and at equal priority the first match
-          // wins. So `state` and `d3-shared` come before `graph`: otherwise it
-          // takes zustand's core and the d3 modules recharts shares, and every
-          // page loads it.
+          // wins. So `state` comes before `graph`: otherwise that takes
+          // zustand's core, and every page loads it.
           codeSplitting: {
             groups: [
               { name: "react-vendor", test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
               { name: "state", test: /node_modules[\\/](zustand|immer|jotai)[\\/]/ },
-              { name: "d3-shared", test: /node_modules[\\/]d3-(color|interpolate)[\\/]/ },
               { name: "graph", test: /node_modules[\\/](@xyflow|elkjs)[\\/]/ },
               { name: "terminal", test: /node_modules[\\/]@xterm[\\/]/ },
-              { name: "charts", test: /node_modules[\\/](recharts|d3-[a-z-]+)[\\/]/ },
               // The first screen loads them all. The threads and the pages load
               // some of them, which would make each of those a file of its own there.
               {

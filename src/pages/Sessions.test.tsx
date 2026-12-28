@@ -92,16 +92,6 @@ afterEach(() => {
 });
 
 describe("Sessions — local stores need the local-stores capability", () => {
-  it("describes nothing on Export Metrics while no session is active and file export is available", async () => {
-    vi.unstubAllGlobals();
-    await renderPage();
-
-    // (The template picker, when open, carries its own reason elsewhere on the page.)
-    const exportMetrics = screen.getByRole("button", { name: "Export Metrics" });
-    expect(exportMetrics).toBeEnabled();
-    expect(exportMetrics).not.toHaveAttribute("aria-describedby");
-  });
-
   it("disables Snapshot and Save As Template, with the reason, in the browser build", async () => {
     web.on = true;
     const session = addSession();
@@ -251,7 +241,7 @@ describe("Sessions — export and templates", () => {
     useSessionStore.getState().setActiveSession(session.id);
     await renderPage();
 
-    for (const name of ["Export MD", "Export JSON", "Export Metrics"]) {
+    for (const name of ["Export MD", "Export JSON"]) {
       const button = screen.getByRole("button", { name });
       expect(button).toBeDisabled();
       expect(button).toHaveAccessibleDescription("Available In The Desktop App Only");
@@ -262,20 +252,6 @@ describe("Sessions — export and templates", () => {
       screen.getAllByRole("menuitem", { name: "Export As JSON", hidden: true })[0],
     ).toHaveAttribute("aria-disabled", "true");
     expect(mockSaveToFile).not.toHaveBeenCalled();
-  });
-
-  it("exports the metrics history as CSV", async () => {
-    const user = userEvent.setup();
-    await renderPage();
-
-    await user.click(screen.getByRole("button", { name: "Export Metrics" }));
-
-    expect(mockSaveToFile).toHaveBeenCalledExactlyOnceWith(
-      expect.stringMatching(/^time,cpu,memory,workerCount/),
-      "swarm-metrics.csv",
-      "CSV",
-      "csv",
-    );
   });
 
   it("escapes the error of a failed export and a failed template save", async () => {
@@ -330,22 +306,17 @@ describe("Sessions — export and templates", () => {
     useSessionStore.getState().setActiveSession(session.id);
     mockSaveToFile
       .mockResolvedValueOnce(`C:\\new\\a${rlo}dm.md`)
-      .mockResolvedValueOnce(`C:\\new\\b${rlo}nosj.json`)
-      .mockResolvedValueOnce(`C:\\new\\c${rlo}vsc.csv`);
+      .mockResolvedValueOnce(`C:\\new\\b${rlo}nosj.json`);
     await renderPage();
 
     await user.click(screen.getByRole("button", { name: "Export MD" }));
     await user.click(screen.getByRole("button", { name: "Export JSON" }));
-    await user.click(screen.getByRole("button", { name: "Export Metrics" }));
 
     expect(toast.success).toHaveBeenCalledWith(
       String.raw`Session Exported To C:\new\a<U+202E>dm.md`,
     );
     expect(toast.success).toHaveBeenCalledWith(
       String.raw`Session Exported To C:\new\b<U+202E>nosj.json`,
-    );
-    expect(toast.success).toHaveBeenCalledWith(
-      String.raw`Metrics Exported To C:\new\c<U+202E>vsc.csv`,
     );
   });
 

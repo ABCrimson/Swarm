@@ -49,14 +49,6 @@ predicate known_raw_oklch($color) {
     and {
       $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]graph[/\x5C]graph\.css",
       $color <: r"(?s)0\.95 0\.1 205\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]logs[/\x5C]logs\.css",
-      $color <: r"(?s)0\.6 0\.1 205\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]logs[/\x5C]logs\.css",
-      $color <: r"(?s)0\.65 0\.04 220\).*"
     }
   }
 }

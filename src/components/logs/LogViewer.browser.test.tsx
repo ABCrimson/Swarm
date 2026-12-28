@@ -38,11 +38,15 @@ afterEach(() => {
   host = undefined;
 });
 
-/** Renders the viewer in an 800 by 300 px pane with one entry and returns its message. */
-async function renderRow(message: string): Promise<HTMLElement> {
+function add(message: string): void {
   useLogStore
     .getState()
     .addEntry({ timestamp: 1_700_000_000_000, level: "error", source: "backend", message });
+}
+
+/** Renders the viewer in an 800 by 300 px pane with one entry and returns its message. */
+async function renderRow(message: string): Promise<HTMLElement> {
+  add(message);
   host = document.createElement("div");
   host.style.cssText =
     "position: fixed; inset-block-start: 0; inset-inline-start: 0; inline-size: 800px; block-size: 300px";
@@ -67,6 +71,32 @@ function baseline(message: HTMLElement): number {
 }
 
 describe("LogViewer in a real engine", () => {
+  // Under reduced motion animations.css gives every element a transition of 10 µs, and a track
+  // whose height is on its way is not yet as high as its rows when the viewer jumps to its end.
+  it("follows a burst of entries to the last one under reduced motion", async () => {
+    const reduced = document.createElement("style");
+    reduced.textContent = "* { transition-duration: 0.01ms !important }";
+    document.head.append(reduced);
+    try {
+      await renderRow("first");
+      const log = page.getByRole("log", { name: "Log Entries" }).element();
+      for (let burst = 0; burst < 4; burst++) {
+        flushSync(() => {
+          for (let i = 0; i < 100; i++) add(`${burst} of ${i}`);
+        });
+        await expect
+          .poll(() => log.scrollHeight - log.scrollTop - log.clientHeight)
+          .toBeLessThan(1);
+      }
+      await expect.element(page.getByText("3 of 99")).toBeInTheDocument();
+      await expect
+        .element(page.getByRole("button", { name: "Resume Auto-Scroll" }))
+        .not.toBeInTheDocument();
+    } finally {
+      reduced.remove();
+    }
+  });
+
   it("keeps a row's height and the whole marked underline inside the message when a match cuts a run", async () => {
     const message = await renderRow(`fatal${RLO}x`);
 

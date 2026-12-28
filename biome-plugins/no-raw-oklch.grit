@@ -6,10 +6,9 @@
 // (`oklch(from var(--color-plasma) l c h / 0.15)`).
 //
 // biome.json scopes it: src/**/*.{ts,tsx}, without the colocated tests (they
-// assert rendered values), without the canvas, xterm, WebGPU and syntax
+// assert rendered values), and without the canvas, xterm, WebGPU and syntax
 // highlighter consumers, which need concrete colors (useTerminal.ts,
-// particles.ts, postprocess.ts, syntax-highlight.ts), and without
-// chart-theme.ts, for the chart colors no token matches.
+// particles.ts, postprocess.ts, syntax-highlight.ts).
 //
 // Known exceptions are keyed on file path plus literal value, not line, so
 // moving code never breaks them: the literals the stage-1 token sweep left
@@ -352,26 +351,6 @@ predicate known_raw_oklch($color) {
     and {
       $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]graph[/\x5C]WorkerGraph\.tsx",
       $color <: r"(?s)0\.12_0\.03_220/0\.75\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]metrics[/\x5C]ThroughputChart\.tsx",
-      $color <: r"(?s)0\.68 0\.22 290\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]metrics[/\x5C]ThroughputChart\.tsx",
-      $color <: r"(?s)0\.72 0\.18 205\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]metrics[/\x5C]ThroughputChart\.tsx",
-      $color <: r"(?s)0\.72 0\.19 330\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]metrics[/\x5C]ThroughputChart\.tsx",
-      $color <: r"(?s)0\.78 0\.18 130\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]metrics[/\x5C]ThroughputChart\.tsx",
-      $color <: r"(?s)0\.8 0\.15 70\).*"
     },
     and {
       $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]session[/\x5C]HistorySearch\.tsx",

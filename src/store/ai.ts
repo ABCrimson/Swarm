@@ -50,9 +50,9 @@ const PRIORITY_ORDER = {
 
 /**
  * How long token-usage records are retained in `cumulativeUsage.history`.
- * Records only feed trailing-rate computations (AIMetricsChart's 60s
- * tokens/min window, ThroughputChart's 10s tokens/sec window), so anything
- * older than the widest window is dead weight. The cumulative totals are
+ * Records only feed trailing-rate computations (`sampleOf`'s
+ * requests in the last minute, `tokensPerSecond`'s 10 s), so anything older
+ * than the widest window is dead weight. The cumulative totals are
  * separate counters and keep accumulating regardless.
  */
 const USAGE_HISTORY_RETENTION_MS = 60_000;

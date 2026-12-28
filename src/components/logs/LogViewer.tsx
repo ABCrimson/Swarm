@@ -1,26 +1,22 @@
 import "./logs.css";
 
 import { useResizeObserver } from "@crimson_dev/use-resize-observer";
+import { useAtomValue } from "jotai";
 import { useDeferredValue, useLayoutEffect, useRef, useState } from "react";
-import { LogFilter } from "#components/logs/LogFilter";
+import { toast } from "sonner";
+import { countEntries, LogFilter } from "#components/logs/LogFilter";
 import { Button } from "#components/ui/Button";
 import { CodeText, MAX_MARKED_RUNS } from "#components/ui/CodeText";
 import { EmptyState } from "#components/ui/EmptyState";
-import type { PillTone } from "#components/ui/Pill";
-import { Pill } from "#components/ui/Pill";
 import { type SpelledText, spellInvisibleInRow } from "#lib/display-escape";
 import type { LogEntry, LogLevel } from "#store/logs";
 import { LOG_LEVEL_LABEL, LOG_LEVELS, useLogStore } from "#store/logs";
-
-const LEVEL_TONE: Record<LogLevel, PillTone> = {
-  debug: "neutral",
-  info: "info",
-  warn: "warning",
-  error: "danger",
-};
+import { oneColumnAtom } from "#store/ui";
 
 /** Row height for the virtualized list, in px. */
-export const LOG_ROW_HEIGHT = 28;
+export const LOG_ROW_HEIGHT = 24;
+/** The same in one column, where the message has a line of its own. */
+const TALL_ROW_HEIGHT = 44;
 /** Overscan buffer rows rendered above and below the viewport. */
 export const LOG_OVERSCAN = 10;
 
@@ -120,6 +116,7 @@ export function LogViewer(): React.ReactElement {
   const entries = useLogStore((s) => s.entries);
   const sources = useLogStore((s) => s.sources);
   const clear = useLogStore((s) => s.clear);
+  const rowHeight = useAtomValue(oneColumnAtom) ? TALL_ROW_HEIGHT : LOG_ROW_HEIGHT;
 
   const [activeLevels, setActiveLevels] = useState<ReadonlySet<LogLevel>>(
     () => new Set(LOG_LEVELS),
@@ -158,19 +155,28 @@ export function LogViewer(): React.ReactElement {
     if (autoScroll && el && newestId !== undefined) el.scrollTop = el.scrollHeight;
   }, [autoScroll, newestId]);
 
+  // Rows of another height: the same one stays at the top, or the newest at the foot.
+  const lastRowHeight = useRef(rowHeight);
+  useLayoutEffect(() => {
+    if (lastRowHeight.current === rowHeight) return;
+    lastRowHeight.current = rowHeight;
+    const el = containerRef.current;
+    if (el) el.scrollTop = autoScroll ? el.scrollHeight : firstRow * rowHeight;
+  }, [autoScroll, firstRow, rowHeight]);
+
   const handleScroll = (): void => {
     const el = containerRef.current;
     if (!el) return;
-    setFirstRow(Math.floor(el.scrollTop / LOG_ROW_HEIGHT));
+    setFirstRow(Math.floor(el.scrollTop / rowHeight));
     // Anything more than two rows above the bottom counts as the user
     // having scrolled away; content growing below fires no scroll event.
-    setAutoScroll(el.scrollHeight - el.scrollTop - el.clientHeight < LOG_ROW_HEIGHT * 2);
+    setAutoScroll(el.scrollHeight - el.scrollTop - el.clientHeight < rowHeight * 2);
   };
 
   const startIndex = Math.max(0, firstRow - LOG_OVERSCAN);
   const endIndex = Math.min(
     filteredEntries.length,
-    firstRow + Math.ceil(containerHeight / LOG_ROW_HEIGHT) + 1 + LOG_OVERSCAN,
+    firstRow + Math.ceil(containerHeight / rowHeight) + 1 + LOG_OVERSCAN,
   );
   const visibleEntries = filteredEntries.slice(startIndex, endIndex);
 
@@ -187,10 +193,16 @@ export function LogViewer(): React.ReactElement {
         onSelectSource={setSelectedSource}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
+        count={entries.length}
         onClear={() => {
-          clear();
+          const undo = clear();
           // The cleared store lists no sources, so a kept selection would filter invisibly.
           setSelectedSource(null);
+          // The button has nothing left to clear and is at rest: the focus goes to the log.
+          containerRef.current?.focus({ preventScroll: true });
+          toast(`${countEntries(entries.length)} Cleared`, {
+            action: { label: "Undo", onClick: undo },
+          });
         }}
       />
 
@@ -221,13 +233,13 @@ export function LogViewer(): React.ReactElement {
         <div
           className="log-viewer__track h-(--log-track-height)"
           style={{
-            "--log-track-height": `${filteredEntries.length * LOG_ROW_HEIGHT}px`,
-            "--log-row-height": `${LOG_ROW_HEIGHT}px`,
+            "--log-track-height": `${filteredEntries.length * rowHeight}px`,
+            "--log-row-height": `${rowHeight}px`,
           }}
         >
           <div
             className="log-viewer__window top-(--log-window-top)"
-            style={{ "--log-window-top": `${startIndex * LOG_ROW_HEIGHT}px` }}
+            style={{ "--log-window-top": `${startIndex * rowHeight}px` }}
           >
             {visibleEntries.map((entry) => (
               <LogRow key={entry.id} entry={entry} pattern={pattern} />
@@ -243,7 +255,7 @@ export function LogViewer(): React.ReactElement {
               }
               body={
                 entries.length === 0
-                  ? "Workers And The App Write Here As They Run"
+                  ? "Threads And The App Write Here As They Run"
                   : "Turn On More Levels, Choose All Sources Or Clear The Search To See More"
               }
             />
@@ -263,20 +275,14 @@ function LogRow({
 }): React.ReactElement {
   const message = shownMessage(entry);
   return (
-    <div className="log-row h-(--log-row-height)">
+    <div className="log-row h-(--log-row-height)" data-level={entry.level}>
       <time
         className="log-row__time"
         dateTime={Temporal.Instant.fromEpochMilliseconds(entry.timestamp).toString()}
       >
         {formatTimestamp(entry.timestamp)}
       </time>
-      <Pill
-        tone={LEVEL_TONE[entry.level]}
-        size="sm"
-        className="log-row__level font-mono tracking-[0.04em]"
-      >
-        {LOG_LEVEL_LABEL[entry.level]}
-      </Pill>
+      <span className="log-row__level">{LOG_LEVEL_LABEL[entry.level]}</span>
       <span className="log-row__source">{entry.source}</span>
       <span className="log-row__message" title={message.text}>
         {highlightText(message, pattern)}

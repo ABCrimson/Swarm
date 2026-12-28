@@ -9,7 +9,7 @@ import { Button } from "#components/ui/Button";
 import { ConfirmDialog } from "#components/ui/ConfirmDialog";
 import { SEGMENT_LIST_CLASS, SEGMENT_TAB_CLASS } from "#components/ui/Tabs";
 import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
-import { exportAsMarkdown, exportMetricsCSV, saveToFile, sessionFileSlug } from "#lib/export";
+import { exportAsMarkdown, saveToFile, sessionFileSlug } from "#lib/export";
 import { pluralizeWorkers } from "#lib/format";
 import { errorMessage } from "#lib/is-error";
 import { deleteSession, exportSessionToFile } from "#lib/session-lifecycle";
@@ -22,7 +22,6 @@ import {
   saveUserTemplate,
 } from "#lib/templates";
 import { useSessionStore } from "#store/sessions";
-import { useSystemStore } from "#store/system";
 import type { Session, SessionTemplate } from "#store/types";
 
 type SessionView = "list" | "search" | "templates";
@@ -81,17 +80,6 @@ async function exportSessionMarkdown(session: Session): Promise<void> {
     if (path != null) toast.success(`Session Exported To ${escapePathForDisplay(path)}`);
   } catch (err) {
     toast.error(`Export Failed: ${escapeForDisplay(errorMessage(err))}`);
-  }
-}
-
-async function exportMetrics(): Promise<void> {
-  try {
-    // Read at click time: subscribing would re-render this page on every metrics tick.
-    const csv = exportMetricsCSV(useSystemStore.getState().metrics.history);
-    const path = await saveToFile(csv, "swarm-metrics.csv", "CSV", "csv");
-    if (path != null) toast.success(`Metrics Exported To ${escapePathForDisplay(path)}`);
-  } catch (err) {
-    toast.error(`Metrics Export Failed: ${escapeForDisplay(errorMessage(err))}`);
   }
 }
 
@@ -187,8 +175,7 @@ async function saveSessionAsTemplate(session: Session, form: FormData): Promise<
 
 /**
  * Sessions page: the session list, history search and template views,
- * plus session create/import, snapshots and export (Markdown, JSON, and
- * the metrics history as CSV).
+ * plus session create/import, snapshots and export (Markdown and JSON).
  *
  * Each view sits in an `<Activity>`, so switching views hides the others
  * instead of unmounting them — a search query, its date range and the
@@ -296,16 +283,7 @@ export function Sessions(): React.ReactElement {
                 </Button>
               </div>
             )}
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={!canExportFiles}
-              aria-describedby={canExportFiles ? undefined : exportReasonId}
-              onClick={() => void exportMetrics()}
-            >
-              Export Metrics
-            </Button>
-            {(!canExportFiles || (activeSession != null && !canUseLocalStores)) && (
+            {activeSession != null && (!canExportFiles || !canUseLocalStores) && (
               <span id={exportReasonId} className="text-fg-dim text-xs">
                 {DESKTOP_ONLY_REASON}
               </span>

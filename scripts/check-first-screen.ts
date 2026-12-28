@@ -26,7 +26,7 @@ const BASE = { production: 217_043, web: 219_132 } as const;
 const GROWTH = 2048;
 
 /** Chunks that only a page, a panel or the way into the threads may load, each named after its module or its group in vite.config.ts. */
-const LAZY = ["terminal", "graph", "charts", "ThreadShell"] as const;
+const LAZY = ["terminal", "graph", "Diagnostics", "ThreadShell"] as const;
 
 const root = resolve(import.meta.dirname, "..");
 const failures: string[] = [];

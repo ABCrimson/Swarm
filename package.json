@@ -63,8 +63,6 @@
     "radix-ui": "1.11.0-rc.1798420194657",
     "react": "19.3.0-canary-0572957b-20261221",
     "react-dom": "19.3.0-canary-0572957b-20261221",
-    "react-is": "19.3.0-canary-0572957b-20261221",
-    "recharts": "3.11.3",
     "sonner": "2.0.8",
     "tailwindcss": "0.0.0-insiders.Xe4b450a",
     "temporal-polyfill": "1.0.9",

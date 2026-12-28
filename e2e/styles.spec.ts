@@ -123,11 +123,10 @@ test.describe("Stylesheet cascade", () => {
       const app = new SwarmApp(page);
       await app.open();
       await app.goTo("Logs");
-      const label = app.main.locator(".log-row__level .swarm-pill-label").first();
-      await expect(app.main.locator(".log-row__level").first()).toHaveCSS("width", "56px");
-      // The label text is Title Case; `.log-row__level` paints it uppercase.
+      const label = app.main.locator(".log-row__level").first();
+      await expect(label).toHaveCSS("width", "48px");
       await expect(label).toHaveText("Warn");
-      await expect(label).toHaveCSS("text-transform", "uppercase");
+      await expect(label).toHaveCSS("text-transform", "none");
       await expect.poll(() => label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     });
   });

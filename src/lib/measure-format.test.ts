@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { formatPercent, formatTokens } from "#lib/chart-theme";
+import { formatMb, formatPercent, formatTokens } from "#lib/measure-format";
+
+describe("formatMb", () => {
+  it("says gigabytes from 1024 MB up", () => {
+    expect([512, 1023, 1024, 8192].map(formatMb)).toEqual([
+      "512 MB",
+      "1023 MB",
+      "1.0 GB",
+      "8.0 GB",
+    ]);
+  });
+});
 
 describe("formatPercent", () => {
   it("rounds a widened f32 to one decimal", () => {

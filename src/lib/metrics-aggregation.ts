@@ -1,7 +1,7 @@
 // ── Metrics Aggregation ─────────────────────────────
 // Pure helpers behind the live metrics: the capped sample history and the
-// trailing token-rate computation shared by the Tokens/s tile (through
-// `useMetrics`), the throughput chart and the AI metrics chart.
+// trailing token rate that the system store (through `useMetrics`) and the
+// samples of `#lib/samples` share.
 
 import type { TokenUsageRecord } from "#store/types";
 

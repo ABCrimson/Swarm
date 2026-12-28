@@ -1,19 +1,22 @@
 // ── LogViewer — tail-follow, virtual window, filters, highlighting ─────
 //
 // jsdom has no layout, so the scroll container's geometry is stubbed per
-// test: `scrollHeight` tracks the rendered track height (rows × 28px) the
+// test: `scrollHeight` tracks the rendered track height (rows × 24px) the
 // way a browser would, `clientHeight` is a fixed viewport, and
 // `scrollTop` is jsdom's own writable property.
 
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { getDefaultStore } from "jotai";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LOG_OVERSCAN, LOG_ROW_HEIGHT, LogViewer } from "#components/logs/LogViewer";
 import { MAX_MARKED_RUNS } from "#components/ui/CodeText";
 import type { LogLevel } from "#store/logs";
 import { useLogStore } from "#store/logs";
+import { oneColumnAtom } from "#store/ui";
 
-const VIEWPORT_PX = 280;
+const VIEWPORT_PX = 240;
 
 /** A backslash, built from its code point. */
 const BS = String.fromCodePoint(0x5c);
@@ -334,10 +337,63 @@ describe("LogViewer", () => {
     const source = screen.getByRole("combobox", { name: "Filter By Source" });
     await user.selectOptions(source, "ai");
 
-    await user.click(screen.getByRole("button", { name: "Clear All Logs" }));
+    await user.click(screen.getByRole("button", { name: "Clear 2 Entries" }));
     add("b2", "info", "backend");
 
     expect(source).toHaveDisplayValue("All Sources");
     expect(screen.getByText("b2")).toBeInTheDocument();
+  });
+
+  it("says how many entries it clears, and puts them back", async () => {
+    const user = userEvent.setup();
+    render(<LogViewer />);
+    expect(screen.getByRole("button", { name: "Clear" })).toBeDisabled();
+    act(() =>
+      useLogStore.setState({
+        entries: Array.from({ length: 1204 }, (_, i) => ({
+          id: `n${i}`,
+          timestamp: 0,
+          level: "info" as const,
+          source: "backend",
+          message: `m${i}`,
+        })),
+      }),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Clear 1,204 Entries" }));
+    expect(useLogStore.getState().entries).toHaveLength(0);
+    // The button is at rest now: what it emptied has the focus.
+    expect(logRegion()).toHaveFocus();
+    const [words, options] = vi.mocked(toast).mock.lastCall ?? [];
+    expect(words).toBe("1,204 Entries Cleared");
+    const undo = options?.action as { readonly label: string; readonly onClick: () => void };
+    expect(undo.label).toBe("Undo");
+    act(() => undo.onClick());
+    expect(useLogStore.getState().entries).toHaveLength(1204);
+
+    act(() => useLogStore.setState(({ entries }) => ({ entries: entries.slice(-1) })));
+    expect(screen.getByRole("button", { name: "Clear 1 Entry" })).toBeEnabled();
+  });
+
+  it("tells a warning from an error by a word", () => {
+    add("low on room", "warn");
+    add("out of room", "error");
+    render(<LogViewer />);
+    const rows = [...logRegion().querySelectorAll(".log-row")];
+    expect(rows.map((row) => row.querySelector(".log-row__level")?.textContent)).toEqual([
+      "Warn",
+      "Error",
+    ]);
+  });
+
+  it("gives each row room for two lines in one column", () => {
+    const store = getDefaultStore();
+    for (let i = 0; i < 30; i++) add(`m${i}`);
+    render(<LogViewer />);
+    act(() => store.set(oneColumnAtom, true));
+    const track = logRegion().querySelector<HTMLElement>(".log-viewer__track");
+    expect(track?.style.getPropertyValue("--log-track-height")).toBe(`${30 * 44}px`);
+    act(() => store.set(oneColumnAtom, false));
+    expect(track?.style.getPropertyValue("--log-track-height")).toBe(`${30 * LOG_ROW_HEIGHT}px`);
   });
 });
