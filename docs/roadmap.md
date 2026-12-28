@@ -1,6 +1,6 @@
 # Roadmap
 
-> The next ten major releases of SWARM Orchestrator and the minor releases between them, as planned on 2026-10-13 and amended by the owner's decisions since.
+> The next ten major releases of Swarm and the minor releases between them, as planned on 2026-10-13 and amended by the owner's decisions since.
 
 ---
 
@@ -110,7 +110,7 @@ This release is Wave 2, tasks W2-T00 to W2-T21 with W2-T01b.
 - Pure projection with sequenced snapshots and `list_*` reads. — W2.D (W2-T11)
 - Durable effect outbox, readiness gate and startup reconcile. — W2.E (W2-T12)
 - Bounded wire: gap measured before replay, one snapshot frame instead of an unbounded tail, per-connection byte cap; each live event serialized once for every socket, with a bench at 1, 8 and 32 receivers. — W2.F (W2-T13, W2-T14)
-- Terminal bytes on their own channel with a bounded scrollback ring; process-tree kill per OS (a job object on Windows; on Unix a walk over the shell's session and its descendants). — W2.G (W2-T07, W2-T15, W2-T20)
+- Terminal bytes on their own channel with a bounded scrollback ring; process-tree kill of a terminal's shell per OS (a job object on Windows; on Unix a walk over the shell's session and its descendants). Children with pipes (both providers, git) have theirs: a job object on Windows, a process group on Unix. — W2.G (W2-T07, W2-T15, W2-T20)
 - Typed command contracts that generate the Zod schemas and the `docs/api.md` tables, checked in CI. — W2.H (W2-T05, W2-T17)
 - Injectable clock and ids, no waiting sleeps in tests, committed benches and `pnpm perf` budgets, writer, per-worker and event-log size metrics (row count and payload bytes per event type). — W2.I (W2-T06, W2-T09, W2-T18, W2-T19)
 - Retention anchored on snapshots, with incremental vacuum; event logs created before the auto_vacuum pragma (0.14.0 and earlier) get one full VACUUM, skipped when free disk is under twice the file size. — W2.J (W2-T16)
@@ -141,7 +141,7 @@ Wave 2 design acceptance A1-A9, condensed:
 
 ### Risks And Open Decisions
 
-- Q2: how Windows PTY children join the job object (`portable-pty` has no job-object support).
+- Q2: how Windows PTY children join a job object. Windows makes the children with pipes in theirs, which is an attribute of the start; `portable-pty` starts the shell itself and takes no attribute from its caller, so what a shell starts first would be outside a job that it is put in afterwards. It needs a start in `portable-pty` that names the job, or a pseudoconsole of our own. Until then a Swarm that is killed within milliseconds of a shell's start can leave that shell and its `conhost.exe` running, which keeps the worktree's folder in use until somebody ends the shell; a shell that was already up ends with its terminal.
 - Q5: observability stays local; no telemetry leaves the machine unless the owner adopts opt-in telemetry.
 - Q11: whether to adopt pnpm's `permissions` setting.
 - Q12: Tauri 3 alpha bumps land in their own commit at the release open.

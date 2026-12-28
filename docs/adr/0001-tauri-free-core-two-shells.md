@@ -7,7 +7,7 @@
 
 All backend logic (workers, sessions, the event log, the bus, git, the ship chain) first lived inside
 the Tauri app crate, wired to `tauri::AppHandle`, Tauri state and `tauri-plugin-store`. That made two
-things impossible: running SWARM without a webview (a headless daemon reachable from a browser, a
+things impossible: running Swarm without a webview (a headless daemon reachable from a browser, a
 phone or another machine) and testing the domain logic without building a Tauri app. The Linux build
 of Tauri also links `libwebkit2gtk` at build time, so anything that depends on `tauri` drags it in.
 

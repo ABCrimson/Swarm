@@ -2,55 +2,58 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'inline-speculation-rules'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <meta name="description" content="PAGE_DESCRIPTION">
 <!-- META -->
-<title>PAGE_TITLE · SWARM Orchestrator</title>
+<title>PAGE_TITLE, Swarm</title>
+<link rel="icon" href="./favicon.ico" sizes="32x32">
 <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+<link rel="preload" href="./fonts/hanken-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="./site.css">
-<script type="speculationrules">{"prerender":[{"where":{"href_matches":"/Swarm/*.html"},"eagerness":"moderate"}]}</script>
-<script type="module" src="./site.js"></script>
 </head>
-<body>
+<body class="doc">
 <a class="skip" href="#content">Skip To Content</a>
-<div class="progress" aria-hidden="true"></div>
-
-<header class="site-header">
-  <a class="brand" href="./index.html"><img src="./favicon.svg" alt="" width="28" height="28">SWARM Orchestrator</a>
-  <nav class="nav" aria-label="Documentation">
-    <a href="./architecture.html">Architecture</a>
-    <a href="./api.html">API</a>
-    <a href="./daemon.html">Daemon</a>
-    <a href="./recorder.html">Recorder</a>
-    <a href="./threads.html">Threads</a>
-    <a href="./performance.html">Performance</a>
-    <a href="./e2e.html">E2E Testing</a>
-    <a href="./contributing.html">Contributing</a>
-    <a href="./updater-keys.html">Updater Keys</a>
-    <a href="./roadmap.html">Roadmap</a>
-    <a href="https://github.com/ABCrimson/Swarm">GitHub</a>
-  </nav>
+<header class="head">
+  <a class="brand" href="./index.html"><img src="./mark.svg" srcset="./mark.svg 1x, ./mark.svg#x1.25 1.25x, ./mark.svg#x1.5 1.5x, ./mark.svg#x1.75 1.75x, ./mark.svg#x2 2x" alt="" width="24" height="24">Swarm</a>
+  <button type="button" popovertarget="pages">Documentation</button>
 </header>
-
-<main id="content" class="page">
-  <div class="doc-layout">
-    <!-- TOC -->
-    <article>
-      <!-- CONTENT -->
-      <footer class="doc-foot">
-        <p><a href="EDIT_URL">Edit This Page On GitHub</a></p>
-        <!-- PAGER -->
-      </footer>
-    </article>
-  </div>
-</main>
-
-<footer class="site-footer">
-  <span>SWARM Orchestrator is released under the <a href="https://github.com/ABCrimson/Swarm/blob/main/LICENSE">MIT License</a>.</span>
-  <span>Generated from <code>docs/</code> by <code>scripts/build-site.ts</code>.</span>
+<nav class="rail" id="pages" popover aria-label="Documentation">
+  <h2>Using It</h2>
+  <ul>
+    <li><a href="./threads.html">Threads</a></li>
+    <li><a href="./recorder.html">The Flight Recorder</a></li>
+    <li><a href="./daemon.html">The swarmd Daemon</a></li>
+  </ul>
+  <h2>How It Works</h2>
+  <ul>
+    <li><a href="./architecture.html">Architecture</a></li>
+    <li><a href="./api.html">API Reference</a></li>
+    <li><a href="./performance.html">Performance Architecture</a></li>
+  </ul>
+  <h2>Working On It</h2>
+  <ul>
+    <li><a href="./contributing.html">Contributing</a></li>
+    <li><a href="./e2e.html">End-to-End Testing</a></li>
+    <li><a href="./updater-keys.html">Updater Keys</a></li>
+    <li><a href="./roadmap.html">Roadmap</a></li>
+  </ul>
+  <h2>Project</h2>
+  <ul>
+    <li><a href="https://github.com/ABCrimson/Swarm/blob/main/CHANGELOG.md">Changelog</a></li>
+    <li><a href="https://github.com/ABCrimson/Swarm">GitHub</a></li>
+  </ul>
+</nav>
+<main id="content" class="thread">
+<article>
+<!-- CONTENT -->
+<footer class="doc-foot">
+<!-- PAGER -->
+<p class="edit"><a href="EDIT_URL">Edit This Page On GitHub</a></p>
+<p class="to-all"><button type="button" popovertarget="pages">All Pages</button></p>
 </footer>
-<p id="copy-status" class="sr-only" role="status" aria-live="polite"></p>
+</article>
+</main>
 </body>
 </html>

@@ -18,7 +18,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read, Write};
-use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
+use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -27,6 +27,8 @@ use parking_lot::Mutex;
 use tokio::sync::mpsc;
 
 use crate::error::AppError;
+
+pub use super::tree_kill::TreeChild;
 
 /// Hard cap on a single NDJSON line's buffered size before its
 /// terminating `\n` arrives.
@@ -94,13 +96,6 @@ impl StderrTail {
 /// framer's partial line (at most [`MAX_LINE_BYTES`] plus one read
 /// between them), and the OS pipe buffer.
 const CHANNEL_CAPACITY: usize = 4096;
-
-/// Windows `CREATE_NO_WINDOW` process-creation flag: the child gets no
-/// console window. Without it a console-subsystem child (`claude`,
-/// `codex`, `node`) of the windowless release build of the desktop app
-/// opens a visible console window of its own.
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Incremental NDJSON line framer.
 ///
@@ -224,7 +219,7 @@ pub struct PipedHandle {
     /// handle is taken apart) ends it with its tree; a bare `kill` ends
     /// only the child, which on Windows can be the `cmd.exe` running a
     /// `.cmd` shim.
-    pub child: Child,
+    pub child: TreeChild,
     /// Complete NDJSON lines framed from the child's stdout, in order.
     /// Bounded: a slow consumer backs the stream up, nothing is dropped.
     /// Closes once stdout reaches end of stream: the child and every
@@ -270,16 +265,15 @@ const EXIT_POLL: Duration = Duration::from_millis(20);
 /// A zero `grace` is a forced stop: `sequence` is skipped, the tree is
 /// killed first and stdin closed after it, so a provider that exits
 /// cleanly at stdin EOF cannot end its work on its own before the kill
-/// lands (on Windows `taskkill` takes milliseconds to start, and a
-/// provider's EOF exit can take less).
+/// lands.
 ///
 /// `try_wait` comes before each step, and nothing is signalled once the
 /// child has exited (its pid may already be reused); `close_stdin` runs
 /// either way. The child is left for the caller to reap: `wait` returns
-/// at once after this. Blocks for up to `grace` plus, on Windows, the run
-/// of `taskkill`: call it on the blocking pool.
+/// at once after this. Blocks for up to `grace`: call it on the blocking
+/// pool.
 pub fn stop_tree(
-    child: &mut Child,
+    child: &mut TreeChild,
     close_stdin: impl FnOnce(),
     sequence: ExitSequence,
     grace: Duration,
@@ -308,31 +302,30 @@ pub fn stop_tree(
     super::tree_kill::kill(child);
 }
 
-/// [`stop_tree`] with [`ExitSequence::CloseStdinThenWait`], for a provider that
-/// can exit cleanly and leave a process of its own running: Codex does so with
-/// the `git clone` of its plugin catalog, which writes on in the provider's
-/// home and holds its stdout. That process is ended too. Two get away: on
-/// Windows one whose parent came and went between two looks, some 40 ms apart,
-/// and on Unix one that left the child's process group. The child is left for
-/// the caller to reap. Blocks as `stop_tree` does, and on Windows for one more
-/// `taskkill` when something was left.
+/// [`stop_tree`] with [`ExitSequence::CloseStdinThenWait`] that also ends what
+/// a provider leaves running when it exits by itself: a command that it put
+/// behind, or the `git clone` of Codex's plugin catalog, which writes on in the
+/// home that a kill deletes. On Windows an editor or a server that a command
+/// detached is among them, so there it is for a kill and for work that still
+/// runs. That such a program holds the provider's stdout tells it from nothing:
+/// what a CLI written in Rust starts through Git Bash inherits that handle. The
+/// child is left for the caller to reap. Blocks as `stop_tree` does.
 pub(crate) fn stop_tree_and_leftovers(
-    child: &mut Child,
+    child: &mut TreeChild,
     close_stdin: impl FnOnce(),
     grace: Duration,
 ) {
-    let mut tree = super::tree_kill::Tree::of(child);
     if grace.is_zero() {
-        tree.end(child);
+        child.end_tree();
         close_stdin();
         return;
     }
     close_stdin();
     let deadline = Instant::now() + grace;
-    while !tree.has_exited(child) && Instant::now() < deadline {
+    while !child.has_exited() && Instant::now() < deadline {
         std::thread::sleep(EXIT_POLL);
     }
-    tree.end(child);
+    child.end_tree();
 }
 
 impl PipedHandle {
@@ -382,7 +375,7 @@ impl PipedHandle {
 /// `args` is an argument vector, never a shell string. The child
 /// inherits the process environment plus `env`, and starts in `cwd`
 /// (the current directory when empty). On Windows it gets no console
-/// window; on Unix it leads its own process group, so
+/// window. It is started with a tree of its own (`worker::tree_kill`), so
 /// [`PipedHandle::stop`] reaches everything it starts.
 ///
 /// Only the program, the working directory and the argument and
@@ -413,11 +406,8 @@ pub fn spawn_piped(
     if !cwd.is_empty() {
         cmd.current_dir(cwd);
     }
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut cmd, CREATE_NO_WINDOW);
-    super::tree_kill::lead_own_group(&mut cmd);
 
-    let mut child = cmd.spawn().context("failed to spawn piped child process")?;
+    let mut child = super::tree_kill::spawn(cmd).context("failed to spawn piped child process")?;
     let pid = child.id();
 
     let Readers {
@@ -428,7 +418,7 @@ pub fn spawn_piped(
     } = match start_readers(&mut child, pid) {
         Ok(readers) => readers,
         Err(e) => {
-            let _ = child.kill();
+            super::tree_kill::kill(&mut child);
             let _ = child.wait();
             return Err(e);
         }
@@ -455,18 +445,15 @@ struct Readers {
 }
 
 /// Takes the child's stdio and starts both reader threads.
-fn start_readers(child: &mut Child, pid: u32) -> anyhow::Result<Readers> {
+fn start_readers(child: &mut TreeChild, pid: u32) -> anyhow::Result<Readers> {
     let stdin = child
-        .stdin
-        .take()
+        .take_stdin()
         .context("failed to capture child stdin")?;
     let stdout = child
-        .stdout
-        .take()
+        .take_stdout()
         .context("failed to capture child stdout")?;
     let stderr = child
-        .stderr
-        .take()
+        .take_stderr()
         .context("failed to capture child stderr")?;
     let stderr_tail = Arc::new(StderrTail {
         bytes: Mutex::new(VecDeque::with_capacity(STDERR_TAIL_CAP)),
@@ -747,7 +734,7 @@ mod tests {
     /// Reaps `child`, then waits (up to 10 s) for the `piped-err-<pid>`
     /// thread to reach end of stream, which it reaches at its own pace
     /// after the child exits, and returns the final tail.
-    async fn final_stderr_tail(mut child: Child, tail: &StderrTail) -> Vec<u8> {
+    async fn final_stderr_tail(mut child: TreeChild, tail: &StderrTail) -> Vec<u8> {
         tokio::task::spawn_blocking(move || child.wait())
             .await
             .expect("the reap task ends")

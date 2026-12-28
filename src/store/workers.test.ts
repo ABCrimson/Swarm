@@ -360,6 +360,57 @@ describe("WorkerStore", () => {
       expect(useWorkerStore.getState().workers.get(worker.id)?.output).toBe("hi");
     });
 
+    it("knows where each kept output came from, and forgets what left the buffer", () => {
+      const worker = createWorker();
+      const { addWorker, appendOutput } = useWorkerStore.getState();
+      const chunks = () => useWorkerStore.getState().workers.get(worker.id)?.outputChunks;
+      addWorker(worker);
+      appendOutput(worker.id, "nobody said where");
+      expect(chunks()).toBeUndefined();
+
+      appendOutput(worker.id, "ab", 4);
+      appendOutput(worker.id, "c", 9);
+      expect(chunks()).toEqual([
+        { seq: 4, start: 17, end: 19 },
+        { seq: 9, start: 19, end: 20 },
+      ]);
+
+      // Room for all but the first 20 code units: both are gone, and the cut one stays.
+      appendOutput(worker.id, "x".repeat(10), 12);
+      appendOutput(worker.id, "y".repeat(OUTPUT_BUFFER_CHARS - 5), 15);
+      expect(chunks()).toEqual([
+        { seq: 12, start: 20, end: 30 },
+        { seq: 15, start: 30, end: 30 + OUTPUT_BUFFER_CHARS - 5 },
+      ]);
+
+      // Output without a place still pushes older output out.
+      appendOutput(worker.id, "z".repeat(OUTPUT_BUFFER_CHARS));
+      expect(chunks()).toEqual([]);
+    });
+
+    it("remembers as many as the kept text has, however small they are", () => {
+      const letter = (seq: number) => ({ seq, start: seq - 1, end: seq });
+      const full = OUTPUT_BUFFER_CHARS;
+      const worker: Worker = {
+        ...createWorker(),
+        output: "x".repeat(full),
+        outputReceived: full,
+        outputChunks: Array.from({ length: full }, (_, at) => letter(at + 1)),
+      };
+      const { addWorker, appendOutput } = useWorkerStore.getState();
+      addWorker(worker);
+      for (let seq = full + 1; seq <= full + 3; seq += 1) {
+        appendOutput(worker.id, "x", seq);
+        // Nothing arrived, so nothing was asked.
+        appendOutput(worker.id, "", seq);
+      }
+
+      const chunks = useWorkerStore.getState().workers.get(worker.id)?.outputChunks;
+      expect(chunks).toHaveLength(full);
+      expect(chunks?.at(0)).toEqual(letter(4));
+      expect(chunks?.at(-1)).toEqual(letter(full + 3));
+    });
+
     it("does nothing for a non-existent worker", () => {
       useWorkerStore.getState().appendOutput("non-existent", "data");
 

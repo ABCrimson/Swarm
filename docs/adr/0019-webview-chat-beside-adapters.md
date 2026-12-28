@@ -5,7 +5,7 @@
 
 ## Context
 
-SWARM first had a Rust-side Anthropic Messages API client with an SSE parser and a priority queue
+Swarm first had a Rust-side Anthropic Messages API client with an SSE parser and a priority queue
 (`ai/client.rs`, `ai/stream.rs`, `ai/queue.rs`, an `ai_request` command). The shipped chat never used
 it: it called the Anthropic SDK from the webview. The multi-provider rework then needed a different
 Rust capability, driving provider CLIs, so keeping a second Rust path to the same API was dead weight

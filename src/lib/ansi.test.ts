@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { openEscapeSequence, stripAnsi } from "#lib/ansi";
+import { computed } from "#test/quick";
 
 describe("stripAnsi", () => {
   it("removes SGR colour codes", () => {
@@ -143,7 +144,7 @@ describe("stripAnsi", () => {
 
   it("strips 1 MB sequences in linear time", () => {
     const body = "a".repeat(1_000_000);
-    const start = performance.now();
+    const start = computed();
     expect(stripAnsi(`x\u001b]0;${body}`)).toBe("x");
     expect(stripAnsi(`x\u001bP${body}`)).toBe("x");
     expect(stripAnsi(`x\u001b[${"1;".repeat(500_000)}`)).toBe("x");
@@ -153,7 +154,7 @@ describe("stripAnsi", () => {
     expect(stripAnsi(`x${"\u001b\n".repeat(500_000)}`)).toBe(`x${"\n".repeat(500_000)}`);
     // A linear scan takes a few hundred milliseconds, and about three times that under coverage on a
     // shared CI runner; a quadratic one walks on the order of 10^11 code units and takes minutes.
-    expect(performance.now() - start).toBeLessThan(5000);
+    expect(computed() - start).toBeLessThan(5000);
   });
 });
 

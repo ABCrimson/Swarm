@@ -1,0 +1,12 @@
+# A command runs in a shell, and its item is open, when the turn it began in has
+# ended and Codex, whose stdin closed, exits.
+#DIRECTIVE LEAVE_A_COMMAND
+#DIRECTIVE EXPECT_REQUEST initialize
+#DIRECTIVE RESPOND_INITIALIZE
+#DIRECTIVE EXPECT_NOTIFICATION initialized
+#DIRECTIVE EXPECT_REQUEST thread/start
+#DIRECTIVE RESPOND_THREAD_START 019a7c00-0000-7000-8000-000000000001
+#DIRECTIVE EXPECT_REQUEST turn/start
+#DIRECTIVE RESPOND_TURN_START 019a7c00-0000-7000-8000-0000000000ba
+{"method":"item/started","params":{"item":{"type":"commandExecution","id":"cmd-1","pluginId":null,"scriptPath":null,"command":"sleep 600","cwd":"/work","processId":null,"source":"agent","status":"inProgress","commandActions":[],"aggregatedOutput":null,"exitCode":null,"durationMs":null},"threadId":"@THREAD","turnId":"@TURN","startedAtMs":1790201250000}}
+{"method":"turn/completed","params":{"threadId":"@THREAD","turn":{"id":"@TURN","items":[],"itemsView":"notLoaded","status":"completed","error":null,"startedAt":1790201250,"completedAt":1790201252,"durationMs":5}}}

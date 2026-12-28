@@ -42,7 +42,7 @@ use uuid::Uuid;
 
 use super::handle::{PtyChild, WorkerConfig, WorkerHandle, WorkerIsolation, WorkerState};
 use super::pty::{self, Parked, PtySpawn};
-use super::registry::WorkerRegistry;
+use super::registry::{Answers, WorkerRegistry};
 use super::short_id8;
 use crate::error::AppError;
 use crate::events::{
@@ -737,7 +737,7 @@ fn remove_worktree(
             (WorktreeDisposition::Removed, None)
         }
         Ok(RemoveOutcome::Preserved { reason }) => {
-            tracing::info!(%worker_id, %path, %reason, "worktree preserved (dirty); SWARM never force-removes");
+            tracing::info!(%worker_id, %path, %reason, "worktree preserved (dirty); Swarm never force-removes");
             (WorktreeDisposition::PreservedDirty, Some(reason))
         }
         Err(e) => {
@@ -873,6 +873,12 @@ fn stamped_preview(data: &[u8]) -> String {
 /// contains any control other than CR or LF). `provenance` is `Provenance::default()`
 /// for terminal input: its causer is a person, not a worker's turn.
 ///
+/// `answers` names the question of the program that `data` answers. Every
+/// terminal that shows the worker answers it, and a shell reads a second
+/// answer as typed text, so only the first is written
+/// ([`WorkerRegistry::claim_answer`]); a later one is `Ok` without a write or
+/// an event.
+///
 /// # Errors
 ///
 /// - [`AppError::WorkerNotFound`]: no worker has this id.
@@ -886,6 +892,7 @@ pub fn do_worker_input(
     data: &[u8],
     source: InputSource,
     provenance: Provenance,
+    answers: Option<Answers>,
 ) -> Result<(), AppError> {
     let writer = {
         let entry = registry
@@ -902,7 +909,14 @@ pub fn do_worker_input(
             .clone()
             .ok_or_else(|| AppError::Ipc(format!("worker {id} has no PTY writer")))?
     };
-    pty::write_to_pty(writer.lock().as_mut(), data).map_err(|e| AppError::Ipc(format!("{e:#}")))?;
+    {
+        // Claimed under the writer's lock, so answers are written in the order of their questions.
+        let mut writer = writer.lock();
+        if answers.is_some_and(|answers| !registry.claim_answer(&id, answers)) {
+            return Ok(());
+        }
+        pty::write_to_pty(writer.as_mut(), data).map_err(|e| AppError::Ipc(format!("{e:#}")))?;
+    }
 
     let preview = source.is_machine_issued().then(|| stamped_preview(data));
     sink.emit_with(

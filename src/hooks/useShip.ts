@@ -21,12 +21,18 @@
  * the daemon records and replays after a reconnect, say how it ended;
  * `reconcileUnconfirmed` has the rules.
  *
+ * Beside a page that shows the changes (`Shown`) the hook fetches no
+ * preflight: a seal of its own could cover what is on no screen. It sends
+ * the page's seal, branch and head as they were rendered when the button was
+ * pressed, and has the page read again after each attempt. What was typed is
+ * then the thread's draft (`useCompose`), which outlives the view.
+ *
  * @module useShip
  */
 
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useAtomValue } from "jotai";
-import { useEffect, useReducer, useRef } from "react";
+import { useEffect, useEffectEvent, useReducer, useRef } from "react";
 import { toast } from "sonner";
 import { escapeForDisplay } from "#lib/display-escape";
 import { onEvent } from "#lib/event-bus";
@@ -45,9 +51,26 @@ import {
   shipCompareUrl,
   shipContext,
 } from "#lib/tauri";
+import { commitPaths } from "#lib/thread/ship";
 import { isOutcomeUnknown, rpcDeadlineMs } from "#lib/transport";
-import type { ShipContext, ShipError, ShipPreflight, StagingMode } from "#store/types";
+import { useCompose } from "#store/compose";
+import type {
+  CommitOutcome,
+  PushOutcome,
+  ShipContext,
+  ShipError,
+  ShipPreflight,
+  StagingMode,
+} from "#store/types";
 import { selectedModelAtom } from "#store/ui";
+
+/** What the page beside the button shows. */
+export interface Shown {
+  readonly preflight: ShipPreflight | null;
+  readonly mode: StagingMode;
+  /** Reads it again; resolves when the reading ended, also when it failed. */
+  readonly read: () => Promise<void>;
+}
 
 /** Generation status for the optional AI prose section — see `regenerateProse`. */
 export type AiProseState = "idle" | "generating" | "ready" | "failed";
@@ -70,6 +93,10 @@ interface ShipResult {
   readonly commitSha?: string | undefined;
   readonly pushedRef?: string | undefined;
   readonly prUrl?: string | undefined;
+  /** Whether the commit is what was shown; absent when nothing compared them. `false` ends the ship before its push. */
+  readonly asShown?: boolean | undefined;
+  /** The message as git kept it: a hook may have added lines. */
+  readonly message?: string | undefined;
 }
 
 /** Everything the ship flow shows; `shipReducer` is the only thing that changes it. */
@@ -83,6 +110,8 @@ export interface ShipSnapshot {
   readonly progress: readonly ShipProgressRow[];
   readonly error: ShipError | null;
   readonly result: ShipResult | null;
+  /** The ship of the attempt that this state is of; `null` before one, and after `reset` or an attempt that could not be confirmed. */
+  readonly shipId: string | null;
   /**
    * The causal record for this worker's current ship range —
    * `ship_context`'s response, fetched best-effort right after a
@@ -111,6 +140,8 @@ type ShipAction =
     }
   | { readonly type: "modeChanged"; readonly mode: StagingMode }
   | { readonly type: "messageChanged"; readonly message: string }
+  /** A commit holds `message`: the field is empty for the next one, unless it says something else by now. */
+  | { readonly type: "messageSent"; readonly message: string }
   | { readonly type: "contextRequested" }
   | { readonly type: "contextLoaded"; readonly context: ShipContext }
   | { readonly type: "contextFailed" }
@@ -120,7 +151,9 @@ type ShipAction =
   /** The stream was aborted because the flow was hidden or unmounted. */
   | { readonly type: "proseCancelled" }
   | { readonly type: "proseEdited"; readonly prose: string }
-  | { readonly type: "actionStarted" }
+  /** `prose` spoke of commits that are pushed; what was written since stays. */
+  | { readonly type: "proseSent"; readonly prose: string | null }
+  | { readonly type: "actionStarted"; readonly shipId: string }
   | { readonly type: "progressReported"; readonly row: ShipProgressRow }
   | { readonly type: "actionSettled"; readonly result: ShipResult }
   | { readonly type: "actionFailed"; readonly error: ShipError }
@@ -140,6 +173,7 @@ export const INITIAL_SHIP_SNAPSHOT: ShipSnapshot = {
   progress: [],
   error: null,
   result: null,
+  shipId: null,
   context: null,
   contextState: "loading",
   aiProse: null,
@@ -194,6 +228,10 @@ export function shipReducer(snapshot: ShipSnapshot, action: ShipAction): ShipSna
       return { ...snapshot, mode: action.mode };
     case "messageChanged":
       return { ...snapshot, message: action.message };
+    case "messageSent":
+      return action.message === snapshot.message
+        ? { ...snapshot, message: "", seededMessage: "" }
+        : snapshot;
     case "contextRequested":
       return { ...snapshot, context: null, contextState: "loading" };
     case "contextLoaded":
@@ -214,8 +252,19 @@ export function shipReducer(snapshot: ShipSnapshot, action: ShipAction): ShipSna
       return { ...snapshot, aiProseState: "idle", aiProseError: null };
     case "proseEdited":
       return { ...snapshot, aiProse: action.prose };
+    case "proseSent":
+      return action.prose === snapshot.aiProse
+        ? { ...snapshot, aiProse: null, aiProseState: "idle", aiProseError: null }
+        : snapshot;
     case "actionStarted":
-      return { ...snapshot, state: "running", progress: [], error: null, result: null };
+      return {
+        ...snapshot,
+        state: "running",
+        progress: [],
+        error: null,
+        result: null,
+        shipId: action.shipId,
+      };
     case "progressReported":
       return { ...snapshot, progress: [...snapshot.progress, action.row] };
     case "actionSettled":
@@ -236,10 +285,10 @@ export function shipReducer(snapshot: ShipSnapshot, action: ShipAction): ShipSna
 /** What `useShip` returns: the snapshot plus the actions that drive it. */
 export interface UseShipReturn extends ShipSnapshot {
   readonly setMessage: (message: string) => void;
-  /** Changes the staging mode and, when a preview is already showing, refetches preflight for the new mode (B3: the skipped/diffStat preview must be accurate per mode). */
+  /** Changes the staging mode and, when a preview is already showing, refetches preflight for the new mode (B3: the skipped/diffStat preview must be accurate per mode). Beside a page the mode is the page's, and this does nothing. */
   readonly setMode: (mode: StagingMode) => void;
   readonly setAiProse: (prose: string) => void;
-  /** Runs preflight and (on success) seeds `message` with the deterministic template (or regenerates one the user has not edited), moving to `"previewing"`, then loads the causal record. */
+  /** Runs preflight and (on success) seeds `message` with the deterministic template (or regenerates one the user has not edited), moving to `"previewing"`, then loads the causal record. Beside a page it has the page read again. */
   readonly runPreflight: () => Promise<void>;
   /** Refetches the causal record after a failed load. */
   readonly retryContext: () => Promise<void>;
@@ -258,12 +307,18 @@ export interface UseShipReturn extends ShipSnapshot {
  * The ship flow for `workerId`. One hook instance serves one worker for
  * its whole lifetime — `ShipPanel` keys its flow by worker id, so a
  * worker switch remounts it instead of reusing state (and late results)
- * from the previous worker.
+ * from the previous worker. With `shown` the preflight and the mode are
+ * those of the page beside it, here and in what is returned.
  */
-export function useShip(workerId: string): UseShipReturn {
-  const [snapshot, dispatch] = useReducer(shipReducer, INITIAL_SHIP_SNAPSHOT);
+export function useShip(
+  workerId: string,
+  { shown }: { readonly shown?: Shown } = {},
+): UseShipReturn {
+  const hasPage = shown !== undefined;
+  const [snapshot, dispatch] = useReducer(shipReducer, hasPage ? workerId : null, firstSnapshot);
   const selectedModel = useAtomValue(selectedModelAtom);
-  const { state, preflight, message, mode, context, aiProse } = snapshot;
+  const { state, message, seededMessage, context, contextState, aiProse } = snapshot;
+  const { preflight, mode } = shown ?? snapshot;
 
   // One abort signal per visible flow. A worker switch remounts the flow,
   // and a prose stream still running for the old worker could only land
@@ -279,24 +334,73 @@ export function useShip(workerId: string): UseShipReturn {
     return () => controller.abort();
   }, []);
 
+  // For the message alone: what is sent and what is returned is the page's own.
+  const shownPreflight = shown?.preflight ?? null;
+  const shownMode = shown?.mode;
+  useEffect(() => {
+    if (shownMode === undefined) return;
+    dispatch({ type: "modeChanged", mode: shownMode });
+    if (shownPreflight === null) return;
+    dispatch({ type: "preflightRefreshed", preflight: shownPreflight, mode: shownMode });
+  }, [shownPreflight, shownMode]);
+
+  const hasShown = shownPreflight !== null;
+  const loadContext = useEffectEvent(() =>
+    fetchContext(workerId, dispatch, { silent: contextState === "ready" }),
+  );
+  useEffect(() => {
+    if (hasShown) void loadContext();
+  }, [hasShown]);
+
+  // A ship that began in a view that is gone ends in this one: its message was sent.
+  useEffect(() => {
+    if (!hasPage) return;
+    const key = draftKey(workerId);
+    return useCompose.subscribe(({ drafts }, before) => {
+      const was = before.drafts.get(key);
+      if (was !== undefined && !drafts.has(key)) dispatch({ type: "messageSent", message: was });
+    });
+  }, [hasPage, workerId]);
+
   const composedBody =
     context != null && preflight != null
       ? composeShipBody(context, preflight.diffStat, aiProse)
       : null;
-  const draft: ShipDraft = { message, mode, preflight, composedBody };
+  const draft: ShipDraft = { message, mode, preflight, composedBody, aiProse, page: null };
+  const press = (steps: ShipSteps): Promise<void> => {
+    if (shown === undefined) return runAction(workerId, draft, dispatch, steps);
+    const bound = boundTo(shown.preflight);
+    // Without a destination that was shown a push would go to whatever `origin` is by then.
+    const hasGoal = steps === commitOnlySteps || shown.preflight?.remote != null;
+    // The button waits then (`whyNot`): this is the second lock.
+    if (bound === null || !hasGoal) return Promise.resolve();
+    const page = { ...bound, field: message, read: shown.read };
+    const sent = messageOf(message, shown);
+    return runAction(workerId, { ...draft, message: sent, page }, dispatch, steps);
+  };
 
   return {
     ...snapshot,
+    preflight,
+    mode,
     composedBody,
-    setMessage: (next) => dispatch({ type: "messageChanged", message: next }),
+    setMessage: (next) => {
+      dispatch({ type: "messageChanged", message: next });
+      if (!hasPage) return;
+      // A message that was made is made again, and a blank one too.
+      const isTyped = next !== seededMessage && next.trim() !== "";
+      useCompose.getState().setDraft(draftKey(workerId), isTyped ? next : "");
+    },
     setMode: (next) => {
+      if (hasPage) return;
       dispatch({ type: "modeChanged", mode: next });
       if (state === "previewing" || state === "failed") {
         void refreshPreflight(workerId, next, dispatch);
       }
     },
     setAiProse: (prose) => dispatch({ type: "proseEdited", prose }),
-    runPreflight: () => loadPreflight(workerId, mode, dispatch),
+    runPreflight: () =>
+      shown === undefined ? loadPreflight(workerId, mode, dispatch) : shown.read(),
     retryContext: () => fetchContext(workerId, dispatch),
     regenerateProse: () =>
       context != null && preflight != null
@@ -312,11 +416,63 @@ export function useShip(workerId: string): UseShipReturn {
             flowSignal.current ?? undefined,
           )
         : Promise.resolve(),
-    commitOnly: () => runAction(workerId, draft, dispatch, commitOnlySteps),
-    commitAndPush: () => runAction(workerId, draft, dispatch, commitAndPushSteps),
-    commitPushAndOpenCompare: () => runAction(workerId, draft, dispatch, commitPushAndCompareSteps),
+    commitOnly: () => press(commitOnlySteps),
+    commitAndPush: () => press(commitAndPushSteps),
+    commitPushAndOpenCompare: () => press(commitPushAndCompareSteps),
     reset: () => dispatch({ type: "reset" }),
   };
+}
+
+// ── The page beside the button ───────────────────────────────────────
+
+const draftKey = (workerId: string): `ship:${string}` => `ship:${workerId}`;
+
+/** What the flow begins with. Beside a page (`drafted`, its worker) it is what was typed there before; nothing seeded it, so `reseed` leaves it alone. */
+function firstSnapshot(drafted: string | null): ShipSnapshot {
+  if (drafted === null) return INITIAL_SHIP_SNAPSHOT;
+  const message = useCompose.getState().drafts.get(draftKey(drafted)) ?? "";
+  return { ...INITIAL_SHIP_SNAPSHOT, message };
+}
+
+/** The content, the branch and the commit that the page showed; nothing else may be sent. */
+interface Bound {
+  readonly seal: string;
+  readonly branch: string;
+  readonly headSha: string;
+  /** The messages of the commits that waited. */
+  readonly waiting: readonly string[];
+}
+
+/** What a ship of `preflight` is bound to; `null` when a part of it is missing. */
+function boundTo(preflight: ShipPreflight | null): Bound | null {
+  const { seal, branch, headSha, unpushed = [] } = preflight ?? {};
+  if (!seal || !branch || !headSha) return null;
+  return { seal, branch, headSha, waiting: unpushed.map(({ message }) => message) };
+}
+
+/** The message of the ship: with nothing to commit the page has no field, and the newest commit that waits says it. */
+function messageOf(message: string, { preflight, mode }: Shown): string {
+  if (preflight === null || commitPaths(preflight, mode).length > 0) return message;
+  return preflight.unpushed?.[0]?.message ?? message;
+}
+
+/**
+ * Empties the field of what a ship that ended has sent: its commit holds it, or
+ * a commit that waited does (git adds trailers behind it). Words typed since the
+ * press are for the next one. The draft is cleared here and not by the reducer,
+ * whose view may be gone.
+ */
+function dropSent(
+  workerId: string,
+  message: string,
+  { field, waiting }: ShipPage,
+  dispatch: ShipDispatch,
+): void {
+  const isHeld = (text: string): boolean => `${text}\n`.startsWith(`${field.trim()}\n`);
+  if (field !== message && !waiting.some(isHeld)) return;
+  const { drafts, setDraft } = useCompose.getState();
+  if (drafts.get(draftKey(workerId)) === field) setDraft(draftKey(workerId), "");
+  dispatch({ type: "messageSent", message: field });
 }
 
 // ── Async steps (module level: no `try` inside the hook) ─────────────
@@ -327,6 +483,15 @@ interface ShipDraft {
   readonly mode: StagingMode;
   readonly preflight: ShipPreflight | null;
   readonly composedBody: string | null;
+  readonly aiProse: string | null;
+  /** The page that shows it; `null` without one. */
+  readonly page: ShipPage | null;
+}
+
+/** The page that a ship was pressed beside, and what of it the ship is bound to. */
+interface ShipPage extends Bound, Pick<Shown, "read"> {
+  /** What stood in the message field. */
+  readonly field: string;
 }
 
 /** One action's git steps for one `shipId`; resolves once the backend's `ship_settled` receipt has been recorded in `attempt`. */
@@ -522,6 +687,10 @@ async function generateProse(
  * the mounted flow: a panel remounted mid-attempt starts idle again and
  * its ship requests are dropped (with the info toast) until the
  * attempt ends.
+ *
+ * Beside a page there is nothing of the hook's own to refresh: however the
+ * attempt ended, the page reads again before the guard is released. This also
+ * works after the view was left, since nothing in it asks the component.
  */
 async function runAction(
   workerId: string,
@@ -536,15 +705,20 @@ async function runAction(
   inFlightWorkers.add(workerId);
 
   const shipId = crypto.randomUUID();
-  dispatch({ type: "actionStarted" });
+  dispatch({ type: "actionStarted", shipId });
   const attempt: ShipAttempt = { recorder: recordShip(workerId, shipId, dispatch), known: {} };
 
+  const { page } = draft;
   let prUrl: string | undefined;
   try {
     const outcome = await carryOut(workerId, shipId, draft, dispatch, steps, attempt);
     if (outcome.kind === "settled") {
       dispatch({ type: "actionSettled", result: outcome.result });
       prUrl = outcome.result.prUrl;
+      if (page !== null) dropSent(workerId, draft.message, page, dispatch);
+      if (page !== null && outcome.result.pushedRef !== undefined) {
+        dispatch({ type: "proseSent", prose: draft.aiProse });
+      }
     } else {
       if (outcome.kind === "failed") dispatch({ type: "actionFailed", error: outcome.error });
       if (outcome.kind === "interrupted") {
@@ -554,12 +728,20 @@ async function runAction(
         // until a current preview has loaded.
         dispatch({ type: "actionInterrupted" });
         toast.warning(outcome.notice);
-      } else {
+      } else if (page === null) {
         await Promise.all([
           refreshPreflight(workerId, draft.mode, dispatch, { quiet: true }),
           fetchContext(workerId, dispatch, { silent: true }),
         ]);
       }
+    }
+    if (page !== null) {
+      awaitingConfirmation.delete(workerId);
+      await Promise.all([
+        page.read(),
+        fetchContext(workerId, dispatch, { silent: true }),
+        openComparePage(prUrl),
+      ]);
     }
   } finally {
     attempt.recorder.dispose();
@@ -567,21 +749,26 @@ async function runAction(
     inFlightWorkers.delete(workerId);
   }
 
-  // The ship itself already succeeded; an opener failure (no default
-  // browser, a URL outside the opener capability's scope) is a warning,
-  // never a reason to flip the flow back to "failed". Only the desktop
-  // shell has an opener bridge, so the flow auto-opens the compare page
-  // only there; in the browser build nothing opens on its own, and the
-  // receipt's Open Compare Page button opens a tab (`ShipPanel`'s
-  // `openComparePage`, `window.open`).
-  if (prUrl != null && isTauri()) {
-    try {
-      await openUrl(prUrl);
-    } catch (err) {
-      toast.warning(
-        `Shipped, But Could Not Open The Compare Page: ${escapeForDisplay(errorMessage(err))}`,
-      );
-    }
+  if (page === null) await openComparePage(prUrl);
+}
+
+/**
+ * Opens the compare page of a ship that made one. The ship itself already
+ * succeeded; an opener failure (no default browser, a URL outside the opener
+ * capability's scope) is a warning, never a reason to flip the flow back to
+ * "failed". Only the desktop shell has an opener bridge, so the flow
+ * auto-opens the compare page only there; in the browser build nothing opens
+ * on its own, and the receipt's Open Compare Page button opens a tab
+ * (`ShipPanel`'s `openComparePage`, `window.open`).
+ */
+async function openComparePage(prUrl: string | undefined): Promise<void> {
+  if (prUrl === undefined || !isTauri()) return;
+  try {
+    await openUrl(prUrl);
+  } catch (err) {
+    toast.warning(
+      `Shipped, But Could Not Open The Compare Page: ${escapeForDisplay(errorMessage(err))}`,
+    );
   }
 }
 
@@ -721,6 +908,7 @@ async function reconcileUnconfirmed(
   return {
     kind: "settled",
     result: {
+      ...known,
       commitSha: fill(receipt.commitSha, known.commitSha),
       pushedRef: fill(receipt.pushedRef, known.pushedRef),
       prUrl: fill(receipt.prUrl, known.prUrl),
@@ -728,68 +916,106 @@ async function reconcileUnconfirmed(
   };
 }
 
+/** What a commit says of itself, for `known` and the result. */
+const committed = ({ sha, asShown, message }: CommitOutcome): ShipResult => ({
+  commitSha: sha,
+  ...(typeof asShown === "boolean" && { asShown }),
+  ...(typeof message === "string" && { message }),
+});
+
+/** Commits the draft, bound to the page's seal when there is a page. */
+function stageCommit(
+  workerId: string,
+  shipId: string,
+  { message, mode, page }: ShipDraft,
+  finalStep: boolean,
+): Promise<CommitOutcome> {
+  return page === null
+    ? gitStageCommit(workerId, shipId, message, mode, finalStep)
+    : gitStageCommit(workerId, shipId, message, mode, finalStep, page.seal);
+}
+
+/** Pushes the branch, bound to the page's branch and to `commitSha` when there is a page. */
+function push(
+  workerId: string,
+  shipId: string,
+  { preflight, page }: ShipDraft,
+  finalStep: boolean,
+  commitSha: string | undefined,
+): Promise<PushOutcome> {
+  return page === null
+    ? gitPush(workerId, shipId, finalStep, preflight?.remote)
+    : gitPush(workerId, shipId, finalStep, preflight?.remote, {
+        branch: page.branch,
+        // Nothing was left to commit: what waits is the head that was shown.
+        sha: commitSha ?? page.headSha,
+      });
+}
+
 /** "Commit Only": stage + commit as the final step, awaiting its own receipt. */
 async function commitOnlySteps(
   workerId: string,
   shipId: string,
-  { message, mode }: ShipDraft,
+  draft: ShipDraft,
   { recorder, known }: ShipAttempt,
 ): Promise<ShipResult> {
-  const commit = await gitStageCommit(workerId, shipId, message, mode, true);
-  known.commitSha = commit.sha;
+  Object.assign(known, committed(await stageCommit(workerId, shipId, draft, true)));
   await requireReceipt(recorder, "git_stage_commit");
-  return { commitSha: commit.sha };
+  return { ...known };
 }
 
-/** "Commit + Push": commit (or recover from B2's nothing-to-commit), then push as the final step. */
+/**
+ * Commits (or recovers from B2's nothing-to-commit) and pushes, into `known`.
+ * `false` when it stopped between the two: the commit is not what was shown (a
+ * hook changed it), so somebody has to read it before it leaves. No receipt is
+ * written then, and the log says that the ship stopped there.
+ */
+async function commitThenPush(
+  workerId: string,
+  shipId: string,
+  draft: ShipDraft,
+  known: ShipAttempt["known"],
+  finalStep: boolean,
+): Promise<boolean> {
+  const commit = await stageOrRecoverFromNothingToCommit(workerId, shipId, draft);
+  if (commit !== null) Object.assign(known, committed(commit));
+  if (known.asShown === false) return false;
+  const { sha, pushedRef } = await push(workerId, shipId, draft, finalStep, commit?.sha);
+  known.commitSha ??= sha;
+  known.pushedRef = pushedRef;
+  return true;
+}
+
+/** "Commit + Push": the push is the final step. */
 async function commitAndPushSteps(
   workerId: string,
   shipId: string,
-  { message, mode, preflight }: ShipDraft,
+  draft: ShipDraft,
   { recorder, known }: ShipAttempt,
 ): Promise<ShipResult> {
-  const commitSha = await stageOrRecoverFromNothingToCommit(
-    workerId,
-    shipId,
-    message,
-    mode,
-    preflight,
-  );
-  known.commitSha = commitSha ?? undefined;
-  const push = await gitPush(workerId, shipId, true, preflight?.remote);
-  known.commitSha = commitSha ?? push.sha;
-  known.pushedRef = push.pushedRef;
-  await requireReceipt(recorder, "git_push");
-  return { commitSha: commitSha ?? push.sha, pushedRef: push.pushedRef };
+  if (await commitThenPush(workerId, shipId, draft, known, true)) {
+    await requireReceipt(recorder, "git_push");
+  }
+  return { ...known };
 }
 
 /** "Commit + Push + Open Compare Page": as above, then the compare URL as the final step (`runAction` opens it in the desktop shell; the browser build's receipt button does). */
 async function commitPushAndCompareSteps(
   workerId: string,
   shipId: string,
-  { message, mode, preflight, composedBody }: ShipDraft,
+  draft: ShipDraft,
   { recorder, known }: ShipAttempt,
 ): Promise<ShipResult> {
-  const commitSha = await stageOrRecoverFromNothingToCommit(
-    workerId,
-    shipId,
-    message,
-    mode,
-    preflight,
-  );
-  known.commitSha = commitSha ?? undefined;
-  const push = await gitPush(workerId, shipId, false, preflight?.remote);
-  known.commitSha = commitSha ?? push.sha;
-  known.pushedRef = push.pushedRef;
+  if (!(await commitThenPush(workerId, shipId, draft, known, false))) return { ...known };
+  const { message, composedBody } = draft;
   const [title = message, ...bodyLines] = message.split("\n");
   // The compare body is the composed causal body (deterministic Causal
   // Record + optional AI prose) when it has loaded, else the commit
   // message's own trailing lines — shipping never waits on the record.
   const body = composedBody ?? bodyLines.join("\n").trim();
-  const prUrl = await shipCompareUrl(workerId, shipId, title, body);
-  known.prUrl = prUrl;
+  known.prUrl = await shipCompareUrl(workerId, shipId, title, body);
   await requireReceipt(recorder, "ship_compare_url");
-  return { commitSha: commitSha ?? push.sha, pushedRef: push.pushedRef, prUrl };
+  return { ...known };
 }
 
 /**
@@ -807,15 +1033,12 @@ async function commitPushAndCompareSteps(
 async function stageOrRecoverFromNothingToCommit(
   workerId: string,
   shipId: string,
-  message: string,
-  mode: StagingMode,
-  preflight: ShipPreflight | null,
-): Promise<string | null> {
+  draft: ShipDraft,
+): Promise<CommitOutcome | null> {
   try {
-    const commit = await gitStageCommit(workerId, shipId, message, mode, false);
-    return commit.sha;
+    return await stageCommit(workerId, shipId, draft, false);
   } catch (err) {
-    if (toShipError(err).kind === "nothingToCommit" && (preflight?.ahead ?? 0) > 0) {
+    if (toShipError(err).kind === "nothingToCommit" && (draft.preflight?.ahead ?? 0) > 0) {
       return null;
     }
     throw err;
@@ -851,11 +1074,7 @@ const COMMAND_STEPS = new Map<string, readonly string[]>([
 interface ShipAttempt {
   readonly recorder: ShipRecorder;
   /** What the flow has learned so far, to fill what a receipt leaves out. */
-  readonly known: {
-    commitSha?: string | undefined;
-    pushedRef?: string | undefined;
-    prUrl?: string | undefined;
-  };
+  readonly known: { -readonly [K in keyof ShipResult]: ShipResult[K] };
 }
 
 /** The recorder of one ship attempt, from {@link recordShip}. */

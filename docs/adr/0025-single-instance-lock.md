@@ -22,7 +22,7 @@ action, before the event log is opened; whichever process starts second refuses 
   file description, which every child forked while the lock is held (a PTY, git or agent CLI process)
   shares until its exec closes the close-on-exec copy.
 - `daemon.lock.json` is informational (pid, which shell, bind address, start time), rewritten after
-  every acquire. A losing contender reads it to name who holds the directory ("SWARM Is Already
+  every acquire. A losing contender reads it to name who holds the directory ("Swarm Is Already
   Running …"), best effort; it is never consulted to decide whether the lock is held.
 
 ## Consequences

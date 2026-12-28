@@ -1,6 +1,6 @@
 # Architecture
 
-> The current-state reference for SWARM Orchestrator: how the system is put together **at this
+> The current-state reference for Swarm: how the system is put together **at this
 > commit**. Why it is shaped this way, and what each part replaced, is in the decision records under
 > [`docs/adr/`](adr/README.md); links below point at them. Wire contracts (command arguments, event
 > payloads, `swarmd` frames) are in [api.md](api.md), the operator guide for the daemon is in
@@ -42,7 +42,7 @@
 
 ## System overview
 
-SWARM Orchestrator supervises many coding agents at once. A **worker** is a shell on a real
+Swarm supervises many coding agents at once. A **worker** is a shell on a real
 pseudo-terminal, optionally given its own git worktree, optionally driving a provider agent (Claude
 Code or Codex) over a structured protocol. Everything that happens is an **event** on one ordered
 stream backed by a SQLite log, which the UI renders, a PR body cites, and a headless daemon replays to
@@ -52,19 +52,19 @@ It is a Tauri 3 desktop app (alpha, `tauri-runtime-wry`) with a React 19 fronten
 core also runs headless as `swarmd`:
 
 ```text
-   ┌─────────────────────────── React 19 frontend (src/) ───────────────────────────┐
+   ┌─────────────────────────── React 19 frontend (src/) ────────────────────────────┐
    │  pages · components · hooks · Zustand/Jotai stores · event bus · WebGPU canvas  │
-   └───────────────┬───────────────────────────────────────────────┬─────────────────┘
-        Tauri IPC  │ invoke() / listen("swarm://events")           │ WebSocket /ws  (pnpm build:web)
-   ┌───────────────┴──────────────┐                 ┌──────────────┴───────────────┐
-   │ swarm-desktop  (src-tauri/)  │                 │ swarmd  (crates/swarmd)      │
-   │ forwarders · plugins · window│                 │ auth · replay · rpc · UI dir │
-   └───────────────┬──────────────┘                 └──────────────┬───────────────┘
-                   └──────────────────┬───────────────────────────┘
-                     ┌────────────────┴────────────────┐
-                     │ swarm-core  (crates/swarm-core) │  Tauri-free
-                     │ Runtime · Registry · engine · … │
-                     └─────────────────────────────────┘
+   └───────────────┬────────────────────────────────┬────────────────────────────────┘
+        Tauri IPC  │ invoke() / listen()            │ WebSocket /ws  (pnpm build:web)
+   ┌───────────────┴───────────────┐ ┌──────────────┴───────────────┐
+   │ swarm-desktop  (src-tauri/)   │ │ swarmd  (crates/swarmd)      │
+   │ forwarders · plugins · window │ │ auth · replay · rpc · UI dir │
+   └───────────────┬───────────────┘ └──────────────┬───────────────┘
+                   └────────────────┬───────────────┘
+                   ┌────────────────┴────────────────┐
+                   │ swarm-core  (crates/swarm-core) │  Tauri-free
+                   │ Runtime · Registry · engine · … │
+                   └─────────────────────────────────┘
 ```
 
 Principles that hold throughout:
@@ -89,9 +89,9 @@ Principles that hold throughout:
 | `crates/swarmd/` | The headless daemon: `auth`, `cli`, `exposure` (the plaintext exposure gate), `ws`, `serve_ui`, `stall` (the HTTP write-stall watch), and per-user service units in `service/`. |
 | `src-tauri/` | `swarm-desktop`, the Tauri shell: `lib.rs`, `startup.rs`, `lifecycle.rs`, `message_box.rs`, `quit_guard.rs`, `attention.rs`, `dialog_grants.rs`, `build.rs` (ACL manifest), `commands/{mod,native,command_list}.rs`, the test-only contract checks `capability_contract.rs`, `config_contract.rs` and `frontend_contract.rs`, `capabilities/default.json`, `tauri.conf.json`. |
 | `src/` | The frontend. `boot.ts` → `main.tsx` → `App.tsx`; `components/`, `hooks/`, `lib/`, `store/`, `pages/`, `workers/elk.worker.ts`, `styles/`, `test/`. |
-| `e2e/` | Playwright specs against the web build; no Tauri backend (the transcript, recorder, thread and rail specs stand one in at the IPC boundary, `e2e/tauri-ipc.ts`), and `serve-ui.spec.ts`, `thread.serve-ui.spec.ts` and `thread-history.serve-ui.spec.ts` drive the `--mode web` bundle against a stand-in for the `swarmd` socket (`e2e/swarmd-ws.ts`). Chromium by default locally, WebKit and Firefox as opt-in projects; CI runs the Chromium and WebKit projects with `--shuffle` ([e2e.md](e2e.md)). |
+| `e2e/` | Playwright specs against the web build; no Tauri backend (the transcript, recorder, thread and rail specs stand one in at the IPC boundary, `e2e/tauri-ipc.ts`), and `serve-ui.spec.ts`, `thread.serve-ui.spec.ts` and `thread-history.serve-ui.spec.ts` drive the `--mode web` bundle against a stand-in for the `swarmd` socket (`e2e/swarmd-ws.ts`). `pictures.ts` (`pnpm pictures`) takes the site's pictures of the app the same way. Chromium by default locally, WebKit and Firefox as opt-in projects; CI runs the Chromium and WebKit projects with `--shuffle` ([e2e.md](e2e.md)). |
 | `biome-plugins/` | The raw-OKLCH GritQL plugins, their fixtures and `check-raw-oklch.ts` (`pnpm check:raw-oklch`). |
-| `scripts/`, `site/` | The React Compiler gate (`check-react-compiler.ts`), the first screen's weight gate (`check-first-screen.ts`), `sync-reference-repos.ts` (pinned upstream sources into the gitignored `.repos/`) and the documentation site build. |
+| `scripts/`, `site/` | The React Compiler gate (`check-react-compiler.ts`), the first screen's weight gate (`check-first-screen.ts`), the mark's files (`make-mark.ts`, `pnpm mark`), `sync-reference-repos.ts` (pinned upstream sources into the gitignored `.repos/`) and the documentation site build. |
 | `docs/` | This file, [api.md](api.md), [daemon.md](daemon.md), [adr/](adr/README.md), and the rest. |
 
 The Rust workspace (`Cargo.toml`, `Cargo.lock`, `clippy.toml`, `deny.toml`, `rust-toolchain.toml`) is
@@ -110,7 +110,7 @@ at the repository root; run cargo from there. The frontend uses Node subpath imp
 | `runtime` | `Runtime::start` / `shutdown`: the one constructor both shells call. |
 | `commands` | The command `Registry`, `RemotePolicy`, and one handler module per area. |
 | `events`, `orchestration` | The `SwarmEvent` enum and `EventSink`; the single-writer `OrchestrationEngine` and its SQLite `EventLog`. |
-| `worker` | `handle` (config, state), `lifecycle` (spawn, pause, resume, resize, input, kill), `pty`, `proc` (piped children and the NDJSON framer), `tree_kill` (process-tree termination), `registry`. |
+| `worker` | `handle` (config, state), `lifecycle` (spawn, pause, resume, resize, input, kill), `pty`, `proc` (piped children and the NDJSON framer), `tree_kill` (starts a child with a process tree of its own, and ends that), `registry`. |
 | `agent` | `adapter` (trait pair, capabilities), `claude_code`, `codex`, `snapshot` (a session as a list shows it, an open question and how it ends), `delivery` (how far a line to a provider got), `child_leases` (unreaped provider children a kill waits on), `scheduler`, `registry`. |
 | `git` | `cli` (runner, probe), `repo`, `worktree`, `remote`, `ship/*`, `causal`, and `changes` with `sealed`, `index_file` and `inside` (a worktree compared without obeying its repository). |
 | `session` | `manager` (in memory), `persist` (`sessions.json`). |
@@ -276,7 +276,9 @@ the shell, then drops it. Three named threads per worker act only after `worker_
 (emits that text as `worker_output`, the first piece after a pause at once and the rest gathered for
 8 ms per event) and `pty-exit-<id8>` (polls the shell; a shell that exits by itself moves the worker
 to `error`). On Windows the first output is a cursor-position query (`ESC [ 6 n`) that the terminal
-must answer before the shell renders, which xterm.js does once attached.
+must answer before the shell renders, which xterm.js does once attached. Every window that shows the
+worker answers, and a shell reads a second answer as typed text, so an answer names its question by the
+`seq` of the output it stood in and `do_worker_input` writes only the first (`WorkerRegistry::claim_answer`).
 
 ConPTY reprints its whole screen after a resize, and builds before 21376 do not reflow wrapped lines, so
 xterm.js must know the build or an open terminal made taller loses scrollback. `worker_spawned` and
@@ -302,16 +304,18 @@ against a checkout being removed:
    dispatched (its session or the scheduler ends it) or was refused.
 3. It removes the worker's session, one a drained attach registered included, and shuts it down, so the provider
    and its process tree are stopped and reaped (stdin closed; then, if the provider still runs after its grace,
-   a forced tree kill: `SIGKILL` to its process group on Unix, `taskkill /T /F` on Windows, which also ends the
-   `node` beneath npm's `codex.cmd`; a Claude CLI mid-turn gets no grace, so its tree is killed first and its
-   stdin closed after, and it cannot exit 0 on that EOF instead). A failed shutdown is logged and never fails
-   the kill. It then waits for any other shutdown of that session still running (an overlapping kill's, or
-   `agent_shutdown`'s): a session leaves the registry only through `take_session`, which removes it and counts a
-   `SessionStop`, or by being replaced in `AttachPermit::insert`, which counts a `SessionStop` for the replaced
-   session and drops it when that session's background shutdown ends. Then it waits, up to 10 s, until every
-   provider child started for the worker has been reaped: an abandoned attach's CLI is killed when its spawn
-   future drops but reaped in the background, and it runs in the worktree step 4 removes. Each adapter holds a
-   lease per child (`agent::child_leases`) from before the start is queued until after the reap.
+   a forced tree kill: `SIGKILL` to its process group on Unix, the end of its job object on Windows, which also
+   ends the `node` beneath npm's `codex.cmd` and what a command in Git Bash started; a Claude CLI mid-turn gets
+   no grace, so its tree is killed first and its stdin closed after, and it cannot exit 0 on that EOF instead).
+   A kill also ends what a provider that exits by itself leaves running (`AgentSession::kill`). A failed
+   shutdown is logged and never fails the kill. It then waits for any other shutdown of that session still
+   running (an overlapping kill's, or `agent_shutdown`'s): a session leaves the registry only through
+   `take_session`, which removes it and counts a `SessionStop`, or by being replaced in `AttachPermit::insert`,
+   which counts a `SessionStop` for the replaced session and drops it when that session's background shutdown
+   ends. Then it waits, up to 10 s, until every provider child started for the worker has been reaped: an
+   abandoned attach's CLI is killed when its spawn future drops but reaped in the background, and it runs in
+   the worktree step 4 removes. Each adapter holds a lease per child (`agent::child_leases`) from before the
+   start is queued until after the reap.
 4. It removes the worker from the registry, kills and reaps the shell, **then** releases the writer
    and master (on Windows dropping the master closes the pseudoconsole under the shell), then removes
    the worktree and emits `worktree_removed` and `worker_killed`. Only the shell is signalled.
@@ -360,9 +364,9 @@ the mechanics ([ADR-0009](adr/0009-ship-chain-structural-guarantees.md)). The lo
 
 | Command | What it does |
 | --- | --- |
-| `git_ship_preflight(workerId, mode?)` | Read-only. `mode` is `all` (default) or `staged`. Nine refusal conditions become Title Case `blockers` and `canShip = false`: not the worktree's toplevel, primary checkout, detached `HEAD`, branch equals the base branch, protected branch (`main`, `master`, `develop`, `release/*`), no `origin`, an `origin` with more than one push URL, unresolved merge conflicts, nothing to ship. The remote and host it shows are `origin`'s push URL (`git remote get-url --push --all`), the one `git push origin` reaches. Also returns the deny-list preview, diff stat, ahead/behind and whether the host supports a compare URL. |
-| `git_stage_commit(workerId, shipId, message, mode, finalStep)` | Primary-checkout guard, live branch (detached refuses, before anything is staged), then one `git status --porcelain=v2 -z` snapshot (conflicts refuse), the deny list, `git restore --staged` of denied paths, in `all` mode `git add` of an explicit `:(top,literal)` path list, an index re-check, then `git commit --file=- --cleanup=whitespace --trailer=…`. Emits `ship_progress` and `commit_created` (naming the live branch). |
-| `git_push(workerId, shipId, finalStep, expectedRemote?)` | Primary-checkout guard, live branch (detached, protected `main`/`master`/`develop`/`release/*` and the base branch refuse), sha of the branch tip; in one repo-lock hold, origin's push URLs (none: `noRemote`; more than one: `pushRejected`, since one push would go to all of them; a redacted URL other than `expectedRemote`: `pushRejected`; both refused before git runs), then `git push --end-of-options origin <sha>:refs/heads/<branch>` (the exact commit, non-force), then `git branch --set-upstream-to=refs/remotes/origin/<branch>`. Every successful push is recorded as the worker's push record (sha, remote ref, `origin/<branch>`), which `ship_compare_url` reads. When the event-log seq read succeeds it also records `last_shipped_seq` and `last_shipped_commit` (the only writer). |
+| `git_ship_preflight(workerId, mode?)` | Read-only. `mode` is `all` (default) or `staged`. Nine refusal conditions become Title Case `blockers` and `canShip = false`: not the worktree's toplevel, primary checkout, detached `HEAD`, branch equals the base branch, protected branch (`main`, `master`, `develop`, `release/*`), no `origin`, an `origin` with more than one push URL, unresolved merge conflicts, nothing to ship. The remote and host it shows are `origin`'s push URL (`git remote get-url --push --all`), the one `git push origin` reaches. Also returns the deny-list preview, diff stat, ahead/behind and whether the host supports a compare URL, the commit checked out, the seal of what would be committed, and the commits that wait to be pushed with what the deny list finds in them: by name, or by branch and number when another branch of `origin` has them, which is this clone's word (`git/ship/elsewhere.rs`). |
+| `git_stage_commit(workerId, shipId, message, mode, finalStep, expectedSeal?)` | Primary-checkout guard, live branch (detached refuses, before anything is staged), then one `git status --porcelain=v2 -z` snapshot (conflicts refuse), the deny list, the comparison with `expectedSeal` (`changed`), `git restore --staged` of denied paths, in `all` mode `git update-index --force-remove` of the files that are gone and `git add` of an explicit `:(top,literal)` path list, an index re-check and the second comparison, which takes no word of `git status` for what the index has of a file (the disk counts, or for a file that a sparse checkout leaves out its entry in the index), then `git commit --file=- --cleanup=whitespace --trailer=…`. With a seal a refusal puts the index back as it was (`git/ship/undo.rs`). Emits `ship_progress` and `commit_created` (naming the live branch). |
+| `git_push(workerId, shipId, finalStep, expectedRemote?, expectedBranch?, expectedSha?)` | Primary-checkout guard, live branch (detached, protected `main`/`master`/`develop`/`release/*` and the base branch refuse), sha of the branch tip (another branch or sha than the expected one: `changed`); in one repo-lock hold, origin's push URLs (none: `noRemote`; more than one: `pushRejected`, since one push would go to all of them; a redacted URL other than `expectedRemote`: `pushRejected`; both refused before git runs), then `git push --no-follow-tags --no-recurse-submodules --end-of-options origin <sha>:refs/heads/<branch>` (the exact commit, non-force, and neither tags nor submodules, whatever `push.followTags` and `push.recurseSubmodules` say), then `git branch --set-upstream-to=refs/remotes/origin/<branch>`. Every successful push is recorded as the worker's push record (sha, remote ref, `origin/<branch>`), which `ship_compare_url` reads. When the event-log seq read succeeds it also records `last_shipped_seq` and `last_shipped_commit` (the only writer). |
 | `ship_compare_url(workerId, shipId, title, body)` | `https://<host>/<owner>/<repo>/compare/<base>...<branch>?quick_pull=1&title=&body=`, capped at 6000 characters (the body is cut first, the title as a last resort, the path never). |
 
 - Each command ends an attempt with exactly one `ship_settled`, on failure or on the call marked
@@ -371,10 +375,19 @@ the mechanics ([ADR-0009](adr/0009-ship-chain-structural-guarantees.md)). The lo
 - Preflight is mode-aware: the deny-list preview and diff stat describe what `mode` would commit (rule
   **B3**; `setMode` refetches). The base branch is `origin/HEAD`, else `init.defaultBranch`, else
   `main`, never the primary checkout's current branch.
+- **What is sent is what was shown.** Preflight answers a *seal*, the digest of what the commit would hold;
+  a page reads the changes after it and gives it back with the button, and the commit is refused as `changed`
+  once a file, the index, the head or the branch is another (`git/ship/seal.rs`). The push compares the branch
+  and its tip in the same way, never takes them as what to push, and a caller that gives none of this ships
+  what is there when it runs.
+- **Ship asks the repository itself**, unlike [Reading A Worktree](#reading-a-worktree), because its filters,
+  hooks and configuration make the commit. It ignores `git replace`, since a push sends the real object. On
+  Windows no command looks at the worktree before the `.git` of each submodule and nested repository was read
+  as text: one that names another machine stops the ship (`stays_on_this_machine`).
 - **Deny list:** a credential-shaped name (the case-insensitive heuristic `name_deny_reason` in
-  `git/ship/deny.rs`; the exact list is in api.md under `SkippedFile`); `secret` anywhere in the path; a file over 5 MiB, measured on the bytes the commit would contain (the index blob in `staged` mode, via `git ls-files --stage` and `git cat-file --batch-check`; the working-tree file `all` mode is about to stage; the index blob again in the final check before `git commit`; the guard holds for what SWARM stages, before hooks run, because a pre-commit hook runs inside `git commit` and can stage a file it never measured); an untracked nested git repository, which `git add` would commit as a gitlink with no `.gitmodules`; an untracked `.claude/settings.json`. Denied paths
-  are returned as `skipped[]` with a Title Case reason and never committed. A deletion is never
-  denied, so a ship can remove a tracked secret.
+  `git/ship/deny.rs`; the exact list is in api.md under `SkippedFile`); `secret` anywhere in the path but as the beginning of an ordinary word (`secretary`); a file over 5 MiB, measured on the bytes the commit would contain (the index blob in `staged` mode, via `git ls-files --stage` and `git cat-file --batch-check`; the working-tree file `all` mode is about to stage; the index blob again in the final check before `git commit`; the guard holds for what Swarm stages, before hooks run, because a pre-commit hook runs inside `git commit` and can stage a file it never measured); an untracked nested git repository, which `git add` would commit as a gitlink with no `.gitmodules`; an untracked `.claude/settings.json`; on Windows a name that opens another file, whose short name it is (`ENV~1`). Denied paths
+  are returned as `skipped[]` with a Title Case reason and never committed. A deletion is not
+  denied by its name, so a ship can remove a tracked secret.
 - **Trailers:** `Swarm-Seq-Range: <from>..<to>` (omitted when unknown or degenerate) and the configured
   `Co-Authored-By` (`shipCoAuthoredBy`; dropped if it contains a newline). The range `(seqFrom, seqTo]`
   runs from the worker's last shipped seq, or its `worktree_created` row, to the log's current maximum.
@@ -403,7 +416,9 @@ inherited `GIT_*` variable with its own. Budgets:
 | `REMOVE_TIMEOUT` | 600 s | `worktree remove` |
 
 On expiry the process tree is terminated (Unix: `SIGTERM` to the group, `SIGKILL` after 3 s; Windows:
-`taskkill /T /F`, which can leave a stale `index.lock`) and the error is a typed `GitTimeout`.
+the end of git's job object, which can leave a stale `index.lock`) and the error is a typed `GitTimeout`.
+A git that ends by itself takes nothing along: its fsmonitor daemon, its credential cache and what a hook
+put behind run on.
 
 The frontend half is `useShip` (`src/hooks/useShip.ts`), a thin view over a pure `shipReducer`
 (`idle`, `preflighting`, `previewing`, `running`, `settled`, `failed`). A module-level in-flight set,
@@ -417,7 +432,8 @@ there is a warning toast and never flips the outcome. The browser build opens no
 receipt's Open Compare Page button opens a tab with `window.open`. The default commit message is deterministic
 (`src/lib/ship-message.ts`: a Conventional Commit inferred from the paths the staging mode would commit and the diff
 stat), and each preflight regenerates it until the user edits it; a clean tree keeps the text, because the compare
-page's title comes from it.
+page's title comes from it. Beside a page that shows the changes (`Shown`) the hook reads no preflight of its own: it
+sends the seal, branch and head that page was read under, and what is typed is the thread's draft in `useCompose`.
 
 ### Reading A Worktree
 
@@ -508,8 +524,9 @@ Not covered:
   and the storage of references that it names (`core.worktree`, `extensions.refStorage`), and a link in the
   place of any of them.
 - Git believes the repository's objects. An overwritten object of a folder of the base can hide a change.
-- A tracked file or a submodule that the index marks "skip worktree" and that is not on the disk is taken for
-  what the index has for it, as in every sparse checkout, and not for gone. The mark is the agent's to set.
+- A tracked file or a submodule that is not on the disk is taken for what the index has for it, and not for gone,
+  when the index marks it "skip worktree" or the patterns of a sparse checkout leave it out (`git/sparse.rs`; the
+  mark is lost by `git restore --staged`). Ship commits it so. Both are the agent's to set.
   Where the index has only a folder whose tree is missing, the folder is told as not compared.
 - On Windows a symbolic link in the worktree can lead to a directory of another machine, if the user may make
   one. Git goes through it for an untracked folder whose `.git` is one or names a path through one.
@@ -556,13 +573,13 @@ session reach its `Arc<dyn AgentSession>` through the
 | | Claude Code ([ADR-0016](adr/0016-claude-code-control-protocol.md)) | Codex ([ADR-0017](adr/0017-codex-app-server-protocol.md)) |
 | --- | --- | --- |
 | Process | `claude -p --input-format stream-json --output-format stream-json`, one child per session | `codex app-server`, JSON-RPC 2.0 without the `jsonrpc` member, one child per session (the binary is found on absolute `PATH` entries only; on Windows the `codex.cmd` npm shim is resolved through `PATHEXT`) |
-| Verified against | `claude` 2.1.280 and 2.1.281 (the protocol, turn frames); 2.1.296 (the settings sources, deny lists and `disable*Mode` settings keys of [ADR-0038](adr/0038-agent-provider-trust-model.md)); 2.1.318 (the settings sources and the `initialize`, `get_settings` and `get_binary_version` control requests); oldest accepted CLI 2.1.318 | codex-cli 0.181.0-alpha.18 (protocol, `VERIFIED_CODEX_VERSION`; schema snapshots of 0.180.0 and 0.181.0-alpha.18 under `crates/swarm-core/tests/fixtures/codex/schema/`, method names tested against both); 0.168.0-alpha.1, 0.172.0, 0.174.0-alpha.15, 0.180.0 and 0.181.0-alpha.18 (the private `CODEX_HOME` of [ADR-0038](adr/0038-agent-provider-trust-model.md)); 0.163.0-alpha.5 (repo-config trust measured) |
+| Verified against | `claude` 2.1.280 and 2.1.281 (the protocol, turn frames); 2.1.296 (the settings sources, deny lists and `disable*Mode` settings keys of [ADR-0038](adr/0038-agent-provider-trust-model.md)); 2.1.318 (the settings sources and the `initialize`, `get_settings` and `get_binary_version` control requests); oldest accepted CLI 2.1.318 | codex-cli 0.181.0-alpha.18 (protocol, `VERIFIED_CODEX_VERSION`; schema snapshots of 0.180.0 and 0.181.0-alpha.18 under `crates/swarm-core/tests/fixtures/codex/schema/`, method names tested against both); 0.168.0-alpha.1, 0.172.0, 0.174.0-alpha.15, 0.180.0 and 0.181.0-alpha.18 (the private `CODEX_HOME` of [ADR-0038](adr/0038-agent-provider-trust-model.md)); 0.163.0-alpha.5 (repo-config trust measured); oldest accepted version 0.154.0, as the server states it in `initialize` (`codex/floor.rs`) |
 | Handshake | `initialize` control request (30 s) opens every session | `initialize`, `initialized`, then `thread/start` or `thread/resume` (30 s) |
 | A turn | user line stamped with the turn id as `uuid`; the `result` line settles it | `turn/start` (acknowledged within 30 s); `turn/completed` settles it |
 | Permissions | `can_use_tool` over `--permission-prompt-tool stdio`; an unanswered ask is denied after 10 min | server requests `…/requestApproval`, answered by `respond_permission`; one about a turn that has ended is answered `-32602` without a row, and any other server request `-32601` |
 | Cancel (**Graceful**) | `interrupt` control request; kill fallback after 5 s without an ack or a further 10 s without a result | `turn/interrupt`; the thread survives |
 | Capabilities | partial deltas, resume, native cost, worktree aware, interactive permissions; no mid-turn steering | the same, except no native cost (token counts only) |
-| Teardown | idle: close stdin, 3 s grace, then a process-tree kill if it still runs; busy: a process-tree kill at once, then stdin closed. The turn stays open until the reader has handled what the CLI wrote before it died (at most 1 s more), so that work is logged and a `result` in it settles the turn | close stdin, 1 s grace, then a process-tree kill, which also ends what a Codex that exited by itself left running (the `git clone` of its plugin catalog); the turn stays open until the reader has handled what Codex wrote before it died (at most 0.5 s more), as for Claude Code |
+| Teardown | idle: close stdin, 3 s grace, then a process-tree kill if it still runs; busy: a process-tree kill at once, then stdin closed. A kill of the worker also ends what an idle CLI that exited by itself left running; a shutdown leaves it. The turn stays open until the reader has handled what the CLI wrote before it died (at most 1 s more), so that work is logged and a `result` in it settles the turn | close stdin, 1 s grace, then a process-tree kill. What a Codex that exited by itself left running (a command, the `git clone` of its plugin catalog) is ended too, but on Windows, where that would take an editor along which a command detached, only for a kill of the worker or when a turn or a command still ran; the turn stays open until the reader has handled what Codex wrote before it died (at most 0.5 s more), as for Claude Code |
 
 - **Trust tiers** `restricted`, `standard` (default) and `write_enabled` are the only accepted
   `permissionMode` values ([ADR-0015](adr/0015-trust-tiers-closed-vocabulary.md)); `bypassPermissions`,
@@ -575,15 +592,21 @@ session reach its `Arc<dyn AgentSession>` through the
 - **In the home folder no agent writes without a question** (`agent/work_folder.rs`), nor in a folder that contains
   it (a drive root, `/`, `/home`) or that cannot be compared with it. There Write-Enabled is refused for both providers
   before anything is spawned, and never lowered in silence. Claude Code's Standard asks for every write anyway. Codex's
-  Standard gets the `read-only` sandbox, because `untrusted` with `workspace-write` would trust the home folder as a
-  project and load the `rules/` of your own `~/.codex`, and what the model types into an approved shell is not asked
-  about (`codex/tier.rs` names the sources). On Linux and macOS a command that has to write is then asked about twice:
-  before it runs, and before it runs outside the sandbox. On Windows Codex has no sandbox, because the private
-  `config.toml` names none, so `read-only` stops nothing and the first question is the only one. That is why the
-  `config.toml` of such a worker also turns `unified_exec_tty` off, on every platform: no command gets a terminal that
-  could be typed into after its Allow. The folders are compared as they are on disk, whatever they are called. An adapter
+  Standard gets the `read-only` sandbox, so on Linux and macOS a command that has to write is asked about twice: before
+  it runs, and before it runs outside the sandbox. The folders are compared as they are on disk, whatever they are called. An adapter
   takes its folder only as a `WorkFolder`, so every session, a resumed one too, passes the same check. A worktree that
   Swarm made is not touched by it, nor is a folder below the home folder.
+- **Where Codex asks about every command nothing reaches an allowed one unasked** (`codex/tier.rs` names the sources and
+  what stays). Under `untrusted` the private `config.toml` turns `unified_exec_tty` off: no command gets a terminal that
+  the model could type into after its Allow. A Codex that does not know the key would ignore it without a word, so one
+  older than 0.154.0, or one that does not say its version, gets no session, and the probe says so before a start.
+  The choice hangs on the approval policy that is sent and not on the tier or the folder. Under `on-request` commands
+  keep their terminals, and the text for one that was let out of the sandbox is asked about, because the private
+  `config.toml` turns `write_stdin_approval` on: Codex before 0.158.0 has it off and says nothing.
+  In every tier `thread/start` leaves `cwd` out, because Codex trusts the project of a folder that is named
+  there and loads its `.codex/` (`rules/` that let commands run unasked, hooks, MCP servers, settings above the private
+  ones); the child runs in the folder, and the session is refused if the thread answers with another one. On Windows
+  Codex has no sandbox, because the private `config.toml` names none, so the questions are all there is.
 - **Exactly one `agent_turn_settled` for each message**, with its `requestId`. `send_turn` decides who writes
   it. `Ok` means that the session has written it or will, synthesised ("Process Exited Without A Receipt
   (<cause>)", the cause being the known teardown reason or the stderr tail) if the process ends first, or
@@ -623,7 +646,7 @@ session reach its `Arc<dyn AgentSession>` through the
   every further one under that id until their calls have completed; the rows say `by: "provider"` with the reason in
   `note`. Codex also announces only one of two commands that share an id. The adapter writes the other one's
   `agent_tool_call` from its question or its completion, so that each result has its call.
-- **Session state has three owners:** the provider CLI owns the conversation (SWARM keeps an opaque
+- **Session state has three owners:** the provider CLI owns the conversation (Swarm keeps an opaque
   `SessionKey` and the cwd), the event log owns normalised history, the registry owns the live process.
 - **Piped substrate** (`worker/proc.rs`, [ADR-0014](adr/0014-piped-stdio-for-json-providers.md)):
   `Stdio::piped()`, a bounded `mpsc(4096)`, `NdjsonFramer` with a 10 MiB line cap (`LineTooLong`), the last
@@ -662,9 +685,9 @@ The data directory is Tauri's app data directory for the bundle identifier
 | --- | --- | --- |
 | `swarm-events.db` (+ `-wal`, `-shm`) | Rust | The event log. |
 | `sessions.json` | Rust | `{"sessions": [...]}`; saved after every create, delete and membership change. |
-| `swarm-config.json` | Rust | `max_workers`, `agent_concurrency`, `default_repo_root`, `shipCoAuthoredBy`, `thread_facts` (what a person did to each thread: title, pin, settled, snoozed, how far it was read), namespaced `<store>:<key>` entries (a key an older build left here is moved to the secret store at startup and on access). Owner-only on Unix. |
+| `swarm-config.json` | Rust | `max_workers`, `agent_concurrency`, `default_repo_root`, `shipCoAuthoredBy`, `thread_facts` (what a person did to each thread: title, pin, settled, snoozed, with the last act of each kind in each browser and its time, and how far it was read), namespaced `<store>:<key>` entries (a key an older build left here is moved to the secret store at startup and on access). Owner-only on Unix. |
 | `swarm-secrets.json` | Rust | `anthropic_api_key`, written only by a process that found no OS keychain at its start; the next start that has one reads it back into the keychain's `swarm`/`anthropic_api_key` entry (one per OS user, [ADR-0026](adr/0026-rust-owns-config-and-sessions.md)) and deletes it from the file. Owner-only on Unix. |
-| `codex-home/<worker id>/` | Rust | Each Codex worker's private `CODEX_HOME` (Swarm `config.toml` with Codex's built-in apps, remote-plugin, computer-use, browser (four features) and skill MCP-install features off, and the terminals of commands too around the home folder, a copy of `auth.json`, Codex state); kept for `thread/resume` while the worker exists; `kill_worker` deletes it once the worker is gone (`CodexAdapter::remove_worker_home`; a kill that fails with the worker still registered keeps it); the next start deletes the homes of workers that are gone (`CodexAdapter::sweep_homes`) ([ADR-0038](adr/0038-agent-provider-trust-model.md)). |
+| `codex-home/<worker id>/` | Rust | Each Codex worker's private `CODEX_HOME` (Swarm `config.toml` with Codex's built-in apps, remote-plugin, computer-use, browser (four features) and skill MCP-install features off, `write_stdin_approval` on, and the terminals of commands off too under Restricted and Standard, a copy of `auth.json`, Codex state); kept for `thread/resume` while the worker exists; `kill_worker` deletes it once the worker is gone (`CodexAdapter::remove_worker_home`; a kill that fails with the worker still registered keeps it); the next start deletes the homes of workers that are gone (`CodexAdapter::sweep_homes`) ([ADR-0038](adr/0038-agent-provider-trust-model.md)). |
 | `daemon.lock`, `daemon.lock.json` | Rust | The single-instance lock and who holds it. |
 | `daemon-token` | `swarmd` | The bearer token (`0600`, or a current-user DACL on Windows). |
 | `swarm-settings.json`, `swarm-snapshots.json`, `swarm-templates.json` | webview, through the shell's `store_*` commands (swarm-core `stores`) | Preferences, session snapshots, templates. |
@@ -744,7 +767,7 @@ with a `StoreError` object.
 - `lifecycle.rs`: the app's `swarm-lifecycle` plugin. Its `on_cleanup_before_exit` hook, which every exit path reaches (including `restart` on the main thread, which skips `RunEvent::Exit`), first saves each webview store file with an unsaved change, then runs `Runtime::shutdown` once (2.5 s for agent sessions and at most 1 s to end in the log what they left open, then the event drain, which waits for the writer's backlog) on a scoped helper thread through the Tokio handle captured at registration, so it is safe when `exit` runs it on a Tokio worker; then it drops the release-log guard so the teardown's own lines are flushed. See [ADR-0033](adr/0033-cleanup-hook-teardown-and-command-acl.md).
 - `quit_guard.rs`: while the worker registry is not empty, closing `main`, a user's exit
   (`RunEvent::ExitRequested` with no code) and, on macOS, Cmd+Q / the app menu's Quit are held and a native
-  dialog asks "Quit SWARM Orchestrator?" ("N Workers Will Be Stopped"). Every registered worker holds the
+  dialog asks "Quit Swarm?" ("N Workers Will Be Stopped"). Every registered worker holds the
   quit; the message counts those whose shell has not exited (idle shells included, so it never says agents are
   running) and names exited workers only when no other is left. "Quit" closes `main`, so no window freezes on
   screen while the cleanup hook blocks the main thread; `exit(0)` is the fallback with no window. "Keep
@@ -820,7 +843,7 @@ and [api.md](api.md#wire-protocol-swarmd)):
   512 watermark); `rpcResult` rides a separate 256-slot lane; at most 8 `rpc` calls run per connection.
 - **Policy:** every `rpc` goes through `Registry::dispatch_remote`. An authenticated client can run
   commands as the daemon's user, so treat the token like an SSH key.
-- **Shutdown:** SIGINT/SIGTERM closes clients with `1001`, stops every worker through `kill_worker` (each worktree gets its usual disposition; 40 s budget, `STOP_WORKERS_TIMEOUT`; a kill abandons an attach's handshake at once and waits only for session teardowns, the abandoned CLI's reap and a Codex worker's home release, so a kill still running when the budget expires is abandoned, leaving that worker and its worktree unreconciled, see [ADR-0040](adr/0040-kill-stops-the-session-first.md)), then runs `Runtime::shutdown`. The desktop app instead leaves workers to the OS on quit.
+- **Shutdown:** SIGINT/SIGTERM closes clients with `1001`, stops every worker as `kill_worker` does (`stop_worker`, which leaves what an idle agent's command detached; each worktree gets its usual disposition; 40 s budget, `STOP_WORKERS_TIMEOUT`; a kill abandons an attach's handshake at once and waits only for session teardowns, the abandoned CLI's reap and a Codex worker's home release, so a kill still running when the budget expires is abandoned, leaving that worker and its worktree unreconciled, see [ADR-0040](adr/0040-kill-stops-the-session-first.md)), then runs `Runtime::shutdown`. The desktop app instead leaves workers to the OS on quit.
 - **Service units** (`crates/swarmd/service/`): `systemd --user`, a launchd LaunchAgent, and on Windows a
   per-user **logon Scheduled Task**, not a Windows service ([ADR-0029](adr/0029-windows-daemon-logon-task.md)).
 - CI checks that neither `swarm-core` nor `swarmd` depends on `tauri*`.
@@ -882,8 +905,10 @@ page whose `lastSeq` is still 0 when its socket drops (before the first replay e
 misses what happens to the sessions until it is back. `useWorkerEvents` reads
 `list_workers` at every attach. The list adds the workers the store lacks, but none whose `worker_killed` was heard,
 and takes away each one that the store held when the list was asked for and the list lacks: a daemon that was killed
-took its workers with it and logged no `worker_killed`. Worktrees have no list of their own (a worker's row names its
-worktree), and agent metadata exists only in the page that spawned the worker.
+has no workers when it is back and logged no `worker_killed`. Their shells end with their terminals, but on Windows
+one that had only just been started can stay ([roadmap](roadmap.md#risks-and-open-decisions), Q2). Worktrees have no
+list of their own (a worker's row names its worktree), and agent metadata exists only in the page that spawned the
+worker.
 
 `useAgentSessionEvents` reads `list_agent_sessions` at every attach too, with five more tries when that fails
 and then a toast with a Retry, and `hydrate` in `src/store/agent-sessions.ts` merges it: the list is newer
@@ -1006,7 +1031,7 @@ Three tiers ([ADR-0027](adr/0027-three-tier-frontend-state.md)), and beside them
 | Domain (Zustand 5, immer, `subscribeWithSelector`) | `src/store/` | `workers`, `sessions`, `agent-sessions`, `worker-agents`, `provenance`, `system`, `ai` (webview queue and accounting), `message-history`, `custom-tools`, `logs` |
 | Ephemeral UI (Jotai) | `store/ui.ts` | selection, current page, panels, `causalityInspectorAtom`, `reducedMotionAtom` (starts from the OS setting and follows it), perf overlay |
 | Persisted preferences (Jotai `atomWithSettings`) | `store/ui.ts` and `store/places.ts` over `store/persisted.ts` | theme, pane sizes, app settings, keybindings, selected model, which frame is open, open threads and how their list is drawn; `swarm-settings.json`, or the browser's own storage outside the desktop shell, validated per key |
-| The threads' own (Zustand 5) | `src/store/`, loaded with the threads | `thread-facts` (title, pin, settled, snoozed, seen: the server's `thread_facts`, read when the threads open or the window is shown again, and written field by field), `answers` (one answer for each request, whichever surface gives it), `starts` (threads that are being started), `heard-turns`, `notices` |
+| The threads' own (Zustand 5) | `src/store/`, loaded with the threads | `thread-facts` (title, pin, settled, snoozed, seen: the server's `thread_facts`, read when the threads open or the window is shown again, and written act by act), `answers` (one answer for each request, whichever surface gives it), `starts` (threads that are being started), `heard-turns`, `notices` |
 | What is typed (Zustand 5) | `store/compose.ts` over `lib/page-store.ts` | the draft of each message box and the queue of each thread: the browser's own storage in both builds, never the server; one window sends a queue, the one that it names |
 
 Stores holding `Map`/`Set` call immer's `enableMapSet()` at module load. Provenance ingest bypasses

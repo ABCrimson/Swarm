@@ -62,6 +62,7 @@ import {
   wordsOf,
   writtenBy,
 } from "#lib/recorder/payload";
+import type { ShipRecord, ShipStep } from "#lib/thread/ship";
 
 /** A stretch in which no worker recorded anything for longer than this folds. */
 export const FOLD_AFTER_MS = 5 * 60_000;
@@ -287,23 +288,10 @@ export interface PermissionRequest {
   readonly note: string | null;
 }
 
-interface Ship {
-  readonly id: string;
-  readonly worker: string;
-  readonly seq: number;
-  readonly at: number;
-  readonly end: number | null;
-  readonly endSeq: number | null;
-  readonly ok: boolean | null;
+/** A ship as the log tells it. */
+interface Ship extends ShipRecord {
   /** The seq of its `commit_created`. */
   readonly commit: number | null;
-  readonly pushedRef: string | null;
-  readonly url: string | null;
-  readonly error: {
-    readonly kind: string | null;
-    readonly message: string | null;
-    readonly remedy: string | null;
-  } | null;
 }
 
 /** What a mark on the strip says; `running`, `sent`, `shipStarted`, `called` and `result` are never in {@link Recording.moments}. */
@@ -1831,13 +1819,15 @@ class Folding {
     if (event.type === "commit_created") {
       const sha = text(p.sha);
       if (sha === null) return false;
-      // The newest one still open: a crash leaves an older one open for good.
-      const ship = this.#ships
+      // The event does not name its ship. The step before it said the commit; without that it is
+      // the newest one still open, because a crash leaves an older one open for good.
+      const open = this.#ships
         .values()
-        .filter((open) => open.worker === lane.id && open.end === null)
-        .toArray()
-        .at(-1);
-      if (ship !== undefined) this.#ships.set(ship.id, { ...ship, commit: seq });
+        .filter((one) => one.worker === lane.id && one.end === null)
+        .toArray();
+      const ship =
+        open.findLast((one) => one.sha === sha) ?? open.findLast((one) => one.sha === null);
+      if (ship !== undefined) this.#ships.set(ship.id, { ...ship, commit: seq, sha });
       const detail = { kind: "commit", ship: ship?.id ?? null, sha } as const;
       this.#mark(event, at, { ...detail, from: count(p.seqFrom), to: count(p.seqTo) }, lane.id);
       return true;
@@ -1853,12 +1843,26 @@ class Folding {
       endSeq: null,
       ok: null,
       commit: null,
+      sha: null,
+      step: null,
       pushedRef: null,
       url: null,
       error: null,
     };
     if (event.type === "ship_progress") {
-      this.#ships.set(id, ship);
+      const name = text(p.step);
+      const { status } = p;
+      const says = status === "running" || status === "ok" || status === "error";
+      // A row that comes after the receipt opens nothing again.
+      const step: ShipStep | null =
+        ship.end === null && name !== null && says ? { name, status, at } : null;
+      const done = step?.status === "ok" ? text(p.detail) : null;
+      this.#ships.set(id, {
+        ...ship,
+        step: step ?? ship.step,
+        sha: (step?.name === "commit" ? done : null) ?? ship.sha,
+        pushedRef: (step?.name === "push" ? done : null) ?? ship.pushedRef,
+      });
       return true;
     }
     const ok = p.status === "ok";
@@ -1868,11 +1872,17 @@ class Folding {
       end: at,
       endSeq: seq,
       ok,
-      pushedRef: text(p.pushedRef),
+      sha: text(p.commitSha) ?? ship.sha,
+      pushedRef: text(p.pushedRef) ?? ship.pushedRef,
       url: text(p.prUrl),
       error: ok
         ? null
-        : { kind: text(error.kind), message: text(error.message), remedy: text(error.remedy) },
+        : {
+            kind: text(error.kind),
+            message: text(error.message),
+            remedy: text(error.remedy),
+            output: text(error.output),
+          },
     });
     this.#mark(event, at, { kind: ok ? "shipped" : "shipFailed", ship: id }, lane.id);
     return true;

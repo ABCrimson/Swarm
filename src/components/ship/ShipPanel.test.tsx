@@ -160,6 +160,18 @@ const KIND_CASES: readonly {
     shown: "origin Has Commits This Branch Doesn't.",
   },
   {
+    heading: "The Files Changed",
+    error: {
+      kind: "changed",
+      message:
+        "The Files Changed While You Read Them, So Nothing Was Committed — Read The Changes Again, Then Ship.",
+      remedy: null,
+      output: null,
+    },
+    shown:
+      "The Files Changed While You Read Them, So Nothing Was Committed — Read The Changes Again, Then Ship.",
+  },
+  {
     heading: "Authentication Failed",
     error: {
       kind: "authExpired",
@@ -345,6 +357,23 @@ describe("ShipPanel", () => {
     // The preview stays visible for a retry.
     expect(screen.getByRole("button", { name: "Commit Only" })).toBeInTheDocument();
 
+    const callsBefore = mockGitShipPreflight.mock.calls.length;
+    await user.click(within(alert).getByRole("button", { name: "Refresh Preflight" }));
+    expect(mockGitShipPreflight.mock.calls.length).toBeGreaterThan(callsBefore);
+  });
+
+  it("offers a fresh preflight, and no command to run, when the files changed", async () => {
+    const user = userEvent.setup();
+    const changed = KIND_CASES.find(({ error }) => error.kind === "changed");
+    if (changed === undefined) throw new Error("no case for a change");
+    mockGitStageCommit.mockRejectedValue(new ShipCommandError(changed.error));
+
+    render(<ShipPanel workerId={WORKER_A} />);
+    await user.click(await screen.findByRole("button", { name: "Commit Only" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText(changed.heading, { selector: "strong" })).toBeInTheDocument();
+    expect(alert.querySelector("code")).toBeNull();
     const callsBefore = mockGitShipPreflight.mock.calls.length;
     await user.click(within(alert).getByRole("button", { name: "Refresh Preflight" }));
     expect(mockGitShipPreflight.mock.calls.length).toBeGreaterThan(callsBefore);

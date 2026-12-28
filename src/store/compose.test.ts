@@ -1469,6 +1469,24 @@ describe("a draft", () => {
   });
 });
 
+describe("the message of a ship", () => {
+  it("`ship:` is a key like the others: it is stored while it is typed, read again after a reload, and gone once it is emptied", async () => {
+    const key = `ship:${A}` as const;
+    const { setDraft } = await openWindow();
+    onTestFinished(() => void vi.useRealTimers());
+    vi.useFakeTimers();
+    setDraft(key, "fix: the tide");
+    vi.advanceTimersByTime(400);
+    expect(localStorage.getItem(`swarm.draft.${key}`)).toBe("fix: the tide");
+    vi.useRealTimers();
+    const after = await openWindow();
+    expect([...after.drafts]).toEqual([[key, "fix: the tide"]]);
+    after.setDraft(key, "");
+    expect(localStorage.getItem(`swarm.draft.${key}`)).toBeNull();
+    expect((await openWindow()).drafts.size).toBe(0);
+  });
+});
+
 describe("one draft in two windows that both hold words", () => {
   const key = `thread:${A}` as const;
   /** Each window writes what is not written yet, and hears of what the other wrote. */

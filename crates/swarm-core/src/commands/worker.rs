@@ -6,9 +6,11 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::events::InputSource;
+use crate::agent::codex::home::{REMOVE_LIMIT, STOP_REMOVE_LIMIT};
+use crate::events::{InputSource, Provenance};
 use crate::worker::handle::WorkerConfig;
 use crate::worker::lifecycle;
+use crate::worker::registry::Answers;
 
 use super::agent::end_waiting;
 use super::{Ctx, err_value, ok_value, parse_args, parse_provenance, parse_uuid};
@@ -119,9 +121,11 @@ pub async fn resume_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
 ///    ends each. Step 1 waited for the sends, so every message written down
 ///    for the worker is in that queue or already dispatched; a dispatched one
 ///    is ended by its session, or by the scheduler if it never got there.
-/// 3. Removes and shuts down its agent session, if it has one (one an
+/// 3. Removes and kills its agent session, if it has one (one an
 ///    in-flight attach registered included), so the provider process is
-///    stopped and reaped. Best-effort: a failed shutdown is logged and
+///    stopped and reaped and nothing that it started writes on in the
+///    worktree, also when it exits by itself
+///    ([`crate::agent::AgentSession::kill`]). Best-effort: a failed shutdown is logged and
 ///    never changes the kill's own result. It then waits for any other
 ///    shutdown of the worker's session still running (an overlapping
 ///    kill's, or `agent_shutdown`'s; see
@@ -142,7 +146,8 @@ pub async fn resume_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
 ///    `CodexAdapter::remove_worker_home`), after every Codex child started
 ///    in it, an abandoned attach's included, has been reaped. A home that
 ///    something still holds is tried again for a few seconds; giving up is
-///    logged, and the next start deletes the home. A kill that failed with the worker still
+///    logged, and the next start deletes the home, which holds no login by
+///    then. A kill that failed with the worker still
 ///    registered keeps the home, so its threads stay resumable.
 ///
 /// Once this returns, no session of the worker is registered, still
@@ -157,7 +162,28 @@ pub async fn kill_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
     } = parse_args(args)?;
     let uuid = parse_uuid(&id)?;
     let provenance = parse_provenance(origin_worker, cause_seq)?;
+    end_worker(ctx, uuid, provenance, true).await
+}
 
+/// Ends a worker as [`kill_worker`] does because the daemon stops: its session is
+/// only shut down ([`crate::agent::AgentSession::shutdown`]), so an editor or a
+/// server that an idle agent's command detached runs on, and a Codex home that
+/// something holds is left to the next start after a moment, without the login.
+///
+/// # Errors
+///
+/// As `kill_worker`.
+pub async fn stop_worker(ctx: Ctx, worker_id: uuid::Uuid) -> Result<Value, Value> {
+    end_worker(ctx, worker_id, Provenance::default(), false).await
+}
+
+/// The body of [`kill_worker`], or of [`stop_worker`] without `killed`.
+async fn end_worker(
+    ctx: Ctx,
+    uuid: uuid::Uuid,
+    provenance: Provenance,
+    killed: bool,
+) -> Result<Value, Value> {
     let closing = ctx.agent_session_registry.begin_close(uuid).await;
     end_waiting(
         &ctx.scheduler,
@@ -166,10 +192,15 @@ pub async fn kill_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
         "The Worker Was Killed Before This Message Was Sent",
     )
     .await;
-    if let Some(session) = ctx.agent_session_registry.take_session(&uuid)
-        && let Err(e) = session.shutdown().await
-    {
-        tracing::warn!(worker_id = %uuid, error = %e, "agent session shutdown failed during kill_worker");
+    if let Some(session) = ctx.agent_session_registry.take_session(&uuid) {
+        let ended = if killed {
+            session.kill().await
+        } else {
+            session.shutdown().await
+        };
+        if let Err(e) = ended {
+            tracing::warn!(worker_id = %uuid, error = %e, "agent session shutdown failed during kill_worker");
+        }
     }
     ctx.agent_session_registry.wait_stopped(uuid).await;
     // An abandoned attach's CLI was killed when its spawn future dropped,
@@ -202,8 +233,13 @@ pub async fn kill_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
 
     // The session has ended; the removal waits for an abandoned attach's
     // child, so none holds files in the home.
+    let limit = if killed {
+        REMOVE_LIMIT
+    } else {
+        STOP_REMOVE_LIMIT
+    };
     if ctx.registry.get_worker(&uuid).is_err()
-        && let Err(e) = ctx.codex_adapter.remove_worker_home(uuid).await
+        && let Err(e) = ctx.codex_adapter.remove_worker_home(uuid, limit).await
     {
         tracing::warn!(worker_id = %uuid, error = %e, "could not delete the killed worker's Codex home; the next start does");
     }
@@ -227,9 +263,12 @@ struct WorkerInputArgs {
     origin_worker: Option<String>,
     #[serde(default)]
     cause_seq: Option<u64>,
+    #[serde(default)]
+    answers: Option<Answers>,
 }
 
-/// Writes `data` to a worker's terminal, recording who typed it.
+/// Writes `data` to a worker's terminal, recording who typed it. A repeated
+/// answer to a program's question succeeds and is written nowhere.
 pub async fn worker_input(ctx: Ctx, args: Value) -> Result<Value, Value> {
     let WorkerInputArgs {
         id,
@@ -237,13 +276,27 @@ pub async fn worker_input(ctx: Ctx, args: Value) -> Result<Value, Value> {
         source,
         origin_worker,
         cause_seq,
+        answers,
     } = parse_args(args)?;
+    if answers.is_some() && source != InputSource::Terminal {
+        return Err(Value::String(
+            "Invalid Arguments: Only Terminal Input Can Answer A Program".to_owned(),
+        ));
+    }
     let uuid = parse_uuid(&id)?;
     let provenance = parse_provenance(origin_worker, cause_seq)?;
     let sink = ctx.sink.clone();
     let registry = ctx.registry.clone();
     tokio::task::spawn_blocking(move || {
-        lifecycle::do_worker_input(&sink, &registry, uuid, data.as_bytes(), source, provenance)
+        lifecycle::do_worker_input(
+            &sink,
+            &registry,
+            uuid,
+            data.as_bytes(),
+            source,
+            provenance,
+            answers,
+        )
     })
     .await
     .map_err(|e| Value::String(e.to_string()))?
@@ -374,14 +427,82 @@ mod tests {
         );
     }
 
+    /// The wire form of `answers`: a repeat succeeds and writes nothing, only
+    /// a terminal answers, and a client that leaves it out types as ever.
+    #[tokio::test]
+    async fn test_worker_input_takes_the_first_answer_of_a_terminal() {
+        let (ctx, _dir, _events) = test_ctx();
+        let written = crate::test_support::SharedBuf::default();
+        let id = ctx
+            .registry
+            .register(crate::worker::handle::WorkerHandle {
+                id: uuid::Uuid::new_v4(),
+                state: crate::worker::handle::WorkerState::Running,
+                name: "asked".to_owned(),
+                pid: None,
+                started_at: 0,
+                pty_writer: Some(Arc::new(parking_lot::Mutex::new(Box::new(written.clone())))),
+                child: None,
+                worktree_path: None,
+                repo_root: None,
+                branch: None,
+                base_commit: None,
+                last_shipped_seq: None,
+                last_shipped_commit: None,
+            })
+            .unwrap();
+        let input = |data: &str, source: &str, answers: Value| {
+            let mut args = json!({ "id": id, "data": data, "source": source });
+            if !answers.is_null() {
+                args["answers"] = answers;
+            }
+            worker_input(ctx.clone(), args)
+        };
+
+        let question = json!({ "seq": 7, "index": 0 });
+        for _ in 0..2 {
+            assert_eq!(
+                input("A", "terminal", question.clone()).await,
+                Ok(Value::Null)
+            );
+        }
+        for _ in 0..2 {
+            assert_eq!(input("k", "terminal", Value::Null).await, Ok(Value::Null));
+        }
+        for source in ["tool", "automation"] {
+            assert_eq!(
+                input("B", source, json!({ "seq": 8, "index": 0 })).await,
+                Err(json!(
+                    "Invalid Arguments: Only Terminal Input Can Answer A Program"
+                ))
+            );
+        }
+        for malformed in [
+            json!(7),
+            json!({ "seq": 8 }),
+            json!({ "seq": -1, "index": 0 }),
+        ] {
+            let refused = input("C", "terminal", malformed).await.unwrap_err();
+            assert!(
+                refused
+                    .as_str()
+                    .is_some_and(|e| e.starts_with("Invalid Arguments: ")),
+                "{refused}"
+            );
+        }
+        assert_eq!(written.0.lock().as_slice(), b"Akk");
+    }
+
     /// What [`RecordingSession::shutdown`] saw when it ran.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     struct AtShutdown {
+        /// It was a kill, not a shutdown alone.
+        killed: bool,
         worktree_existed: bool,
         worker_registered: bool,
     }
 
-    /// A provider session whose `shutdown` records whether its worker's
+    /// A provider session whose end records which it was and whether its worker's
     /// worktree directory and registry entry still existed at that
     /// moment and signals `entered`, then, given a `release`, waits for it
     /// before it resolves.
@@ -435,7 +556,24 @@ mod tests {
             &self,
         ) -> crate::agent::BoxFuture<'_, Result<crate::agent::ExitSummary, crate::error::AppError>>
         {
+            self.end(false)
+        }
+        fn kill(
+            &self,
+        ) -> crate::agent::BoxFuture<'_, Result<crate::agent::ExitSummary, crate::error::AppError>>
+        {
+            self.end(true)
+        }
+    }
+
+    impl RecordingSession {
+        fn end(
+            &self,
+            killed: bool,
+        ) -> crate::agent::BoxFuture<'_, Result<crate::agent::ExitSummary, crate::error::AppError>>
+        {
             *self.seen.lock() = Some(AtShutdown {
+                killed,
                 worktree_existed: self.worktree.exists(),
                 worker_registered: self.registry.get_worker(&self.worker_id).is_ok(),
             });
@@ -551,6 +689,7 @@ mod tests {
         assert_eq!(
             *seen.lock(),
             Some(AtShutdown {
+                killed: true,
                 worktree_existed: true,
                 worker_registered: true,
             }),
@@ -559,6 +698,81 @@ mod tests {
         assert!(!worktree.exists(), "a clean worktree is removed after");
         assert!(ctx.registry.get_worker(&id).is_err());
         assert!(ctx.agent_session_registry.get(&id).is_err());
+    }
+
+    /// The end of the daemon takes each worker and its worktree away as a kill
+    /// does, but only shuts its session down: what an agent's command detached
+    /// is not the daemon's to end.
+    #[tokio::test]
+    async fn test_stop_worker_shuts_the_session_down_and_removes_the_worktree() {
+        let repo = crate::git::test_support::TempRepo::new("stop-order");
+        let (ctx, _dir, _events) = test_ctx();
+        let (id, worktree, seen, _) = isolated_worker_with_session(&ctx, &repo, None).await;
+
+        stop_worker(ctx.clone(), id).await.unwrap();
+
+        assert_eq!(
+            *seen.lock(),
+            Some(AtShutdown {
+                killed: false,
+                worktree_existed: true,
+                worker_registered: true,
+            })
+        );
+        assert!(!worktree.exists(), "a clean worktree is removed after");
+        assert!(ctx.registry.get_worker(&id).is_err());
+    }
+
+    /// A worker whose Codex home cannot be deleted: a file where the home should
+    /// be stands for what holds it. Resolves to the worker id and that file.
+    async fn worker_with_a_held_home(
+        ctx: &Ctx,
+        dir: &std::path::Path,
+    ) -> (uuid::Uuid, std::path::PathBuf) {
+        let spawned = spawn_worker(ctx.clone(), json!({"config": {"name": "w", "cwd": dir}})).await;
+        let id = spawned.unwrap().as_str().unwrap().parse().unwrap();
+        let homes = dir.join(crate::agent::codex::home::HOMES_DIR);
+        std::fs::create_dir_all(&homes).unwrap();
+        let held = homes.join(uuid::Uuid::to_string(&id));
+        std::fs::write(&held, "held").unwrap();
+        (id, held)
+    }
+
+    /// The end of the daemon leaves a Codex home that something holds to the
+    /// next start, because Windows gives it about 5 s once its console closes.
+    #[tokio::test]
+    async fn test_stop_worker_does_not_wait_for_a_codex_home_that_is_held() {
+        let (ctx, dir, _events) = test_ctx();
+        let (id, held) = worker_with_a_held_home(&ctx, &dir).await;
+
+        let started = std::time::Instant::now();
+        stop_worker(ctx.clone(), id).await.unwrap();
+
+        let took = started.elapsed();
+        assert!(took < REMOVE_LIMIT, "it took {took:?}");
+        assert!(held.exists(), "nothing freed the home");
+        assert!(ctx.registry.get_worker(&id).is_err());
+    }
+
+    /// A person's kill waits for a Codex home that something still holds.
+    #[tokio::test]
+    async fn test_kill_worker_deletes_a_codex_home_once_it_is_free() {
+        let (ctx, dir, _events) = test_ctx();
+        let (id, held) = worker_with_a_held_home(&ctx, &dir).await;
+        let holder = std::thread::spawn({
+            let held = held.clone();
+            move || {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                std::fs::remove_file(held).unwrap();
+            }
+        });
+
+        kill_worker(ctx.clone(), json!({"id": id.to_string()}))
+            .await
+            .unwrap();
+
+        assert!(!held.exists(), "the kill gave the home up");
+        holder.join().unwrap();
     }
 
     /// Waits for the session's shutdown to have begun (and recorded what
@@ -673,7 +887,7 @@ mod tests {
         );
         assert!(
             worktree.join("scratch.txt").exists(),
-            "SWARM never force-removes"
+            "Swarm never force-removes"
         );
         assert!(ctx.agent_session_registry.get(&id).is_err());
     }

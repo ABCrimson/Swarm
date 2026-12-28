@@ -12,28 +12,25 @@ use anyhow::Context as _;
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
-use super::home::PrivateHomes;
+use super::floor;
+use super::home::{CODEX_HOME_ENV, PrivateHomes};
 use super::protocol::{
-    ApprovalsReviewer, ClientInfo, InitializeCapabilities, InitializeParams, InitializeResponse,
-    OPTED_OUT_NOTIFICATIONS, ThreadOpened, ThreadResumeParams, ThreadStartParams,
-    VERIFIED_CODEX_VERSION, method,
+    ApprovalsReviewer, AskForApproval, ClientInfo, InitializeCapabilities, InitializeParams,
+    InitializeResponse, OPTED_OUT_NOTIFICATIONS, SandboxMode, ThreadOpened, ThreadResumeParams,
+    ThreadStartParams, VERIFIED_CODEX_VERSION, method,
 };
 use super::state::{RequestFailure, Shared};
-use super::tier::{NO_CWD_EXE_LOOKUP_ENV, child_env, policy, verify_effective_policy};
+use super::tier::{NO_CWD_EXE_LOOKUP_ENV, child_env, verify_effective_policy, verify_folder};
 use super::{CLIENT_NAME, CLIENT_TITLE};
 
-use crate::agent::WorkFolder;
-use crate::agent::adapter::{AgentSpawnSpec, TrustTier};
+use crate::agent::adapter::AgentSpawnSpec;
 use crate::agent::child_leases::ChildLease;
 use crate::agent::delivery::{self, Delivery};
 use crate::agent::is_executable_file;
 use crate::error::AppError;
-use crate::worker::proc::{PipedHandle, spawn_piped, stop_tree_and_leftovers, write_to_piped};
-
-/// `CREATE_NO_WINDOW`: keeps the probe's console subprocesses from
-/// flashing a window from the GUI app.
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+use crate::worker::proc::{
+    PipedHandle, TreeChild, spawn_piped, stop_tree_and_leftovers, write_to_piped,
+};
 
 /// Resolves a bare program name the way a Windows shell would: the first
 /// absolute `PATH` directory holding `program` + a `PATHEXT` extension.
@@ -188,8 +185,8 @@ pub(super) fn start_stdin_writer(
 /// while still armed, it stops the child: see [`stop_unclaimed`].
 pub(super) type StartedChild = DropGuard<(PipedHandle, ChildLease), fn((PipedHandle, ChildLease))>;
 
-/// Prepares `worker_id`'s private home and starts `program argv...` in
-/// `folder` under it, on the blocking pool (file I/O and process creation
+/// Prepares `worker_id`'s private home for a session under `approval` and starts
+/// `program argv...` in `cwd` under it (`None`: in that home itself), on the blocking pool (file I/O and process creation
 /// are blocking syscalls). A dropped caller leaves that blocking task
 /// running, so the child is guarded on its thread before it is sent: a
 /// send that fails, or that succeeds into a receiver dropped before it is
@@ -200,12 +197,13 @@ pub(super) async fn start_child(
     worker_id: Uuid,
     program: String,
     argv: Vec<String>,
-    folder: WorkFolder,
+    cwd: Option<String>,
+    approval: AskForApproval,
 ) -> Result<StartedChild, AppError> {
     let lease = homes.children.lease(worker_id);
     let (sent, received) = oneshot::channel();
     drop(tokio::task::spawn_blocking(move || {
-        let started = start_in_home(&homes, worker_id, &program, &argv, &folder)
+        let started = start_in_home(&homes, worker_id, &program, &argv, cwd.as_deref(), approval)
             .map(|piped| DropGuard::new((piped, lease), stop_unclaimed as fn(_)));
         sent.send(started).ok();
     }));
@@ -221,12 +219,15 @@ fn start_in_home(
     worker_id: Uuid,
     program: &str,
     argv: &[String],
-    folder: &WorkFolder,
+    cwd: Option<&str>,
+    approval: AskForApproval,
 ) -> anyhow::Result<PipedHandle> {
     let home = homes
-        .prepare(worker_id, folder)
+        .prepare(worker_id, approval)
         .with_context(|| format!("preparing the private CODEX_HOME for worker {worker_id}"))?;
-    spawn_piped(program, argv, folder.path(), &child_env(&home)?)
+    let env = child_env(&home)?;
+    let cwd = cwd.unwrap_or(&env[CODEX_HOME_ENV]);
+    spawn_piped(program, argv, cwd, &env)
 }
 
 /// The [`StartedChild`] guard's drop action, for a spawn future dropped
@@ -255,33 +256,23 @@ fn stop_unclaimed(started: (PipedHandle, ChildLease)) {
 }
 
 /// [`stop_unclaimed`]'s fallback when the runtime drops its stop unrun:
-/// kills the child's tree on Unix (`SIGKILL` to its process group, a
-/// non-blocking syscall) and only the child itself on Windows, whose tree
-/// kill waits on `taskkill`; then releases the lease. The child stays a
-/// zombie until this process exits.
+/// kills the child's tree, which waits for nothing, then releases the lease.
+/// The child stays a zombie until this process exits.
 fn kill_unrun((mut piped, lease): (PipedHandle, ChildLease)) {
-    #[cfg(unix)]
     crate::worker::tree_kill::kill(&mut piped.child);
-    #[cfg(not(unix))]
-    piped.child.kill().ok();
     drop(lease);
 }
 
 /// Collects `child`'s exit status, first killing it if it still runs.
-/// With `kill_tree` (after a [`stop_tree_and_leftovers`] that
-/// panicked) the kill takes the child's process tree
-/// ([`crate::worker::tree_kill::kill`]), or an app-server behind npm's
-/// `codex.cmd` shim would outlive the shim; the tree kill polls the child
+/// With `kill_tree` (after a stop that panicked) the kill takes the child's
+/// process tree ([`crate::worker::tree_kill::kill`]), or an app-server behind
+/// npm's `codex.cmd` shim would outlive the shim; the tree kill polls the child
 /// again and signals nothing once it has exited, so a reaped pid is never
 /// signalled. Without it only the child itself is killed: a stop that ran
 /// to its end already killed the tree if anything still ran, and the child
 /// it killed may not be reaped yet, so a second tree kill would signal its
-/// group (or run `taskkill /T /F`) again. Blocking (on Windows a tree kill
-/// waits for `taskkill`) — run it on the blocking pool.
-pub(super) fn reap(
-    mut child: std::process::Child,
-    kill_tree: bool,
-) -> Option<std::process::ExitStatus> {
+/// group again. Blocking: run it on the blocking pool.
+pub(super) fn reap(mut child: TreeChild, kill_tree: bool) -> Option<std::process::ExitStatus> {
     match child.try_wait() {
         Ok(Some(status)) => return Some(status),
         Ok(None) => {}
@@ -342,9 +333,6 @@ pub(super) async fn run_cli(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
-    crate::worker::tree_kill::lead_own_group(&mut command);
     match tokio::task::spawn_blocking(move || probe_blocking(command, limit)).await {
         Ok(outcome) => outcome,
         Err(error) if error.is_panic() => Err(ProbeFailure::Spawn(std::io::Error::other(error))),
@@ -364,7 +352,7 @@ pub(super) async fn run_cli(
 /// still held then makes the probe `TimedOut` with nothing signalled,
 /// because the reaped child's ids may belong to another process.
 fn probe_blocking(
-    mut command: std::process::Command,
+    command: std::process::Command,
     limit: Duration,
 ) -> Result<std::process::Output, ProbeFailure> {
     fn drain<R: std::io::Read + Send + 'static>(
@@ -380,12 +368,12 @@ fn probe_blocking(
             bytes
         })
     }
-    let mut child = command.spawn().map_err(ProbeFailure::Spawn)?;
+    let mut child = crate::worker::tree_kill::spawn(command).map_err(ProbeFailure::Spawn)?;
     let pid = child.id();
-    let drains = drain(format!("probe-out-{pid}"), child.stdout.take()).and_then(|stdout| {
+    let drains = drain(format!("probe-out-{pid}"), child.take_stdout()).and_then(|stdout| {
         Ok((
             stdout,
-            drain(format!("probe-err-{pid}"), child.stderr.take())?,
+            drain(format!("probe-err-{pid}"), child.take_stderr())?,
         ))
     });
     let (stdout, stderr) = match drains {
@@ -466,53 +454,61 @@ async fn handshake_failure(shared: &Shared, failure: RequestFailure, what: &str)
     }
 }
 
-/// The handshake: `initialize`, `initialized`, then `thread/start` — or
-/// `thread/resume` when `spec.resume` names a thread — under the tier's
-/// policy, verified against what the server applied.
+/// The first request of every connection. The answer is the version that the server
+/// states, `None` when it states none that can be read.
+pub(super) async fn initialize(shared: &Shared) -> Result<Option<String>, AppError> {
+    let params = InitializeParams {
+        client_info: ClientInfo {
+            name: CLIENT_NAME,
+            title: CLIENT_TITLE,
+            version: env!("CARGO_PKG_VERSION"),
+        },
+        capabilities: InitializeCapabilities {
+            experimental_api: false,
+            request_attestation: false,
+            opt_out_notification_methods: OPTED_OUT_NOTIFICATIONS,
+        },
+    };
+    let answer = match shared.request(method::INITIALIZE, params).await {
+        Ok(answer) => answer,
+        Err(failure) => return Err(handshake_failure(shared, failure, method::INITIALIZE).await),
+    };
+    let user_agent = serde_json::from_value::<InitializeResponse>(answer)
+        .inspect_err(|error| {
+            tracing::warn!(
+                worker_id = %shared.worker_id,
+                %error,
+                verified_against = VERIFIED_CODEX_VERSION,
+                "codex adapter: initialize response does not match the verified schema"
+            );
+        })
+        .map(|response| response.user_agent)
+        .unwrap_or_default();
+    tracing::info!(
+        worker_id = %shared.worker_id,
+        user_agent,
+        verified_against = VERIFIED_CODEX_VERSION,
+        "codex app-server initialized"
+    );
+    Ok(floor::stated_version(&user_agent).map(str::to_owned))
+}
+
+/// The handshake: [`initialize`], `initialized`, then `thread/start` — or
+/// `thread/resume` when `spec.resume` names a thread — under `policy`. What the
+/// server applied is verified against it, and the folder it works in against
+/// `spec.folder`. A server older than [`floor`] allows is refused before it hears of
+/// a thread.
 pub(super) async fn open_thread(
     shared: &Shared,
     spec: &AgentSpawnSpec,
-    tier: TrustTier,
+    (approval_policy, sandbox): (AskForApproval, SandboxMode),
     model: Option<&str>,
 ) -> Result<ThreadOpened, AppError> {
-    let initialized = match shared
-        .request(
-            method::INITIALIZE,
-            InitializeParams {
-                client_info: ClientInfo {
-                    name: CLIENT_NAME,
-                    title: CLIENT_TITLE,
-                    version: env!("CARGO_PKG_VERSION"),
-                },
-                capabilities: InitializeCapabilities {
-                    experimental_api: false,
-                    request_attestation: false,
-                    opt_out_notification_methods: OPTED_OUT_NOTIFICATIONS,
-                },
-            },
-        )
-        .await
-    {
-        Ok(initialized) => initialized,
-        Err(failure) => return Err(handshake_failure(shared, failure, method::INITIALIZE).await),
-    };
-    match serde_json::from_value::<InitializeResponse>(initialized) {
-        Ok(response) => tracing::info!(
-            worker_id = %shared.worker_id,
-            user_agent = %response.user_agent,
-            verified_against = VERIFIED_CODEX_VERSION,
-            "codex app-server initialized"
-        ),
-        Err(error) => tracing::warn!(
-            worker_id = %shared.worker_id,
-            %error,
-            verified_against = VERIFIED_CODEX_VERSION,
-            "codex adapter: initialize response does not match the verified schema"
-        ),
+    if let Some(refusal) = floor::refusal(initialize(shared).await?.as_deref()) {
+        return Err(AppError::Ai(refusal));
     }
     shared.notify(method::INITIALIZED);
 
-    let (approval_policy, sandbox) = policy(tier, &spec.folder);
     let opened = match spec.resume.as_deref() {
         Some(thread_id) => match shared
             .request(
@@ -538,7 +534,6 @@ pub(super) async fn open_thread(
             .request(
                 method::THREAD_START,
                 ThreadStartParams {
-                    cwd: spec.folder.path(),
                     model,
                     approval_policy,
                     approvals_reviewer: ApprovalsReviewer::User,
@@ -559,86 +554,41 @@ pub(super) async fn open_thread(
         ))
     })?;
     verify_effective_policy(&opened, approval_policy, sandbox)?;
+    verify_folder(&opened, &spec.folder).await?;
     Ok(opened)
 }
 
-/// The probe tests drive `/bin/sh`; the tree-kill test also reads `/proc`,
-/// so it runs on Linux only.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A scratch directory under the OS temp dir, removed on drop.
-    #[cfg(target_os = "linux")]
-    struct Scratch(std::path::PathBuf);
-
-    #[cfg(target_os = "linux")]
-    impl Scratch {
-        fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("swarm-probe-{}", Uuid::new_v4()));
-            std::fs::create_dir_all(&dir).expect("create the scratch dir");
-            Self(dir)
-        }
+    #[test]
+    fn a_timed_out_probe_kills_its_whole_tree() {
+        let (dir, _guard) = crate::test_support::temp_dir("probe");
+        let pidfile = dir.join("pid");
+        let args = crate::test_support::git_args_of_a_sleeper(&pidfile, " & wait");
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+        let command = crate::test_support::pid_of_a_timed_out(&pidfile, |budget| {
+            let outcome = runtime.block_on(run_cli("git", &[], &args, budget));
+            assert!(matches!(outcome, Err(ProbeFailure::TimedOut)));
+        });
+        runtime.block_on(crate::test_support::assert_gone(command, "the command"));
     }
 
-    #[cfg(target_os = "linux")]
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            std::fs::remove_dir_all(&self.0).ok();
-        }
-    }
-
-    /// Whether `/proc/<pid>` names a live process (a zombie counts as gone).
-    #[cfg(target_os = "linux")]
-    fn is_alive(pid: &str) -> bool {
-        std::fs::read_to_string(format!("/proc/{pid}/stat"))
-            .map(|stat| {
-                stat.rsplit(')')
-                    .next()
-                    .is_some_and(|rest| !rest.trim_start().starts_with('Z'))
-            })
-            .unwrap_or(false)
-    }
-
-    #[cfg(target_os = "linux")]
-    #[tokio::test]
-    async fn a_timed_out_probe_kills_its_whole_tree() {
-        let scratch = Scratch::new();
-        let pid_file = scratch.0.join("gc.pid");
-        let script = format!("sleep 30 & echo $! > '{}'; wait", pid_file.display());
-        let started = Instant::now();
-        let outcome = run_cli("/bin/sh", &[], &["-c", &script], Duration::from_millis(500)).await;
-        assert!(matches!(outcome, Err(ProbeFailure::TimedOut)));
-        assert!(started.elapsed() < Duration::from_secs(3));
-        let pid = std::fs::read_to_string(&pid_file).expect("the grandchild wrote its pid");
-        // SIGKILL is delivered asynchronously: spin (no sleep) until the
-        // grandchild is gone or three seconds pass.
-        let patience = Instant::now() + Duration::from_secs(3);
-        while is_alive(pid.trim()) && Instant::now() < patience {
-            std::thread::yield_now();
-        }
-        assert!(
-            !is_alive(pid.trim()),
-            "grandchild {} survived the kill",
-            pid.trim()
-        );
-    }
-
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_descendant_holding_the_pipes_cannot_outlast_the_limit() {
-        // The shell exits at once; its background `sleep` keeps stdout open.
-        let started = Instant::now();
-        let outcome = run_cli(
-            "/bin/sh",
-            &[],
-            &["-c", "sleep 10 & echo hi"],
-            Duration::from_millis(500),
-        )
-        .await;
+        // The shell exits at once; what it put behind keeps stdout open.
+        let (dir, _guard) = crate::test_support::temp_dir("probe-pipes");
+        let line = format!("{} echo hi", crate::test_support::holds_on(&dir));
+        let limit = Duration::from_millis(500);
+        let outcome = run_cli("/bin/sh", &[], &["-c", &line], limit).await;
+        crate::test_support::assert_held_on(&dir);
         assert!(matches!(outcome, Err(ProbeFailure::TimedOut)));
-        assert!(started.elapsed() < Duration::from_secs(3));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_probe_that_exits_returns_its_output() {
         let outcome = run_cli("/bin/sh", &[], &["-c", "echo hi"], Duration::from_secs(10)).await;

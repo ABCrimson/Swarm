@@ -10,6 +10,7 @@ import {
   type ThreadTurn,
   turnsOf,
 } from "#lib/thread/turns";
+import { within } from "#test/quick";
 import { NOW, THREADS, threadEvents, threadRecording } from "#test/threads-fixture";
 
 const recording = threadRecording();
@@ -816,9 +817,7 @@ describe("stepKind", () => {
     "reads a hostile command that repeats %j without stalling the page",
     (part) => {
       const command = `pnpm${part.repeat(30_000)}`;
-      const began = performance.now();
-      expect(stepKind("Bash", { command })).toBe("command");
-      expect(performance.now() - began).toBeLessThan(250);
+      expect(within(250, () => stepKind("Bash", { command }))).toBe("command");
     },
   );
 });

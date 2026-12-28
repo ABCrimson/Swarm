@@ -1,1130 +1,1638 @@
-/*
- * The one stylesheet for the landing page and every docs page.
- * scripts/build-site.ts copies it into dist-site/ and fails if it is missing.
- * Colors are OKLCH only; light-dark() themes every token from one place.
- */
+/* biome-ignore-all lint/style/noDescendingSpecificity: the rules are grouped by part, and a later part is a later layer */
+/* The front page and the docs pages. Colours, faces and manners are the app's own: src/styles/tokens.css under
+   `:root[data-shell]`, and shell.css for the axis (72 px from the line), the column (680 px) and the margin.
+   What holds words is in rem, so the page grows with the size a reader has set, and with the text alone;
+   what belongs to a picture of the app or to the line is in px.
+   scripts/build-site.ts brings the fonts from the Fontsource packages and writes the places of the marks. */
 
-@layer reset, tokens, base, layout, components, diagram, motion, print;
-
-/* --flow drives every connector in the diagram at once. Its initial value is
-   1 (fully drawn), so a browser that never runs the scroll animation shows the
-   finished diagram. */
-@property --flow {
-  syntax: "<number>";
-  inherits: true;
-  initial-value: 1;
+@font-face {
+  font-family: "Hanken Grotesk Variable";
+  src: url("./fonts/hanken-grotesk-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-@layer reset {
-  *,
-  *::before,
-  *::after {
-    box-sizing: border-box;
+@font-face {
+  font-family: "Hanken Grotesk Variable";
+  src: url("./fonts/hanken-grotesk-latin-ext-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F,
+    U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Hanken Grotesk Variable";
+  src: url("./fonts/hanken-grotesk-latin-wght-italic.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("./fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+/* What stands in a later layer wins, however an earlier one names its element. */
+@layer base, line, front, narrow, doc, print;
+
+@layer base {
+  :root {
+    color-scheme: light dark;
+    --ground: light-dark(oklch(0.968 0.002 230), oklch(0.188 0.004 230));
+    --well: light-dark(oklch(0.938 0.003 230), oklch(0.163 0.004 230));
+    --hover: light-dark(oklch(0.945 0.003 230), oklch(0.215 0.005 230));
+    --sheet: light-dark(oklch(0.997 0 0), oklch(0.232 0.005 230));
+    --ink: light-dark(oklch(0.255 0.008 230), oklch(0.925 0.004 230));
+    --ink-2: light-dark(oklch(0.43 0.01 230), oklch(0.755 0.007 230));
+    --ink-3: light-dark(oklch(0.515 0.011 230), oklch(0.635 0.009 230));
+    --rule: light-dark(oklch(0.89 0.003 230), oklch(0.27 0.005 230));
+    --spine: light-dark(oklch(0.62 0.01 230), oklch(0.52 0.008 230));
+    --live: light-dark(oklch(0.5 0.085 210), oklch(0.8 0.1 200));
+    --amber: light-dark(oklch(0.51 0.105 65), oklch(0.8 0.12 75));
+    --sans: "Hanken Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, monospace;
+    --axis: 4.5rem;
+    --col: 42.5rem;
+    scrollbar-color: var(--spine) transparent;
   }
 
-  body,
-  h1,
-  h2,
-  h3,
-  h4,
-  p,
-  figure,
-  dl,
-  dd,
-  blockquote,
-  pre {
+  *,
+  ::before,
+  ::after {
+    box-sizing: border-box;
     margin: 0;
   }
 
-  img,
-  svg {
-    display: block;
-    max-inline-size: 100%;
-  }
-}
-
-@layer tokens {
-  :root {
-    color-scheme: light dark;
-
-    /* Ground and surfaces: the indigo-navy of the favicon tile in dark mode,
-       a cool paper in light mode. */
-    --bg: light-dark(oklch(0.975 0.007 266), oklch(0.165 0.028 266));
-    --surface: light-dark(oklch(0.995 0.002 266), oklch(0.215 0.03 266));
-    --sunken: light-dark(oklch(0.945 0.01 266), oklch(0.135 0.024 266));
-    --ink: light-dark(oklch(0.24 0.035 266), oklch(0.95 0.012 266));
-    --ink-2: light-dark(oklch(0.43 0.035 266), oklch(0.8 0.025 266));
-    --line: light-dark(oklch(0.88 0.015 266), oklch(0.34 0.03 266));
-    --line-strong: light-dark(oklch(0.58 0.03 266), oklch(0.6 0.03 266));
-
-    /* Amber marks what runs outside SWARM's own process and doubles as the
-       link color; cyan marks the ordered event log. */
-    --amber: light-dark(oklch(0.5 0.105 65), oklch(0.83 0.13 82));
-    --cyan: light-dark(oklch(0.47 0.08 215), oklch(0.82 0.1 205));
-    --on-amber: light-dark(oklch(0.99 0.004 85), oklch(0.2 0.04 266));
-    --amber-hover: light-dark(oklch(0.44 0.1 65), oklch(0.88 0.12 85));
-    --focus: var(--amber);
-    --selection: light-dark(oklch(0.88 0.08 82), oklch(0.42 0.08 82));
-    --header-bg: light-dark(oklch(0.975 0.007 266 / 0.9), oklch(0.165 0.028 266 / 0.88));
-
-    /* GitHub alert kinds, one accent each, used for the callout's edge and
-       its label text. */
-    --alert-note: light-dark(oklch(0.48 0.12 255), oklch(0.78 0.11 255));
-    --alert-tip: light-dark(oklch(0.48 0.1 150), oklch(0.8 0.13 150));
-    --alert-important: light-dark(oklch(0.48 0.15 300), oklch(0.78 0.12 300));
-    --alert-warning: var(--amber);
-    --alert-caution: light-dark(oklch(0.5 0.16 25), oklch(0.75 0.14 25));
-
-    --sans: system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", Roboto, sans-serif;
-    --mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
-
-    /* A major-third scale on a 17px body. */
-    --step-0: 1.0625rem;
-    --step-1: 1.25rem;
-    --step-2: 1.5625rem;
-    --step-3: clamp(1.75rem, 1.4rem + 1.6vw, 2.4rem);
-    --step-4: clamp(2.25rem, 1.5rem + 3.6vw, 4rem);
-
-    --gutter: clamp(1rem, 0.6rem + 2vw, 2rem);
-    --radius: 0.625rem;
-    --page: 72rem;
-  }
-}
-
-@layer base {
   html {
-    background: var(--bg);
+    background: var(--ground);
     color: var(--ink);
-    font: 400 var(--step-0) / 1.6 var(--sans);
-    -webkit-text-size-adjust: none;
-    text-size-adjust: none;
-    scroll-padding-block-start: 5rem;
-    scrollbar-color: var(--line-strong) transparent;
+    font: 400 100% / 1.5 var(--sans);
+    font-synthesis: none;
+    font-variant-numeric: tabular-nums;
+    text-size-adjust: 100%;
+    -webkit-text-size-adjust: 100%;
+    -webkit-font-smoothing: antialiased;
   }
 
+  /* The size of the words is the body's, so that a rem stays the size that the reader has set. */
   body {
-    min-block-size: 100dvh;
-    display: flex;
-    flex-direction: column;
-    overflow-wrap: break-word;
+    font-size: 1.0625rem;
+    line-height: 1.75rem;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    html {
+      scroll-behavior: smooth;
+    }
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--live) 32%, var(--ground));
+  }
+
+  :focus-visible {
+    border-radius: 4px;
+    outline: 2px solid var(--ink);
+    outline-offset: 3px;
   }
 
   h1,
   h2,
-  h3,
-  h4 {
-    line-height: 1.15;
+  h3 {
+    font-weight: 500;
     text-wrap: balance;
-    font-weight: 720;
-    letter-spacing: -0.015em;
   }
 
-  p,
-  li,
-  dd,
-  figcaption {
+  p {
     text-wrap: pretty;
   }
 
   a {
-    color: var(--amber);
-    text-decoration-thickness: 0.08em;
-    text-underline-offset: 0.2em;
+    color: inherit;
+    text-decoration: underline var(--spine) 1px;
+    text-underline-offset: 4px;
 
     &:hover {
-      text-decoration-thickness: 0.14em;
+      text-decoration-color: currentColor;
     }
-  }
-
-  :focus-visible {
-    outline: 3px solid var(--focus);
-    outline-offset: 3px;
-    border-radius: 0.25rem;
   }
 
   code,
-  kbd,
   pre {
-    font-family: var(--mono);
-    font-size: 0.875em;
+    font: 400 0.88em / 1.6 var(--mono);
+    font-variant-ligatures: none;
   }
 
-  ::selection {
-    background: var(--selection);
-    color: var(--ink);
+  img {
+    display: block;
+    max-width: 100%;
+    height: auto;
   }
-}
 
-@layer layout {
   .skip {
-    position: absolute;
-    inset-inline-start: var(--gutter);
-    inset-block-start: 0.5rem;
-    z-index: 100;
-    padding: 0.5rem 1rem;
-    border-radius: var(--radius);
-    background: var(--amber);
-    color: var(--on-amber);
-    font-weight: 650;
-    translate: 0 -200%;
+    position: fixed;
+    z-index: 9;
+    inset: 0.5rem auto auto 0.5rem;
+    padding: 0.25rem 0.75rem;
+    border-radius: 6px;
+    background: var(--ink);
+    color: var(--ground);
 
-    &:focus-visible {
-      translate: 0 0;
-    }
-  }
-
-  .site-header {
-    position: sticky;
-    inset-block-start: 0;
-    z-index: 50;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem 1.5rem;
-    padding: 0.75rem var(--gutter);
-    background: var(--header-bg);
-    backdrop-filter: blur(12px);
-    border-block-end: 1px solid var(--line);
-    view-transition-name: site-header;
-
-    /* While sticky, the header is one row whatever the font: the nav scrolls
-       sideways instead of wrapping. One row is about 3.6rem tall, so the
-       5rem scroll padding keeps every anchor target below it. */
-    @media (width >= 48rem) {
-      flex-wrap: nowrap;
-    }
-
-    /* On a phone the nav wraps, and a sticky wrapped header would cover a
-       third of the screen, so it scrolls away with the page. */
-    @media (width < 48rem) {
-      position: static;
+    &:not(:focus) {
+      clip-path: inset(50%);
     }
   }
 
   .brand {
     display: inline-flex;
     align-items: center;
-    gap: 0.6rem;
-    flex-shrink: 0;
-    color: var(--ink);
-    font-weight: 760;
-    letter-spacing: -0.02em;
-    white-space: nowrap;
+    gap: 0.625rem;
+    font-weight: 600;
     text-decoration: none;
+  }
+}
 
-    & img {
-      inline-size: 1.75rem;
-      block-size: 1.75rem;
+@layer line {
+  /* ── The line and its marks ─────────────────────────
+     What stands beside every conversation: one line, and one stroke for each thing that happened. A mark
+     is level with what it is of. Past the window's edge it waits in the pressed end, 4 px from the next:
+     each is `sticky` at both ends, by its place among the marks. */
+  .thread {
+    position: relative;
+
+    &::before {
+      position: absolute;
+      z-index: 1;
+      inset: var(--from, 0) auto var(--to, 0) 0;
+      width: 1px;
+      background: var(--spine);
+      content: "";
     }
   }
 
-  .nav {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.125rem 0.25rem;
-    margin-inline-start: auto;
+  .m {
+    --at: 0.75rem;
+    position: sticky;
+    z-index: 3;
+    inset-block: calc(20px + var(--n, 0) * 4px) calc(20px + var(--k, 0) * 4px);
+    display: block;
+    flex: none;
+    width: 24px;
+    height: 4px;
+    margin-block: var(--at) calc(-4px - var(--at));
+    border-inline-start: 1px solid var(--spine);
+    background: var(--ground);
 
-    @media (width >= 48rem) {
-      flex-wrap: nowrap;
-      min-inline-size: 0;
-      overflow-x: auto;
-      overscroll-behavior-inline: contain;
-      scrollbar-width: thin;
-    }
-
-    & a {
-      padding: 0.3rem 0.6rem;
-      border-radius: 0.4rem;
-      color: var(--ink-2);
-      font-size: 0.9rem;
-      white-space: nowrap;
-      text-decoration: none;
-
-      /* The scrolling nav clips anything drawn outside it, so the ring sits
-         inside the link. */
-      &:focus-visible {
-        outline-offset: -3px;
-      }
-
-      &:hover {
-        color: var(--ink);
-        background: var(--sunken);
-      }
-
-      &[aria-current="page"] {
-        color: var(--ink);
-        background: var(--surface);
-        box-shadow: inset 0 -2px 0 var(--amber);
-      }
+    &::after {
+      position: absolute;
+      inset: 1px auto auto 0;
+      width: var(--long);
+      height: var(--thick, 1px);
+      background: var(--tone, var(--ink-2));
+      content: "";
     }
   }
 
-  main {
-    flex: 1;
-    inline-size: 100%;
-    max-inline-size: var(--page);
-    margin-inline: auto;
-    padding: clamp(2rem, 1rem + 4vw, 4.5rem) var(--gutter) 4rem;
+  /* The place of a mark among the marks, from the top (--n) and from the foot (--k). The build writes a pair of
+     rules for each place there is, because Firefox has no sibling-index() and the page's policy no inline style. */
+  /* MARKS */
+
+  /* You, a wait on you, what it said, and now: the lengths and tones of the app. */
+  .m-you {
+    --long: 19px;
+    --thick: 2px;
+    --tone: var(--ink);
   }
 
-  .site-footer {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: 0.5rem 2rem;
-    padding: 1.5rem var(--gutter) 2rem;
-    border-block-start: 1px solid var(--line);
-    color: var(--ink-2);
-    font-size: 0.9rem;
+  .m-ask {
+    --long: 19px;
+    --thick: 2px;
+    --tone: var(--amber);
+  }
 
-    /* biome-ignore lint/style/noDescendingSpecificity: the footer sits outside .nav, so no link is both; .nav a:focus-visible never meets this rule */
-    & a {
-      color: inherit;
+  .m-now {
+    --long: 19px;
+    --thick: 2px;
+    --tone: var(--live);
+  }
+
+  .m-shot {
+    --long: 13px;
+  }
+
+  .m-step {
+    --long: 10px;
+  }
+
+  .m-say {
+    --long: 3px;
+    --thick: 3px;
+    --tone: var(--spine);
+
+    &::after {
+      inset-inline-start: 2px;
+    }
+  }
+
+  /* A quiet stretch opens the line. */
+  .quiet {
+    position: relative;
+    color: var(--ink-3);
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+
+    &::before {
+      position: absolute;
+      z-index: 2;
+      inset: 0.25rem auto auto calc(-1 * var(--axis));
+      width: 3px;
+      height: 0.75rem;
+      border-block: 1px solid var(--spine);
+      background: var(--ground);
+      content: "";
+    }
+  }
+
+  .live {
+    color: var(--live);
+    white-space: nowrap;
+  }
+
+  /* A section's stroke is as long as the section, on the scale the app has for a command: 6 to 18 px. */
+  .m-6 {
+    --long: 6px;
+  }
+
+  .m-7 {
+    --long: 7px;
+  }
+
+  .m-8 {
+    --long: 8px;
+  }
+
+  .m-9 {
+    --long: 9px;
+  }
+
+  .m-10 {
+    --long: 10px;
+  }
+
+  .m-11 {
+    --long: 11px;
+  }
+
+  .m-12 {
+    --long: 12px;
+  }
+
+  .m-13 {
+    --long: 13px;
+  }
+
+  .m-14 {
+    --long: 14px;
+  }
+
+  .m-15 {
+    --long: 15px;
+  }
+
+  .m-16 {
+    --long: 16px;
+  }
+
+  .m-17 {
+    --long: 17px;
+  }
+
+  .m-18 {
+    --long: 18px;
+  }
+
+  @media (forced-colors: active) {
+    .m::after,
+    .thread::before {
+      forced-color-adjust: none;
     }
   }
 }
 
-@layer components {
-  /* ---- Landing page ---- */
+@layer front {
+  /* ── The front page ──────────────────────────────── */
+  .front {
+    --wide: 73.75rem;
+    width: min(var(--wide), 100% - 3rem);
+    margin-inline: auto;
 
-  .hero {
-    display: grid;
-    gap: 1.5rem;
-    padding-block-end: clamp(2rem, 1rem + 4vw, 4rem);
-
-    & h1 {
-      font-size: var(--step-4);
-      font-weight: 780;
-      letter-spacing: -0.035em;
-      line-height: 1.02;
-    }
-  }
-
-  .lede {
-    max-inline-size: 62ch;
-    color: var(--ink-2);
-    font-size: var(--step-1);
-    line-height: 1.5;
-  }
-
-  /* The release line: what is published, and what main holds beyond it. */
-  .release {
-    display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
-    gap: 0.6rem 1.25rem;
-    max-inline-size: 48rem;
-    padding: 1rem 1.25rem;
-    border: 1px solid var(--line);
-    border-inline-start: 3px solid var(--amber);
-    border-radius: var(--radius);
-    background: var(--surface);
-
-    & dt {
-      color: var(--ink-2);
-      font-weight: 600;
-    }
-
-    & dd {
-      color: var(--ink);
-    }
-
-    @media (width < 30rem) {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 0.15rem;
-
-      & dd + dt {
-        margin-block-start: 0.6rem;
-      }
-    }
-  }
-
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.75rem;
-
-    & a {
-      display: inline-flex;
+    > header {
+      display: flex;
+      flex-wrap: wrap;
       align-items: center;
-      min-block-size: 2.75rem;
-      padding: 0.5rem 1.1rem;
-      border-radius: var(--radius);
-      border: 1px solid var(--line-strong);
-      color: var(--ink);
-      font-weight: 600;
+      align-content: center;
+      justify-content: space-between;
+      min-height: 5.5rem;
+      padding-block: 0.75rem;
+      font-size: 0.9375rem;
+    }
+
+    nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0 1.75rem;
+    }
+
+    nav a {
+      color: var(--ink-2);
       text-decoration: none;
 
       &:hover {
-        background: var(--surface);
+        color: var(--ink);
+      }
+    }
+
+    /* The sign stands over the line, and the word on the axis would be too far from it. */
+    .brand {
+      font-size: 1.0625rem;
+    }
+
+    main {
+      --from: 4.125rem;
+      display: flex;
+      flex-direction: column;
+      padding-top: 2.5rem;
+    }
+
+    h1 {
+      --size: clamp(2.125rem, 1.275rem + 2.9vw, 3.375rem);
+      max-width: 19em;
+      margin-inline-start: var(--axis);
+      font-size: var(--size);
+      letter-spacing: -0.022em;
+      line-height: 1.1;
+    }
+
+    h2 {
+      font-size: 1.625rem;
+      letter-spacing: -0.012em;
+      line-height: 2.125rem;
+    }
+
+    h3 {
+      font-size: 1.0625rem;
+      line-height: 1.75rem;
+    }
+
+    .m-first {
+      --at: 1.5rem;
+    }
+  }
+
+  /* A turn: the request on the axis, its time in the gutter, and what is worth knowing beside it in
+     the margin. */
+  .turn {
+    position: relative;
+    display: grid;
+    grid-template-columns: var(--col) minmax(0, 1fr);
+    gap: 0.75rem 3.5rem;
+    margin-inline-start: var(--axis);
+
+    > * {
+      grid-column: 1;
+    }
+
+    > p {
+      color: var(--ink-2);
+    }
+
+    > .note {
+      grid-area: 1 / 2 / span 3;
+      align-self: start;
+      margin-top: 0.375rem;
+      color: var(--ink-3);
+      font-size: 0.875rem;
+      line-height: 1.375rem;
+    }
+
+    /* It ends at the axis, and grows away from the heading. */
+    > .time {
+      position: absolute;
+      inset: 0.25rem calc(100% + 0.875rem) auto auto;
+      color: var(--ink-3);
+      font-size: 0.75rem;
+      line-height: 1.75rem;
+      white-space: nowrap;
+    }
+  }
+
+  /* The dot of words. */
+  .turn:not(.log) > p:not(.note, .do)::before {
+    position: absolute;
+    z-index: 2;
+    inset-inline-start: calc(-1 * var(--axis) + 3px);
+    width: 3px;
+    height: 3px;
+    margin-top: 0.8125rem;
+    background: var(--spine);
+    content: "";
+  }
+
+  .do {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+
+    a {
+      padding: 0.4375rem 1rem 0.5rem;
+      border-radius: 8px;
+      background: var(--well);
+      color: var(--ink);
+      font-size: 0.9375rem;
+      font-weight: 500;
+      line-height: 1.5625rem;
+      text-decoration: none;
+
+      &:hover {
+        background: var(--rule);
       }
 
-      &.primary {
-        border-color: var(--amber);
-        background: var(--amber);
-        color: var(--on-amber);
+      &:first-child {
+        background: var(--ink);
+        color: var(--ground);
 
         &:hover {
-          border-color: var(--amber-hover);
-          background: var(--amber-hover);
+          background: var(--ink-2);
         }
       }
     }
   }
 
-  .section {
-    padding-block: clamp(2rem, 1rem + 3vw, 3.5rem);
-    border-block-start: 1px solid var(--line);
-
-    & > h2 {
-      font-size: var(--step-3);
-      letter-spacing: -0.025em;
-      margin-block-end: 0.75rem;
-    }
-
-    & > p {
-      max-inline-size: 68ch;
-      color: var(--ink-2);
-      margin-block-end: 1.75rem;
+  /* What is said of the list, where the picture has no list. */
+  @media (width < 40rem) {
+    .beside {
+      display: none;
     }
   }
 
-  .claims,
-  .doc-list {
-    container: claims / inline-size;
-  }
-
-  .claims > ul,
-  .doc-list > ul {
-    display: grid;
-    gap: 1rem;
-    padding: 0;
-    margin: 0;
-    list-style: none;
-  }
-
-  @container claims (width >= 36rem) {
-    .claims > ul,
-    .doc-list > ul {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-  }
-
-  @container claims (width >= 60rem) {
-    .claims > ul {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-  }
-
-  .claim {
-    display: flex;
-    flex-direction: column;
-    gap: 0.6rem;
-    padding: 1.15rem 1.25rem 1rem;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--surface);
-
-    & h3 {
-      font-size: var(--step-1);
+  /* A picture of the app at its true size. The line is its left edge, as it is in the app. */
+  .shot {
+    picture,
+    .paper {
+      width: fit-content;
+      max-width: 100%;
+      border: 1px solid var(--rule);
+      border-inline-start: 0;
+      border-radius: 0 12px 12px 0;
     }
 
-    & p {
-      color: var(--ink-2);
-    }
-
-    & .source {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 0.35rem 0.75rem;
-      margin-block-start: auto;
-      padding-block-start: 0.4rem;
-      font-size: 0.9rem;
-    }
-  }
-
-  .tag {
-    padding: 0.05rem 0.5rem;
-    border: 1px solid var(--line-strong);
-    border-radius: 999px;
-    color: var(--ink-2);
-    font-size: 0.8rem;
-    font-weight: 600;
-  }
-
-  /* biome-ignore lint/style/noDescendingSpecificity: a .doc-list link is never inside .actions, so .actions a:hover never meets this rule */
-  .doc-list a {
-    display: block;
-    block-size: 100%;
-    padding: 1rem 1.25rem;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    color: var(--ink);
-    text-decoration: none;
-
-    & strong {
+    picture {
       display: block;
-      font-size: var(--step-1);
-      font-weight: 700;
-      letter-spacing: -0.01em;
-      color: var(--amber);
-      text-decoration: underline;
-      text-decoration-color: transparent;
-      text-underline-offset: 0.2em;
+      overflow: clip;
     }
 
-    & span {
-      display: block;
-      margin-block-start: 0.35rem;
-      color: var(--ink-2);
+    :is(p, figcaption) {
+      max-width: var(--col);
+      margin: 0.75rem 0 0 var(--axis);
+      color: var(--ink-3);
+      font-size: 0.875rem;
+      line-height: 1.375rem;
     }
 
-    &:hover {
-      background: var(--surface);
+    strong {
+      font-weight: 500;
 
-      & strong {
-        text-decoration-color: currentColor;
+      &:not(.live) {
+        color: var(--ink-2);
       }
     }
   }
 
-  .project-links {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem 1.75rem;
-    padding: 0;
-    list-style: none;
+  /* The picture that is printed: by day, whatever the screen shows, and asked for only when the page is
+     printed, because a lazy picture that is not displayed is not loaded. */
+  .paper {
+    display: none;
   }
 
-  /* ---- Docs pages ---- */
-
-  .page {
-    container: page / inline-size;
+  .shot-list {
+    --px: 1px;
   }
 
-  /* minmax(0, 1fr), not the implicit auto track, so a long code line
-     scrolls inside its block instead of widening the page. */
-  .doc-layout {
+  /* What is said of one row of a picture stands level with it, in the margin: --row is the first one's way
+     from the picture's top, and each row of the grid is the way to the next, or more where the words need
+     more. --px is a pixel of the picture. Under the picture where there is no margin. */
+  @media (width >= 40rem) {
+    .shot-list {
+      display: grid;
+      grid-template-columns: max-content minmax(0, 27.5rem);
+      gap: 0 48px;
+      align-items: start;
+
+      .notes {
+        display: grid;
+        grid-template-rows:
+          minmax(calc(54 * var(--px)), auto) minmax(calc(108 * var(--px)), auto)
+          minmax(calc(76 * var(--px)), auto) minmax(calc(236 * var(--px)), auto)
+          minmax(calc(192 * var(--px)), auto);
+        padding-top: calc(77 * var(--px));
+      }
+
+      p {
+        margin: 0;
+        padding-bottom: 0.625rem;
+      }
+    }
+  }
+
+  @media (width < 40rem) {
+    .shot-list p + p {
+      margin-top: 0.375rem;
+    }
+  }
+
+  @media (width >= 71.25rem) {
+    .shot:has(.notes):not(.shot-list) {
+      display: grid;
+      grid-template-columns: calc(var(--axis) + var(--col) + 3.5rem) minmax(0, 1fr);
+      align-items: start;
+
+      .notes {
+        display: grid;
+        grid-template-rows: var(--rows);
+        padding-top: var(--row);
+      }
+
+      p {
+        max-width: none;
+        margin: 0;
+        padding-bottom: 0.625rem;
+      }
+    }
+
+    .shot-new {
+      --row: 255px;
+      --rows: minmax(112px, auto) minmax(90px, auto);
+    }
+
+    .shot-ask {
+      --row: 449px;
+      --rows: minmax(97px, auto);
+    }
+
+    .shot-work {
+      --row: 573px;
+      --rows: minmax(120px, auto);
+    }
+
+    .shot-done {
+      --row: 148px;
+      --rows: minmax(298px, auto);
+    }
+  }
+
+  /* The whole window and the list alone have no gutter of their own, where the marks go by: they stand on the
+     axis, and the hairline runs over them from the line. */
+  .window picture {
+    padding-inline-start: var(--axis);
+  }
+
+  .front main {
+    /* A mark stands before what it is of, and takes that one's space above it. */
+    > .m {
+      margin-block: calc(var(--gap, 0px) + var(--at)) calc(-4px - var(--gap, 0px) - var(--at));
+    }
+
+    > .shot {
+      margin-top: 2.25rem;
+    }
+
+    > .lead {
+      margin-top: 1.5rem;
+    }
+
+    > .step {
+      margin-top: 7rem;
+    }
+
+    > .after-quiet {
+      margin-top: 2.75rem;
+    }
+
+    > .log {
+      margin-top: 3.5rem;
+    }
+
+    > .m:has(+ .shot) {
+      --gap: 2.25rem;
+      --at: 1.5rem;
+    }
+
+    > .m:has(+ .step) {
+      --gap: 7rem;
+      --at: 0.9375rem;
+    }
+
+    > .m:has(+ .after-quiet) {
+      --gap: 2.75rem;
+    }
+
+    > .m:has(+ .log) {
+      --gap: 3.5rem;
+      --at: 0.8125rem;
+    }
+
+    > .quiet {
+      margin: 4.75rem 0 0 var(--axis);
+    }
+  }
+
+  .ways {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 2rem;
-  }
+    margin-top: 1.75rem;
 
-  @container page (width >= 64rem) {
-    .doc-layout {
-      grid-template-columns: 15rem minmax(0, 1fr);
-      gap: 3.5rem;
+    h3 + p {
+      color: var(--ink-2);
+    }
 
-      /* A page without h2/h3 has no contents list; the article still takes
-         the reading column. */
-      & > article {
-        grid-column: -2;
+    .code {
+      margin-top: 0.625rem;
+
+      + p {
+        margin-top: 0.625rem;
+        color: var(--ink-2);
       }
     }
 
-    .toc {
-      position: sticky;
-      inset-block-start: 5rem;
-      align-self: start;
-      max-block-size: calc(100dvh - 6rem);
-      overflow-y: auto;
-      overscroll-behavior: contain;
-    }
-  }
-
-  .toc {
-    font-size: 0.9rem;
-
-    & summary {
-      cursor: pointer;
-      color: var(--ink);
-      font-weight: 650;
-      padding-block: 0.25rem;
-    }
-
-    & ol {
-      list-style: none;
-      margin: 0.5rem 0 0;
+    ul {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.25rem 1.25rem;
+      margin-block: 0.625rem;
       padding: 0;
-      border-inline-start: 1px solid var(--line);
+      list-style: none;
     }
 
-    /* biome-ignore lint/style/noDescendingSpecificity: a .toc link is never inside .actions, so .actions a:hover never meets this rule */
-    & a {
-      display: block;
-      padding: 0.25rem 0 0.25rem 0.9rem;
-      margin-inline-start: -1px;
-      border-inline-start: 2px solid transparent;
+    ul + p {
+      color: var(--ink-3);
+      font-size: 0.875rem;
+      line-height: 1.375rem;
+    }
+  }
+
+  /* A drawing in box characters keeps to one face. */
+  .drawn pre,
+  .drawn code {
+    font-family: ui-monospace, "Cascadia Mono", Menlo, "DejaVu Sans Mono", monospace;
+  }
+
+  /* The numbered events: a plain table on the page's ground. */
+  .log {
+    > p {
+      margin-bottom: 0.5rem;
+    }
+
+    caption {
+      padding-top: 0.75rem;
+      color: var(--ink-3);
+      font-size: 0.875rem;
+      line-height: 1.375rem;
+      text-align: start;
+      text-wrap: pretty;
+      caption-side: bottom;
+    }
+
+    td:not(:last-child) {
       color: var(--ink-2);
-      line-height: 1.35;
-      text-decoration: none;
-
-      &:hover {
-        color: var(--ink);
-      }
-
-      &[aria-current="true"] {
-        color: var(--ink);
-        border-inline-start-color: var(--amber);
-      }
-
-      /* The list scrolls on a wide page and would clip an outer ring. */
-      &:focus-visible {
-        outline-offset: -3px;
-      }
-    }
-
-    & ol ol {
-      margin: 0;
-      border: 0;
-    }
-
-    /* biome-ignore lint/style/noDescendingSpecificity: a .toc link is never inside .actions, so .actions a:hover never meets this rule */
-    & ol ol a {
-      padding-inline-start: 1.8rem;
-      font-size: 0.85rem;
-    }
-  }
-
-  /* On a wide page the contents list is always open, so its toggle goes.
-     Only where ::details-content exists can CSS show a closed <details>, so
-     elsewhere the summary stays and the reader opens it. */
-  @supports selector(::details-content) {
-    @container page (width >= 64rem) {
-      .toc details::details-content {
-        content-visibility: visible;
-        block-size: auto;
-      }
-
-      .toc summary {
-        display: none;
-      }
-    }
-  }
-
-  .doc-hero {
-    display: grid;
-    gap: 0.9rem;
-    margin-block-end: 2.5rem;
-
-    & h1 {
-      font-size: var(--step-3);
-      font-weight: 760;
-      letter-spacing: -0.03em;
-    }
-
-    & .dek {
-      max-inline-size: 68ch;
-      color: var(--ink-2);
-      font-size: var(--step-1);
-      line-height: 1.5;
-    }
-  }
-
-  .prose {
-    max-inline-size: 76ch;
-
-    & > * + * {
-      margin-block-start: 1rem;
-    }
-
-    & h2 {
-      font-size: var(--step-2);
-      margin-block-start: 2.75rem;
-    }
-
-    & h3 {
-      font-size: var(--step-1);
-      margin-block-start: 2rem;
-    }
-
-    & h4 {
-      font-size: var(--step-0);
-      margin-block-start: 1.5rem;
-    }
-
-    & :is(ul, ol) {
-      padding-inline-start: 1.4rem;
-    }
-
-    & li + li {
-      margin-block-start: 0.35rem;
-    }
-
-    & li::marker {
-      color: var(--ink-2);
-    }
-
-    & hr {
-      border: 0;
-      border-block-start: 1px solid var(--line);
-      margin-block: 2.5rem;
-    }
-
-    & :not(pre) > code {
-      padding: 0.1em 0.35em;
-      border: 1px solid var(--line);
-      border-radius: 0.3rem;
-      background: var(--sunken);
-      overflow-wrap: anywhere;
-    }
-
-    /* biome-ignore lint/style/noDescendingSpecificity: .prose strong and .doc-list a:hover strong never match one element (doc pages vs the landing page). */
-    & strong {
-      font-weight: 680;
-    }
-  }
-
-  /* A heading and its permalink sit in one row; the link stays outside the
-     heading so the heading's accessible name is only its own text. */
-  .heading {
-    display: flex;
-    align-items: baseline;
-    gap: 0.5rem;
-    margin-block-start: 2.75rem;
-
-    &:has(h3) {
-      margin-block-start: 2rem;
-    }
-
-    & > :is(h2, h3) {
-      margin-block-start: 0;
-    }
-
-    & + * {
-      margin-block-start: 0.75rem;
-    }
-  }
-
-  .anchor {
-    color: var(--ink-2);
-    font-weight: 500;
-    text-decoration: none;
-    opacity: 0;
-
-    &:focus-visible {
-      opacity: 1;
-    }
-
-    .heading:hover & {
-      opacity: 1;
-    }
-
-    /* Touch screens have no hover, so the link is always shown there. */
-    @media (hover: none) {
-      opacity: 1;
-    }
-  }
-
-  .legacy-anchor {
-    display: block;
-    block-size: 0;
-  }
-
-  .code {
-    position: relative;
-
-    & pre {
-      padding: 1rem 1.15rem;
-      overflow-x: auto;
-      overscroll-behavior-inline: contain;
-      border: 1px solid var(--line);
-      border-radius: var(--radius);
-      background: var(--sunken);
-      line-height: 1.55;
-      tab-size: 2;
-    }
-
-    /* Room above the first line for the Copy button, which is always shown
-       on touch screens and on hover elsewhere. */
-    &:has(.copy) pre {
-      padding-block-start: 2.9rem;
-    }
-  }
-
-  .copy {
-    position: absolute;
-    inset-block-start: 0.45rem;
-    inset-inline-end: 0.45rem;
-    min-block-size: 2rem;
-    padding: 0.2rem 0.65rem;
-    border: 1px solid var(--line-strong);
-    border-radius: 0.4rem;
-    background: var(--surface);
-    color: var(--ink);
-    font: 600 0.8rem / 1 var(--sans);
-    cursor: pointer;
-    opacity: 0;
-
-    &:focus-visible {
-      opacity: 1;
-    }
-
-    .code:hover &,
-    .code:focus-within & {
-      opacity: 1;
-    }
-
-    @media (hover: none) {
-      opacity: 1;
+      white-space: nowrap;
     }
   }
 
   .tablewrap {
-    overflow-x: auto;
-    overscroll-behavior-inline: contain;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
+    overflow: auto;
   }
 
   table {
-    inline-size: 100%;
+    width: 100%;
     border-collapse: collapse;
-    font-size: 0.925rem;
+    font-size: 0.875rem;
+    line-height: 1.375rem;
+  }
 
-    & th {
-      background: var(--surface);
-      text-align: start;
-      font-weight: 650;
-    }
+  th {
+    color: var(--ink-3);
+    font-weight: 500;
+    text-align: start;
+    vertical-align: bottom;
+  }
 
-    & th,
-    & td {
-      padding: 0.55rem 0.85rem;
-      border-block-end: 1px solid var(--line);
-      vertical-align: top;
-    }
+  :is(th, td) {
+    padding: 0.5rem 1.25rem 0.5rem 0;
+    border-bottom: 1px solid var(--rule);
+    vertical-align: top;
 
-    & tbody tr:last-child td {
-      border-block-end: 0;
+    &:last-child {
+      padding-inline-end: 0;
     }
   }
 
-  /* A body blockquote is a callout. A GitHub alert (`> [!WARNING]`) keeps its
-     kind as a class and a visible label, so a warning never reads as a note. */
-  .note {
-    --accent: var(--line-strong);
-    padding: 0.85rem 1.1rem;
-    border: 1px solid var(--line);
-    border-inline-start: 3px solid var(--accent);
-    border-radius: var(--radius);
-    background: var(--surface);
+  .code {
+    pre {
+      overflow: auto;
+      padding: 0.875rem 1.125rem;
+      border-radius: 8px;
+      background: var(--well);
+      font-size: 0.8125rem;
+      line-height: 1.375rem;
+    }
+  }
 
-    &.alert-note {
-      --accent: var(--alert-note);
+  #now {
+    scroll-margin-top: 1.5rem;
+  }
+
+  .pages {
+    scroll-margin-top: 1.5rem;
+    margin: 7.5rem 0 0 var(--axis);
+
+    h2 {
+      margin-bottom: 1rem;
     }
 
-    &.alert-tip {
-      --accent: var(--alert-tip);
+    ul {
+      padding: 0;
+      list-style: none;
     }
 
-    &.alert-important {
-      --accent: var(--alert-important);
+    a {
+      display: grid;
+      grid-template-columns: 15rem minmax(0, 1fr);
+      gap: 0 1.5rem;
+      margin-inline: -0.75rem;
+      padding: 0.5625rem 0.75rem;
+      border-radius: 6px;
+      font-size: 0.9375rem;
+      line-height: 1.5rem;
+      text-decoration: none;
+
+      &:hover {
+        background: var(--hover);
+      }
+
+      strong {
+        font-weight: 500;
+      }
+
+      span {
+        color: var(--ink-2);
+      }
+    }
+  }
+
+  .front > footer {
+    display: grid;
+    grid-template-columns: var(--col) auto;
+    gap: 0.5rem 3.5rem;
+    margin: 6rem 0 0 var(--axis);
+    padding-block: 0 3.5rem;
+    color: var(--ink-3);
+    font-size: 0.875rem;
+    line-height: 1.375rem;
+
+    nav {
+      gap: 0 1.25rem;
+    }
+  }
+}
+
+@layer narrow {
+  /* ── Narrower ────────────────────────────────────── */
+  @media (40rem <= width < 71.25rem) {
+    .shot-hero picture {
+      padding-inline-start: 2rem;
+    }
+  }
+
+  @media (width < 71.25rem) {
+    .turn {
+      grid-template-columns: minmax(0, var(--col));
+
+      > .note {
+        grid-area: auto;
+        margin-top: 0;
+      }
     }
 
-    &.alert-warning {
-      --accent: var(--alert-warning);
+    .front > footer {
+      grid-template-columns: minmax(0, var(--col));
     }
 
-    &.alert-caution {
-      --accent: var(--alert-caution);
+    .pages a {
+      grid-template-columns: 12.5rem minmax(0, 1fr);
+    }
+  }
+
+  /* On a phone the page has the measures of the app at that width: the line at the window's edge, the
+     axis 24 px from it, and the time over the request. */
+  @media (width < 40rem) {
+    :root {
+      --axis: 24px;
     }
 
-    & > .alert-label {
+    body {
+      font-size: 1rem;
+      line-height: 1.625rem;
+    }
+
+    .front {
+      width: auto;
+      margin-inline: 0.25rem 0;
+
+      > header {
+        min-height: 4rem;
+        padding-inline: 0.5rem 1rem;
+      }
+
+      nav {
+        gap: 0 1.125rem;
+      }
+
+      main {
+        --from: 2.5rem;
+        padding-top: 1rem;
+      }
+
+      h1 {
+        margin-inline-end: 1rem;
+      }
+
+      h2 {
+        font-size: 1.4375rem;
+        line-height: 1.875rem;
+      }
+
+      .m-first {
+        --at: 1.25rem;
+      }
+    }
+
+    .log :is(th, td):not(:last-child) {
+      padding-inline-end: 0.625rem;
+    }
+
+    .turn {
+      margin-inline-end: 1rem;
+
+      > .time {
+        position: static;
+        margin-bottom: -0.625rem;
+        line-height: 1.25rem;
+      }
+    }
+
+    .front main > .m:has(+ .step > .time) {
+      --at: 2.25rem;
+    }
+
+    .shot :is(p, figcaption) {
+      margin-inline-end: 1rem;
+    }
+
+    .shot picture {
+      border-inline-end: 0;
+      border-radius: 0;
+    }
+
+    .shot-hero picture {
+      padding: 0;
+    }
+
+    /* In a picture the app's cards begin 12 px from the line. The marks, which stand over the pictures once
+       they are pressed together, end before that. */
+    .front .m {
+      width: 9px;
+      background: none;
+    }
+
+    .front :is(.m-you, .m-ask, .m-now) {
+      --long: 8px;
+    }
+
+    .front .m-shot {
+      --long: 6px;
+    }
+
+    .front .m-step {
+      --long: 5px;
+    }
+
+    .pages {
+      margin-inline-end: 1rem;
+
+      a {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    .front > footer {
+      margin-inline-end: 1rem;
+    }
+  }
+
+  /* The names of threads wrap, and a path breaks where it has to. */
+  @media (width < 23.75rem) {
+    .log td {
+      white-space: normal;
+
+      code {
+        overflow-wrap: anywhere;
+      }
+    }
+  }
+}
+
+@layer doc {
+  /* ── A docs page ───────────────────────────────────
+     The window of the app: the list on the left, the line, the page on the axis, its contents in the
+     margin. No bar at the top. */
+  .doc {
+    --toc: 15rem;
+    display: grid;
+    grid-template: 3rem minmax(0, 1fr) / 16.5rem minmax(0, 1fr);
+    font-size: 1rem;
+    line-height: 1.625rem;
+
+    main {
+      --from: 1.3125rem;
+      position: relative;
+      grid-area: 1 / 2 / span 2;
+      margin: 3rem 0 0 0.25rem;
+      padding-inline: var(--axis) 1.5rem;
+    }
+
+    article {
+      max-width: var(--col);
+      padding-bottom: 4.5rem;
+
+      > * + :is(p, ul, ol, .tablewrap, .code, .note, hr) {
+        margin-top: 1rem;
+      }
+
+      > .dek {
+        margin-top: 0.75rem;
+        color: var(--ink-2);
+        font-size: 1.125rem;
+        line-height: 1.75rem;
+      }
+    }
+
+    .m {
+      /* The space above a heading, and half its line. */
+      --at: calc(4rem + 0.875rem);
+      margin-inline-start: calc(-1 * var(--axis));
+    }
+
+    .m-first {
+      --at: 1.25rem;
+    }
+
+    /* A small mark for each thing between two headings goes with its row, and does not wait. */
+    article > :is(p, .tablewrap, .code, .note)::before,
+    article > ul > li::before,
+    .heading:has(h3)::before {
+      position: absolute;
+      inset-inline-start: 0;
+      width: 0.375rem;
+      height: 1px;
+      margin-top: 0.8125rem;
+      background: var(--spine);
+      content: "";
+    }
+
+    article > p::before {
+      width: 3px;
+      height: 3px;
+      margin: 0.75rem 0 0 3px;
+    }
+
+    article > .tablewrap::before {
+      width: 0.8125rem;
+    }
+
+    .heading:has(h3)::before {
+      width: 0.625rem;
+      background: var(--ink-2);
+    }
+
+    h1 {
+      font-size: 2.125rem;
+      letter-spacing: -0.018em;
+      line-height: 2.625rem;
+    }
+
+    h2 {
+      font-size: 1.375rem;
+      letter-spacing: -0.01em;
+      line-height: 2rem;
+    }
+
+    h3 {
+      font-size: 1.0625rem;
+      line-height: 1.625rem;
+    }
+
+    h4 {
+      margin-top: 1.5rem;
+      font-size: 1rem;
+      font-weight: 500;
+      line-height: 1.625rem;
+    }
+
+    .heading {
+      display: flex;
+      align-items: baseline;
+      gap: 0.5rem;
+      margin-top: 4rem;
+
+      &:has(h3) {
+        margin-top: 2.5rem;
+      }
+
+      + :is(p, ul, ol, .note, .tablewrap, .code) {
+        margin-top: 0.625rem;
+      }
+
+      + .heading {
+        margin-top: 1.5rem;
+      }
+    }
+
+    :is(h1, h2, h3, h4) {
+      min-width: 0;
+      overflow-wrap: anywhere;
+      scroll-margin-top: 2rem;
+    }
+
+    .anchor {
+      color: var(--ink-3);
+      text-decoration: none;
+      opacity: 0;
+    }
+
+    .heading:hover .anchor,
+    .anchor:focus-visible {
+      opacity: 1;
+    }
+
+    ul,
+    ol {
+      padding-inline-start: 1.125rem;
+    }
+
+    li {
+      padding-inline-start: 0.25rem;
+
+      &::marker {
+        color: var(--ink-3);
+      }
+
+      > :where(p, ul, ol, .code) {
+        margin-top: 0.625rem;
+      }
+
+      > p:first-child {
+        margin-top: 0;
+      }
+
+      + li {
+        margin-top: 0.625rem;
+      }
+    }
+
+    strong {
+      font-weight: 600;
+    }
+
+    :is(p, li, td, .note) {
+      overflow-wrap: break-word;
+    }
+
+    :not(pre) > code {
+      padding: 1px 0.25rem;
+      border-radius: 4px;
+      background: var(--well);
+      font-size: 0.86em;
+    }
+
+    :not(pre, td, th) > code {
+      overflow-wrap: anywhere;
+    }
+
+    :is(td, th) .name {
+      white-space: nowrap;
+    }
+
+    hr {
+      display: none;
+    }
+
+    /* An aside of the text. Its kind, where it has one, is a word and not a colour. */
+    .note {
+      padding: 0.875rem 1.125rem;
+      border-radius: 8px;
+      background: var(--well);
+      font-size: 0.9375rem;
+      line-height: 1.5rem;
+
+      > * + * {
+        margin-top: 0.625rem;
+      }
+
+      :not(pre) > code {
+        background: var(--ground);
+      }
+    }
+
+    .alert-label {
       display: block;
-      margin-block-end: 0.35rem;
-      color: var(--accent);
-      font-weight: 700;
+      font-weight: 600;
+
+      + p {
+        margin-top: 2px;
+      }
+    }
+
+    .legacy-anchor {
+      position: absolute;
+    }
+
+    button {
+      padding: 0.375rem 0.875rem;
+      border: 0;
+      border-radius: 6px;
+      background: var(--well);
+      color: var(--ink);
+      font: 500 0.875rem / 1.25rem var(--sans);
+      cursor: pointer;
+
+      &:hover {
+        background: var(--rule);
+      }
+    }
+  }
+
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .rail {
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+
+    h2 {
+      margin-top: 1rem;
+      padding: 0 0.75rem;
+      color: var(--ink-3);
+      font-size: 0.8125rem;
+      font-weight: 400;
+      letter-spacing: 0;
+      line-height: 1.75rem;
+
+      &:first-child {
+        margin-top: 0;
+      }
+    }
+
+    ul {
+      padding: 0 0.25rem;
+      list-style: none;
+    }
+
+    li,
+    li + li {
+      margin: 0;
+      padding: 0;
+    }
+
+    a {
+      display: block;
+      padding: 0.375rem 0.5rem;
+      border-radius: 6px;
+      color: var(--ink-2);
+      text-decoration: none;
+
+      &:hover {
+        background: var(--hover);
+      }
+
+      &:focus-visible {
+        outline-offset: -2px;
+      }
+
+      &[aria-current] {
+        background: var(--sheet);
+        color: var(--ink);
+        font-weight: 500;
+      }
+    }
+  }
+
+  /* What is on the page: under its first words, or in the margin where there is one. */
+  .toc {
+    margin-top: 1.5rem;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+
+    summary {
+      width: fit-content;
+      color: var(--ink-3);
+      cursor: pointer;
+    }
+
+    ol {
+      padding: 0;
+      list-style: none;
+    }
+
+    li {
+      padding: 0;
+    }
+
+    li + li {
+      margin-top: 0;
+    }
+
+    a {
+      display: block;
+      padding-block: 0.3125rem;
+      color: var(--ink-2);
+      text-decoration: none;
+
+      &:hover {
+        color: var(--ink);
+      }
+    }
+
+    li > * + ol {
+      margin-top: 0;
+      padding-inline-start: 0.875rem;
+
+      a {
+        color: var(--ink-3);
+
+        &:hover {
+          color: var(--ink);
+        }
+      }
+    }
+
+    :not(pre, td) > code {
+      padding: 0;
+      background: none;
+    }
+
+    details > ol {
+      margin-top: 0.375rem;
+    }
+
+    + * {
+      margin-top: 1.5rem;
     }
   }
 
   .doc-foot {
-    display: grid;
-    gap: 1.5rem;
-    margin-block-start: 3.5rem;
-    padding-block-start: 1.5rem;
-    border-block-start: 1px solid var(--line);
-    max-inline-size: 76ch;
+    margin-top: 5rem;
+    color: var(--ink-3);
+    font-size: 0.875rem;
+    line-height: 1.375rem;
+
+    .pager {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 1.5rem;
+      margin-bottom: 2rem;
+      color: var(--ink);
+      font-size: 1rem;
+      line-height: 1.625rem;
+
+      a {
+        text-decoration: none;
+
+        &:hover .title {
+          text-decoration: underline;
+        }
+      }
+
+      [rel="next"] {
+        margin-inline-start: auto;
+        text-align: end;
+      }
+
+      .dir {
+        display: block;
+        color: var(--ink-3);
+        font-size: 0.8125rem;
+        line-height: 1.25rem;
+      }
+    }
   }
 
-  .pager {
-    display: grid;
-    gap: 0.75rem;
+  @media (width >= 56.25rem) {
+    .head {
+      position: sticky;
+      z-index: 4;
+      inset-block-start: 0;
+      padding-inline: 0.75rem;
+      background: var(--ground);
 
-    @container page (width >= 40rem) {
-      grid-template-columns: 1fr 1fr;
-    }
+      .brand {
+        font-size: 0.9375rem;
+      }
 
-    /* biome-ignore lint/style/noDescendingSpecificity: a .pager link is never inside .actions (index.html only), so .actions a:hover never meets this rule */
-    & a {
-      display: grid;
-      gap: 0.15rem;
-      padding: 0.85rem 1.1rem;
-      border: 1px solid var(--line);
-      border-radius: var(--radius);
-      text-decoration: none;
-
-      &:hover {
-        background: var(--surface);
+      button {
+        display: none;
       }
     }
 
-    & [rel="next"] {
-      grid-column: -2;
-      text-align: end;
+    /* In the page and not over it, where there is room for the list. */
+    .rail {
+      position: sticky;
+      grid-area: 2 / 1;
+      inset: 3rem auto auto;
+      display: block;
+      align-self: start;
+      width: 16.5rem;
+      height: calc(100dvh - 3rem);
+      max-height: none;
+      padding: 0.75rem 0 1.5rem;
+      border: 0;
+      overflow: auto;
+      background: none;
+      color: inherit;
     }
 
-    & .dir {
-      color: var(--ink-2);
-      font-size: 0.85rem;
-    }
-
-    & .title {
-      font-weight: 650;
-    }
-  }
-
-  .sr-only {
-    position: absolute;
-    inline-size: 1px;
-    block-size: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-
-  .progress {
-    position: fixed;
-    inset-block-start: 0;
-    inset-inline: 0;
-    z-index: 60;
-    block-size: 3px;
-    background: var(--amber);
-    transform-origin: 0 50%;
-    scale: 0 1;
-    display: none;
-  }
-}
-
-@layer diagram {
-  .arch {
-    container: arch / inline-size;
-    display: grid;
-    gap: 1rem;
-
-    & figcaption {
-      max-inline-size: 68ch;
-      color: var(--ink-2);
-      font-size: 0.95rem;
-    }
-  }
-
-  /* One diagram per width: the wide one (viewBox 960 wide, smallest text
-     13 units) needs 56rem to keep that text at 12px or more; below that the
-     stacked one (viewBox 320 wide, smallest text 12 units) is shown. */
-  .arch-tall {
-    inline-size: 100%;
-    max-inline-size: 26rem;
-  }
-
-  /* Narrower than its 320-unit viewBox, the stacked diagram would shrink its
-     12-unit text below 12px, so it runs into the page gutters instead: on a
-     320px screen it is exactly 320px wide. */
-  @container arch (width < 20rem) {
-    .arch-tall {
-      inline-size: calc(100% + 2 * var(--gutter));
-      max-inline-size: none;
-      margin-inline: calc(-1 * var(--gutter));
-    }
-  }
-
-  .arch-wide {
-    display: none;
-    inline-size: 100%;
-  }
-
-  @container arch (width >= 56rem) {
-    .arch-tall {
+    .to-all {
       display: none;
     }
+  }
 
-    .arch-wide {
+  /* The margin. A closed `details` shows what it holds there, and needs no press. */
+  @media (width >= 80rem) {
+    .doc article {
+      max-width: min(var(--col), 100% - var(--toc) - 3.5rem);
+    }
+
+    .toc {
+      position: absolute;
+      inset-block: 0;
+      inset-inline-start: calc(
+        var(--axis) +
+        min(var(--col), 100% - var(--axis) - 1.5rem - var(--toc) - 3.5rem) +
+        3.5rem
+      );
+      width: var(--toc);
+      margin: 0;
+      font-size: 0.8125rem;
+
+      details {
+        position: sticky;
+        inset-block-start: 3rem;
+        max-height: calc(100dvh - 6rem);
+        overflow: auto;
+        scrollbar-width: thin;
+      }
+
+      details::details-content {
+        block-size: auto;
+        content-visibility: visible;
+      }
+
+      summary {
+        list-style: none;
+        pointer-events: none;
+      }
+
+      a {
+        padding-block: 3px;
+      }
+
+      /* The section that is being read, in an engine that can tell it without a script. */
+      details > ol {
+        scroll-target-group: auto;
+      }
+
+      a:target-current {
+        color: var(--ink);
+        font-weight: 500;
+      }
+    }
+  }
+
+  @media (width < 56.25rem) {
+    .doc {
       display: block;
-    }
-  }
 
-  .dg {
-    font-family: var(--sans);
-
-    & text {
-      fill: var(--ink);
-    }
-
-    & .t {
-      font-size: 16px;
-      font-weight: 700;
-    }
-
-    & .s {
-      fill: var(--ink-2);
-      font-size: 13.5px;
-    }
-
-    & .lbl {
-      fill: var(--ink-2);
-      font-size: 13px;
-    }
-
-    & .box {
-      fill: var(--surface);
-      stroke: var(--line-strong);
-      stroke-width: 1.25;
-    }
-
-    /* The core's boundary is dashed and neutral: cyan is kept for the event
-       log alone, as the caption says. */
-    & .core {
-      fill: var(--sunken);
-      stroke: var(--ink-2);
-      stroke-width: 1.5;
-      stroke-dasharray: 6 5;
-    }
-
-    & .log {
-      stroke: var(--cyan);
-      stroke-width: 2;
-    }
-
-    & .ext {
-      stroke: var(--amber);
-      stroke-width: 2;
-    }
-
-    & .edge {
-      fill: none;
-      stroke: var(--ink-2);
-      stroke-width: 1.5;
-      stroke-dasharray: 1;
-      stroke-dashoffset: calc(1 - var(--flow));
-    }
-
-    & .dot {
-      fill: var(--ink-2);
-      opacity: var(--flow);
-    }
-  }
-
-  .dg-tall {
-    & .t {
-      font-size: 14px;
-    }
-
-    & .s,
-    & .lbl {
-      font-size: 12px;
-    }
-  }
-
-  .key {
-    display: inline-block;
-    inline-size: 0.8em;
-    block-size: 0.8em;
-    margin-inline-end: 0.3em;
-    border: 2px solid;
-    border-radius: 0.15em;
-    vertical-align: -0.05em;
-
-    &.cyan {
-      border-color: var(--cyan);
-    }
-
-    &.amber {
-      border-color: var(--amber);
-    }
-  }
-}
-
-@layer motion {
-  @media (prefers-reduced-motion: no-preference) {
-    @view-transition {
-      navigation: auto;
-    }
-
-    html {
-      scroll-behavior: smooth;
-    }
-
-    .nav a,
-    .actions a,
-    .doc-list a,
-    .pager a,
-    .anchor,
-    .copy {
-      transition:
-        background-color 0.15s,
-        color 0.15s,
-        opacity 0.15s;
-    }
-
-    /* The diagram's connectors draw in as it scrolls into view. */
-    @supports (animation-timeline: view()) {
-      .arch svg {
-        animation: draw linear both;
-        animation-timeline: view();
-        animation-range: entry 10% cover 45%;
+      main {
+        margin-top: 1.5rem;
+        padding-inline-end: 1rem;
       }
+    }
 
-      @keyframes draw {
-        from {
-          --flow: 0;
-        }
+    .head {
+      flex-wrap: wrap;
+      min-height: 3.5rem;
+      padding-inline: 1rem;
+    }
 
-        to {
-          --flow: 1;
+    .rail {
+      position: fixed;
+      inset: 3.5rem 0.5rem auto;
+      width: auto;
+      max-height: calc(100dvh - 4.5rem);
+      padding: 0.75rem 0.25rem;
+      border: 0;
+      border-radius: 12px;
+      overflow: auto;
+      background: var(--sheet);
+      color: inherit;
+      box-shadow:
+        0 20px 44px -22px oklch(0.2 0.02 230 / 0.4),
+        0 1px 4px -1px oklch(0.2 0.02 230 / 0.14);
+
+      a {
+        padding-block: 0.6875rem;
+
+        &[aria-current] {
+          background: var(--well);
         }
       }
     }
 
-    /* The reading progress bar exists only where scroll() can drive it. */
-    @supports (animation-timeline: scroll()) {
-      .progress {
-        display: block;
-        animation: progress linear both;
-        animation-timeline: scroll(root);
+    .toc a {
+      padding-block: 0.5625rem;
+    }
+
+    .to-all {
+      margin-top: 1.5rem;
+    }
+  }
+
+  @media (width < 40rem) {
+    .doc {
+      h1 {
+        font-size: 1.8125rem;
+        line-height: 2.25rem;
       }
 
-      @keyframes progress {
-        to {
-          scale: 1 1;
-        }
+      /* Three columns of sentences need more than a phone: the table scrolls. */
+      table:has(th:nth-child(3)) {
+        width: 42.5rem;
+      }
+
+      .note {
+        padding-inline: 0.875rem;
       }
     }
   }
 }
 
 @layer print {
+  /* Paper: the text and the pictures, in black on white, with nothing cut by the edge of a sheet. */
   @media print {
-    .site-header,
+    :root {
+      color-scheme: light;
+      --ground: oklch(1 0 0);
+    }
+
+    .m,
+    .head,
+    .rail,
     .toc,
+    .skip,
     .pager,
-    .copy,
-    .progress,
-    .skip {
+    .anchor,
+    .doc-foot,
+    .front nav,
+    .shot picture,
+    .of-line,
+    .quiet::before,
+    .thread::before,
+    .turn > p::before,
+    .doc article ::before {
       display: none;
     }
 
-    .doc-layout {
+    .doc {
+      --axis: calc(0 * 1px);
+      --col: 100%;
       display: block;
+      font-size: 11pt;
+      line-height: 1.5;
+
+      main {
+        margin: 0;
+        padding: 0;
+      }
     }
 
-    a {
-      color: inherit;
+    /* A picture is as high as a sheet has room for beside its words, and the rows of its notes with it. */
+    .shot .paper {
+      display: block;
+      width: auto;
+      max-width: calc(100% - var(--axis));
+      max-height: 7.5in;
+      margin-inline-start: var(--axis);
+      border-inline-start: 1px solid var(--rule);
+      border-radius: 6px;
     }
 
-    /* Paper has no scroll position, so a half-run draw-in would print a
-       faint diagram; print it fully drawn. */
-    .arch svg {
-      animation: none;
+    .shot-list {
+      --px: calc(7.5in / 864);
+    }
+
+    .do {
+      gap: 1.5rem;
+
+      a:nth-child(n) {
+        padding: 0;
+        background: none;
+        color: var(--ink);
+        text-decoration: underline;
+      }
+    }
+
+    /* Over its heading: Chromium leaves out of a sheet what stands in the gutter. */
+    .turn > .time {
+      position: static;
+      margin-bottom: -0.625rem;
+    }
+
+    .front main {
+      > .step {
+        margin-top: 4rem;
+      }
+
+      > .after-quiet {
+        margin-top: 1rem;
+      }
+
+      > .quiet {
+        margin-top: 3rem;
+      }
+
+      > .log {
+        margin-bottom: 1.5rem;
+      }
+    }
+
+    .pages,
+    .front > footer {
+      margin-top: 4rem;
+      padding-bottom: 0;
+    }
+
+    h1,
+    h2,
+    h3,
+    h4,
+    .time,
+    .quiet,
+    .step:has(+ .m + .shot) {
+      break-after: avoid;
+    }
+
+    .tablewrap,
+    .code pre {
+      overflow: visible;
+      white-space: pre-wrap;
+    }
+
+    .tablewrap {
+      white-space: normal;
+    }
+
+    tr,
+    figure,
+    .step:has(+ .m + .shot),
+    .ways > div,
+    .pages li {
+      break-inside: avoid;
     }
   }
 }

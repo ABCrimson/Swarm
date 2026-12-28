@@ -3,15 +3,15 @@
 //! A tier that writes without asking does so below the folder it works in. In
 //! the home folder that would be `~/.ssh`, the shell profiles and every
 //! project, so there no agent writes without a question: [`WorkFolder::admits`]
-//! refuses the Write-Enabled tier, and Codex gets no writable folder and no
-//! terminal ([`WorkFolder::asks_first`], `codex/tier.rs`). The same holds for a
+//! refuses the Write-Enabled tier, and Codex gets no writable folder
+//! ([`WorkFolder::asks_first`], `codex/tier.rs`). The same holds for a
 //! folder that contains the home folder (a drive root, `/`, `/home`), and for one
 //! that cannot be compared with it. The home folder is the one of
 //! [`crate::paths::home_dir`], on Windows the profile folder whatever `HOME` says.
 //!
 //! Every way to a session goes through this: an
 //! [`AgentSpawnSpec`](super::AgentSpawnSpec) takes its folder as a
-//! [`WorkFolder`], and there are two ways to get one, a worktree that SWARM made
+//! [`WorkFolder`], and there are two ways to get one, a worktree that Swarm made
 //! and a folder that was compared.
 
 use std::ffi::OsStr;
@@ -41,7 +41,7 @@ enum Reach {
 }
 
 impl WorkFolder {
-    /// A worktree that SWARM made for this worker: a folder of its own, wherever
+    /// A worktree that Swarm made for this worker: a folder of its own, wherever
     /// the repository's root is.
     pub(crate) fn worktree(path: String) -> Self {
         Self {
@@ -67,6 +67,20 @@ impl WorkFolder {
     /// The path as it was named.
     pub fn path(&self) -> &str {
         &self.path
+    }
+
+    /// Whether `path` leads to this folder, as both are on disk.
+    ///
+    /// # Errors
+    ///
+    /// One of them cannot be read.
+    pub(crate) async fn is_at(&self, path: String) -> io::Result<bool> {
+        let folder = self.path.clone();
+        let compared = tokio::task::spawn_blocking(move || {
+            let [folder, path] = [folder, path].map(|path| Path::new(&path).canonicalize());
+            is_same(&folder?, &path?)
+        });
+        compared.await.map_err(io::Error::other)?
     }
 
     /// Whether it is the home folder itself, which is no project.

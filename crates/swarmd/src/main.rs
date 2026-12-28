@@ -1,4 +1,4 @@
-//! `swarmd`, the headless SWARM Orchestrator daemon.
+//! `swarmd`, the headless Swarm daemon.
 //!
 //! Runs the same [`swarm_core::runtime::Runtime`] as the desktop app
 //! (worker registry, sessions, ordered event log, agent scheduler) with no
@@ -39,10 +39,11 @@
 //!
 //! SIGINT/SIGTERM (Ctrl-C on Windows) start a graceful shutdown: clients
 //! get `1001 Going Away`, every worker is stopped as `kill_worker` would
-//! stop it, the event writer drains, and the lock is released. Closing the
-//! console on Windows starts the same shutdown, but Windows ends the
-//! process after about 5 s. Signing out or shutting down normally ends it
-//! with no signal: Windows delivers those events only to services.
+//! stop it (but what an idle agent's command detached runs on), the event
+//! writer drains, and the lock is released. Closing the console on Windows
+//! starts the same shutdown, but Windows ends the process after about 5 s.
+//! Signing out or shutting down normally ends it with no signal: Windows
+//! delivers those events only to services.
 
 use std::fmt::Write as _;
 use std::fs::{File, OpenOptions};
@@ -53,6 +54,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use swarm_core::Paths;
+use swarm_core::commands::worker::stop_worker;
 use swarm_core::events::{SwarmEvent, SystemLogPayload};
 use swarm_core::lock::LockError;
 use swarm_core::runtime::{Runtime, RuntimeConfig, RuntimeStartError};
@@ -81,7 +83,7 @@ const LOG_ROTATE_BYTES: u64 = 8 * 1024 * 1024;
 
 /// How long shutdown waits for workers to stop. A kill abandons an agent
 /// attach's handshake at once and waits only for session teardowns and
-/// reaps. Its worst case, all kills running at once (ADR-0040), is about 30 s:
+/// reaps. Its worst case, all kills running at once (ADR-0040), is about 26 s:
 /// up to two idle-session stdin-EOF graces of at most 3 s each
 /// (`SHUTDOWN_GRACE` in `claude_code.rs`; `graceful_exit` in `codex.rs` is
 /// 1 s), one for an attach
@@ -90,8 +92,8 @@ const LOG_ROTATE_BYTES: u64 = 8 * 1024 * 1024;
 /// (`take_session` then `shutdown`), each plus the process-tree kill; then
 /// up to 10 s for an abandoned attach's CLI to be reaped (`CHILD_REAP_WAIT`
 /// in `commands/worker.rs`) and, for a Codex worker, up to 10 s more for
-/// its private home's children (`HOME_RELEASE_WAIT` in `codex.rs`) and 5 s
-/// for deleting the home (`REMOVE_LIMIT` in `codex/home.rs`). The
+/// its private home's children (`HOME_RELEASE_WAIT` in `codex.rs`) and 200 ms
+/// for deleting the home (`STOP_REMOVE_LIMIT` in `codex/home.rs`). The
 /// budget leaves a margin over that, and
 /// `swarmd.service` and the launchd plist size their stop timeouts from it
 /// and the event drain's `DRAIN_CEILING`.
@@ -237,7 +239,7 @@ fn resolve_data_dir(data_dir: Option<PathBuf>) -> Result<PathBuf, Fatal> {
         Some(dir) => Ok(dir),
         None => cli::default_data_dir().map_err(|error| {
             fatal(format!(
-                "Failed To Resolve The SWARM Data Directory: {error}"
+                "Failed To Resolve The Swarm Data Directory: {error}"
             ))
         }),
     }
@@ -287,13 +289,13 @@ fn prepare(args: &ServeArgs) -> Result<Startup, Fatal> {
 
     create_private_dir(&data_dir).map_err(|error| {
         fatal(format!(
-            "Failed To Create The SWARM Data Directory ({}): {error}",
+            "Failed To Create The Swarm Data Directory ({}): {error}",
             data_dir.display()
         ))
     })?;
     if let Err(error) = restrict_dir(&data_dir) {
         let message = format!(
-            "Could Not Restrict The SWARM Data Directory ({}) To Its Owner: {error}",
+            "Could Not Restrict The Swarm Data Directory ({}) To Its Owner: {error}",
             data_dir.display()
         );
         if !loopback {
@@ -386,14 +388,14 @@ async fn serve(
     // the engine's broadcast fanout instead (see `swarmd::ws`).
     let runtime = tokio::task::spawn_blocking(move || Runtime::start(config, |_| {}))
         .await
-        .map_err(|error| fatal(format!("Failed To Start The SWARM Runtime: {error}")))?
+        .map_err(|error| fatal(format!("Failed To Start The Swarm Runtime: {error}")))?
         .map_err(|error| match error {
             RuntimeStartError::Lock(error @ LockError::AlreadyRunning(_)) => Fatal {
                 message: error.to_string(),
                 status: EXIT_LOCKED,
             },
             RuntimeStartError::Lock(error) => fatal(error.to_string()),
-            error => fatal(format!("Failed To Start The SWARM Runtime: {error}")),
+            error => fatal(format!("Failed To Start The Swarm Runtime: {error}")),
         })?;
 
     let exposure = ExposurePolicy::new(args.allow_plaintext_lan);
@@ -568,7 +570,7 @@ fn announce(
 ) {
     if io::stdout().is_terminal() {
         println!(
-            "SWARM Daemon Listening On {}",
+            "Swarm Daemon Listening On {}",
             cli::connect_url(local_addr, token)
         );
     } else {
@@ -581,7 +583,7 @@ fn announce(
             let _ = write!(command, " --data-dir \"{}\"", dir.display());
         }
         println!(
-            "SWARM Daemon Listening On {} (Run `{command}` For The Connect URL)",
+            "Swarm Daemon Listening On {} (Run `{command}` For The Connect URL)",
             cli::base_url(local_addr)
         );
     }
@@ -642,7 +644,7 @@ fn shutdown_signal() -> io::Result<impl Future<Output = &'static str>> {
 }
 
 /// Stops what the runtime started, after the server has stopped: every
-/// worker first (through `kill_worker`, so each agent session shuts down
+/// worker first (through [`stop_worker`], so each agent session shuts down
 /// and each worktree gets its usual disposition), then
 /// [`Runtime::shutdown`], which stops the metrics loop, shuts down any
 /// agent session still registered, drains the event writer and records
@@ -656,8 +658,7 @@ async fn stop_runtime(state: &AppState, runtime: Runtime) {
     if !workers.is_empty() {
         tracing::info!(count = workers.len(), "stopping workers");
         let kills = workers.into_iter().map(|worker| async move {
-            let args = serde_json::json!({ "id": worker.id.to_string() });
-            if let Err(error) = state.registry().dispatch("kill_worker", ctx.clone(), args).await {
+            if let Err(error) = stop_worker(ctx.clone(), worker.id).await {
                 tracing::warn!(worker_id = %worker.id, %error, "failed to stop a worker during shutdown");
             }
         });
@@ -671,7 +672,7 @@ async fn stop_runtime(state: &AppState, runtime: Runtime) {
 
     ctx.sink.emit(SwarmEvent::SystemLog(SystemLogPayload {
         level: "info".to_owned(),
-        message: "SWARM Daemon Stopped.".to_owned(),
+        message: "Swarm Daemon Stopped.".to_owned(),
         target: "swarmd".to_owned(),
         timestamp: swarm_core::clock::unix_millis(),
     }));
@@ -687,7 +688,105 @@ async fn stop_runtime(state: &AppState, runtime: Runtime) {
 
 #[cfg(test)]
 mod tests {
+    use swarm_core::agent::{
+        AgentSession, AgentSessionSnapshot, BoxFuture, ExitSummary, PermissionDecision,
+        PermissionId, SessionKey, TurnId, TurnInput,
+    };
+    use swarm_core::error::AppError;
+
     use super::*;
+
+    /// A session that says how it was ended.
+    struct Ended(tokio::sync::mpsc::UnboundedSender<&'static str>);
+
+    impl Ended {
+        fn end(&self, how: &'static str) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
+            self.0.send(how).unwrap();
+            Box::pin(async {
+                Ok(ExitSummary {
+                    exit_code: Some(0),
+                    signal: None,
+                })
+            })
+        }
+    }
+
+    impl AgentSession for Ended {
+        fn session_key(&self) -> &SessionKey {
+            unreachable!("nobody asks for its key")
+        }
+        fn snapshot(&self) -> Option<AgentSessionSnapshot> {
+            None
+        }
+        fn send_turn(&self, _: TurnInput) -> BoxFuture<'_, Result<TurnId, AppError>> {
+            unreachable!("nobody sends it a turn")
+        }
+        fn await_turn_completion(&self, _: TurnId) -> BoxFuture<'_, Result<(), AppError>> {
+            unreachable!("it has no turn")
+        }
+        fn cancel(&self, _: TurnId) -> BoxFuture<'_, Result<(), AppError>> {
+            unreachable!("it has no turn")
+        }
+        fn respond_permission(
+            &self,
+            _: PermissionId,
+            _: PermissionDecision,
+            _: Option<String>,
+        ) -> BoxFuture<'_, Result<bool, AppError>> {
+            unreachable!("it asks nothing")
+        }
+        fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
+            self.end("shutdown")
+        }
+        fn kill(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
+            self.end("kill")
+        }
+    }
+
+    /// A daemon that stops ends its workers, but no editor or server that an
+    /// agent's command detached: each session is shut down, not killed.
+    #[tokio::test]
+    async fn test_a_stopping_daemon_shuts_the_sessions_down_and_kills_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = RuntimeConfig {
+            paths: Paths {
+                data_dir: dir.path().to_path_buf(),
+            },
+            shell_name: "swarmd",
+            bind: None,
+        };
+        let token = DaemonToken::load_or_create(&config.paths.data_dir)
+            .unwrap()
+            .token;
+        let runtime = tokio::task::spawn_blocking(move || Runtime::start(config, |_| {}))
+            .await
+            .unwrap()
+            .unwrap();
+        let state = AppState::new(
+            &runtime,
+            token,
+            HostPolicy::new(std::iter::empty()),
+            ExposurePolicy::default(),
+            Limits::default(),
+        );
+        let ctx = state.ctx();
+        let config = serde_json::json!({ "config": { "name": "w", "cwd": dir.path() } });
+        let spawned = state
+            .registry()
+            .dispatch("spawn_worker", ctx.clone(), config);
+        spawned.await.unwrap();
+        let worker = ctx.registry.list_workers()[0].id;
+        let (sent, mut ended) = tokio::sync::mpsc::unbounded_channel();
+        let permit = ctx.agent_session_registry.begin_attach(worker).unwrap();
+        permit.insert(std::sync::Arc::new(Ended(sent))).unwrap();
+        drop(permit);
+
+        stop_runtime(&state, runtime).await;
+
+        assert_eq!(ended.try_recv(), Ok("shutdown"));
+        assert!(ended.try_recv().is_err(), "it was ended once");
+        assert_eq!(ctx.registry.list_workers().len(), 0);
+    }
 
     /// The WebSocket library prints whole frames at `trace`: the daemon token
     /// in a `hello`, and every message a person sends.
@@ -786,8 +885,8 @@ mod tests {
     /// `shutdown`), up to 10 s for an abandoned attach's CLI to be reaped
     /// (`CHILD_REAP_WAIT` in `commands/worker.rs`, not public) and, for a
     /// Codex worker, up to 10 s for its home's children to be reaped
-    /// (`HOME_RELEASE_WAIT` in `codex.rs`) and 5 s to delete the home
-    /// (`REMOVE_LIMIT` in `codex/home.rs`). A budget at or under that sum
+    /// (`HOME_RELEASE_WAIT` in `codex.rs`) and 200 ms to delete the home
+    /// (`STOP_REMOVE_LIMIT` in `codex/home.rs`). A budget at or under that sum
     /// would abandon a kill mid-teardown and leave the worker's worktree
     /// unreconciled.
     #[test]
@@ -795,7 +894,7 @@ mod tests {
         const SESSION_TEARDOWN_GRACE: Duration = Duration::from_secs(3);
         const CHILD_REAP_WAIT: Duration = Duration::from_secs(10);
         const CODEX_HOME_RELEASE_WAIT: Duration = Duration::from_secs(10);
-        const CODEX_HOME_REMOVE_LIMIT: Duration = Duration::from_secs(5);
+        const CODEX_HOME_REMOVE_LIMIT: Duration = Duration::from_millis(200);
         assert!(
             STOP_WORKERS_TIMEOUT
                 > SESSION_TEARDOWN_GRACE

@@ -1,7 +1,7 @@
 # ADR-0015: Trust tiers are a closed vocabulary
 
 - **Status:** Accepted; the `--setting-sources project` part is superseded by [ADR-0038](0038-agent-provider-trust-model.md)
-- **Date:** 2026-08-14 (Claude Code), 2026-08-15 (Codex); the Codex mapping was corrected 2026-09-23; the home folder was added 2026-12-27
+- **Date:** 2026-08-14 (Claude Code), 2026-08-15 (Codex); the Codex mapping was corrected 2026-09-23; the home folder and the terminals were added 2026-12-27
 
 ## Context
 
@@ -24,8 +24,10 @@ names. Absent means `standard`. Each adapter maps the tiers onto its provider:
 
 In the home folder, in a folder that contains it and in one that cannot be compared with it, a tier may not write
 without a question: `write_enabled` is refused for both providers, and Codex's `standard` runs under the `read-only`
-sandbox. No command of Codex gets a terminal there (`unified_exec_tty = false`), whatever the tier. A worktree
-that Swarm made and any folder below the home folder keep the table above.
+sandbox. A worktree that Swarm made and any folder below the home folder keep the table above.
+
+Under `untrusted` no command of Codex gets a terminal (`unified_exec_tty = false`), in any folder: what the model types
+into a command that was allowed is not asked about ([ADR-0038](0038-agent-provider-trust-model.md)).
 
 The sandboxes of the table hold on Linux and macOS. On Windows Codex sandboxes a command only where its
 configuration names a Windows sandbox, and the worker's private one ([ADR-0038](0038-agent-provider-trust-model.md))

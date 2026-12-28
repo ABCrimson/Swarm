@@ -151,7 +151,7 @@ fn cleanup<R: tauri::Runtime>(app: &AppHandle<R>, tokio: &tokio::runtime::Handle
 async fn shutdown(runtime: &Runtime) -> Result<u64, AppError> {
     let outcome = runtime.shutdown(SESSION_SHUTDOWN_TIMEOUT).await;
     match &outcome {
-        Ok(head_seq) => tracing::info!(head_seq, "SWARM shut down; the event log is final"),
+        Ok(head_seq) => tracing::info!(head_seq, "Swarm shut down; the event log is final"),
         Err(error) => tracing::error!(%error, "shutdown did not finish; exiting anyway"),
     }
     outcome

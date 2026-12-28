@@ -336,7 +336,7 @@ async fn register_attached(
             // registration; the session is stopped here, while the permit
             // still holds that kill back.
             if let Err(e) = permit.insert(session.clone()) {
-                if let Err(err) = session.shutdown().await {
+                if let Err(err) = session.kill().await {
                     tracing::warn!(%worker_id, error = %err, "agent_spawn: session shutdown after a kill during attach failed");
                 }
                 return Err(agent_spawn_error(None, e.to_string()));
@@ -346,7 +346,7 @@ async fn register_attached(
             // worker removed any other way from keeping a live session.
             if let Err(e) = ctx.registry.get_worker(&worker_id) {
                 if let Some(session) = ctx.agent_session_registry.take_session(&worker_id)
-                    && let Err(err) = session.shutdown().await
+                    && let Err(err) = session.kill().await
                 {
                     tracing::warn!(%worker_id, error = %err, "agent_spawn: session shutdown after the worker vanished during attach failed");
                 }
@@ -833,14 +833,14 @@ mod tests {
     use crate::agent::scheduler::AGENT_TURN_QUEUE_CAPACITY;
     use crate::agent::{AgentSessionRegistry, listed_session};
     use crate::commands::test_support::{
-        GatedAgent, attach_gated, test_ctx, test_ctx_with_claude, test_ctx_with_codex,
+        GatedAgent, HANDSHAKE, attach_gated, test_ctx, test_ctx_with_claude, test_ctx_with_codex,
         test_ctx_with_fakes,
     };
     use crate::commands::worker::{kill_worker, spawn_worker};
     use crate::events::AgentSessionExitedPayload;
     use crate::git::test_support::link_dir;
     use crate::orchestration::{DomainEvent, EventLog, OrchestrationEngine};
-    use crate::test_support::wait_for;
+    use crate::test_support::{Met, wait_for};
 
     /// Written by the fake CLI's `"held"` `initialize` once it is waiting
     /// (`tests/fixtures/claude_code/fake_claude_cli.mjs`).
@@ -861,6 +861,7 @@ mod tests {
             "node",
             vec![fixture("fake_claude_cli.mjs"), fixture(scenario)],
         )
+        .with_handshake_timeout(HANDSHAKE)
     }
 
     /// Starts `agent_spawn` in `cwd` and waits until the fake CLI holds
@@ -882,13 +883,9 @@ mod tests {
         (id, spawn)
     }
 
-    /// How long a kill during a Claude Code handshake may take: under the
-    /// adapter's 5 s test handshake bound, so a kill that waits the
-    /// handshake out fails it.
-    const CLAUDE_KILL_BOUND: Duration = Duration::from_secs(4);
-    /// How long a kill during a Codex handshake may take: a third of the
-    /// adapter's 30 s production handshake bound, which the fake keeps.
-    const CODEX_KILL_BOUND: Duration = Duration::from_secs(10);
+    /// When a kill counts as hung: far beyond what a busy machine takes for
+    /// one, and far below [`HANDSHAKE`], which a kill must not wait out.
+    const KILL_HANGS: Duration = Duration::from_mins(2);
 
     /// The pid file `handshake_silent.mjs` writes at start; the adapter
     /// passes the worker id as `--session-id`, which names it.
@@ -934,13 +931,13 @@ mod tests {
 
     /// Starts `agent_spawn` for `provider` in `cwd` and waits until
     /// `pid_of` reads the pid of the CLI it started for the new worker.
-    /// Resolves to the worker id, that pid and the running `agent_spawn`.
+    /// Resolves to the worker id, that CLI and the running `agent_spawn`.
     async fn attach_until_cli_runs(
         ctx: &Ctx,
         cwd: &Path,
         provider: &str,
         pid_of: impl Fn(Uuid) -> Option<u32>,
-    ) -> (Uuid, u32, JoinHandle<Result<Value, Value>>) {
+    ) -> (Uuid, Met, JoinHandle<Result<Value, Value>>) {
         attach_config_until_cli_runs(ctx, json!({"name": "w", "cwd": cwd}), provider, pid_of).await
     }
 
@@ -950,7 +947,7 @@ mod tests {
         config: Value,
         provider: &str,
         pid_of: impl Fn(Uuid) -> Option<u32>,
-    ) -> (Uuid, u32, JoinHandle<Result<Value, Value>>) {
+    ) -> (Uuid, Met, JoinHandle<Result<Value, Value>>) {
         let spawn = tokio::spawn(agent_spawn(
             ctx.clone(),
             json!({"config": config, "provider": provider}),
@@ -960,17 +957,15 @@ mod tests {
         })
         .await;
         let pid = wait_for("the CLI's pid", || pid_of(id)).await;
-        (id, pid, spawn)
+        (id, Met::at(pid), spawn)
     }
 
-    /// Kills `id` and fails unless the kill resolves within `bound`.
-    async fn kill_within(ctx: &Ctx, id: Uuid, bound: Duration) -> Result<Value, Value> {
-        tokio::time::timeout(
-            bound,
-            kill_worker(ctx.clone(), json!({"id": id.to_string()})),
-        )
-        .await
-        .unwrap_or_else(|_| panic!("the kill waited on the attach's handshake for {bound:?}"))
+    /// Kills `id` and resolves to what the kill answers.
+    async fn kill(ctx: &Ctx, id: Uuid) -> Result<Value, Value> {
+        let kill = kill_worker(ctx.clone(), json!({"id": id.to_string()}));
+        tokio::time::timeout(KILL_HANGS, kill)
+            .await
+            .expect("the kill waits the handshake out")
     }
 
     /// Asserts that `agent_spawn` reports the cancelled attach in its
@@ -1445,12 +1440,12 @@ mod tests {
             .unwrap()
     }
 
-    /// Codex has no writable folder where that would be the home folder, and no
-    /// command there gets a terminal, into which the model could type without a
-    /// question. A folder below it, and one whose name only begins like it, keep
-    /// both tiers and the terminals.
+    /// Codex has no writable folder where that would be the home folder. A folder
+    /// below it, and one whose name only begins like it, keep both tiers. In every
+    /// folder a command has a terminal, into which the model can type without a
+    /// question, only under the policy that does not ask about each command.
     #[tokio::test]
-    async fn test_a_codex_session_around_home_has_no_writable_folder_and_no_terminal() {
+    async fn test_a_codex_session_writes_and_has_terminals_only_where_its_tier_says_so() {
         let (scratch, _scratch_cleanup) = crate::test_support::temp_dir("codex-record");
         let record = scratch.join("wire.jsonl");
         let (ctx, dir, _events) = test_ctx_with_codex(fake_codex_args(&record, "handshake.script"));
@@ -1503,7 +1498,7 @@ mod tests {
             let config = json!({"name": "w", "cwd": folder});
             assert_eq!(
                 policy(&config, "standard").await,
-                is("untrusted", "workspace-write", true),
+                is("untrusted", "workspace-write", false),
                 "{config}"
             );
             assert_eq!(
@@ -1623,16 +1618,16 @@ mod tests {
             test_ctx_with_claude(|sink| fake_claude(sink, "handshake_silent.mjs"));
         let cwd = dir.join("cwd");
         std::fs::create_dir_all(&cwd).unwrap();
-        let (id, pid, spawn) = attach_until_cli_runs(&ctx, &cwd, "claude_code", claude_pid).await;
+        let (id, cli, spawn) = attach_until_cli_runs(&ctx, &cwd, "claude_code", claude_pid).await;
         let _pid_file = DropGuard::new(claude_pid_file(id), |file| {
             let _ = std::fs::remove_file(file);
         });
 
-        kill_within(&ctx, id, CLAUDE_KILL_BOUND).await.unwrap();
+        kill(&ctx, id).await.unwrap();
 
         assert_cancelled(&ctx, id, spawn.await.unwrap());
         assert!(
-            !crate::test_support::is_running(pid),
+            !cli.is_running(),
             "the kill reaps the cancelled attach's claude CLI before it returns"
         );
         let log = emitted(&ctx, &events).await;
@@ -1657,7 +1652,7 @@ mod tests {
             test_ctx_with_codex(fake_codex_args(&record, "handshake_hang.script"));
         let cwd = dir.join("cwd");
         std::fs::create_dir_all(&cwd).unwrap();
-        let (id, pid, spawn) =
+        let (id, cli, spawn) =
             attach_until_cli_runs(&ctx, &cwd, "codex", |_| codex_pid(&record)).await;
         let home = ctx
             .paths
@@ -1666,10 +1661,10 @@ mod tests {
             .join(id.to_string());
         assert!(home.exists(), "the attach prepared the worker's home");
 
-        kill_within(&ctx, id, CODEX_KILL_BOUND).await.unwrap();
+        kill(&ctx, id).await.unwrap();
 
         assert!(
-            !crate::test_support::is_running(pid),
+            !cli.is_running(),
             "the app-server is reaped before the kill deletes its home"
         );
         assert!(!home.exists(), "the killed worker's home is deleted");
@@ -1689,7 +1684,7 @@ mod tests {
     /// pid) while the test holds one more of the worker's child leases,
     /// standing in for a reap still running. The kill must stop at the
     /// lease wait with the worktree and the worker still there; once the
-    /// lease drops it finishes inside `bound`, with the CLI reaped and the
+    /// lease drops it finishes, with the CLI reaped and the
     /// worktree removed (disposition `removed`), and no session started.
     /// Resolves to the worker id.
     async fn assert_kill_reaps_abandoned_child_before_worktree_removal(
@@ -1699,10 +1694,9 @@ mod tests {
         provider: &str,
         leases: &ChildLeases,
         pid_of: impl Fn(Uuid) -> Option<u32>,
-        bound: Duration,
     ) -> Uuid {
         ctx.registry.config.write().worktrees_root = Some(repo.base().join("worktrees"));
-        let (id, pid, spawn) = attach_config_until_cli_runs(
+        let (id, cli, spawn) = attach_config_until_cli_runs(
             ctx,
             json!({"name": "w", "repoRoot": repo.root()}),
             provider,
@@ -1727,14 +1721,14 @@ mod tests {
             "the kill removed the worktree while a child of the worker was not yet reaped"
         );
         drop(reaping);
-        tokio::time::timeout(bound, kill)
+        tokio::time::timeout(KILL_HANGS, kill)
             .await
             .expect("the kill finishes once the children are reaped")
             .unwrap()
             .unwrap();
 
         assert!(
-            !crate::test_support::is_running(pid),
+            !cli.is_running(),
             "the abandoned attach's CLI is reaped before the worktree goes"
         );
         assert!(!worktree.exists(), "the worktree is removed");
@@ -1771,7 +1765,6 @@ mod tests {
             "claude_code",
             &leases,
             claude_pid,
-            CLAUDE_KILL_BOUND,
         )
         .await;
         let _ = std::fs::remove_file(claude_pid_file(id));
@@ -1798,13 +1791,12 @@ mod tests {
             "codex",
             &leases,
             |_| codex_pid(&record),
-            CODEX_KILL_BOUND,
         )
         .await;
     }
 
-    /// Two kills during one attach's handshake both resolve inside the
-    /// handshake bound: exactly one removes the worker, the other finds it
+    /// Two kills during one attach's handshake both resolve without waiting
+    /// for it: exactly one removes the worker, the other finds it
     /// gone, the CLI is killed, and nothing of the worker stays registered.
     #[tokio::test]
     async fn test_two_kills_during_an_attach_both_resolve_and_leave_the_registry_clean() {
@@ -1812,15 +1804,12 @@ mod tests {
             test_ctx_with_claude(|sink| fake_claude(sink, "handshake_silent.mjs"));
         let cwd = dir.join("cwd");
         std::fs::create_dir_all(&cwd).unwrap();
-        let (id, pid, spawn) = attach_until_cli_runs(&ctx, &cwd, "claude_code", claude_pid).await;
+        let (id, cli, spawn) = attach_until_cli_runs(&ctx, &cwd, "claude_code", claude_pid).await;
         let _pid_file = DropGuard::new(claude_pid_file(id), |file| {
             let _ = std::fs::remove_file(file);
         });
 
-        let results = tokio::join!(
-            kill_within(&ctx, id, CLAUDE_KILL_BOUND),
-            kill_within(&ctx, id, CLAUDE_KILL_BOUND)
-        );
+        let results = tokio::join!(kill(&ctx, id), kill(&ctx, id));
 
         let results = [results.0, results.1];
         let not_found = Value::String(AppError::WorkerNotFound { id: id.to_string() }.to_string());
@@ -1837,7 +1826,7 @@ mod tests {
         );
         assert_cancelled(&ctx, id, spawn.await.unwrap());
         assert!(
-            !crate::test_support::is_running(pid),
+            !cli.is_running(),
             "the kill reaps the cancelled attach's claude CLI before it returns"
         );
     }
@@ -1903,12 +1892,9 @@ mod tests {
         std::fs::create_dir_all(&cwd).unwrap();
         let (id, spawn) = attach_held(&ctx, &cwd).await;
 
-        let closing = tokio::time::timeout(
-            CLAUDE_KILL_BOUND,
-            ctx.agent_session_registry.begin_close(id),
-        )
-        .await
-        .expect("the closing cancels the held attach instead of waiting it out");
+        let closing = tokio::time::timeout(KILL_HANGS, ctx.agent_session_registry.begin_close(id))
+            .await
+            .expect("the closing waits the held attach out");
         let err = spawn.await.unwrap().unwrap_err();
         assert_eq!(
             err["message"],
@@ -1947,12 +1933,37 @@ mod tests {
 
     /// A provider session standing in for an adapter's: its creator emits
     /// `agent_session_started` as an adapter's `spawn` does, and each
-    /// `shutdown` emits `agent_session_exited` and waits for its seq.
+    /// `shutdown` or `kill` is recorded, emits `agent_session_exited` and waits
+    /// for its seq.
     struct AnnouncedSession {
         key: crate::agent::SessionKey,
         worker_id: Uuid,
         sink: EventSink,
-        shutdowns: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        ended: std::sync::Arc<parking_lot::Mutex<Vec<&'static str>>>,
+    }
+
+    impl AnnouncedSession {
+        fn end(
+            &self,
+            how: &'static str,
+        ) -> crate::agent::BoxFuture<'_, Result<crate::agent::ExitSummary, AppError>> {
+            self.ended.lock().push(how);
+            let persisted = self.sink.emit_awaiting_seq(
+                SwarmEvent::AgentSessionExited(crate::events::AgentSessionExitedPayload {
+                    worker_id: self.worker_id,
+                    exit_code: Some(0),
+                    signal: None,
+                }),
+                Provenance::default(),
+            );
+            Box::pin(async move {
+                let _ = persisted.await;
+                Ok(crate::agent::ExitSummary {
+                    exit_code: Some(0),
+                    signal: None,
+                })
+            })
+        }
     }
 
     impl AgentSession for AnnouncedSession {
@@ -1993,23 +2004,10 @@ mod tests {
         fn shutdown(
             &self,
         ) -> crate::agent::BoxFuture<'_, Result<crate::agent::ExitSummary, AppError>> {
-            self.shutdowns
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            let persisted = self.sink.emit_awaiting_seq(
-                SwarmEvent::AgentSessionExited(crate::events::AgentSessionExitedPayload {
-                    worker_id: self.worker_id,
-                    exit_code: Some(0),
-                    signal: None,
-                }),
-                Provenance::default(),
-            );
-            Box::pin(async move {
-                let _ = persisted.await;
-                Ok(crate::agent::ExitSummary {
-                    exit_code: Some(0),
-                    signal: None,
-                })
-            })
+            self.end("shutdown")
+        }
+        fn kill(&self) -> crate::agent::BoxFuture<'_, Result<crate::agent::ExitSummary, AppError>> {
+            self.end("kill")
         }
     }
 
@@ -2028,7 +2026,7 @@ mod tests {
             .await
             .unwrap();
         let id: Uuid = id.as_str().unwrap().parse().unwrap();
-        let shutdowns = std::sync::Arc::default();
+        let ended = std::sync::Arc::default();
         let permit = ctx.agent_session_registry.begin_attach(id).unwrap();
 
         let (spawned, kill) = permit
@@ -2054,7 +2052,7 @@ mod tests {
                     key: "same-instant".to_owned(),
                     worker_id: id,
                     sink: ctx.sink.clone(),
-                    shutdowns: std::sync::Arc::clone(&shutdowns),
+                    ended: std::sync::Arc::clone(&ended),
                 });
                 (Ok(session), kill)
             })
@@ -2066,7 +2064,11 @@ mod tests {
         kill.await.unwrap().unwrap();
 
         assert_cancelled(&ctx, id, attached);
-        assert_eq!(shutdowns.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            *ended.lock(),
+            ["kill"],
+            "with what the session left running"
+        );
         let log = emitted(&ctx, &events).await;
         assert_eq!(started_for(&log, id), 1);
         let exits = log
@@ -2081,6 +2083,29 @@ mod tests {
             exited.is_some() && exited < killed,
             "the session exits before the worker is killed: exited at {exited:?}, killed at {killed:?}"
         );
+    }
+
+    /// A session whose worker is gone when its handshake ends, by whatever took
+    /// it, is ended with what it left running, and stays in no registry.
+    #[tokio::test]
+    async fn test_a_session_whose_worker_vanished_during_its_handshake_is_killed() {
+        let (ctx, _dir, _events) = test_ctx();
+        let id = Uuid::new_v4();
+        let ended = std::sync::Arc::default();
+        let session: Box<dyn AgentSession> = Box::new(AnnouncedSession {
+            key: "vanished".to_owned(),
+            worker_id: id,
+            sink: ctx.sink.clone(),
+            ended: std::sync::Arc::clone(&ended),
+        });
+        let permit = ctx.agent_session_registry.begin_attach(id).unwrap();
+
+        let refused = register_attached(&ctx, &permit, id, Ok(Ok(session))).await;
+
+        let gone = AppError::WorkerNotFound { id: id.to_string() }.to_string();
+        assert_eq!(refused.unwrap_err()["message"], gone);
+        assert_eq!(*ended.lock(), ["kill"]);
+        assert!(ctx.agent_session_registry.get(&id).is_err());
     }
 
     /// A Codex session that attached before the kill began is stopped by
@@ -2100,7 +2125,7 @@ mod tests {
         .await
         .unwrap();
         let id: Uuid = id.as_str().unwrap().parse().unwrap();
-        let pid = codex_pid(&record).expect("the fake records its pid at start");
+        let cli = Met::at(codex_pid(&record).expect("the fake records its pid at start"));
         let home = ctx
             .paths
             .data_dir
@@ -2111,10 +2136,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert!(
-            !crate::test_support::is_running(pid),
-            "the app-server is reaped"
-        );
+        assert!(!cli.is_running(), "the app-server is reaped");
         assert!(!home.exists(), "the killed worker's home is deleted");
         assert_registry_clean(&ctx, id);
         let log = emitted(&ctx, &events).await;

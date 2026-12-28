@@ -7,6 +7,7 @@ import {
   ThreadHistory,
   workerEvents,
 } from "#lib/thread/history";
+import { computed } from "#test/quick";
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock(import("#lib/tauri"), async (original) => ({ ...(await original()), invoke }));
@@ -338,10 +339,10 @@ describe("ThreadHistory", () => {
       log.push(block(seq - 1, OTHER), block(seq));
       tell(block(seq));
     }
-    const start = performance.now();
+    const start = computed();
     await settle();
     // One by one they would take a hundred times as long as this takes.
-    expect(performance.now() - start).toBeLessThan(1000);
+    expect(computed() - start).toBeLessThan(1000);
     expect(said(history.getState())).toHaveLength(5001);
     expect(history.getState().recording?.tears).toHaveLength(5000);
     history.retry();

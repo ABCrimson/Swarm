@@ -339,7 +339,7 @@ describe("wsTransport", () => {
       vi.useFakeTimers();
       const invokePromise = transport.invoke("list_workers");
       const assertion = expect(invokePromise).rejects.toThrow(
-        "The SWARM Daemon Did Not Complete The Handshake In Time.",
+        "The Swarm Daemon Did Not Complete The Handshake In Time.",
       );
       latestSocket().simulateOpen(); // the server accepts, then never sends `ready`
 
@@ -354,7 +354,7 @@ describe("wsTransport", () => {
     it("reconnects after a stalled handshake whose close event never fires", async () => {
       vi.useFakeTimers();
       const assertion = expect(transport.connect()).rejects.toThrow(
-        "The SWARM Daemon Did Not Complete The Handshake In Time.",
+        "The Swarm Daemon Did Not Complete The Handshake In Time.",
       );
       const socket = latestSocket();
       socket.close = () => socket.simulateClosing();
@@ -1113,7 +1113,7 @@ describe("wsTransport", () => {
       const socket = openAndReady(0);
       socket.simulateAbruptClose();
       const notConnectedErr = await notConnected.catch((err: unknown) => err);
-      expect(notConnectedErr).toMatchObject({ message: "Not Connected To The SWARM Daemon." });
+      expect(notConnectedErr).toMatchObject({ message: "Not Connected To The Swarm Daemon." });
       expect(isOutcomeUnknown(notConnectedErr)).toBe(false);
 
       expect(isOutcomeUnknown(new DaemonAuthError())).toBe(false);
@@ -1195,7 +1195,7 @@ describe("wsTransport", () => {
       const socket = openAndReady(0);
       socket.simulateAbruptClose();
 
-      await expect(invokePromise).rejects.toThrow("Not Connected To The SWARM Daemon.");
+      await expect(invokePromise).rejects.toThrow("Not Connected To The Swarm Daemon.");
     });
   });
 

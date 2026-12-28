@@ -597,20 +597,39 @@ that was done twice cannot.
 - **What a person did to a thread is the server's.** Titles, pins, and what is settled, snoozed or seen rest under
   `thread_facts` in `swarm-config.json`, and not in a browser. A window reads them when Threads first opens in it and
   each time it is shown again or its stream attaches anew, so another one that stays in view does not follow at once.
-  It writes only the fields that it changed, over what the server holds then. A write whose reply was lost may be saved
-  already: the list says that, and writes the same fields once more at the next read.
-- **What the server has not taken yet this browser keeps** (`swarm.facts.<window>`), with what the server held in those
-  fields before. A window that is closed while the server is away saves nothing more, so the next window that reads the
-  facts does it, and leaves out each field whose value there is no longer the one from before (`takeOver`). Only where
-  the storage takes nothing does a change last as long as its window, and the list says that.
-- **Pinned, settled and snoozed are one act, and the act has a time** (`placedAt` of a row). Values alone would not tell
-  that another browser settled the thread and took that back meanwhile. So what a closed window kept of the three goes
-  whole, and only where their values and that time are still those that it knew. A window that stayed open while the
-  server was away gives way in the same way (`fitting`). Neither asks which of the two acts was the later one, because
-  the clocks of two machines may differ: an act that waited gives way to every one that its window knew nothing of, also
-  to one that was done before it. What is done now stands (`WAITED_MS`). Of two acts that windows of one browser kept,
-  which have one clock, the later one stands. Reading or renaming a thread moves `changedAt` and not `placedAt`, and a
-  row or a kept change of an older version has none: there the values decide.
+  A write whose reply was lost may be saved already: the list says that, and sends the same acts once more at the next
+  read, where one that the server has is known by its mark in the row.
+- **What the server has not taken yet this browser keeps** (`swarm.facts.<window>`), each act with all that it is judged
+  by: what the press changed, what the window showed before it, the row that the window knew, and the time. A window
+  that is closed while the server is away saves nothing more, so the next window that reads the facts does it, and tells
+  what that one could not. Only where the storage takes nothing does a change last as long as its window, and the list
+  says that. Over plain http there are no Web Locks, and no window can tell whether another one still lives. There it
+  saves what each of them keeps, and marks that before it sends it: the window whose act it is sees by the mark that an
+  undo has something to take back.
+- **Pinned, settled and snoozed are one kind of act, and a name is another.** A row says when the last act of each kind
+  was done and in which browser (`placedAt` and `placedBy`, `namedAt` and `namedBy`; a browser names itself once, under
+  `swarm.browser`), and in `placedAs` what it did. `placedOver` and `namedOver` say the same of the last act of each
+  other browser, the newest first, so that a browser knows its own act again whose reply was lost, whoever did more
+  since. They end after `MOST_BROWSERS`: an act under more of them than that is taken for one that was not saved. How far
+  a thread was read is no act: it only moves forward, but for the undo of a snooze in a window that is open.
+- **One function decides what becomes of an act** (`judge`), when it is sent, by the row that it meets:
+  - *Done now, it stands.* It writes the fields that the press changed over whatever anybody did before, and leaves the
+    others as the server has them.
+  - *Of the acts of one browser the last stands,* whichever window is back first, was closed or tried again. Their times
+    follow each other also where the clock was put back (`swarm.last.<kind>`). One that is sent more than `WAITED_MS`
+    after its press has waited, and goes whole: all fields of its kind, as the person saw them after the press.
+  - *One that waited gives way* to an act from another browser that its window did not know at the press, whatever the
+    two clocks say.
+- **An act that gave way is told, and no other one.** The notice names what the other browser did last (`sayWhatGaveWay`),
+  once, when somebody sees the window, and after a notice that can still be undone. Nothing is said where the thread
+  stands as the person saw it after the press, with what they did later in this browser on top: a pin that gave way is
+  told also when the snooze after it stands. A second press does it after all. One case stays silent: the server saved
+  that later act, and its reply was lost.
+- **An undo is an act too,** and is judged like any other. It gives back what stood there before the press, in the
+  fields that this press changed and nobody changed since. What was never sent leaves nothing to send. An undo in a
+  window that is closed before it is saved does not take back how far the thread was read.
+- **What an earlier version wrote has no time,** in a row or in what a window kept: there the values tell whether
+  somebody changed the thread, and what was kept has waited.
 - **Settling ends no process.** It changes where a row stands. A thread that works, asks or has a message in its queue
   cannot be settled, and the notice says why. A turn that begins or ends later in it, or in one that it started, brings
   it back. A snoozed thread wakes for less: a question, or a turn that failed since, and else when its time comes.
@@ -701,7 +720,8 @@ their stylesheet are a chunk of their own that loads with the first visit.
   (`store/persisted.ts`): in a browser each tab keeps its own in `sessionStorage`, and a new tab begins with what was set
   last in any. The classic view begins with its Dashboard. Until the chunk of the threads is there the window is empty,
   on the ground of the threads' own theme.
-- **`ShellColors` sets `data-shell` and `data-theme` on `<html>`, and its cleanup takes them off.** They stand on the
+- **`ShellColors` sets `data-shell` and `data-theme` on `<html>`, and its cleanup takes them off.** The page's
+  `theme-color` follows them, for the browser's own bars; `index.html` states the classic view's. They stand on the
   root because dialogs and toasts are drawn outside both frames and need the colours of the one on screen. A rule of
   `shell.css` that reaches outside `[data-frame="threads"]` changes the classic view. `useThemeCommands` gives the
   command palette its theme commands (`frameCommandsAtom`) while the threads are on screen: they load with the threads.

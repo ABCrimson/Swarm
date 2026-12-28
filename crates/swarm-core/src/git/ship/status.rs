@@ -12,13 +12,293 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::path::Path;
+use std::io;
+use std::ops::AddAssign;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
-use super::git;
+use super::seal::late;
+use super::{ShipError, ShipErrorKind, git, reads};
 use crate::error::AppError;
-use crate::git::cli::SCAN_TIMEOUT;
+use crate::git::cli::{self, Bounds, Env, READ_TIMEOUT, SCAN_TIMEOUT};
+use crate::git::inside::{Known, Way, below, in_time, open_regular, read_at_most};
+use crate::git::repo;
+use crate::git::sealed::may_list_others;
+use crate::git::sparse;
+
+/// The largest `.git` file that git reads.
+const MAX_GIT_FILE: u64 = 1024 * 1024;
+
+/// How many links and `.git` files are followed from one to the next. Windows
+/// itself follows no more links.
+const MAX_LINKS: usize = 63;
+
+/// The most that a listing of the worktree may say here.
+const MAX_LISTING: usize = 256 * 1024 * 1024;
+
+/// Refuses a worktree in which `git status`, `git add` or `git commit` would go
+/// to another machine: to compare a submodule, and to look into a repository
+/// that it does not know, git opens the `.git` there and goes where it leads. In
+/// a submodule it starts `git status`, which does the same with the repositories
+/// below it. On Windows that can be a share, to which the user's login is offered.
+/// No option of git's stops it, so this comes before the first command that looks
+/// at the worktree.
+///
+/// What finds the folders goes nowhere: `git ls-files --stage` loads the index
+/// alone, `git ls-files --others` is told the shared directory
+/// (`GIT_COMMON_DIR`), so it does not ask a folder for its own, and that it may
+/// trust no repository but this one ([`trusting_only`]), and below a submodule
+/// nothing but directories is listed.
+///
+/// What it does not see: a drive letter that stands for a share, a link inside a
+/// local path that leads to one, a link below a submodule, what the
+/// configuration, the alternates or `core.worktree` of a submodule name, and a
+/// `.git` that is swapped after this looked at it.
+///
+/// # Errors
+///
+/// [`ShipErrorKind::Unknown`], with the folder's name; what a listing failed
+/// with; or [`ShipErrorKind::Timeout`].
+pub(super) fn stays_on_this_machine(worktree: &Path) -> Result<(), ShipError> {
+    if !cfg!(windows) {
+        // No path names a machine here.
+        return Ok(());
+    }
+    let root = worktree.canonicalize().map_err(AppError::from)?;
+    let until = Instant::now() + SCAN_TIMEOUT;
+    let mut known = Known::of(root.clone(), until);
+    let (submodules, unknown) = folders_with_a_repository(worktree, &root, until)?;
+    for folder in unknown {
+        stays_here(&root, &folder, &mut known)?;
+    }
+    for folder in submodules {
+        stays_here(&root, &folder, &mut known)?;
+        for inner in repositories_below(&root, &folder, until).map_err(timed)? {
+            stays_here(&root, &inner, &mut known)?;
+        }
+    }
+    Ok(())
+}
+
+/// The refusal of [`stays_on_this_machine`] for one folder.
+fn stays_here(root: &Path, folder: &[u8], known: &mut Known) -> Result<(), ShipError> {
+    let Some(elsewhere) = leads_to(root, folder, known)? else {
+        return Ok(());
+    };
+    Err(ShipError::new(
+        ShipErrorKind::Unknown,
+        format!(
+            "The Repository In `{}` Leads Git To Another Machine, `{elsewhere}` — Move Its `.git` Out Of The Worktree, Then Refresh Preflight.",
+            String::from_utf8_lossy(folder)
+        ),
+    ))
+}
+
+/// `error` as Ship says it when the time was over.
+fn timed(error: io::Error) -> ShipError {
+    match error.kind() {
+        io::ErrorKind::TimedOut => late(),
+        _ => AppError::from(error).into(),
+    }
+}
+
+/// Paths of folders, as git has them.
+type Folders = Vec<Vec<u8>>;
+
+/// The submodules of the index, and the repositories that it does not know.
+fn folders_with_a_repository(
+    worktree: &Path,
+    root: &Path,
+    until: Instant,
+) -> Result<(Folders, Folders), ShipError> {
+    let common_dir = repo::locate(worktree)?.common_dir;
+    let env = [("GIT_COMMON_DIR", common_dir.into_os_string())];
+    let list = |args: &[&str]| -> Result<Folders, AppError> {
+        let ran = cli::run_bounded(
+            &reads(worktree, args),
+            &Bounds {
+                env: Env::Also(&env),
+                stdin: None,
+                max_stdout: MAX_LISTING,
+                timeout: SCAN_TIMEOUT,
+            },
+        )?;
+        if ran.cut || !ran.output.success() {
+            return Err(AppError::Git(format!(
+                "`git ls-files` failed: {}",
+                ran.output.stderr.trim()
+            )));
+        }
+        let records = ran.output.stdout.split(|&byte| byte == 0);
+        Ok(records.map(<[u8]>::to_vec).collect())
+    };
+    let staged = list(&["ls-files", "--stage", "-z"])?;
+    let submodules = staged.into_iter().filter_map(|record| {
+        let (meta, path) = record.split_once(|&byte| byte == b'\t')?;
+        meta.starts_with(b"160000 ").then(|| path.to_vec())
+    });
+    let unknown = if may_list_others() {
+        let trust = trusting_only(worktree);
+        let ask = ["ls-files", "--others", "--exclude-standard", "-z"];
+        let others = list(&[&trust.each_ref().map(String::as_str)[..], &ask[..]].concat())?;
+        let folders = others.iter().filter_map(|path| path.strip_suffix(b"/"));
+        folders.map(<[u8]>::to_vec).collect()
+    } else {
+        repositories_below(root, b"", until).map_err(timed)?
+    };
+    Ok((submodules.collect(), unknown))
+}
+
+/// Options with which git trusts `worktree` alone, whatever the user's
+/// `safe.directory` says. Git for Windows goes to a share that a `.git` file names
+/// when that setting allows it, and `*`, which many people have, allows every one.
+/// The folder is then no repository to git if nobody answers there, so it is not
+/// even listed. An empty value takes back what stood before it. The worktree gets
+/// no trust by this that it did not have: git was asked about it before.
+pub(super) fn trusting_only(worktree: &Path) -> [String; 4] {
+    let own = format!("safe.directory={}", worktree.display());
+    ["-c".into(), "safe.directory=".into(), "-c".into(), own]
+}
+
+/// The folders below `top`, a folder of `root` or `root` itself (empty), that
+/// hold a `.git`, found without git, no link followed: an older git goes where a
+/// `.git` file leads while it lists them. Ignored ones are among them, though git
+/// does not look into those. A folder that cannot be listed is passed over; git
+/// cannot list it either.
+fn repositories_below(root: &Path, top: &[u8], until: Instant) -> io::Result<Folders> {
+    let mut found = Vec::new();
+    let mut waiting = vec![top.to_vec()];
+    while let Some(folder) = waiting.pop() {
+        in_time(until)?;
+        let Ok(entries) = fs::read_dir(below(root, &folder)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            in_time(until)?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.eq_ignore_ascii_case(".git") {
+                if folder != top {
+                    found.push(folder.clone());
+                }
+            } else if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                let above = if folder.is_empty() { &b""[..] } else { b"/" };
+                waiting.push([&folder, above, name.as_bytes()].concat());
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The other machine to which the `.git` in `folder` leads git, if it does. What
+/// a link says is read, and never what stands on the other machine.
+fn leads_to(root: &Path, folder: &[u8], known: &mut Known) -> Result<Option<String>, ShipError> {
+    let own = machine(&root.to_string_lossy());
+    let away = |path: &Path| machine(&path.to_string_lossy()).filter(|to| Some(to) != own.as_ref());
+    let git = [folder, b"/.git"].concat();
+    let folder = match known.way(&git).map_err(timed)? {
+        Way::Open | Way::ShortName { link: None } => below(root, folder),
+        // Git goes through a junction as through a directory.
+        Way::BehindLink(at) | Way::ShortName { link: Some(at) } => {
+            let link = below(root, at);
+            let target = fs::read_link(&link).map_err(AppError::from)?;
+            let there = link.with_file_name("").join(&target);
+            if let Some(elsewhere) = away(&target).or_else(|| away(&there)) {
+                return Ok(Some(elsewhere));
+            }
+            let rest = folder[at.len()..].trim_prefix(b"/");
+            if rest.is_empty() {
+                there
+            } else {
+                below(&there, rest)
+            }
+        }
+        Way::NoName(_) => {
+            return Err(ShipError::new(
+                ShipErrorKind::Unknown,
+                format!(
+                    "The Repository In `{}` Has A Name That This System Does Not Have — Rename It, Then Refresh Preflight.",
+                    String::from_utf8_lossy(folder),
+                ),
+            ));
+        }
+    };
+    let mut git = folder.join(".git");
+    for _ in 0..MAX_LINKS {
+        let Ok(meta) = fs::symlink_metadata(&git) else {
+            return Ok(None);
+        };
+        // As it is written, and from where git reads it.
+        let target = if meta.is_symlink() {
+            fs::read_link(&git).map_err(AppError::from)?
+        } else if meta.is_dir() {
+            // A shared directory of its own can lead away once more.
+            return Ok(text_of(&git.join("commondir")).and_then(|shared| {
+                let shared = PathBuf::from(shared.trim_end());
+                away(&shared).or_else(|| away(&git.join(&shared)))
+            }));
+        } else {
+            // Git takes no other text for a `.git` file, and goes nowhere then.
+            let Some(target) = text_of(&git).and_then(|text| {
+                let target = text.strip_prefix("gitdir: ")?;
+                Some(PathBuf::from(target.trim_end_matches(['\r', '\n'])))
+            }) else {
+                return Ok(None);
+            };
+            target
+        };
+        git = git.with_file_name("").join(&target);
+        if let Some(elsewhere) = away(&target).or_else(|| away(&git)) {
+            return Ok(Some(elsewhere));
+        }
+    }
+    Ok(None)
+}
+
+fn text_of(path: &Path) -> Option<String> {
+    let (mut file, _) = open_regular(path).ok()?;
+    let text = read_at_most(&mut file, MAX_GIT_FILE).ok()??;
+    Some(String::from_utf8_lossy(&text).into_owned())
+}
+
+/// The machine that a path of Windows names, in lower case: `\\host\share`, with
+/// either slash, also in its verbatim form. A drive letter names none, although
+/// it can stand for a share. Any other device is its own name, because there are
+/// many that lead to a share (`\\.\GLOBALROOT\Device\Mup\host\share`).
+fn machine(path: &str) -> Option<String> {
+    let path = path.replace('/', "\\").to_ascii_lowercase();
+    let device = [r"\\.\", r"\\?\", r"\??\"]
+        .iter()
+        .find_map(|lead| path.strip_prefix(lead));
+    let Some(device) = device else {
+        let share = path.strip_prefix(r"\\")?;
+        return share.split('\\').next().map(str::to_owned);
+    };
+    let (name, rest) = device.split_once('\\').unwrap_or((device, ""));
+    match name.as_bytes() {
+        b"unc" => rest.split('\\').next().map(str::to_owned),
+        [b'a'..=b'z', b':'] if stays_below(rest) => None,
+        _ if name.starts_with("volume{") && stays_below(rest) => Some(name.to_owned()),
+        _ => Some(path),
+    }
+}
+
+/// Whether no `..` of `path` goes above where it begins, which after the name of
+/// a device takes the name away: `\\.\C:\..\UNC\host` is `\\.\UNC\host`.
+fn stays_below(path: &str) -> bool {
+    let mut depth = 0_usize;
+    path.split('\\').all(|part| {
+        match part {
+            "" | "." => {}
+            ".." if depth == 0 => return false,
+            ".." => depth -= 1,
+            _ => depth += 1,
+        }
+        true
+    })
+}
 
 /// One changed path in a [`StatusSnapshot`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +313,9 @@ pub(super) struct StatusEntry {
     pub worktree: u8,
     /// An unmerged (conflicted) path.
     pub unmerged: bool,
+    /// A submodule that has the commit checked out that the index names, with
+    /// changes of its own beside it, which `git add` leaves as they are.
+    pub is_only_dirty_inside: bool,
 }
 
 impl StatusEntry {
@@ -47,6 +330,8 @@ impl StatusEntry {
 /// spawns.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct StatusSnapshot {
+    /// The commit checked out; `None` on a branch without one.
+    pub oid: Option<String>,
     /// The checked-out branch; `None` on a detached `HEAD`.
     pub head: Option<String>,
     /// The upstream (`origin/<branch>`), when one is configured.
@@ -56,6 +341,9 @@ pub(super) struct StatusSnapshot {
     pub ahead_behind: Option<(u32, u32)>,
     /// Every changed, untracked or unmerged path.
     pub entries: Vec<StatusEntry>,
+    /// What git calls deleted from the disk and a sparse checkout leaves out: it is
+    /// what the index has for it, and `entries` say nothing of its absence.
+    pub left_out: HashSet<String>,
 }
 
 /// A snapshot's paths split the way `git status` shows them.
@@ -90,12 +378,54 @@ impl StatusSnapshot {
                 output.stderr.trim()
             )));
         }
-        Ok(Self::parse(&output.stdout))
+        let mut snapshot = Self::parse(&output.stdout);
+        snapshot.take_back_what_is_left_out(worktree)?;
+        Ok(snapshot)
+    }
+
+    /// Takes the deletions back that a sparse checkout made: see [`sparse`].
+    fn take_back_what_is_left_out(&mut self, worktree: &Path) -> Result<(), AppError> {
+        let gone = self.entries.iter().filter_map(|entry| {
+            let path = match entry.worktree {
+                _ if entry.unmerged => None,
+                b'D' => Some(&entry.path),
+                b'R' => entry.orig_path.as_ref(),
+                _ => None,
+            };
+            path.filter(|path| sparse::is_absent(&worktree.join(path)))
+        });
+        let gone: Vec<String> = gone.cloned().collect();
+        let left_out = sparse::left_out(
+            worktree,
+            gone.iter().map(|path| path.as_bytes()),
+            READ_TIMEOUT,
+        )?;
+        let is_left_out = |path: &str| left_out.contains(path.as_bytes());
+        for entry in &mut self.entries {
+            match entry.worktree {
+                _ if entry.unmerged => {}
+                b'D' if is_left_out(&entry.path) => entry.worktree = b'.',
+                // The file at its new path is new then.
+                b'R' if entry.orig_path.as_deref().is_some_and(is_left_out) => {
+                    entry.worktree = b'A';
+                    entry.orig_path = None;
+                }
+                _ => {}
+            }
+        }
+        self.entries
+            .retain(|entry| (entry.index, entry.worktree) != (b'.', b'.'));
+        self.left_out = gone
+            .iter()
+            .filter(|path| is_left_out(path))
+            .cloned()
+            .collect();
+        Ok(())
     }
 
     /// Parses `--porcelain=v2 --branch -z` output. Unknown record kinds
     /// (including `!` ignored entries) are skipped.
-    fn parse(raw: &[u8]) -> Self {
+    pub(super) fn parse(raw: &[u8]) -> Self {
         let mut snapshot = Self::default();
         let mut records = raw.split(|&byte| byte == 0).filter(|r| !r.is_empty());
         while let Some(record) = records.next() {
@@ -118,6 +448,7 @@ impl StatusSnapshot {
                     index: b'?',
                     worktree: b'?',
                     unmerged: false,
+                    is_only_dirty_inside: false,
                 }),
                 _ => {}
             }
@@ -126,7 +457,9 @@ impl StatusSnapshot {
     }
 
     fn parse_header(&mut self, header: &str) {
-        if let Some(head) = header.strip_prefix("# branch.head ") {
+        if let Some(oid) = header.strip_prefix("# branch.oid ") {
+            self.oid = (oid != "(initial)").then(|| oid.to_owned());
+        } else if let Some(head) = header.strip_prefix("# branch.head ") {
             self.head = (head != "(detached)").then(|| head.to_owned());
         } else if let Some(upstream) = header.strip_prefix("# branch.upstream ") {
             self.upstream = Some(upstream.to_owned());
@@ -146,7 +479,9 @@ impl StatusSnapshot {
         let Some(&[index, worktree]) = parts.next() else {
             return;
         };
-        let Some(path) = parts.nth(fields - 3) else {
+        // `N...`, or for a submodule `S` and whether its commit, its files and
+        // its untracked files changed.
+        let (Some(submodule), Some(path)) = (parts.next(), parts.nth(fields - 4)) else {
             return;
         };
         self.entries.push(StatusEntry {
@@ -155,6 +490,7 @@ impl StatusSnapshot {
             index,
             worktree,
             unmerged: kind == Some(b"u"),
+            is_only_dirty_inside: submodule.starts_with(b"S."),
         });
     }
 
@@ -268,6 +604,14 @@ impl DiffStat {
     }
 }
 
+impl AddAssign for DiffStat {
+    fn add_assign(&mut self, other: Self) {
+        self.files_changed = self.files_changed.saturating_add(other.files_changed);
+        self.insertions = self.insertions.saturating_add(other.insertions);
+        self.deletions = self.deletions.saturating_add(other.deletions);
+    }
+}
+
 /// Options every numstat query shares: NUL-separated verbatim paths,
 /// renames split into delete + add (so a preview and the final commit
 /// count the same way), and no user textconv or external diff programs.
@@ -354,6 +698,65 @@ fn line_count(contents: &[u8]) -> u32 {
 mod tests {
     use super::*;
     use crate::git::test_support::TempRepo;
+
+    #[test]
+    fn test_repositories_below_finds_each_folder_with_a_git_of_its_own() {
+        let repo = TempRepo::new("repositories-below");
+        repo.write("new/.git", "gitdir: elsewhere\n");
+        repo.write("a/b/.git/HEAD", "ref: refs/heads/main\n");
+        repo.write("a/plain.txt", "x\n");
+        let root = repo.root().canonicalize().unwrap();
+        let until = Instant::now() + SCAN_TIMEOUT;
+        let below = |top: &[u8]| {
+            let mut found = repositories_below(&root, top, until).unwrap();
+            found.sort();
+            found
+        };
+        assert_eq!(below(b""), [&b"a/b"[..], b"new"]);
+        assert_eq!(below(b"a"), [b"a/b"]);
+        assert!(below(b"new").is_empty() && below(b"not/there").is_empty());
+    }
+
+    #[test]
+    fn test_machine_reads_every_way_to_name_a_share() {
+        for path in [
+            r"\\Host\share\x",
+            "//host/share",
+            r"\\?\UNC\host\share",
+            r"\\.\unc\HOST\share",
+            "//?/unc/host/x",
+            "//host",
+            r"\??\UNC\host\share",
+            "/??/unc/host",
+        ] {
+            assert_eq!(machine(path).as_deref(), Some("host"), "{path}");
+        }
+        for path in [
+            r"C:\a",
+            r"\\?\C:\a",
+            "../.git/modules/x",
+            "/host/share",
+            r"\\?\C:\a\..\b",
+            "",
+        ] {
+            assert_eq!(machine(path), None, "{path}");
+        }
+        // The names of devices that lead to a share are many.
+        for path in [
+            r"\\.\globalroot\device\mup\host\share",
+            r"\\.\global\unc\host\share",
+            r"\\.\pipe",
+            r"\\.\c:\a\..\..\unc\host\share",
+            r"\??\c",
+        ] {
+            assert_eq!(machine(path).as_deref(), Some(path), "{path}");
+        }
+        assert_eq!(
+            machine(r"\\?\Volume{1}\a"),
+            machine(r"\\.\volume{1}/b"),
+            "a volume without a letter is one place"
+        );
+    }
 
     fn records(parts: &[&[u8]]) -> Vec<u8> {
         let mut raw = Vec::new();

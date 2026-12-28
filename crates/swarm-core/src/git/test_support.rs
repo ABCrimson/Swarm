@@ -51,6 +51,9 @@ impl TempRepo {
             ("commit.gpgsign", "false"),
             ("tag.gpgsign", "false"),
             ("core.autocrlf", "false"),
+            // Git 2.54 and later packs the objects behind a commit's back once two
+            // of them begin with `17`, and tests take single ones away.
+            ("maintenance.auto", "false"),
         ] {
             repo.git(&["config", key, value]);
         }

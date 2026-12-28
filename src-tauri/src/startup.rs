@@ -21,7 +21,7 @@ use crate::attention::Attention;
 use crate::commands::native::WebviewStores;
 use crate::message_box::{Buttons, MessageBox};
 
-/// Why SWARM Orchestrator could not start. `Display` is the Title Case
+/// Why Swarm could not start. `Display` is the Title Case
 /// text the startup dialog shows.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum StartupError {
@@ -29,7 +29,7 @@ pub(crate) enum StartupError {
     #[error("Failed To Open The App Data Directory: {0}")]
     DataDir(String),
     /// swarm-core did not start. Its `Display` already reads as a
-    /// sentence, e.g. "SWARM Is Already Running …" when another desktop
+    /// sentence, e.g. "Swarm Is Already Running …" when another desktop
     /// instance or `swarmd` holds the data directory.
     #[error(transparent)]
     Runtime(#[from] RuntimeStartError),
@@ -129,7 +129,7 @@ fn boot<R: tauri::Runtime>(app: &AppHandle<R>, data_dir: PathBuf) -> Result<(), 
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         window.show()?;
     }
-    tracing::info!("SWARM Orchestrator started");
+    tracing::info!("Swarm started");
     Ok(())
 }
 
@@ -153,11 +153,11 @@ fn report_with_dialog<R: tauri::Runtime>(
     parent: Option<&WebviewWindow<R>>,
     error: StartupError,
 ) {
-    tracing::error!(%error, "SWARM Orchestrator failed to start");
+    tracing::error!(%error, "Swarm failed to start");
     eprintln!("{error}");
     let exit = app.clone();
     MessageBox {
-        title: "SWARM Orchestrator",
+        title: "Swarm",
         text: error.to_string(),
         buttons: Buttons::Dismiss,
     }
@@ -200,7 +200,7 @@ mod tests {
         let error = reported.expect("the failure reached the reporter");
         assert_matches!(error, StartupError::Runtime(RuntimeStartError::Lock(_)));
         assert!(
-            error.to_string().starts_with("SWARM Is Already Running"),
+            error.to_string().starts_with("Swarm Is Already Running"),
             "{error}"
         );
         assert!(app.try_state::<Ctx>().is_none());

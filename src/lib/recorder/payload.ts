@@ -82,6 +82,8 @@ interface Payload {
   readonly seqFrom?: unknown;
   readonly seqTo?: unknown;
   readonly prUrl?: unknown;
+  readonly commitSha?: unknown;
+  readonly output?: unknown;
   readonly pushedRef?: unknown;
   readonly file_path?: unknown;
   readonly notebook_path?: unknown;

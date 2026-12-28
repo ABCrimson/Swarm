@@ -247,6 +247,9 @@ pub(super) enum Stop {
     /// Close stdin and give an idle CLI [`SHUTDOWN_GRACE`] to exit; kill
     /// a busy one.
     Graceful,
+    /// [`Self::Graceful`] for a worker that is killed: what an idle CLI left
+    /// running ends too, once the CLI has exited.
+    WithLeftovers,
     /// Kill now.
     Kill,
 }

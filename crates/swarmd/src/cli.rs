@@ -23,7 +23,7 @@ pub const USAGE: &str = "\
 Usage: swarmd [OPTIONS]
        swarmd connect-url [--bind ADDR] [--data-dir PATH]
 
-Runs the headless SWARM Orchestrator daemon: the desktop app's runtime,
+Runs the headless Swarm daemon: the desktop app's runtime,
 served over an authenticated WebSocket.
 
 Options:

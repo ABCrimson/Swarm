@@ -128,9 +128,9 @@
 //! - A file that has the size and the times that the index has for it is as the
 //!   index has it: git opens it only when it is as new as the index, or when its
 //!   time has not come yet ([`copy_aged`]).
-//! - A file or a submodule that the index marks "skip worktree" and that is not
-//!   on the disk is what the index has for it, and is not gone, as in every sparse
-//!   checkout.
+//! - A file or a submodule that is not on the disk is what the index has for it,
+//!   and is not gone, when the index marks it "skip worktree" or the patterns of a
+//!   sparse checkout leave it out ([`sparse`]).
 //! - A symbolic link in the worktree can lead to a directory of another machine.
 //!   Windows lets not everybody make one. Git goes through it for the repository
 //!   of a folder that it does not know, when the `.git` there is one or names a
@@ -172,6 +172,7 @@ use super::index_file::{
 };
 use super::inside::{self, Blocked, Found, Known, Way, open_regular, read_at_most};
 use super::repo::{self, Location};
+use super::sparse;
 use crate::error::AppError;
 
 /// What a person reads when the folder of a thread is no worktree any more.
@@ -213,7 +214,8 @@ const MAX_REFRESH: usize = 64 * 1024 * 1024;
 const REFRESH_SAYS: [&[u8]; 2] = [b": needs update", b": needs merge"];
 
 /// The first git that lists what it does not know without going where the `.git`
-/// file of an unknown folder leads, on Windows also to another machine.
+/// file of an unknown folder leads, on Windows also to another machine. It does go
+/// there when `safe.directory` allows it, which a run of [`Sealed`] never reads.
 const LISTS_IN_PLACE: (u32, u32, u32) = (2, 55, 0);
 
 /// For a run that loads the index and is to look for no file of it. With the
@@ -627,6 +629,20 @@ impl Sealed {
             return Err(refused("update-index", &refreshed.output));
         }
         let listed = self.set_marks()?;
+        let differing = refreshed.output.stdout.split(|&byte| byte == b'\n');
+        let differing: Vec<&[u8]> = differing
+            .filter_map(|line| {
+                REFRESH_SAYS
+                    .iter()
+                    .find_map(|says| line.strip_suffix(*says))
+            })
+            .chain(listed.with_line_feed.iter().map(Vec::as_slice))
+            .collect();
+        let submodules = listed.submodules.iter();
+        let submodules = submodules
+            .filter(|(_, side)| !side.is_skipped)
+            .map(|(path, _)| path.as_slice());
+        let left_out = self.mark_left_out(differing.iter().copied().chain(submodules))?;
 
         let mut known = Known::of(self.root.clone(), self.until);
         let mut gone = Vec::new();
@@ -643,7 +659,12 @@ impl Sealed {
                 Err(Blocked::Name | Blocked::Io(_)) => false,
                 Err(Blocked::Late) => return Err(late("update-index".to_owned())),
                 // A sparse checkout leaves it out.
-                Ok(Found::Gone) if sides.iter().all(|(_, side)| side.is_skipped) => continue,
+                Ok(Found::Gone)
+                    if left_out.contains(path.as_slice())
+                        || sides.iter().all(|(_, side)| side.is_skipped) =>
+                {
+                    continue;
+                }
                 found @ (Ok(Found::File { .. } | Found::Link { .. } | Found::Gone)
                 | Err(Blocked::BehindLink { .. } | Blocked::NotAFile)) => {
                     if matches!(found, Ok(Found::File { .. } | Found::Link { .. })) {
@@ -657,14 +678,6 @@ impl Sealed {
             let path = String::from_utf8_lossy(path).into_owned();
             self.submodules.push(Submodule { path, is_empty });
         }
-        let differing = refreshed.output.stdout.split(|&byte| byte == b'\n');
-        let differing = differing
-            .filter_map(|line| {
-                REFRESH_SAYS
-                    .iter()
-                    .find_map(|says| line.strip_suffix(*says))
-            })
-            .chain(listed.with_line_feed.iter().map(Vec::as_slice));
         let mut folders = Folders::of(&self.toplevel, self.root.clone(), self.until);
         for path in differing {
             self.in_time()?;
@@ -683,6 +696,38 @@ impl Sealed {
             .flat_map(|path| path.iter().copied().chain([0]))
             .collect();
         self.take_out(&paths)
+    }
+
+    /// Marks those of `paths` "skip worktree" that are not on the disk because the
+    /// patterns of a sparse checkout leave them out, and returns them: see
+    /// [`sparse`]. Git compares what the index has for them then. An unmerged one has
+    /// no entry that could stand for the file, and is not among them.
+    fn mark_left_out<'a>(
+        &self,
+        paths: impl Iterator<Item = &'a [u8]>,
+    ) -> Result<HashSet<&'a [u8]>, AppError> {
+        let absent = paths.filter(|path| sparse::is_absent(&inside::below(&self.root, path)));
+        let mut left_out = sparse::left_out(&self.toplevel, absent, self.time_left())?;
+        if !left_out.is_empty() {
+            let (index, bytes) = self.copied_index()?;
+            let oid_len = oid_len(self.sha256);
+            left_out = index_file::merged(index, bytes, oid_len, self.until, &left_out)
+                .map_err(|why| not_read(&why))?;
+        }
+        if left_out.is_empty() {
+            return Ok(left_out);
+        }
+        let marked: Vec<u8> = left_out
+            .iter()
+            .flat_map(|path| path.iter().copied().chain([0]))
+            .collect();
+        let mark = ["update-index", "--no-split-index", "--skip-worktree"];
+        let mark = [&mark[..], &["-z", "--stdin"]].concat();
+        let ran = self.run(&mark, Some(&marked), MAX_SILENCE)?;
+        if ran.cut || !ran.output.success() {
+            return Err(unfinished("update-index", &ran));
+        }
+        Ok(left_out)
     }
 
     /// Looks at every file of the copied index, also at one that is marked "assume
@@ -780,15 +825,20 @@ impl Sealed {
         if ran.cut || !ran.output.success() || is_ignored(&ran.output) {
             return Err(unfinished("update-index", &ran));
         }
-        let index = File::open(self.private.0.join("index"))?;
-        let bytes = index.metadata()?.len();
+        let (index, bytes) = self.copied_index()?;
         let names: HashSet<&[u8]> = paths.split(|&byte| byte == 0).collect();
-        let index = BufReader::new(index);
         match index_file::has_one_of(index, bytes, oid_len(self.sha256), self.until, &names) {
             Ok(false) => Ok(()),
             Ok(true) => Err(incomparable(&"git did not take a name out of it")),
             Err(why) => Err(not_read(&why)),
         }
+    }
+
+    /// The copied index to be read, and its length.
+    fn copied_index(&self) -> io::Result<(BufReader<File>, u64)> {
+        let index = File::open(self.private.0.join("index"))?;
+        let bytes = index.metadata()?.len();
+        Ok((BufReader::new(index), bytes))
     }
 
     /// The submodules that git is kept from comparing with their folders, in the
@@ -854,7 +904,7 @@ impl Sealed {
         let temp = std::path::absolute(std::env::temp_dir())?;
         sweep(&temp, SystemTime::now());
         let private = PrivateDir::create(&temp)?;
-        let dir = private.0.as_path();
+        let dir = private.path();
         for below in ["refs", "objects", "info"] {
             fs::create_dir(dir.join(below))?;
         }
@@ -1086,18 +1136,18 @@ impl Sealed {
 
     #[cfg(test)]
     fn dir(&self) -> &Path {
-        &self.private.0
+        self.private.path()
     }
 }
 
 /// The private directory itself, removed on drop.
 #[derive(Debug)]
-struct PrivateDir(PathBuf);
+pub(super) struct PrivateDir(PathBuf);
 
 impl PrivateDir {
     /// Creates one below `temp`, for this user alone. One that is there already
     /// is an error.
-    fn create(temp: &Path) -> io::Result<Self> {
+    pub(super) fn create(temp: &Path) -> io::Result<Self> {
         let dir = temp.join(format!("{PREFIX}{}", Uuid::new_v4()));
         #[cfg_attr(windows, expect(unused_mut, reason = "the unix arm sets the mode"))]
         let mut builder = DirBuilder::new();
@@ -1105,6 +1155,11 @@ impl PrivateDir {
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
         builder.create(&dir)?;
         Ok(Self(dir))
+    }
+
+    /// Where it is.
+    pub(super) fn path(&self) -> &Path {
+        &self.0
     }
 }
 
@@ -1338,7 +1393,7 @@ fn locate(worktree: &Path) -> Result<Location, AppError> {
 }
 
 /// [`NO_FETCH`], as a run takes it.
-fn no_fetch() -> [(&'static str, OsString); 2] {
+pub(super) fn no_fetch() -> [(&'static str, OsString); 2] {
     NO_FETCH.map(|(name, value)| (name, value.into()))
 }
 

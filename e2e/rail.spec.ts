@@ -44,6 +44,27 @@ const settled = (shell: Shell, status: "ok" | "error") => ({
   },
 });
 
+test.describe("The sign at the top of the rail", () => {
+  for (const [scale, cut] of [
+    [1, "cut-16"],
+    [1.25, "cut-20"],
+    [1.5, "cut-24"],
+    [1.75, "cut-28"],
+    [2, "cut-32"],
+  ] as const) {
+    test.describe(`at ${scale * 100}%`, () => {
+      test.use({ deviceScaleFactor: scale });
+
+      test(`is ${cut} and no other`, async ({ page }) => {
+        const { rail } = await openShell(page);
+        const shown = rail.locator(".brand path").filter({ visible: true });
+        await expect(shown).toHaveCount(1);
+        await expect(shown).toHaveClass(cut);
+      });
+    });
+  }
+});
+
 test.describe("A question in the rail", () => {
   test("is opened by A, read, and answered by A once", async ({ page }) => {
     const shell = await openShell(page);
