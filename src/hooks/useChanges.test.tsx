@@ -429,3 +429,66 @@ it("a file that left the list closes, one that stays stays open", async () => {
   expect([...result.current.open.keys()]).toEqual(["fit.py"]);
   expect(order).toEqual(["preflight", "changes", "diff"]);
 });
+
+it("an open file of a thread that was left is not opened in the next", async () => {
+  const { result, be } = await read("s1", ["fit.py"]);
+  // a is read again, and b is opened before its list is here.
+  act(() => void result.current.read());
+  await answer("preflight", sealed("s2"));
+  be({}, thread({ id: "b", worktreePath: "/r/b" }));
+  await answer("b preflight", sealed("b1"));
+  await answer("b changes", listOf("fit.py"));
+  await answer("changes", listOf("fit.py"));
+  expect([...result.current.open]).toEqual([]);
+  // Nobody would see its lines.
+  expect(order).not.toContain("diff");
+});
+
+it("a wish for a thread that was left does not become what the next one changed", async () => {
+  const { result, be } = open();
+  act(() => void result.current.read());
+  be({}, thread({ id: "b", worktreePath: "/r/b" }));
+  await answer("preflight", sealed("a1"));
+  await answer("changes", listOf("of-a.py"));
+  await answer("b preflight", sealed("b1"));
+  await answer("b changes", listOf("of-b.py"));
+  expect(result.current.list?.files.map(({ path }) => path)).toEqual(["of-b.py"]);
+  expect(result.current.preflight?.seal).toBe("b1");
+  expect(order.filter((name) => name === "preflight")).toHaveLength(1);
+});
+
+it("a file opened in a thread that was left is not asked for once its turn comes", async () => {
+  const { result, be } = open();
+  await answer("preflight", sealed("s1"));
+  const paths = Array.from({ length: 6 }, (_, i) => `${i}.py`);
+  await answer("changes", listOf(...paths));
+  for (const path of paths) act(() => result.current.toggle(path));
+  be({}, thread({ id: "b", worktreePath: "/r/b" }));
+  for (const path of paths.slice(0, 4)) {
+    await answer(`diff ${path}`, { patch: PATCH, truncated: false });
+  }
+  expect(order).not.toContain("diff 4.py");
+  expect(result.current.open.size).toBe(0);
+});
+
+it("reads many open files a few at a time, in the order of the list", async () => {
+  const paths = Array.from({ length: 12 }, (_, i) => `${i}.py`);
+  const { result } = await read("s1", paths);
+  act(() => void result.current.read());
+  await answer("preflight", sealed("s2"));
+  await answer("changes", listOf(...paths, "new.py"));
+  const asked = () => order.filter((name) => name.startsWith("diff"));
+  const first = (count: number) => paths.slice(0, count).map((path) => `diff ${path}`);
+  expect(asked()).toEqual(first(4));
+  // A press waits for its turn, and its file is open at once.
+  act(() => result.current.toggle("new.py"));
+  expect(result.current.open.has("new.py")).toBe(true);
+  expect(asked()).toHaveLength(4);
+  for (const [i, path] of [...paths, "new.py"].entries()) {
+    await answer(`diff ${path}`, { patch: OTHER, truncated: false });
+    expect(asked()).toHaveLength(Math.min(13, i + 5));
+  }
+  expect(asked().at(-1)).toBe("diff new.py");
+  expect(result.current.open.get("11.py")).toMatchObject({ seal: "s2", patch: { text: OTHER } });
+  expect(result.current.reading).toBe(false);
+});

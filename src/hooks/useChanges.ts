@@ -18,6 +18,7 @@ import {
   useLayoutEffect,
   useReducer,
   useRef,
+  useState,
 } from "react";
 import { errorMessage } from "#lib/is-error";
 import { toShipError } from "#lib/ship-error";
@@ -85,7 +86,6 @@ type State = Pick<
 const purposeOf = (mode: StagingMode, ship: string): string => `${mode} ${ship}`;
 
 type Action =
-  | { readonly do: "show"; readonly thread: ThreadRow }
   | { readonly do: "mode"; readonly mode: StagingMode }
   | { readonly do: "begin"; readonly ticket: number }
   | { readonly do: "end"; readonly ticket: number }
@@ -112,6 +112,9 @@ type Action =
       readonly ticket: number;
       readonly file: OpenFile;
     };
+
+/** Another thread is shown, or something is said `of` one: also of one that was left meanwhile. */
+type Said = { readonly show: ThreadRow } | { readonly of: string; readonly action: Action };
 
 function firstOf({ id, kind }: ThreadRow): State {
   return {
@@ -145,10 +148,11 @@ function stillOpen(
   return new Map(open.entries().filter(([path]) => shown.has(path)));
 }
 
-function reduce(state: State, action: Action): State {
+function reduce(state: State, said: Said): State {
+  if ("show" in said) return firstOf(said.show);
+  const { of, action } = said;
+  if (of !== state.thread) return state;
   switch (action.do) {
-    case "show":
-      return firstOf(action.thread);
     case "mode":
       return { ...state, mode: action.mode };
     case "begin":
@@ -204,8 +208,6 @@ function told(
   }
 }
 
-type Dispatch = (action: Action) => void;
-
 /** What of the hook a reading asks when it begins: all as it was drawn last. */
 interface Now {
   readonly mode: StagingMode;
@@ -220,7 +222,10 @@ interface Now {
 /** Who reads one thread. */
 interface Reader {
   readonly thread: string;
+  readonly tell: (action: Action) => void;
   now: Now;
+  /** Another thread is shown now: nobody sees what this one would still ask for. */
+  isLeft: boolean;
   /** What the last reading was asked for; null before the first one. */
   asked: (Pick<Now, "hasPlace" | "turn"> & { readonly purpose: string }) | null;
   running: Promise<void> | null;
@@ -248,15 +253,44 @@ const outcomeOf = <T>(asked: Promise<T>): Promise<Outcome<T>> =>
     (thrown: unknown) => ({ thrown }),
   );
 
+/** A server answers eight calls of a window at once and refuses a ninth: patches leave room for the rest. */
+const PATCHES_AT_ONCE = 4;
+
+/** Runs what it is given in that order, {@link PATCHES_AT_ONCE} at a time. */
+function makeQueue(): (ask: () => Promise<void>) => Promise<void> {
+  const waiting: (() => void)[] = [];
+  let free = PATCHES_AT_ONCE;
+  return async (ask) => {
+    if (free > 0) free -= 1;
+    else await new Promise<void>((resolve) => waiting.push(resolve));
+    await ask();
+    const next = waiting.shift();
+    if (next === undefined) free += 1;
+    else next();
+  };
+}
+type Queue = ReturnType<typeof makeQueue>;
+
 /** Reads the patch of `path` for the list or the press that asks, under the seal that is known by then. */
-async function readPatch(
-  thread: string,
+function readPatch(
+  reader: Reader,
   path: string,
   seal: string | null,
-  dispatch: Dispatch,
+  inTurn: Queue,
 ): Promise<void> {
   const ticket = nextTicket();
-  dispatch({ do: "ask", path, ticket });
+  reader.tell({ do: "ask", path, ticket });
+  return inTurn(async () => {
+    if (!reader.isLeft) await askPatch(reader, path, seal, ticket);
+  });
+}
+
+async function askPatch(
+  { thread, tell }: Reader,
+  path: string,
+  seal: string | null,
+  ticket: number,
+): Promise<void> {
   const answer = await outcomeOf(workerFileDiff(thread, path));
   const patch = "value" in answer ? answer.value : null;
   const file: OpenFile = {
@@ -270,55 +304,57 @@ async function readPatch(
     seal,
   };
   // Thousands of lines may change with it.
-  startTransition(() => dispatch({ do: "patch", path, ticket, file }));
+  startTransition(() => tell({ do: "patch", path, ticket, file }));
 }
 
-async function readOnce(reader: Reader, dispatch: Dispatch): Promise<void> {
-  const { thread } = reader;
+async function readOnce(reader: Reader, inTurn: Queue): Promise<void> {
+  const { thread, tell } = reader;
   const { mode, ship, wrote, hasPlace } = reader.now;
   const ticket = nextTicket();
   reader.began = performance.now();
   reader.wrote = wrote;
   reader.since = null;
-  dispatch({ do: "begin", ticket });
+  tell({ do: "begin", ticket });
   let seal: string | null = null;
   if (hasPlace) {
     const answer = await outcomeOf(gitShipPreflight(thread, mode));
     const preflight = "value" in answer ? answer.value : null;
     const error = "thrown" in answer ? toShipError(answer.thrown) : null;
     seal = preflight?.seal ?? null;
-    dispatch({ do: "preflight", ticket, mode, preflight, error });
+    tell({ do: "preflight", ticket, mode, preflight, error });
   }
   const answer = await outcomeOf(workerChanges(thread));
   if ("thrown" in answer) {
-    dispatch({ do: "fail", ticket, error: errorMessage(answer.thrown) });
+    tell({ do: "fail", ticket, error: errorMessage(answer.thrown) });
   } else {
     const { value: list } = answer;
-    dispatch({ do: "list", ticket, list, seal, purpose: purposeOf(mode, ship) });
+    tell({ do: "list", ticket, list, seal, purpose: purposeOf(mode, ship) });
     const open = list === null ? [] : [...stillOpen(reader.now.open, list).keys()];
-    await Promise.all(open.map((path) => readPatch(thread, path, seal, dispatch)));
+    await Promise.all(open.map((path) => readPatch(reader, path, seal, inTurn)));
   }
   reader.ended = performance.now();
-  dispatch({ do: "end", ticket });
+  tell({ do: "end", ticket });
 }
 
-async function readUntilNobodyWishes(reader: Reader, dispatch: Dispatch): Promise<void> {
+async function readUntilNobodyWishes(reader: Reader, inTurn: Queue): Promise<void> {
   do {
     reader.again = false;
-    await readOnce(reader, dispatch);
-  } while (reader.again);
+    await readOnce(reader, inTurn);
+  } while (reader.again && !reader.isLeft);
   reader.running = null;
 }
 
-function readAgain(reader: Reader, dispatch: Dispatch): Promise<void> {
-  if (reader.running === null) reader.running = readUntilNobodyWishes(reader, dispatch);
+function readAgain(reader: Reader, inTurn: Queue): Promise<void> {
+  if (reader.running === null) reader.running = readUntilNobodyWishes(reader, inTurn);
   else reader.again = true;
   return reader.running;
 }
 
-const readerOf = (thread: string, now: Now): Reader => ({
+const readerOf = (thread: string, now: Now, send: (said: Said) => void): Reader => ({
   thread,
+  tell: (action) => send({ of: thread, action }),
   now,
+  isLeft: false,
   asked: null,
   running: null,
   again: false,
@@ -349,8 +385,9 @@ export function useChanges(
 ): Changes {
   const { id, kind } = thread;
   const { turn, ship, wrote, seen } = live;
-  const [state, dispatch] = useReducer(reduce, thread, firstOf);
-  if (state.thread !== id) dispatch({ do: "show", thread });
+  const [state, send] = useReducer(reduce, thread, firstOf);
+  if (state.thread !== id) send({ show: thread });
+  const [inTurn] = useState(makeQueue);
   const { list, seal, purpose, preflight, preflightError, mode, open, reading, error, offered } =
     state;
   const hasPlace = thread.worktreePath !== null;
@@ -359,8 +396,13 @@ export function useChanges(
   const readerRef = useRef<Reader | null>(null);
   useLayoutEffect(() => {
     const now: Now = { mode, ship, turn, wrote, open, hasPlace };
-    if (readerRef.current?.thread === id) readerRef.current.now = now;
-    else readerRef.current = readerOf(id, now);
+    const reader = readerRef.current;
+    if (reader?.thread === id) {
+      reader.now = now;
+      return;
+    }
+    if (reader !== null) reader.isLeft = true;
+    readerRef.current = readerOf(id, now, send);
   });
 
   /** Reads it if something is otherwise than when it was read last. */
@@ -374,7 +416,7 @@ export function useChanges(
       asked === null ||
       asked.hasPlace !== hasPlace ||
       (hasPlace && (asked.purpose !== now.purpose || (asked.turn !== null && asked.turn !== turn)));
-    if (isOther) void readAgain(reader, dispatch);
+    if (isOther) void readAgain(reader, inTurn);
   });
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs again whenever one of these is another
   useEffect(() => {
@@ -390,20 +432,20 @@ export function useChanges(
     if (!seen) return;
     const settled = Math.min(now + SETTLED_MS, reader.since + OFTEN_MS);
     const due = Math.max(settled, reader.began + OFTEN_MS);
-    const timer = setTimeout(() => void readAgain(reader, dispatch), due - now);
+    const timer = setTimeout(() => void readAgain(reader, inTurn), due - now);
     return () => clearTimeout(timer);
-  }, [id, hasPlace, turn, wrote, seen]);
+  }, [id, hasPlace, turn, wrote, seen, inTurn]);
 
   useEffect(() => {
     if (!hasPlace) return;
     const comeBack = (): void => {
       const reader = readerRef.current;
       if (reader === null || performance.now() - reader.ended < OLD_MS) return;
-      void readAgain(reader, dispatch);
+      void readAgain(reader, inTurn);
     };
     window.addEventListener("focus", comeBack);
     return () => window.removeEventListener("focus", comeBack);
-  }, [hasPlace]);
+  }, [hasPlace, inTurn]);
 
   return {
     list,
@@ -411,11 +453,13 @@ export function useChanges(
     preflight,
     preflightError,
     mode,
-    setMode: (next) => dispatch({ do: "mode", mode: next }),
+    setMode: (next) => send({ of: id, action: { do: "mode", mode: next } }),
     open,
     toggle: (path) => {
-      if (open.has(path)) dispatch({ do: "close", path });
-      else void readPatch(id, path, preflight?.seal ?? null, dispatch);
+      const reader = readerRef.current;
+      if (reader?.thread !== id) return;
+      if (open.has(path)) reader.tell({ do: "close", path });
+      else void readPatch(reader, path, preflight?.seal ?? null, inTurn);
     },
     reading,
     error,
@@ -423,7 +467,7 @@ export function useChanges(
     read: () => {
       const reader = readerRef.current;
       // A ship outlives the view of its thread, and nobody looks at what it would read then.
-      return reader?.thread === id ? readAgain(reader, dispatch) : Promise.resolve();
+      return reader?.thread === id ? readAgain(reader, inTurn) : Promise.resolve();
     },
   };
 }
