@@ -91,6 +91,7 @@ pub use self::push::{
 };
 pub use self::seal::UnpushedCommit;
 pub use self::status::DiffStat;
+pub(crate) use self::status::stays_on_this_machine;
 use super::belongs;
 use super::cli::{self, GitOutput, READ_TIMEOUT, args_in};
 use super::repo;

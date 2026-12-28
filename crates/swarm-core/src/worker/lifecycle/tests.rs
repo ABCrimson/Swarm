@@ -1348,6 +1348,51 @@ fn test_kill_leaves_a_worktree_that_belongs_to_its_repository_no_more() {
     }
 }
 
+/// Git looks into a repository that it does not know before it refuses to remove the
+/// worktree, and on Windows that can be on another machine. This machine is the one
+/// it names here.
+#[cfg(windows)]
+#[test]
+fn test_kill_leaves_a_worktree_that_holds_a_way_to_another_machine() {
+    let repo = TempRepo::new("lifecycle");
+    let registry = registry_for(&repo);
+    let repo_locks = RepoLocks::new();
+    let (sink, rx) = test_sink();
+    let config = isolated_config(&repo, "Away Agent");
+    let id = do_spawn_worker(&sink, &registry, &repo_locks, config, Provenance::default());
+    let info = registry.get_worker(&id.unwrap()).unwrap();
+    let worktree = PathBuf::from(info.worktree_path.unwrap());
+    let away = "gitdir: //localhost/swarm-no-such-share/x\n";
+    crate::git::test_support::write_file(&worktree, "n/.git", away);
+
+    do_kill_worker(
+        &sink,
+        &registry,
+        &repo_locks,
+        info.id,
+        Provenance::default(),
+    )
+    .unwrap();
+
+    let removed = queued_events(&rx)
+        .into_iter()
+        .find_map(|event| match event {
+            SwarmEvent::WorktreeRemoved(removed) => Some(removed),
+            _ => None,
+        });
+    let removed = removed.expect("worktree_removed is emitted");
+    assert_eq!(removed.disposition, "preserved_astray");
+    assert_eq!(
+        removed.reason.as_deref(),
+        Some(
+            "The Repository In `n` Leads Git To Another Machine, `localhost` — Move Its `.git` Out Of The Worktree, Then Refresh."
+        )
+    );
+    assert!(worktree.join("README.md").exists());
+    let listed = git_lines(repo.root(), &["worktree", "list", "--porcelain"]);
+    assert!(listed.iter().any(|line| line.starts_with("locked ")));
+}
+
 /// A hook of the repository runs before the worktree is locked, and here it locks the
 /// worktree itself and leads its entry to another repository, where the removal would
 /// have git ask for changes. So the spawn fails, and the rollback leaves all as it is.

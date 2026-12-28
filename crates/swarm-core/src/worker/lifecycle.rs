@@ -49,6 +49,7 @@ use crate::events::{
     EventSink, InputSource, Provenance, SwarmEvent, WorkerInputPayload, WorkerKilledPayload,
     WorkerSpawnedPayload, WorkerStatePayload, WorktreeCreatedPayload, WorktreeRemovedPayload,
 };
+use crate::git::ship::ShipErrorKind;
 use crate::git::{self, RemoveOutcome, RepoLocks};
 
 /// A worker's git worktree: what [`do_spawn_worker`] records on the
@@ -734,7 +735,10 @@ fn ask_whether_git_may_look(
         Ok(Some(why)) => return Err((WorktreeDisposition::PreservedAstray, why.to_string())),
         Err(e) => return Err((WorktreeDisposition::Failed, e.to_string())),
     }
-    Ok(())
+    git::ship::stays_on_this_machine(worktree_path).map_err(|e| match (e.kind, e.output) {
+        (ShipErrorKind::Unknown, None) => (WorktreeDisposition::PreservedAstray, e.message),
+        (_, output) => (WorktreeDisposition::Failed, output.unwrap_or(e.message)),
+    })
 }
 
 /// Unlocks and removes a killed worker's worktree, then deletes its
