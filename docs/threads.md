@@ -505,16 +505,20 @@ that was done twice cannot.
   already: the list says that, and writes the same fields once more at the next read.
 - **What the server has not taken yet this browser keeps** (`swarm.facts.<window>`), with what the server held in those
   fields before. A window that is closed while the server is away saves nothing more, so the next window that reads the
-  facts does it, and leaves out each field whose value there is no longer the one from before (`takeOver`). Only where
-  the storage takes nothing does a change last as long as its window, and the list says that.
-- **Pinned, settled and snoozed are one act, and the act has a time** (`placedAt` of a row). Values alone would not tell
-  that another browser settled the thread and took that back meanwhile. So what a closed window kept of the three goes
-  whole, and only where their values and that time are still those that it knew. A window that stayed open while the
-  server was away gives way in the same way (`fitting`). Neither asks which of the two acts was the later one, because
-  the clocks of two machines may differ: an act that waited gives way to every one that its window knew nothing of, also
-  to one that was done before it. What is done now stands (`WAITED_MS`). Of two acts that windows of one browser kept,
-  which have one clock, the later one stands. Reading or renaming a thread moves `changedAt` and not `placedAt`, and a
-  row or a kept change of an older version has none: there the values decide.
+  facts does it (`takeOver`). Only where the storage takes nothing does a change last as long as its window, and the
+  list says that.
+- **Pinned, settled and snoozed are one act, and a name is another. A row says when each was done last, and in which
+  browser** (`placedAt` and `placedBy`, `namedAt` and `namedBy`; a browser names itself once, under `swarm.browser`).
+  Values alone would not tell that another browser settled the thread and took that back meanwhile. An act goes whole
+  or not at all. Reading a thread moves `changedAt` alone. A row or a kept change of an older version has no time: there
+  the values decide.
+- **Of two acts done in one browser the later one stands,** whichever of its windows is back first or was closed: they
+  have one clock (`mayFollow`). By the same mark a window knows its own act again whose reply was lost, so an undo of
+  it is sent too.
+- **An act that waited gives way to one done in another browser that its window knew nothing of,** also to one that was
+  done before it, because the clocks of two machines may differ. It counts as waiting after `WAITED_MS`; what is done
+  now stands. The notice says once which thread it was and what was done there (`sayWhatGaveWay`), when somebody sees
+  the window, and a second press does it after all. Nothing is said where both did the same.
 - **Settling ends no process.** It changes where a row stands. A thread that works, asks or has a message in its queue
   cannot be settled, and the notice says why. A turn that begins or ends later in it, or in one that it started, brings
   it back. A snoozed thread wakes for less: a question, or a turn that failed since, and else when its time comes.

@@ -114,6 +114,26 @@ export function rename(row: ThreadRow, typed: string): void {
   put(row, { title }, "Renamed");
 }
 
+/** Says once of which threads somebody did more in another browser, so that what was done here was not kept. A window that nobody sees waits with it. */
+export function sayWhatGaveWay(rows: Rows): void {
+  const { gaveWay } = useThreadFacts.getState();
+  const told = [...gaveWay].flatMap(([id, what]) => {
+    const row = rows.get(id);
+    return row === undefined ? [] : [{ id, what, name: named(row) }];
+  });
+  const [first] = told;
+  if (first === undefined || document.visibilityState !== "visible") return;
+  const ids = new Set(told.map(({ id }) => id));
+  useThreadFacts.setState({ gaveWay: new Map([...gaveWay].filter(([id]) => !ids.has(id))) });
+  const names = told.map(({ name }) => name);
+  if (names.length > 3) names.splice(2, Infinity, `${names.length - 2} More`);
+  const which =
+    names.length === 1
+      ? `${first.name} Was ${first.what}`
+      : `${names.slice(0, -1).join(", ")} And ${names.at(-1)} Were Changed`;
+  say(`${which} Elsewhere Meanwhile, So What You Did Was Not Kept`);
+}
+
 export interface NewThread {
   /** The folder it works in: a repository's top level, or any folder; null for the home folder. */
   readonly project: string | null;

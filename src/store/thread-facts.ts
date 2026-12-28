@@ -8,8 +8,10 @@
 // change this browser keeps it, and the next window saves what a closed one could not.
 //
 // Where a thread stands in the list is one act of three fields: whoever settles it lets its pin
-// go. The row has the time of the last one (`placedAt`), and an act that waited gives way to one
-// that it knew nothing of.
+// go. Its name is another. The row says when the last one of each was done, and in which browser.
+// The windows of one browser have one clock, so the later of two acts done there stands. The clock
+// of another one may differ, so an act that waited gives way to one from there that it knew nothing
+// of, and the list says so.
 
 import * as z from "zod";
 import { create } from "zustand";
@@ -29,10 +31,22 @@ const WRITE_AFTER_MS = 400;
 const MOST_ROWS = 2000;
 /** An act that waited longer than this gives way to one that this window knew nothing of. One that is done now stands. */
 const WAITED_MS = 5000;
-/** The fields that say where a thread stands, and beside them the time at which somebody put it there. */
-const PLACING: readonly string[] = ["pinned", "settledAt", "snoozedUntil"];
-const PLACED_AT = "placedAt";
-const PLACE: ReadonlySet<string> = new Set([...PLACING, PLACED_AT]);
+/** What a browser is called in the rows it writes, for every window of it. */
+const BROWSER_KEY = "swarm.browser";
+
+/** Fields that one act changes together, and beside them in the row the time of the last one and the browser it was done in. */
+interface Act {
+  readonly fields: readonly string[];
+  readonly at: string;
+  readonly by: string;
+}
+const PLACING: Act = {
+  fields: ["pinned", "settledAt", "snoozedUntil"],
+  at: "placedAt",
+  by: "placedBy",
+};
+const NAMING: Act = { fields: ["title"], at: "namedAt", by: "namedBy" };
+const ACTS: readonly Act[] = [PLACING, NAMING];
 
 const At = z.number().nullable().catch(null);
 const RowSchema = z.object({
@@ -49,6 +63,9 @@ const FieldsSchema = z.record(z.string(), z.unknown());
 /** What a window keeps under `UNSAVED`, by thread: the fields it changed, and what the server held in them as far as it knew. */
 const UnsavedSchema = z.record(z.string(), z.object({ change: FieldsSchema, was: FieldsSchema }));
 
+/** What somebody did to a thread in another browser, that an act done here gave way to. */
+export type Meanwhile = "Settled" | "Snoozed" | "Pinned" | "Renamed" | "Changed";
+
 type FactChange = Partial<Omit<ThreadFacts, "changedAt">>;
 
 interface FactsStore {
@@ -61,6 +78,8 @@ interface FactsStore {
   readonly keeps: boolean;
   readonly error: string | null;
   readonly facts: ReadonlyMap<string, ThreadFacts>;
+  /** The threads on which an act done here gave way, until somebody was told (`sayWhatGaveWay`). */
+  readonly gaveWay: ReadonlyMap<string, Meanwhile>;
   /**
    * Returns its own undo, which gives back only what it changed and nobody
    * changed since: what the server held when the change was saved.
@@ -73,22 +92,50 @@ interface FactsStore {
 /** A stored row, or fields of one: as they are, whatever a later version put there. */
 type Fields = Readonly<Record<string, unknown>>;
 
-const placedAt = (fields: Fields): number => At.parse(fields[PLACED_AT] ?? null) ?? 0;
-const places = (fields: Fields): boolean => PLACING.some((name) => Object.hasOwn(fields, name));
-const withoutPlace = (fields: Fields): Fields =>
-  Object.fromEntries(Object.entries(fields).filter(([name]) => !PLACE.has(name)));
-/** `fields` without a time that no act of theirs has. */
-const timed = (fields: Fields): Fields => (places(fields) ? fields : withoutPlace(fields));
-/** Whether nobody placed the thread between `was` and `row`. What an earlier version kept may lack fields, and has no time. */
-const isPlacedAs = (row: Fields, was: Fields): boolean =>
-  [...PLACE].every(
+const timeOf = (act: Act, fields: Fields): number => At.parse(fields[act.at] ?? null) ?? 0;
+const actsIn = (fields: Fields): readonly Act[] =>
+  ACTS.filter((act) => act.fields.some((name) => Object.hasOwn(fields, name)));
+const namesOf = ({ fields, at, by }: Act): readonly string[] => [...fields, at, by];
+/** `fields` without those of `acts`. */
+function without(fields: Fields, acts: readonly Act[]): Fields {
+  const names = new Set(acts.flatMap(namesOf));
+  return Object.fromEntries(Object.entries(fields).filter(([name]) => !names.has(name)));
+}
+/** `fields` without the time of an act that they do not have. */
+const timed = (fields: Fields): Fields => {
+  const acts = actsIn(fields);
+  return without(
+    fields,
+    ACTS.filter((act) => !acts.includes(act)),
+  );
+};
+/** `change`, which was done in this browser, as a row holds it. */
+const signed = (change: Fields): Fields => ({
+  ...change,
+  ...Object.fromEntries(actsIn(change).map(({ by }) => [by, BROWSER])),
+});
+const isOurs = (act: Act, row: Fields): boolean => row[act.by] === BROWSER;
+/** Whether nobody did `act` between `was` and `row`. What an earlier version kept may lack fields, and has no time. */
+const isAsIn = (act: Act, row: Fields, was: Fields): boolean =>
+  namesOf(act).every(
     (name) =>
-      (name !== PLACED_AT && !Object.hasOwn(was, name)) ||
+      (name !== act.at && !Object.hasOwn(was, name)) ||
       Object.is(row[name] ?? null, was[name] ?? null),
   );
+/** Whether the `act` of `change`, done in this browser where a row was known as `was`, may be laid over `row`. */
+const mayFollow = (act: Act, change: Fields, row: Fields, was: Fields): boolean =>
+  isOurs(act, row) ? timeOf(act, row) <= timeOf(act, change) : isAsIn(act, row, was);
 
 const isRow = (row: unknown): row is Fields =>
   typeof row === "object" && row !== null && !Array.isArray(row);
+
+function browserId(): string {
+  const own = PAGE_ID.slice(0, 8);
+  if (pageRead(BROWSER_KEY) === null) pageWrite(BROWSER_KEY, own);
+  // Where the storage takes nothing, each window is one of its own.
+  return pageRead(BROWSER_KEY) ?? own;
+}
+const BROWSER = browserId();
 
 /** What this window knows the server to hold. */
 let rows: ReadonlyMap<string, unknown> = new Map();
@@ -99,11 +146,6 @@ const unsaved = new Map<string, Fields>();
  * back. It gives nothing back over another one: that came from somebody since.
  */
 const takesBack = new Map<string, Fields>();
-/**
- * When each act of this window was done, by the time that it has (`placedAt`), which is later where a
- * clock that is ahead placed the thread before. The server may hold one although its reply was lost.
- */
-const mine = new Map<number, number>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 /** A change that can be undone, until it is saved. */
@@ -112,7 +154,9 @@ interface Step {
   /** What it was laid over here: earlier changes that were not saved either, and what those take back. */
   readonly before: Fields;
   readonly beforeTook: Fields;
-  /** The server's row that it was laid over; null while it was not sent. */
+  /** Its acts, each with its time. */
+  readonly acts: readonly (readonly [Act, number])[];
+  /** The server's row that it was laid over; null while it was not sent. One whose reply was lost may have been. */
   over: Fields | null;
 }
 const steps = new Set<Step>();
@@ -189,24 +233,48 @@ function keepUnsaved(
 }
 
 /**
- * `change` without what an undo would give back over a newer value of `row`, or an act that waited
- * over one that was done meanwhile. `row` is `held`, what the server holds, with what closed windows
- * of this browser left. Those have the clock of this one, and the later act stands. The clock of
- * another machine may differ, so there it counts that this window knew nothing of the act.
+ * `change` without what an undo would give back over a newer value of `row`, what the server holds
+ * with what closed windows of this browser left, and without an act that waited over one that was
+ * done meanwhile.
  */
-function fitting(id: string, held: Fields, row: Fields, change: Fields, at: number): Fields {
-  const time = placedAt(change);
-  const isKnown = isPlacedAs(held, rowIn(id)) || mine.has(placedAt(held));
-  const waited = at - (mine.get(time) ?? at);
-  const isOld = waited > WAITED_MS && (!isKnown || placedAt(row) > time);
+function fitting(id: string, row: Fields, change: Fields, now: number): Fields {
+  const late = actsIn(change).filter(
+    (act) =>
+      !mayFollow(act, change, row, rowIn(id)) &&
+      // What is done now stands, but not over what this browser did later.
+      (isOurs(act, row) || now - timeOf(act, change) > WAITED_MS),
+  );
   return timed(
     Object.fromEntries(
-      Object.entries(isOld ? withoutPlace(change) : change).filter(
+      Object.entries(without(change, late)).filter(
         // One that was read further since keeps that (`laidOver`).
         ([name]) => name === "seenSeq" || stands(id, row, name) !== false,
       ),
     ),
   );
+}
+
+/** How a thread stands, as far as somebody can see it: which of the three it is, not since when. */
+const standing = (row: Fields): string => {
+  const { pinned, settledAt, snoozedUntil } = factsOf(row);
+  return `${pinned} ${settledAt !== null} ${snoozedUntil !== null}`;
+};
+
+/**
+ * What was done in another browser, by `row`, so that `next` is not what the person here saw after
+ * `change`, laid over `was`; undefined when they lose nothing by it.
+ */
+function meanwhile(change: Fields, was: Fields, row: Fields, next: Fields): Meanwhile | undefined {
+  const theirs = actsIn(change).filter((act) => !isOurs(act, row));
+  const seen = { ...was, ...change };
+  if (theirs.includes(PLACING) && standing(seen) !== standing(next)) {
+    const { pinned, settledAt, snoozedUntil } = factsOf(next);
+    if (settledAt !== null) return "Settled";
+    if (snoozedUntil !== null) return "Snoozed";
+    return pinned ? "Pinned" : "Changed";
+  }
+  if (theirs.includes(NAMING) && factsOf(seen).title !== factsOf(next).title) return "Renamed";
+  return undefined;
 }
 
 /**
@@ -229,7 +297,7 @@ function taken(id: string, asked: Fields, sent: Fields): void {
 function remember(): void {
   const left = [...unsaved].map(([id, change]) => {
     const known = rowIn(id);
-    const names = new Set([...Object.keys(change), ...(places(change) ? PLACE : [])]);
+    const names = new Set([...Object.keys(change), ...actsIn(change).flatMap(namesOf)]);
     const was = [...names].map((name) => [name, Reflect.get(known, name)]);
     return [id, { change, was: Object.fromEntries(was) }];
   });
@@ -240,10 +308,10 @@ function remember(): void {
 
 /**
  * Lays over `all` what windows that are gone could not save, but nothing over what somebody changed
- * since. Where the thread stands goes whole or not at all: an act that was taken back since has left
- * the values as they were, and another time.
+ * since. An act goes whole or not at all: one that was taken back since has left the values as they
+ * were, and another time.
  */
-async function takeOver(all: Map<string, unknown>, at: number) {
+async function takeOver(all: Map<string, unknown>, now: number, gaveWay: Map<string, Meanwhile>) {
   const keys: string[] = [];
   const left: { readonly id: string; readonly change: Fields; readonly was: Fields }[] = [];
   for (const key of pageKeys(UNSAVED)) {
@@ -252,21 +320,22 @@ async function takeOver(all: Map<string, unknown>, at: number) {
     for (const [id, one] of Object.entries(keptUnder(key))) left.push({ id, ...one });
   }
   let changed = false;
-  // The later of two acts comes first, and the other one finds the thread changed.
-  for (const { id, change, was } of left.toSorted(
-    (a, b) => placedAt(b.change) - placedAt(a.change),
-  )) {
+  for (const { id, change: kept, was } of left) {
     const row = all.get(id) ?? { ...NO_FACTS };
     if (!isRow(row)) continue;
-    const same = (name: string): boolean => Object.is(row[name] ?? null, was[name] ?? null);
+    const acts = actsIn(kept);
     // An earlier version kept no time with it.
-    const acts =
-      places(change) && isPlacedAs(row, was)
-        ? { [PLACED_AT]: at, ...change }
-        : withoutPlace(change);
-    const part = Object.entries(acts).filter(([name]) => PLACE.has(name) || same(name));
+    const change = { ...Object.fromEntries(acts.map(({ at }) => [at, now])), ...kept };
+    const late = acts.filter((act) => !mayFollow(act, change, row, was));
+    const ofActs = new Set(acts.flatMap(namesOf));
+    const part = Object.entries(without(change, late)).filter(
+      ([name]) => ofActs.has(name) || Object.is(row[name] ?? null, was[name] ?? null),
+    );
+    const next = part.length === 0 ? row : laidOver(id, row, now, signed(Object.fromEntries(part)));
+    const why = meanwhile(change, was, row, next);
+    if (why !== undefined) gaveWay.set(id, why);
     if (part.length === 0) continue;
-    all.set(id, laidOver(id, row, at, Object.fromEntries(part)));
+    all.set(id, next);
     changed = true;
   }
   return { keys, changed };
@@ -281,39 +350,58 @@ function keptUnder(key: string): z.output<typeof UnsavedSchema> {
 }
 
 async function save(): Promise<void> {
-  let laid: readonly Step[] = [];
+  /** The changes that are sent for the first time. */
+  let fresh: readonly Step[] = [];
   /** Only a write leaves a doubt: a read whose answer was lost has changed nothing. */
   let wrote = false;
   try {
     await withPageLock("swarm-thread-facts", async () => {
       const began = ++asked;
-      const held = await stored();
-      const all = new Map(held);
+      const all = await stored();
       const at = Date.now();
-      const left = await takeOver(all, at);
-      const asks = ready(all).map(([id, change]) => ({
-        id,
-        change,
-        sent: fitting(id, rowIn(id, held), rowIn(id, all), change, at),
-      }));
+      const gaveWay = new Map<string, Meanwhile>();
+      const left = await takeOver(all, at, gaveWay);
+      const asks = ready(all).map(([id, change]) => {
+        const row = rowIn(id, all);
+        return { id, change, row, sent: fitting(id, row, change, at) };
+      });
       const writes = asks.filter(({ sent }) => Object.keys(sent).length > 0);
       const ids = new Set(writes.map(({ id }) => id));
-      laid = [...steps].filter(({ id, over }) => over === null && ids.has(id));
-      for (const step of laid) step.over = rowIn(step.id, all);
-      for (const { id, sent } of writes) all.set(id, laidOver(id, rowIn(id, all), at, sent));
+      const laid = [...steps].filter(({ id }) => ids.has(id));
+      fresh = laid.filter(({ over }) => over === null);
+      for (const step of laid) {
+        const row = rowIn(step.id, all);
+        // One that arrived although its reply was lost keeps what it was laid over then.
+        const arrived = step.acts.every(
+          ([act, time]) => isOurs(act, row) && timeOf(act, row) >= time,
+        );
+        if (step.over === null || !arrived) step.over = row;
+      }
+      for (const { id, row, sent } of writes) all.set(id, laidOver(id, row, at, signed(sent)));
+      for (const { id, change, row } of asks) {
+        const why = meanwhile(change, rowIn(id), row, rowIn(id, all));
+        if (why !== undefined) gaveWay.set(id, why);
+      }
       wrote = left.changed || writes.length > 0;
       const next = wrote ? kept(all) : all;
       if (wrote) await writeConfig(KEY, Object.fromEntries(next));
       for (const key of left.keys) pageWrite(key, null);
       for (const step of laid) steps.delete(step);
       for (const { id, change, sent } of asks) taken(id, change, sent);
+      if (gaveWay.size > 0) {
+        useThreadFacts.setState((now) => ({ gaveWay: new Map([...now.gaveWay, ...gaveWay]) }));
+      }
       // A read that began meanwhile waits for this lock: `loadThreadFacts` saves while anything is unsaved.
       show(next, began);
     });
   } catch (error) {
-    for (const step of laid) step.over = null;
-    const status = wrote && mayHaveArrived(error) ? "unknown" : "failed";
-    useThreadFacts.setState({ status, error: errorMessage(error) });
+    const isUnknown = wrote && mayHaveArrived(error);
+    // An undo sends the values from before where the server may hold the change.
+    if (!isUnknown) for (const step of fresh) step.over = null;
+    useThreadFacts.setState({
+      status: isUnknown ? "unknown" : "failed",
+      error: errorMessage(error),
+    });
   }
 }
 
@@ -358,14 +446,17 @@ export const useThreadFacts = create<FactsStore>()((set, get) => {
     gone: readonly string[] = [],
     took: Fields = {},
   ): void => {
-    const known = { ...rowIn(id), ...unsaved.get(id) };
-    // Later than what this window knows of, whatever clock that one was made by.
-    const time = Math.max(Date.now(), placedAt(known) + 1);
-    if (places(part)) mine.set(time, Date.now());
-    const placed = places(part) ? { [PLACED_AT]: time } : {};
-    const left = Object.entries({ ...unsaved.get(id), ...part, ...placed }).filter(
-      ([name]) => !gone.includes(name),
-    );
+    const known = { ...rowIn(id), ...signed(unsaved.get(id) ?? {}) };
+    // Each act has a time of its own among those of this browser, also two of one moment.
+    const times = actsIn(part).map((act) => [
+      act.at,
+      Math.max(Date.now(), isOurs(act, known) ? timeOf(act, known) + 1 : 0),
+    ]);
+    const left = Object.entries({
+      ...unsaved.get(id),
+      ...part,
+      ...Object.fromEntries(times),
+    }).filter(([name]) => !gone.includes(name));
     const still = Object.entries(takesBack.get(id) ?? {}).filter(
       ([name]) => name === "seenSeq" || !Object.hasOwn(part, name),
     );
@@ -379,11 +470,15 @@ export const useThreadFacts = create<FactsStore>()((set, get) => {
     keeps: true,
     error: null,
     facts: new Map(),
+    gaveWay: new Map(),
     update(id, part) {
       const before = unsaved.get(id) ?? {};
-      const step: Step = { id, before, beforeTook: takesBack.get(id) ?? {}, over: null };
-      steps.add(step);
+      const beforeTook = takesBack.get(id) ?? {};
       change(id, { ...part });
+      const now = unsaved.get(id) ?? {};
+      const acts = actsIn({ ...part }).map((act) => [act, timeOf(act, now)] as const);
+      const step: Step = { id, before, beforeTook, acts, over: null };
+      steps.add(step);
       return () => {
         const now = factsHere(id);
         const names = Object.entries(part).flatMap(([name, value]) =>
