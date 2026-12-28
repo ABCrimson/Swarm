@@ -501,24 +501,35 @@ that was done twice cannot.
 - **What a person did to a thread is the server's.** Titles, pins, and what is settled, snoozed or seen rest under
   `thread_facts` in `swarm-config.json`, and not in a browser. A window reads them when Threads first opens in it and
   each time it is shown again or its stream attaches anew, so another one that stays in view does not follow at once.
-  It writes only the fields that it changed, over what the server holds then. A write whose reply was lost may be saved
-  already: the list says that, and writes the same fields once more at the next read.
-- **What the server has not taken yet this browser keeps** (`swarm.facts.<window>`), with what the server held in those
-  fields before. A window that is closed while the server is away saves nothing more, so the next window that reads the
-  facts does it (`takeOver`). Only where the storage takes nothing does a change last as long as its window, and the
-  list says that.
-- **Pinned, settled and snoozed are one act, and a name is another. A row says when each was done last, and in which
-  browser** (`placedAt` and `placedBy`, `namedAt` and `namedBy`; a browser names itself once, under `swarm.browser`).
-  Values alone would not tell that another browser settled the thread and took that back meanwhile. An act goes whole
-  or not at all. Reading a thread moves `changedAt` alone. A row or a kept change of an older version has no time: there
-  the values decide.
-- **Of two acts done in one browser the later one stands,** whichever of its windows is back first or was closed: they
-  have one clock (`mayFollow`). By the same mark a window knows its own act again whose reply was lost, so an undo of
-  it is sent too.
-- **An act that waited gives way to one done in another browser that its window knew nothing of,** also to one that was
-  done before it, because the clocks of two machines may differ. It counts as waiting after `WAITED_MS`; what is done
-  now stands. The notice says once which thread it was and what was done there (`sayWhatGaveWay`), when somebody sees
-  the window, and a second press does it after all. Nothing is said where both did the same.
+  A write whose reply was lost may be saved already: the list says that, and sends the same acts once more at the next
+  read, where one that the server has is known by its mark in the row.
+- **What the server has not taken yet this browser keeps** (`swarm.facts.<window>`), each act with all that it is judged
+  by: what the press changed, what the window showed before it, the row that the window knew, and the time. A window
+  that is closed while the server is away saves nothing more, so the next window that reads the facts does it, and tells
+  what that one could not. Only where the storage takes nothing does a change last as long as its window, and the list
+  says that.
+- **Pinned, settled and snoozed are one kind of act, and a name is another.** A row says when the last act of each kind
+  was done and in which browser (`placedAt` and `placedBy`, `namedAt` and `namedBy`; a browser names itself once, under
+  `swarm.browser`), and in `placedAs` what it did. `placedOver` and `namedOver` say the same of the last act from
+  another browser, so that it is not forgotten under one of this browser. How far a thread was read is no act: it only
+  moves forward, but for the undo of a snooze in a window that is open.
+- **One function decides what becomes of an act** (`judge`), when it is sent, by the row that it meets:
+  - *Done now, it stands.* It writes the fields that the press changed over whatever anybody did before, and leaves the
+    others as the server has them.
+  - *Of the acts of one browser the last stands,* whichever window is back first, was closed or tried again. Their times
+    follow each other also where the clock was put back (`swarm.last.<kind>`). One that is sent more than `WAITED_MS`
+    after its press has waited, and goes whole: all fields of its kind, as the person saw them after the press.
+  - *One that waited gives way* to an act from another browser that its window did not know at the press, whatever the
+    two clocks say.
+- **An act that gave way is told, and no other one.** The notice names what the other browser did last (`sayWhatGaveWay`),
+  once, when somebody sees the window, and after a notice that can still be undone. Nothing is said where the thread
+  stands as the person saw it after the press, nor where they did more later in this browser. A second press does it
+  after all.
+- **An undo is an act too,** and is judged like any other. It gives back what stood there before the press, in the
+  fields that this press changed and nobody changed since. What was never sent leaves nothing to send. An undo in a
+  window that is closed before it is saved does not take back how far the thread was read.
+- **What an earlier version wrote has no time,** in a row or in what a window kept: there the values tell whether
+  somebody changed the thread, and what was kept has waited.
 - **Settling ends no process.** It changes where a row stands. A thread that works, asks or has a message in its queue
   cannot be settled, and the notice says why. A turn that begins or ends later in it, or in one that it started, brings
   it back. A snoozed thread wakes for less: a question, or a turn that failed since, and else when its time comes.

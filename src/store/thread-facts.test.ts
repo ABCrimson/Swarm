@@ -23,6 +23,11 @@ async function openWindow() {
   await loadThreadFacts();
   return { load: loadThreadFacts, now: useThreadFacts.getState, ...useThreadFacts.getState() };
 }
+/** Somebody sees the window that was opened last, and is told. */
+async function tell() {
+  const { useThreadFacts } = await import("#store/thread-facts");
+  useThreadFacts.setState({ gaveWay: new Map() });
+}
 const written = () => vi.advanceTimersByTimeAsync(400);
 /** What the windows of this browser keep until the server takes it. */
 const kept = () => Object.keys(localStorage).filter((key) => key.startsWith("swarm.facts."));
@@ -77,6 +82,7 @@ describe("useThreadFacts", () => {
             namedBy: "here",
             placedAt: NOW,
             placedBy: "here",
+            placedAs: "Pinned",
             changedAt: NOW + 400,
           },
         },
@@ -336,7 +342,10 @@ describe("useThreadFacts", () => {
 describe("what a window changed that was closed while the server was away", () => {
   const away = new Error("No Connection");
   /** Changes a thread while the server is away, and closes. */
-  const leave = async (change: (window: Awaited<ReturnType<typeof openWindow>>) => void) => {
+  const leave = async (
+    change: (window: Awaited<ReturnType<typeof openWindow>>) => void,
+    waits = 60_000,
+  ) => {
     installPageLocks();
     const window = await openWindow();
     vi.mocked(readConfig).mockRejectedValueOnce(away);
@@ -346,6 +355,7 @@ describe("what a window changed that was closed while the server was away", () =
     expect(kept()).toHaveLength(1);
     // The lock that says that it lives goes with it.
     installPageLocks();
+    await vi.advanceTimersByTimeAsync(waits);
   };
 
   it("is saved by the next window of this browser, once", async () => {
@@ -377,9 +387,30 @@ describe("what a window changed that was closed while the server was away", () =
     server = { [A]: { title: "Tides", later: 1 } };
     await leave(({ update }) => update(A, { title: "Mine", settledAt: NOW }));
     server = { [A]: { title: "Theirs", later: 1 } };
-    await openWindow();
+    const { now } = await openWindow();
     expect(rowOf(A)).toMatchObject({ title: "Theirs", settledAt: NOW, later: 1 });
-    expect(kept()).toHaveLength(0);
+    expect([...now().gaveWay]).toEqual([[A, "Renamed"]]);
+  });
+
+  it("stands where the next window is there at once: it was done now", async () => {
+    await leave(({ update }) => update(A, { title: "Mine" }), 1000);
+    server = { [A]: { title: "Theirs", pinned: true } };
+    const { now } = await openWindow();
+    expect(rowOf(A)).toMatchObject({ title: "Mine", pinned: true });
+    expect(now().gaveWay.size).toBe(0);
+  });
+
+  it("is told by the next window where the one that found it is closed before somebody sees it", async () => {
+    await leave(({ update }) => update(A, SETTLE));
+    await elsewhere((other) => other.update(A, { pinned: true }));
+    const { now } = await openWindow();
+    expect([...now().gaveWay]).toEqual([[A, "Pinned"]]);
+    installPageLocks();
+    const next = await openWindow();
+    expect([...next.now().gaveWay]).toEqual([[A, "Pinned"]]);
+    await tell();
+    installPageLocks();
+    expect((await openWindow()).now().gaveWay.size).toBe(0);
   });
 
   /** What a window of another browser does meanwhile: it has a storage of its own. */
@@ -407,6 +438,10 @@ describe("what a window changed that was closed while the server was away", () =
     const pinned = { pinned: true, settledAt: null, snoozedUntil: null, title: "Tides" };
     expect(rowOf(A)).toMatchObject(pinned);
     expect(now().facts.get(A)).toMatchObject(pinned);
+    // What it was told is kept until somebody was.
+    expect(kept()).toHaveLength(1);
+    expect([...now().gaveWay]).toEqual([[A, "Pinned"]]);
+    await tell();
     expect(kept()).toHaveLength(0);
   });
 
@@ -621,6 +656,31 @@ describe("what a window changed that was closed while the server was away", () =
     expect(rowOf(A)).toMatchObject(SETTLE);
   });
 
+  it.each(["knew", "did not know"])(
+    "stands over one of a clock that was ahead, whose time the storage lost, where the window %s it",
+    async (how) => {
+      const ahead = { ...NO_FACTS, pinned: true, placedAt: NOW + 3_600_000, placedBy: "here" };
+      if (how === "knew") server = { [A]: ahead };
+      installPageLocks();
+      const { load, update } = await openWindow();
+      server = { [A]: ahead };
+      if (how === "knew") goAway();
+      update(A, SETTLE);
+      await written();
+      if (how === "knew") {
+        await vi.advanceTimersByTimeAsync(7_200_000);
+        comeBack();
+        await load();
+      }
+      expect(rowOf(A)).toMatchObject({ ...SETTLE, placedAt: NOW + 3_600_001 });
+      // From there on the order holds.
+      const other = await openWindow();
+      other.update(A, { pinned: true, settledAt: null });
+      await written();
+      expect(rowOf(A)).toMatchObject({ pinned: true, settledAt: null });
+    },
+  );
+
   it("stands over an act before it in another window of this browser, which it never saw", async () => {
     installPageLocks();
     const settles = await openWindow();
@@ -815,6 +875,7 @@ describe("an undo", () => {
       namedBy: "here",
       placedAt: NOW + 400,
       placedBy: "here",
+      placedAs: "Changed",
       changedAt: NOW + 800,
     });
   });
@@ -907,7 +968,7 @@ describe("an undo", () => {
     again();
     await written();
     // It gives back what the server held when its own change was saved.
-    expect(rowOf(A)).toMatchObject({ title: "First" });
+    expect(rowOf(A)).toMatchObject({ title: "Theirs" });
   });
 
   it("leaves a newer name also when a change laid over it is undone first", async () => {
