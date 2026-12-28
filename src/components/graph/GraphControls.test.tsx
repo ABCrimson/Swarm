@@ -215,7 +215,7 @@ describe("GraphControls — workflow files", () => {
 
       await waitFor(() =>
         expect(toast.success).toHaveBeenCalledWith("Workflow Exported", {
-          description: String.raw`C:\\new\wf\u202Enosj.json`,
+          description: String.raw`C:\new\wf<U+202E>nosj.json`,
         }),
       );
       expect(writeTextFile).toHaveBeenCalledWith(path, JSON.stringify(WORKFLOW, null, 2));

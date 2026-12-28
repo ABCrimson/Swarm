@@ -74,10 +74,10 @@ describe("FileViewer", () => {
     );
   });
 
-  it("keeps a Windows path single-backslashed in the tooltip, doubling only where an escape could be mistaken", async () => {
+  it("shows a Windows path in the tooltip as it is", async () => {
     await renderPreview(String.raw`C:\new\Docs\a.txt`, { kind: "text", text: "x" });
 
-    expect(screen.getByText("a.txt")).toHaveAttribute("title", String.raw`C:\\new\Docs\a.txt`);
+    expect(screen.getByText("a.txt")).toHaveAttribute("title", String.raw`C:\new\Docs\a.txt`);
   });
 
   // Trojan Source: a right-to-left override in the path must show as an escape,

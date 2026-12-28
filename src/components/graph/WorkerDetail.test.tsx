@@ -326,7 +326,7 @@ describe("WorkerDetail", () => {
     seedWorker(worker);
     render(<WorkerDetail worker={worker} />);
 
-    const shown = String.raw`C:\Users\me\.swarm\a\u202Eb\\new`;
+    const shown = String.raw`C:\Users\me\.swarm\a<U+202E>b\new`;
     expect(screen.getByText(shown)).toHaveAttribute("title", shown);
     // A branch name is free text: the strict form keeps its backslash doubled.
     expect(screen.getByText(String.raw`swarm\\agent`)).toBeInTheDocument();
