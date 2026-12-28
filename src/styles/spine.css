@@ -1001,6 +1001,211 @@
     }
   }
 
+  /* ── The files (Changes.tsx) ───────────────────── */
+  .changed-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0 12px;
+    margin-block-end: 12px;
+
+    .panel-body & > h3 {
+      margin-block: 0;
+    }
+
+    > p {
+      color: var(--color-fg-muted);
+      font-variant-numeric: tabular-nums;
+    }
+  }
+
+  :is(.acts, .said) + .changed-head {
+    margin-block-start: 20px;
+  }
+
+  /* From edge to edge, as the lines under it. */
+  .changed {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: calc(100% + 2 * var(--panel-side));
+    min-height: 32px;
+    margin-inline: calc(-1 * var(--panel-side));
+    padding-inline: var(--panel-side);
+    text-align: start;
+  }
+
+  button.changed {
+    cursor: pointer;
+
+    &:hover {
+      background: color-mix(in oklab, var(--color-fg-bright) 6%, var(--ground));
+    }
+
+    &:focus-visible {
+      outline-offset: -2px;
+    }
+
+    /* While its lines go by it stays, and closes them. */
+    &[aria-expanded="true"] {
+      position: sticky;
+      z-index: 1;
+      /* It is counted from under the padding of what scrolls. */
+      inset-block-start: calc(-1 * var(--panel-over));
+
+      &:not(:hover) {
+        background: var(--ground);
+      }
+    }
+  }
+
+  .changed-head .changed-counts {
+    font-size: inherit;
+  }
+
+  .changed-edits {
+    padding-block-end: 8px;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    line-height: 20px;
+    overflow-wrap: anywhere;
+
+    > button {
+      min-height: 24px;
+      text-align: start;
+      text-decoration: underline;
+      text-decoration-color: var(--color-spine);
+      text-underline-offset: 3px;
+      cursor: pointer;
+
+      &:hover {
+        color: var(--color-fg-bright);
+      }
+    }
+  }
+
+  /* Two words of which one is on. */
+  .changed-view {
+    display: flex;
+    gap: 4px;
+    margin-inline-start: -8px;
+  }
+
+  .changed-by {
+    min-height: 28px;
+    padding-inline: 8px;
+    border-radius: 6px;
+    color: var(--color-fg);
+    font-size: 13px;
+    cursor: pointer;
+
+    &:hover {
+      color: var(--color-fg-bright);
+    }
+
+    &[aria-pressed="true"] {
+      background: color-mix(in oklab, var(--color-fg-bright) 9%, var(--ground));
+      color: var(--color-fg-bright);
+      font-weight: 500;
+    }
+  }
+
+  .changed-foot,
+  .changed-lack {
+    margin-block-start: 20px;
+  }
+
+  .changed-lack {
+    color: var(--color-fg-muted);
+    font-size: 12px;
+
+    > ul > li {
+      padding-block: 4px;
+    }
+  }
+
+  @media (width < 760px) {
+    .changed,
+    .changed-edits > button {
+      min-height: 44px;
+    }
+  }
+
+  /* ── What was touched, and what ran ────────────── */
+  .touched-line {
+    display: flex;
+    position: relative;
+    align-items: center;
+
+    /* The way to the lines lies on the row, whose words keep clear of it. */
+    > .button {
+      position: absolute;
+      z-index: 2;
+      inset-inline-end: -8px;
+    }
+
+    > .changed:not(:last-child) {
+      padding-inline-end: calc(var(--panel-side) + 72px);
+    }
+  }
+
+  .touches {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 16px;
+  }
+
+  .ran-line {
+    display: flex;
+    flex: 1 1 0;
+    min-width: 0;
+    color: var(--color-fg);
+    font-size: 12px;
+    white-space: pre;
+
+    > :first-child {
+      flex: 0 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    > :last-child {
+      flex: none;
+    }
+  }
+
+  .ran-end[data-tone="fail"] {
+    color: var(--color-rose);
+  }
+
+  .ran-detail {
+    padding-block: 4px 12px;
+
+    > :not(:first-child) {
+      margin-block-start: 8px;
+    }
+  }
+
+  .told-list {
+    container-type: inline-size;
+    margin-block-start: 8px;
+  }
+
+  /* With little room the name or the command has the line, and what is said of it the next. */
+  @container (width < 400px) {
+    :is(.touched, .ran) {
+      flex-wrap: wrap;
+      gap: 0 12px;
+      padding-block: 6px;
+
+      > :first-child {
+        flex-basis: 100%;
+      }
+    }
+  }
+
   /* ── What a turn changed ───────────────────────── */
   .turn-edits,
   .turn-margin:not(:has(> p)) {

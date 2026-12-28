@@ -571,3 +571,41 @@ it("scrolls the row of tabs where it is too narrow for them, and cuts no ring of
   expect(tab.top).toBeGreaterThanOrEqual(row.top + 3);
   expect(isFree(find(".panel-close"))).toBe(true);
 });
+
+it.each([1440, 390])("leads from an open file of Files to its lines, at %i px", async (at) => {
+  await page.viewport(at, 844);
+  await press("Panel");
+  await choose("Files");
+  const row = page.getByRole("button", { name: /^nodal\.py In harmonics, Edited Once/ });
+  await row.click();
+  await frames(2);
+  const way = page.getByRole("button", { name: "Changes Of harmonics/nodal.py" });
+  expect(isFree(way.element())).toBe(true);
+  // The words of the row end before it.
+  const words = row.element().querySelector(".changed-word")?.getBoundingClientRect();
+  expect(words?.right).toBeLessThanOrEqual(way.element().getBoundingClientRect().left);
+  await way.click();
+  const lines = page.getByRole("region", { name: "Changes Of harmonics/nodal.py" });
+  await expect.element(lines).toBeVisible();
+  const [tab] = tile().querySelectorAll('[role="tab"][aria-selected="true"]');
+  expect(tab?.textContent).toBe("Changes");
+  expect(document.activeElement).toBe(tab);
+});
+
+it.each([1440, 390])("keeps the end of a long command in its row, at %i px", async (at) => {
+  await page.viewport(at, 844);
+  await press("Panel");
+  await choose("Commands");
+  await expect.element(page.getByText("Commands In This Thread")).toBeVisible();
+  let cut = 0;
+  for (const line of tile().querySelectorAll<HTMLElement>(".ran-line")) {
+    const [head, tail] = line.children;
+    if (!(head && tail)) throw new Error("No parts");
+    if (head.scrollWidth > head.clientWidth) cut += 1;
+    const end = tail.getBoundingClientRect().right;
+    expect(end).toBeLessThanOrEqual(line.getBoundingClientRect().right + 0.5);
+    const row = line.closest("button");
+    expect(row?.scrollWidth).toBeLessThanOrEqual(row?.clientWidth ?? 0);
+  }
+  expect(cut).toBeGreaterThan(0);
+});

@@ -9,7 +9,7 @@ import { isStoppedRunning, type PermissionRequest } from "#lib/recorder/recordin
 import { exactOf, plain } from "#lib/thread/ask";
 import { holdLine } from "#lib/thread/hold";
 import type { RowMark } from "#lib/thread/spine";
-import { begin, own, wordsOf } from "#lib/thread/step-words";
+import { begin, NO_RESULT, own, wordsOf } from "#lib/thread/step-words";
 import type { TurnItem } from "#lib/thread/turns";
 import { endedWords, took } from "#lib/thread/words";
 
@@ -62,9 +62,6 @@ function sayInCopies(said: HTMLElement | null): (() => void) | undefined {
   document.addEventListener("copy", onCopy);
   return () => document.removeEventListener("copy", onCopy);
 }
-
-/** Of a call in a turn or a thread that is over: nothing says how far it came. */
-const NO_RESULT = "No Result Recorded";
 
 /**
  * What was run and what came back. The result is read from the log here, and not before. What the
@@ -123,7 +120,8 @@ function AskDetail({
   );
 }
 
-function Detail({
+/** What a step opens to. */
+export function Detail({
   item,
   live,
   provider,

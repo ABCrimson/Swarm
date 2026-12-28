@@ -507,7 +507,8 @@ a slider, "What Was Recorded" (`Spine.tsx`), that says what a mark is and leads 
 ## The Panel
 
 Beside the thread stands a panel with tabs: Why, which tells what led to the selected event and what followed it;
-Changes, which shows what the thread changed and ships it; and Family, which tells who started whom.
+Changes, which shows what the thread changed and ships it; Files, which lists what its calls wrote and read; Commands,
+which lists what it ran and how that ended; and Family, which tells who started whom.
 
 - **What is not here is named by why it is not, and these are never merged:** each leaves a person something else to
   do. The words are in `Why.tsx`, `Family.tsx` and `Lack.tsx`.
@@ -529,6 +530,10 @@ Changes, which shows what the thread changed and ships it; and Family, which tel
   (`src/lib/recorder/chain.ts`), and a link that the log does not name is called one here as well.
 - **A thread's own read holds only its own events.** What another thread did because of one of them is only in the log
   of all threads, which may begin later. What Followed takes it from there, and says when a part of it is not here.
+- **Files and Commands say only what the calls say.** What a command did to a file is in no record, and Files says so.
+  "Exit 1" stands only where the result holds a code, which Codex gives and Claude Code does not: without one it is
+  "Ended" or "Failed". A command that nobody allowed never shows how it ended, and is one row with its question
+  (`callSeq`). A list is empty only for a whole log; else none is "In The Part Of The Log That Is Loaded".
 - **W on a row asks for what the state of the thread rests on** (`restsOn` in `threads.ts`), never for the last event:
   after a stop or an end that is the exit of the agent, which nothing in the log caused.
 - **The panel moves no line of the thread and covers no question.** It stands inside the tile, so that the tile keeps
@@ -560,9 +565,11 @@ Changes, which shows what the thread changed and ships it; and Family, which tel
   gives it to the message box directly gives it to something that a phone does not show.
 - **The panel is a chunk of its own** (`PanelPart.tsx`), read when the page is idle, so that no thread and no press waits
   for it. A press that is faster opens an empty panel, which can already be closed.
-- **A new tab** gets a name in `PANEL_TABS` (`src/store/places.ts`), its words in `NAMES` and its body in `Panel.tsx`. It
-  stands there once there is something in it: a tab with nothing to say yet is not one. A tab that was visited stays
-  mounted in a hidden `<Activity>` and keeps its place.
+- **A new tab** gets a name in `PANEL_TABS` (`src/store/places.ts`), its words in `NAMES` and its body in `Panel.tsx`. A
+  body that is a chunk of its own is read when its tab is opened, and stands in `LAZY` of
+  `scripts/check-first-screen.ts`. One that reaches zod by another way than through `lib/tauri.ts` makes two chunks of
+  what the first screen loads, which costs it 0.8 KB. A tab stands there once there is something in it: one with nothing
+  to say yet is none. A tab that was visited stays mounted in a hidden `<Activity>` and keeps its place.
 
 ## Who Sends What Waits
 

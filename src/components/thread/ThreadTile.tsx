@@ -733,6 +733,16 @@ export function ThreadTile({
   if (wish !== null && (isLeft || (wish.file !== null && !isListed(wish.file)))) setWish(null);
   const wished = wish?.thread === id ? wish : null;
 
+  /** Opens Changes, and there the file that git calls `file`. */
+  const openChanges = (file: string | null): void => {
+    onPanel({ ...panel, open: true, tab: "changes" });
+    if (file === null) return;
+    const { list, open, toggle } = changes;
+    const isWithheld = list?.files.some(({ path, withheld }) => path === file && withheld !== null);
+    if (!open.has(file) && isWithheld !== true) toggle(file);
+    setWish({ thread: id, file });
+  };
+
   /**
    * Where a button of a turn leads: to a step of it, or to Changes, and there to one file. A file in which
    * git finds no difference any more has nothing there, and neither has a thread without a worktree, or on
@@ -740,7 +750,7 @@ export function ThreadTile({
    */
   const openFrom = ({ dataset }: HTMLElement): void => {
     const { opens, path, event } = dataset;
-    const { list, open, toggle, offered } = changes;
+    const { list, offered } = changes;
     const file = list?.files.find(
       (one) => path !== undefined && (one.path === path || one.previousPath === path),
     );
@@ -749,11 +759,7 @@ export function ThreadTile({
       if (event !== undefined) select(Number(event));
       return;
     }
-    onPanel({ ...panel, open: true, tab: "changes" });
-    if (path === undefined) return;
-    const name = file?.path ?? path;
-    if (!open.has(name) && file?.withheld == null) toggle(name);
-    setWish({ thread: id, file: name });
+    openChanges(file?.path ?? path ?? null);
   };
 
   /** While Why is open: the way from the selected event back to the message of its turn. */
@@ -906,6 +912,7 @@ export function ThreadTile({
           toFile={wished?.file ?? null}
           onShip={() => setWish(null)}
           onFile={() => setWish(null)}
+          onOpenFile={openChanges}
           onDraft={() => {
             if (coverOf(tileRef.current) !== null) onPanel({ ...panel, open: false });
             focusTile(tileRef.current);

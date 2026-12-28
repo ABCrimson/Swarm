@@ -102,6 +102,7 @@ function Open({ in: One = Panel }: { readonly in?: typeof Panel }) {
       onShip={() => {}}
       toFile={null}
       onFile={() => {}}
+      onOpenFile={() => {}}
       onWide={setWide}
       swarm={{ state, ...read }}
       rows={new Map([["a", thread]])}
@@ -122,8 +123,14 @@ describe("Panel", () => {
   it("lists only the tabs there are, of which one is a stop", () => {
     render(<Open />);
     const tabs = screen.getAllByRole("tab");
-    expect(tabs.map(({ textContent }) => textContent)).toEqual(["Why", "Changes", "Family"]);
-    expect(tabs.map(({ tabIndex }) => tabIndex)).toEqual([0, -1, -1]);
+    expect(tabs.map(({ textContent }) => textContent)).toEqual([
+      "Why",
+      "Changes",
+      "Files",
+      "Commands",
+      "Family",
+    ]);
+    expect(tabs.map(({ tabIndex }) => tabIndex)).toEqual([0, -1, -1, -1, -1]);
     expect(screen.getByRole("tabpanel", { name: "Why" })).toHaveTextContent("Nothing Selected.");
   });
 
@@ -133,13 +140,28 @@ describe("Panel", () => {
     screen.getByRole("tab", { name: "Why" }).focus();
     await user.keyboard("{ArrowRight}");
     expect(screen.getByRole("tab", { name: "Changes", selected: true })).toHaveFocus();
-    await user.keyboard("{ArrowRight}");
-    expect(screen.getByRole("tab", { name: "Family", selected: true })).toHaveFocus();
+    for (const name of ["Files", "Commands", "Family"]) {
+      await user.keyboard("{ArrowRight}");
+      expect(screen.getByRole("tab", { name, selected: true })).toHaveFocus();
+      expect(screen.getByRole("tabpanel", { name })).toBeVisible();
+    }
     expect(screen.getByRole("tabpanel", { name: "Family" })).toBeVisible();
     await user.keyboard("{ArrowRight}");
     expect(screen.getByRole("tab", { name: "Why", selected: true })).toHaveFocus();
     await user.keyboard("{End}{ArrowDown}");
     expect(screen.getByRole("tabpanel", { name: "Family" })).toHaveFocus();
+  });
+
+  it("shows what was touched and what ran, and says when the log is not here", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<Open />);
+    await user.click(screen.getByRole("tab", { name: "Files" }));
+    expect(await screen.findByText("No Files Were Touched")).toBeVisible();
+    await user.click(screen.getByRole("tab", { name: "Commands" }));
+    expect(await screen.findByText("No Commands Were Run")).toBeVisible();
+    rerender(<Open in={(props) => <Panel {...props} recording={null} />} />);
+    await user.click(screen.getByRole("tab", { name: "Commands" }));
+    expect(screen.getByText("Reading The Log")).toBeVisible();
   });
 
   it("draws a tab once it was visited, and keeps it", async () => {

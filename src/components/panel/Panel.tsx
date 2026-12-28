@@ -10,21 +10,27 @@ import {
   useState,
 } from "react";
 import { Family } from "#components/panel/Family";
-import type { Swarm } from "#components/panel/Lack";
+import { Lack, type Swarm } from "#components/panel/Lack";
 import { PanelHead } from "#components/panel/PanelHead";
 import { Why } from "#components/panel/Why";
 import { ErrorBoundary } from "#components/ui/ErrorBoundary";
 import type { Changes as ThreadChanges } from "#hooks/useChanges";
 import type { ThreadTurns } from "#hooks/useThreadTurns";
+import { day } from "#lib/recorder/clock";
 import type { ShipStand } from "#lib/thread/ship";
 import { rowAt } from "#lib/thread/spine";
 import type { ThreadRow } from "#lib/thread/threads";
 import type { ThreadTurn } from "#lib/thread/turns";
 import { PANEL_TABS, type PanelTab } from "#store/places";
 
+/** How the log of the thread is read. */
+type ReadingLog = Omit<ThreadTurns, "recording" | "turns">;
+
 const NAMES: Readonly<Record<PanelTab, string>> = {
   why: "Why",
   changes: "Changes",
+  files: "Files",
+  commands: "Commands",
   family: "Family",
 };
 
@@ -45,6 +51,37 @@ const bodyOf = <T,>(read: Promise<ComponentType<T>>): Promise<{ default: Compone
   );
 
 const Changes = lazy(() => bodyOf(import("#components/panel/Changes").then((m) => m.Changes)));
+
+const Files = lazy(() => bodyOf(import("#components/panel/Files").then((m) => m.Files)));
+const Commands = lazy(() => bodyOf(import("#components/panel/Commands").then((m) => m.Commands)));
+
+/** The body of a tab that is a chunk of its own, and until it is here what it does. */
+function Late({
+  words,
+  children,
+}: {
+  readonly words: string;
+  readonly children: React.ReactNode;
+}): React.ReactElement {
+  return (
+    <ErrorBoundary>
+      <Suspense fallback={<p className="hollow">{words}</p>}>{children}</Suspense>
+    </ErrorBoundary>
+  );
+}
+
+/** Of a tab that tells what the log holds, while nothing of it is here. */
+function NoLog({ log: { error, retry } }: { readonly log: ReadingLog }): React.ReactElement {
+  return error === null ? (
+    <Lack words="Reading The Log" reading />
+  ) : (
+    <Lack
+      words="The Log Could Not Be Read."
+      failed
+      press={{ label: "Read It Again", onPress: retry }}
+    />
+  );
+}
 
 /** The turn in which the event `seq` stands; null when it is in none that is here. */
 function turnAt(turns: ThreadTurns["turns"], seq: number | null): ThreadTurn | null {
@@ -93,6 +130,7 @@ export function Panel({
   onShip,
   toFile,
   onFile,
+  onOpenFile,
   onClose,
 }: {
   readonly thread: ThreadRow;
@@ -102,7 +140,7 @@ export function Panel({
   /** What the turns are made of (`useThreadTurns`), and how that is read. */
   readonly recording: ThreadTurns["recording"];
   readonly turns: ThreadTurns["turns"];
-  readonly log: Omit<ThreadTurns, "recording" | "turns">;
+  readonly log: ReadingLog;
   /** The log of all threads, which alone says who started whom. */
   readonly swarm: Swarm;
   /** What the thread changed (`useChanges`). The tile reads it: it outlives the panel. */
@@ -125,6 +163,8 @@ export function Panel({
   /** The file of Changes that somebody asked for, by its path in git; `onFile` once it is in sight. */
   readonly toFile: string | null;
   readonly onFile: () => void;
+  /** To the lines of a file in Changes, by its path in git. */
+  readonly onOpenFile: (path: string) => void;
   readonly onClose: () => void;
 }): React.ReactElement {
   const id = useId();
@@ -163,23 +203,52 @@ export function Panel({
     event.preventDefault();
   };
 
+  const { earlier, torn, loadingEarlier, loadEarlier } = log;
+  const ofLog = {
+    turns,
+    isPart: earlier || torn,
+    earlier: earlier ? { busy: loadingEarlier, onPress: loadEarlier } : null,
+    onStep: (seq: number) => onGo(thread.id, seq),
+  };
   const bodyIn = (one: PanelTab): React.ReactElement => {
     switch (one) {
       case "why":
         return <Why {...{ thread, recording, turns, log, rows, swarm }} seq={selected} onGo={go} />;
       case "changes":
         return (
-          <ErrorBoundary>
-            <Suspense fallback={<p className="hollow">Reading The Changes</p>}>
-              <Changes
-                {...{ thread, changes, recording, wide, stand, busy, selected }}
-                {...{ onDraft, toShip, onShip, toFile, onFile }}
-                turn={turnAt(turns, selected)}
-                isPart={log.earlier || log.torn}
-                onStep={(seq) => onGo(thread.id, seq)}
-              />
-            </Suspense>
-          </ErrorBoundary>
+          <Late words="Reading The Changes">
+            <Changes
+              {...{ thread, changes, recording, wide, stand, busy, selected }}
+              {...{ onDraft, toShip, onShip, toFile, onFile }}
+              turn={turnAt(turns, selected)}
+              isPart={ofLog.isPart}
+              onStep={ofLog.onStep}
+            />
+          </Late>
+        );
+      case "files":
+        if (recording === null) return <NoLog log={log} />;
+        return (
+          <Late words="Reading The Files">
+            <Files
+              {...ofLog}
+              {...{ recording, onFile: onOpenFile }}
+              thread={thread.id}
+              list={thread.worktreePath === null ? null : changes.list}
+            />
+          </Late>
+        );
+      case "commands":
+        if (recording === null) return <NoLog log={log} />;
+        return (
+          <Late words="Reading The Commands">
+            <Commands
+              {...ofLog}
+              provider={thread.provider}
+              isEnded={thread.open === false}
+              today={day(recording.to)}
+            />
+          </Late>
         );
       case "family":
         return <Family {...{ thread, rows, swarm }} onOpen={(to) => onGo(to, null)} />;

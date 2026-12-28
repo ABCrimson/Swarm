@@ -599,6 +599,17 @@ describe("how far the thread is on its way out", () => {
     expect(row).toHaveTextContent("nodal.py");
   });
 
+  it("a touched file that differs opens in Changes, and its button gives the focus to the tab", async () => {
+    const user = userEvent.setup();
+    git([], TURN);
+    show(here);
+    await user.click(toggle());
+    await user.click(within(panel()).getByRole("tab", { name: "Files" }));
+    await user.click(await screen.findByRole("button", { name: "Changes Of harmonics/nodal.py" }));
+    expect(await inChanges(/^nodal\.py/)).toHaveAttribute("aria-expanded", "true");
+    expect(within(panel()).getByRole("tab", { name: "Changes", selected: true })).toHaveFocus();
+  });
+
   it("without a worktree nothing is said to be kept in one, and a file leads to its step", async () => {
     const user = userEvent.setup();
     show({ ...thread, worktreePath: null });

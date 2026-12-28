@@ -72,7 +72,7 @@ export const tilesAtom = atomWithSettings<Tiles>(
 );
 
 /** The tabs of the panel, in their order. A tab stands here once there is something in it. */
-export const PANEL_TABS = ["why", "changes", "family"] as const;
+export const PANEL_TABS = ["why", "changes", "files", "commands", "family"] as const;
 export type PanelTab = (typeof PANEL_TABS)[number];
 
 /** Whether the panel beside the thread is open, and on which tab. */
