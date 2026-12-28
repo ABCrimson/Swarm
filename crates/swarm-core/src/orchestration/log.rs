@@ -702,6 +702,25 @@ impl EventLog {
         Ok(seq.map(i64::cast_unsigned))
     }
 
+    /// The payload of every event of the type `event_type`, the oldest first: for a
+    /// type that has one row for a worker, not for one that grows with its work.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::EventLog`] on a SQLite failure. A payload that is no JSON is
+    /// left out.
+    pub fn payloads_of(&self, event_type: &str) -> Result<Vec<serde_json::Value>, AppError> {
+        let payloads: Vec<String> = self
+            .conn
+            .prepare_cached("SELECT payload FROM events WHERE type = ?1 ORDER BY seq ASC")?
+            .query_map([event_type], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let payloads = payloads.iter();
+        Ok(payloads
+            .filter_map(|payload| serde_json::from_str(payload).ok())
+            .collect())
+    }
+
     /// The newest page of `worker`'s events among `seqs`, bounded in rows,
     /// payload bytes and time; `types` narrows it to those event types.
     /// Events of a tool result that is over [`TOOL_RESULT_CAP`] come cut

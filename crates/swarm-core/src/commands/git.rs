@@ -267,14 +267,14 @@ struct PathArgs {
 
 /// `validate_repo_root { path }` → the canonical toplevel path of the
 /// repository containing `path`. Errors are strings (`AppError`
-/// display): not inside a repository, `git` unavailable, or a timeout.
+/// display): not inside a repository, in a worker's worktree that does not belong
+/// to its repository any more ([`git::belongs`]), `git` unavailable, or a timeout.
 pub async fn validate_repo_root(_ctx: Ctx, args: Value) -> Result<Value, Value> {
     let PathArgs { path } = parse_args(args)?;
-    let toplevel =
-        tokio::task::spawn_blocking(move || git::repo::discover_toplevel(Path::new(&path)))
-            .await
-            .map_err(|e| task_panicked("validate_repo_root", &e))?
-            .map_err(|e| Value::String(e.to_string()))?;
+    let toplevel = tokio::task::spawn_blocking(move || git::belongs::toplevel_of(Path::new(&path)))
+        .await
+        .map_err(|e| task_panicked("validate_repo_root", &e))?
+        .map_err(|e| Value::String(e.to_string()))?;
     ok_value(&toplevel.display().to_string())
 }
 
@@ -691,8 +691,8 @@ async fn compare<T: serde::Serialize + Send + 'static>(
     let db_path = ctx.engine.db_path().map(Path::to_path_buf);
     let compare = move || {
         let made = worktree_of(&registry, db_path.as_deref(), id)?;
-        if !git::belongs::still_belongs(&made.repo_root, &made.worktree)? {
-            return Err(AppError::ThreadRead(git::belongs::ASTRAY.to_owned()));
+        if let Some(why) = git::belongs::astray(&made.repo_root, &made.worktree)? {
+            return Err(AppError::ThreadRead(why.to_string()));
         }
         read(&made.worktree, &made.base)
     };
@@ -748,6 +748,8 @@ mod tests {
     use crate::events::{Provenance, WorkerSpawnedPayload, WorktreeCreatedPayload};
     use crate::git::test_support::{TempRepo, git_in, install_hook, lead_astray, write_file};
     use crate::orchestration::DomainEvent;
+    use crate::paths::Paths;
+    use crate::runtime::{Runtime, RuntimeConfig};
     use crate::worker::handle::{WorkerHandle, WorkerState};
 
     fn append(log: &mut EventLog, seq: u64, event_type: &str, payload: &Value) {
@@ -1630,10 +1632,56 @@ mod tests {
                 ),
             ] {
                 let answer = registry.dispatch_remote(cmd, Ctx::from_runtime(&rt), args);
-                assert_eq!(answer.await, Err(json!(git::belongs::ASTRAY)), "{cmd}");
+                let astray = git::belongs::Astray::GitFile.to_string();
+                assert_eq!(answer.await, Err(json!(astray)), "{cmd}");
             }
         }
         assert!(!marker.exists(), "a program of the other repository ran");
+
+        let away = repo.base().join("renamed");
+        std::fs::rename(repo.root(), &away).unwrap();
+        let args = json!({ "workerId": ended });
+        let answer = registry.dispatch_remote("worker_changes", Ctx::from_runtime(&rt), args);
+        let gone = git::belongs::Astray::RepositoryGone.to_string();
+        assert_eq!(answer.await, Err(json!(gone)));
+    }
+
+    /// After a restart only the log knows the worktree of a worker that has ended.
+    #[tokio::test]
+    async fn test_a_folder_in_a_worktree_of_the_log_is_no_root_once_it_is_changed() {
+        let repo = TempRepo::new("cmd-root");
+        let wt = repo.add_worktree("w-7c6d5e4f", "swarm/a");
+        let dir = repo.base().join("data");
+        std::fs::create_dir(&dir).unwrap();
+        let payload = json!({
+            "workerId": Uuid::new_v4(),
+            "sessionId": null,
+            "repoRoot": repo.root(),
+            "worktreePath": wt,
+            "branch": "swarm/a",
+            "baseCommit": "0",
+        });
+        let mut log = EventLog::open(&dir.join(crate::runtime::EVENT_LOG_FILE)).unwrap();
+        append(&mut log, 1, "worktree_created", &payload);
+        drop(log);
+        let config = RuntimeConfig {
+            paths: Paths { data_dir: dir },
+            shell_name: "swarmd",
+            bind: None,
+        };
+        let rt = Runtime::start(config, |_| {}).unwrap();
+        let registry = Registry::new();
+        let validate = || {
+            let args = json!({ "path": wt });
+            registry.dispatch_remote("validate_repo_root", Ctx::from_runtime(&rt), args)
+        };
+        assert!(validate().await.is_ok());
+        lead_astray(&wt);
+        let astray = git::belongs::Astray::GitFile.to_string();
+        assert_eq!(validate().await, Err(json!(astray)));
+        rt.shutdown(std::time::Duration::from_secs(10))
+            .await
+            .unwrap();
     }
 
     /// The log knows it, and that is all there is: it never had a worktree.

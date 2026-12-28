@@ -169,18 +169,17 @@ pub fn worktree_info_for_worker(
 /// # Errors
 ///
 /// Those of [`worktree_info_for_worker`]; and [`ShipErrorKind::Unknown`] for a
-/// worktree that does not belong to its repository any more ([`belongs`]), or
-/// [`ShipErrorKind::Unknown`] / [`ShipErrorKind::Timeout`] when git does not know
-/// that repository.
+/// worktree that does not belong to its repository any more, or whose repository is
+/// not at its path ([`belongs`]); or [`ShipErrorKind::Unknown`] /
+/// [`ShipErrorKind::Timeout`] when git could not say which one that is.
 fn worktree_that_belongs(
     registry: &WorkerRegistry,
     id: WorkerId,
 ) -> Result<ShipWorktreeInfo, ShipError> {
     let info = worktree_info_for_worker(registry, id)?;
-    if belongs::still_belongs(&info.repo_root, &info.worktree_path)? {
-        Ok(info)
-    } else {
-        Err(ShipError::new(ShipErrorKind::Unknown, belongs::ASTRAY))
+    match belongs::astray(&info.repo_root, &info.worktree_path)? {
+        None => Ok(info),
+        Some(why) => Err(ShipError::new(ShipErrorKind::Unknown, why.to_string())),
     }
 }
 

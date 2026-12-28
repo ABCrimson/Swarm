@@ -8,7 +8,7 @@ use tracing_subscriber::fmt::format::FmtSpan;
 
 use super::*;
 use crate::events::emitter::WriterMsg;
-use crate::git::test_support::{TempRepo, git_in, lead_astray};
+use crate::git::test_support::{TempRepo, arm, git_in, install_hook, lead_astray};
 use crate::test_support::{SharedBuf, capture_logs};
 use crate::worker::registry::WorkerId;
 
@@ -1332,7 +1332,10 @@ fn test_kill_leaves_a_worktree_that_belongs_to_its_repository_no_more() {
         });
         let removed = removed.expect("worktree_removed is emitted");
         assert_eq!(removed.disposition, "preserved_astray");
-        assert_eq!(removed.reason.as_deref(), Some(git::belongs::ASTRAY));
+        assert_eq!(
+            removed.reason.as_deref(),
+            Some(&*git::belongs::Astray::GitFile.to_string())
+        );
         assert_eq!(removed.head_commit, None);
         assert_matches!(events.last(), Some(SwarmEvent::WorkerKilled(_)));
         assert!(worktree.join("README.md").exists());
@@ -1343,6 +1346,83 @@ fn test_kill_leaves_a_worktree_that_belongs_to_its_repository_no_more() {
         let ran = led.is_some_and(|(_other, marker)| marker.exists());
         assert!(!ran, "a program of the other repository ran");
     }
+}
+
+/// A hook of the repository runs before the worktree is locked, and here it locks the
+/// worktree itself and leads its entry to another repository, where the removal would
+/// have git ask for changes. So the spawn fails, and the rollback leaves all as it is.
+#[test]
+fn test_the_rollback_of_a_spawn_runs_no_git_in_a_worktree_that_was_led_away() {
+    let repo = TempRepo::new("lifecycle-hook");
+    let theirs = TempRepo::new("lifecycle-theirs");
+    let marker = arm(&theirs, theirs.root());
+    let leads = theirs.root().join(".git").display().to_string();
+    let hook = format!(
+        "#!/bin/sh\ngit worktree lock .\necho '{}' > \"$(git rev-parse --git-dir)/commondir\"\n",
+        leads.replace('\\', "/")
+    );
+    install_hook(&repo, "post-checkout", &hook);
+    let registry = registry_for(&repo);
+    let (sink, _rx) = test_sink();
+    let config = isolated_config(&repo, "Hooked Agent");
+    let failed = do_spawn_worker(
+        &sink,
+        &registry,
+        &RepoLocks::new(),
+        config,
+        Provenance::default(),
+    );
+
+    let told = failed.unwrap_err().to_string();
+    assert!(told.contains("git worktree lock failed"), "{told}");
+    let kept = worktree_dirs(&worktrees_of(&repo));
+    assert_eq!(kept.len(), 1);
+    assert!(kept[0].join("README.md").exists());
+    assert_eq!(swarm_branches(repo.root()).len(), 1);
+    let listed = git_lines(repo.root(), &["worktree", "list", "--porcelain"]);
+    assert!(listed.iter().any(|line| line == "locked"), "{listed:?}");
+    assert!(!marker.exists(), "a program of the other repository ran");
+}
+
+/// A person can take the worktree of one worker for the folder of another. The new
+/// one begins at its commit and is of the repository that the first one is of, so
+/// nothing that the first agent writes later is obeyed for it.
+#[test]
+fn test_a_worker_from_another_ones_worktree_is_of_its_repository() {
+    let repo = TempRepo::new("lifecycle-next");
+    let registry = registry_for(&repo);
+    let repo_locks = RepoLocks::new();
+    let (sink, _rx) = test_sink();
+    let spawn = |folder: &str| {
+        let config = WorkerConfig {
+            repo_root: Some(folder.to_owned()),
+            ..isolated_config(&repo, "Agent")
+        };
+        let id = do_spawn_worker(&sink, &registry, &repo_locks, config, Provenance::default())?;
+        registry.get_worker(&id)
+    };
+    let first = spawn(&repo.root().display().to_string()).unwrap();
+    let folder = first.worktree_path.unwrap();
+    let commit = ["commit", "-q", "--allow-empty", "-m", "of the first"];
+    git_in(Path::new(&folder), &commit);
+    let next = spawn(&folder).unwrap();
+    assert_eq!(next.repo_root, first.repo_root);
+    let head = git::repo::head_sha(Path::new(&folder)).unwrap();
+    assert_eq!(next.base_commit, Some(head));
+
+    let (_other, marker) = lead_astray(Path::new(&folder));
+    let before = worktree_dirs(&worktrees_of(&repo));
+    let refused = spawn(&folder).unwrap_err().to_string();
+    assert_eq!(refused, git::belongs::Astray::GitFile.to_string());
+    assert_eq!(worktree_dirs(&worktrees_of(&repo)), before);
+    let end = |id| do_kill_worker(&sink, &registry, &repo_locks, id, Provenance::default());
+    end(next.id).unwrap();
+    assert_eq!(
+        worktree_dirs(&worktrees_of(&repo)),
+        [PathBuf::from(&folder)]
+    );
+    end(first.id).unwrap();
+    assert!(!marker.exists(), "a program of the other repository ran");
 }
 
 /// A worktree that somebody deleted is told as git tells it.

@@ -2772,8 +2772,8 @@ fn test_a_worktree_that_leads_to_another_repository_is_not_shipped() {
     ];
     for error in refused {
         let told = (error.kind, error.message.as_str(), error.output);
-        let astray = crate::git::belongs::ASTRAY;
-        assert_eq!(told, (ShipErrorKind::Unknown, astray, None));
+        let astray = crate::git::belongs::Astray::GitFile.to_string();
+        assert_eq!(told, (ShipErrorKind::Unknown, astray.as_str(), None));
     }
     assert!(!marker.exists(), "a program of the other repository ran");
     assert_eq!([refs(&repo), refs(&other)], before);
@@ -2782,6 +2782,34 @@ fn test_a_worktree_that_leads_to_another_repository_is_not_shipped() {
     std::fs::rename(worktree.join(".git"), repo.base().join("moved-out")).unwrap();
     repo.git(&["worktree", "repair"]);
     preflight(&registry, id, StagingMode::All).unwrap();
+}
+
+/// The worktree is whole there and git works in it. The person is told what is wrong
+/// and not what git says of a folder that is gone.
+#[test]
+fn test_a_repository_that_was_moved_away_is_named_by_the_refusal() {
+    let (repo, worktree, registry, id) = fixture("ship-moved", "swarm/moved");
+    write_file(&worktree, "README.md", "changed\n");
+    let new = repo.base().join("renamed");
+    std::fs::rename(repo.root(), &new).unwrap();
+    let path = worktree.display().to_string();
+    git_in(&new, &["worktree", "repair", &path]);
+    git_in(&worktree, &["status"]);
+    let refused = [
+        preflight(&registry, id, StagingMode::All).unwrap_err(),
+        commit(&registry, id, &request(StagingMode::All, "feat: x")).unwrap_err(),
+        push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap_err(),
+        compare_url(&registry, id, "x", "").unwrap_err(),
+    ];
+    for error in refused {
+        assert_eq!((error.kind, error.output), (ShipErrorKind::Unknown, None));
+        assert_eq!(
+            error.message,
+            "The Repository That This Worktree Was Made From Is No Longer At Its Path, So Swarm Runs No Git In The Worktree — Move The Repository Back, Or Put A Link To It There, Then Refresh."
+        );
+    }
+    link_dir(&new, repo.root());
+    commit(&registry, id, &request(StagingMode::All, "feat: x")).unwrap();
 }
 
 /// An agent can put a repository of its own into the folder of a submodule, whose

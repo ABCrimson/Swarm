@@ -5,8 +5,9 @@
 //! write that file. It can name another repository, whose configuration and hooks
 //! git then obeys outside of what the agent was allowed to do, or on Windows a
 //! share, to which the user's login is offered. So whoever is about to run git in
-//! a worktree of Swarm's, or to let git look into one, asks [`still_belongs`]
-//! first.
+//! a worktree of Swarm's, or to let git look into one, asks [`astray`] first, and
+//! a new worktree is made from a folder in such a one only after the same question
+//! ([`begin_from`]).
 //!
 //! The answer comes from files alone, and nothing is opened, looked at or resolved
 //! because a file says so. What Swarm knows by itself is the worktree's path and
@@ -40,9 +41,40 @@ use super::inside::{as_name, below, folded, open_regular, read_at_most};
 use super::repo;
 use crate::error::AppError;
 
-/// What a person reads of a worktree that does not belong any more. `git worktree
-/// repair` writes a `.git` that is missing, and would go where a changed one leads.
-pub const ASTRAY: &str = "This Worktree No Longer Belongs To The Repository It Was Made From, So Swarm Runs No Git In It — Move Its `.git` Out Of The Worktree, Run `git worktree repair` In The Repository, Then Refresh.";
+/// Why Swarm runs no git in a worktree of its own. Its text is what a person reads,
+/// with a way out that leads to a worktree that belongs again, if there is one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum Astray {
+    /// Its `.git` is gone or leads elsewhere, and the repository still has a record
+    /// of it. `git worktree repair` writes a `.git` that is missing, and would go
+    /// where a changed one leads.
+    #[error(
+        "This Worktree No Longer Belongs To The Repository It Was Made From, So Swarm Runs No Git In It — Move Its `.git` Out Of The Worktree, Run `git worktree repair` In The Repository, Then Refresh."
+    )]
+    GitFile,
+    /// Its `.git` is right, and the record in the repository names another place. Git
+    /// finds that record by the `.git`, and writes it anew.
+    #[error(
+        "The Repository Has Another Place On Record For This Worktree, So Swarm Runs No Git In It — Leave Its `.git` As It Is, Run `git worktree repair` In The Worktree, Then Refresh."
+    )]
+    WayBack,
+    /// No record of the repository's is left that git could mend.
+    #[error(
+        "The Repository's Own Record Of This Worktree Is Gone Or Was Changed, And `git worktree repair` Does Not Mend That, So Swarm Runs No Git In It — Copy The Files You Need Out Of The Worktree, And Take What Was Committed From Its Branch."
+    )]
+    Record,
+    /// Swarm made a directory, and a link or a file stands there.
+    #[error(
+        "Something Else Stands Where Swarm Made This Worktree, So Swarm Runs No Git There — Put The Folder Itself Back At That Path, Then Refresh."
+    )]
+    NotAFolder,
+    /// The repository that a person chose is not at its path. Only the changed files
+    /// could tell where it is now, and nobody goes where those say.
+    #[error(
+        "The Repository That This Worktree Was Made From Is No Longer At Its Path, So Swarm Runs No Git In The Worktree — Move The Repository Back, Or Put A Link To It There, Then Refresh."
+    )]
+    RepositoryGone,
+}
 
 /// The largest `.git` file that git reads, and more than any file of an entry has.
 const MAX_FILE: u64 = 1024 * 1024;
@@ -50,69 +82,190 @@ const MAX_FILE: u64 = 1024 * 1024;
 /// By a repository's toplevel, its shared directory as git said it once.
 static SHARED_DIRS: LazyLock<DashMap<PathBuf, PathBuf>> = LazyLock::new(DashMap::new);
 
-/// The toplevel of the repository of `dir`, as [`repo::discover_toplevel`] gives
-/// it, for a worktree to be made from. With the same call git says the shared
-/// directory, and [`still_belongs`] need not ask for it later.
-///
-/// # Errors
-///
-/// See [`repo::discover_toplevel`].
-pub fn begin_from(dir: &Path) -> Result<PathBuf, AppError> {
-    repo::must_be_absolute(dir)?;
-    let location = repo::locate(dir)?;
-    SHARED_DIRS.insert(location.toplevel.clone(), location.common_dir);
-    Ok(location.toplevel)
+/// A worktree that Swarm made, and the repository it was made from.
+#[derive(Debug, Clone)]
+struct Made {
+    worktree: PathBuf,
+    /// Never a worktree of Swarm's itself.
+    repo_root: PathBuf,
 }
 
-/// Whether git, run in `worktree`, goes to the repository of `repo_root` that it was
-/// made from, and to nothing else. See the module's doc.
-///
-/// `true` also when there is no such folder: git says so then, and goes nowhere. And
-/// for the repository's own checkout, which Ship refuses with words of its own.
+/// By the name of its folder, which has a worker's id in it, each worktree that
+/// Swarm made.
+static MADE: LazyLock<DashMap<String, Made>> = LazyLock::new(DashMap::new);
+
+fn made_as(folder: &Path) -> Option<String> {
+    Some(folded(folder.file_name()?.to_str()?))
+}
+
+/// Has Swarm know that it made `worktree` from the repository of `repo_root`: when it
+/// is made, and for those of the log at every start, the oldest first.
+pub fn remember(repo_root: &Path, worktree: &Path) {
+    if let Some(name) = made_as(worktree) {
+        let made = Made {
+            worktree: worktree.to_owned(),
+            repo_root: repository_of(repo_root),
+        };
+        MADE.insert(name, made);
+    }
+}
+
+/// The worktree of Swarm's in which `folder` is, or that it is.
+fn made_around(folder: &Path) -> Option<Made> {
+    let real = folder.canonicalize();
+    let real = real.as_deref().unwrap_or(folder);
+    real.ancestors().find_map(|at| {
+        let made = MADE.get(&made_as(at)?)?;
+        let is_there = made.worktree == at || made.worktree.canonicalize().is_ok_and(|it| it == at);
+        is_there.then(|| made.clone())
+    })
+}
+
+/// The repository that a worker with `repo_root` is of: that of a worktree of
+/// Swarm's for the worktree itself, where an agent can write, and else `repo_root`.
+#[must_use = "it only answers"]
+pub fn repository_of(repo_root: &Path) -> PathBuf {
+    let made = made_as(repo_root).filter(|name| MADE.contains_key(name));
+    made.and_then(|_| made_around(repo_root))
+        .map_or_else(|| repo_root.to_owned(), |made| made.repo_root)
+}
+
+/// Refuses a `folder` that is in a worktree of Swarm's which does not belong.
+fn must_belong(folder: &Path) -> Result<Option<Made>, AppError> {
+    let made = made_around(folder);
+    if let Some(made) = &made
+        && let Some(why) = astray(&made.repo_root, &made.worktree)?
+    {
+        return Err(AppError::ThreadRead(why.to_string()));
+    }
+    Ok(made)
+}
+
+/// [`repo::discover_toplevel`] for a folder that a person chose.
 ///
 /// # Errors
 ///
-/// * [`AppError::Git`] or [`AppError::GitTimeout`]: git does not know the
-///   repository of `repo_root`. It is asked there, and never in `worktree`.
+/// * [`AppError::ThreadRead`]: it is in a worktree of Swarm's that does not belong.
+/// * See [`repo::discover_toplevel`] and [`astray`].
+pub fn toplevel_of(folder: &Path) -> Result<PathBuf, AppError> {
+    must_belong(folder)?;
+    repo::discover_toplevel(folder)
+}
+
+/// Where a new worktree is made from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Origin {
+    /// The checkout that a person chose, at whose `HEAD` it begins.
+    pub checkout: PathBuf,
+    /// The toplevel of its repository. For the worktree of another worker that is
+    /// the one that worker has: git runs there for as long as the new one lives, and
+    /// an agent can write in its own worktree.
+    pub repo_root: PathBuf,
+}
+
+/// The repository of the folder `dir`, for a worktree to be made from. With the same
+/// call git says the shared directory, and [`astray`] need not ask for it later.
+///
+/// # Errors
+///
+/// See [`toplevel_of`].
+pub fn begin_from(dir: &Path) -> Result<Origin, AppError> {
+    repo::must_be_absolute(dir)?;
+    let made = must_belong(dir)?;
+    let location = repo::locate(dir)?;
+    let made = made.filter(|made| location.is_toplevel(&made.worktree));
+    let checkout = location.toplevel;
+    let repo_root = made.map_or_else(|| checkout.clone(), |made| made.repo_root);
+    SHARED_DIRS.insert(repo_root.clone(), location.common_dir);
+    Ok(Origin {
+        checkout,
+        repo_root,
+    })
+}
+
+/// Why git, run in `worktree`, would not go to the repository of `repo_root` that it
+/// was made from, or would go to something else too. See the module's doc.
+///
+/// `None` when it goes there; also when there is no such folder: git says so then,
+/// and goes nowhere. And for the repository's own checkout, which Ship refuses with
+/// words of its own.
+///
+/// # Errors
+///
+/// * [`AppError::Git`] or [`AppError::GitTimeout`]: git cannot say which repository
+///   that of `repo_root` is. It is asked there, and never in `worktree`.
 /// * [`AppError::Io`]: the worktree or the shared directory cannot be resolved.
-pub fn still_belongs(repo_root: &Path, worktree: &Path) -> Result<bool, AppError> {
+pub fn astray(repo_root: &Path, worktree: &Path) -> Result<Option<Astray>, AppError> {
     match fs::symlink_metadata(worktree) {
-        // Swarm made a directory, and not a link to one.
-        Ok(meta) if !meta.is_dir() => return Ok(false),
+        Ok(meta) if !meta.is_dir() => return Ok(Some(Astray::NotAFolder)),
         Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-            return Ok(true);
+            return Ok(None);
         }
         looked_at => looked_at?,
     };
+    let repo_root = &repository_of(repo_root);
     let known = SHARED_DIRS.get(repo_root).map(|shared| shared.clone());
     if let Some(shared) = known
-        && is_tied(repo_root, &shared, worktree).unwrap_or(false)
+        && is_tied(repo_root, &shared, worktree).is_ok_and(|tied| tied.is_ok())
     {
-        return Ok(true);
+        return Ok(None);
     }
     // The repository can have another shared directory since.
-    let shared = repo::locate(repo_root)?.common_dir;
-    SHARED_DIRS.insert(repo_root.to_owned(), shared.clone());
-    Ok(is_tied(repo_root, &shared, worktree)?)
+    let shared = match repo::locate(repo_root) {
+        Ok(location) => location.common_dir,
+        Err(error) if is_gone(repo_root, &error) => return Ok(Some(Astray::RepositoryGone)),
+        Err(error) => return Err(error),
+    };
+    SHARED_DIRS.insert(repo_root.clone(), shared.clone());
+    Ok(is_tied(repo_root, &shared, worktree)?.err())
+}
+
+/// Whether `error`, with which git did not find the repository of `repo_root`, means
+/// that none is there.
+fn is_gone(repo_root: &Path, error: &AppError) -> bool {
+    let is_none = matches!(error, AppError::Git(text) if text.contains(repo::NOT_IN_A_REPOSITORY));
+    is_none || repo_root.try_exists().is_ok_and(|exists| !exists)
 }
 
 /// Whether the three files tie `worktree` to `shared_dir`, the shared directory of
 /// the repository of `repo_root`.
-fn is_tied(repo_root: &Path, shared_dir: &Path, worktree: &Path) -> io::Result<bool> {
+fn is_tied(repo_root: &Path, shared_dir: &Path, worktree: &Path) -> io::Result<Result<(), Astray>> {
     let mut shared = Known::of(shared_dir)?;
     // Git writes real paths. A home that was put behind a link later is still
-    // named the way it was, as it is in what Swarm recorded.
-    if let Ok(root) = repo_root.canonicalize()
-        && let Ok(rest) = shared.real.strip_prefix(root)
-    {
-        shared.names.extend(Place::of(&repo_root.join(rest)));
-    }
+    // named the way it was, as it is in what Swarm recorded. The shared directory
+    // need not be below `repo_root`, but mostly is below a folder that both are in.
+    let old = repo_root.ancestors().find_map(|above| {
+        let real = above.canonicalize().ok()?;
+        Some(above.join(shared.real.strip_prefix(real).ok()?))
+    });
+    shared.names.extend(old.as_deref().and_then(Place::of));
+    shared.given.extend(old);
     let known = Known::of(worktree)?;
-    Ok(known.real.join(".git") == shared.real || ties(&shared, worktree, &known).is_some())
+    if known.real.join(".git") == shared.real {
+        return Ok(Ok(()));
+    }
+    let named = entry_of(&shared, worktree, &known);
+    let tied = named.map_or(Err(Astray::Record), |name| {
+        leads_back(&shared, &known, &name)
+    });
+    Ok(tied.map_err(|why| {
+        // By another entry that leads back `git worktree repair` finds the worktree.
+        let entries = fs::read_dir(below(&shared.real, b"worktrees"));
+        let mut names = entries
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.file_name());
+        if names.any(|name| leads_back(&shared, &known, name.as_encoded_bytes()).is_ok()) {
+            Astray::GitFile
+        } else {
+            why
+        }
+    }))
 }
 
-/// `Some` when they do.
-fn ties(shared: &Known, given: &Path, worktree: &Known) -> Option<()> {
+/// The name of the entry of the shared directory to which `<worktree>/.git` leads.
+fn entry_of(shared: &Known, given: &Path, worktree: &Known) -> Option<Vec<u8>> {
     let git_file = text_of(&worktree.real, b".git")?;
     let leads_to = git_file.strip_prefix(b"gitdir: ")?;
     // Windows takes a `..` and the name before it out of a path without a look at the
@@ -126,19 +279,32 @@ fn ties(shared: &Known, given: &Path, worktree: &Known) -> Option<()> {
         (entry.parts.pop()? == b"worktrees" && shared.is(&entry)).then_some(name)
     });
     let name = names.next()??;
-    if !names.all(|again| again.as_ref() == Some(&name)) {
-        return None;
-    }
-    // `..` in `commondir` leads back only from a directory that is no link.
+    names
+        .all(|again| again.as_ref() == Some(&name))
+        .then_some(name)
+}
+
+/// Whether the entry `name` of the shared directory is one of `worktree`.
+fn leads_back(shared: &Known, worktree: &Known, name: &[u8]) -> Result<(), Astray> {
     let entries = below(&shared.real, b"worktrees");
-    let entry = below(&entries, &name);
-    if ![&entries, &entry].into_iter().all(is_directory) {
-        return None;
+    let entry = below(&entries, name);
+    // `..` in `commondir` leads back only from a directory that is no link.
+    let is_whole = [&entries, &entry].into_iter().all(is_directory)
+        && text_of(&entry, b"commondir")
+            .and_then(|text| Place::read(&text, &entry))
+            .is_some_and(|common| shared.is(&common));
+    if !is_whole {
+        return Err(Astray::Record);
     }
-    let mut back = Place::read(&text_of(&entry, b"gitdir")?, &entry)?;
-    let common = Place::read(&text_of(&entry, b"commondir")?, &entry)?;
-    let leads_back = back.parts.pop()? == b".git" && worktree.is(&back) && shared.is(&common);
-    leads_back.then_some(())
+    let back = text_of(&entry, b"gitdir").and_then(|text| {
+        let mut back = Place::read(&text, &entry)?;
+        (back.parts.pop()? == b".git").then_some(back)
+    });
+    if back.is_some_and(|back| worktree.is(&back)) {
+        Ok(())
+    } else {
+        Err(Astray::WayBack)
+    }
 }
 
 /// The text of the file `name` in `dir` as git reads it, without the line ends behind
@@ -259,17 +425,34 @@ struct Known {
     real: PathBuf,
     /// The ways to write it, the real one first.
     names: Vec<Place>,
+    /// The ways to it that Swarm has on record.
+    given: Vec<PathBuf>,
 }
 
 impl Known {
     fn of(path: &Path) -> io::Result<Self> {
         let real = path.canonicalize()?;
         let names = [&real, path].into_iter().filter_map(Place::of).collect();
-        Ok(Self { real, names })
+        let given = vec![path.to_owned()];
+        Ok(Self { real, names, given })
     }
 
     fn is(&self, place: &Place) -> bool {
-        self.names.contains(place) || self.has_other_name(place)
+        self.names.contains(place) || self.has_other_name(place) || self.was_real(place)
+    }
+
+    /// Whether `place` was the real path before a folder on the way was put behind a
+    /// link: a recorded one that goes through another link higher up, which git
+    /// resolved. It still leads here.
+    fn was_real(&self, place: &Place) -> bool {
+        self.given.iter().any(|given| {
+            given.ancestors().skip(1).any(|above| {
+                let real = above.canonicalize().ok();
+                let rest = given.strip_prefix(above).ok();
+                let was = real.zip(rest).map(|(real, rest)| real.join(rest));
+                was.as_deref().and_then(Place::of).as_ref() == Some(place)
+            })
+        })
     }
 
     /// Whether `place` differs from the real path only by names that the system
@@ -316,6 +499,10 @@ mod tests {
         path.display().to_string()
     }
 
+    fn still_belongs(repo_root: &Path, worktree: &Path) -> Result<bool, AppError> {
+        astray(repo_root, worktree).map(|why| why.is_none())
+    }
+
     /// A worktree `at` of the repository at `root`, made with `more` options of git.
     fn made(root: &Path, at: &Path, more: &[&str]) {
         let at = text(at);
@@ -351,7 +538,7 @@ mod tests {
         }),
         ("of a subfolder", |repo| {
             repo.write("a/b/c.txt", "c\n");
-            let root = begin_from(&repo.root().join("a/b")).unwrap();
+            let root = begin_from(&repo.root().join("a/b")).unwrap().repo_root;
             assert_eq!(
                 root.canonicalize().unwrap(),
                 repo.root().canonicalize().unwrap()
@@ -421,6 +608,32 @@ mod tests {
             link_dir(&later, &home);
             Some((home.join("repo"), home.join("trees/wt")))
         }),
+        ("behind a link, in a home behind another since", |repo| {
+            let (real, way) = (repo.base().join("real"), repo.base().join("way"));
+            fs::create_dir_all(real.join("home")).unwrap();
+            link_dir(&real, &way);
+            fs::rename(repo.root(), real.join("home/repo")).unwrap();
+            let home = way.join("home");
+            made(&home.join("repo"), &home.join("trees/wt"), &[]);
+            fs::rename(real.join("home"), real.join("later")).unwrap();
+            link_dir(&real.join("later"), &real.join("home"));
+            Some((home.join("repo"), home.join("trees/wt")))
+        }),
+        (
+            "of a linked worktree, in a home behind a link since",
+            |repo| {
+                let (home, later) = (repo.base().join("home"), repo.base().join("later"));
+                fs::create_dir(&home).unwrap();
+                fs::rename(repo.root(), home.join("repo")).unwrap();
+                let linked = home.join("linked");
+                made(&home.join("repo"), &linked, &[]);
+                let add = ["worktree", "add", "-q", "-b", "swarm/b", "../trees/wt"];
+                git_in(&linked, &add);
+                fs::rename(&home, &later).unwrap();
+                link_dir(&later, &home);
+                Some((linked, home.join("trees/wt")))
+            },
+        ),
         ("locked", |repo| {
             let worktree = repo.add_worktree("wt", "swarm/a");
             repo.git(&["worktree", "lock", "--reason", "x", &text(&worktree)]);
@@ -518,6 +731,9 @@ mod tests {
             }
             assert!(still_belongs(&root, &worktree).unwrap(), "{what}");
             assert!(still_belongs(&root, &worktree).unwrap(), "{what}, again");
+            // As after a restart.
+            SHARED_DIRS.remove(&root);
+            assert!(still_belongs(&root, &worktree).unwrap(), "{what}, anew");
             let other = TempRepo::new("belongs-other");
             let leads = format!("gitdir: {}\n", text(&other.root().join(".git")));
             fs::write(worktree.join(".git"), leads).unwrap();
@@ -560,105 +776,144 @@ mod tests {
 
     type Change = fn(&Tied<'_>);
 
-    const CHANGES: &[(&str, Change)] = &[
-        ("a repository in the worktree", |at| {
+    const CHANGES: &[(&str, Astray, Change)] = &[
+        ("a repository in the worktree", Astray::GitFile, |at| {
             git_in(&at.worktree, &["init", "-q", "own"]);
             at.leads("own/.git");
         }),
-        ("the shared directory itself", |at| {
+        ("the shared directory itself", Astray::GitFile, |at| {
             at.leads(text(&at.repo.root().join(".git")));
         }),
-        ("another entry", |at| {
+        ("another entry", Astray::GitFile, |at| {
             at.repo.add_worktree("other", "swarm/b");
             at.leads(at.said().replace("worktrees/wt", "worktrees/other"));
         }),
-        ("an entry that is not there", |at| at.leads(at.said() + "x")),
-        ("no entry", |at| {
+        ("an entry that is not there", Astray::GitFile, |at| {
+            at.leads(at.said() + "x")
+        }),
+        ("no entry", Astray::GitFile, |at| {
             at.leads(at.said().strip_suffix("/wt").unwrap())
         }),
-        ("below the entry", |at| at.leads(at.said() + "/refs")),
+        ("below the entry", Astray::GitFile, |at| {
+            at.leads(at.said() + "/refs")
+        }),
         // The names are right, and one of them could be a link.
-        ("around by a name and back", |at| {
+        ("around by a name and back", Astray::GitFile, |at| {
             at.leads(at.said().replace("worktrees/wt", "worktrees/x/../wt"));
         }),
-        ("out by a link and back", |at| {
+        ("out by a link and back", Astray::GitFile, |at| {
             let out = at.repo.base().join("out/deep");
             fs::create_dir_all(&out).unwrap();
             link_dir(&out, &at.worktree.join("link"));
             at.leads("link/../../repo/.git/worktrees/wt");
         }),
-        ("above the root", |at| {
+        ("above the root", Astray::GitFile, |at| {
             at.leads("../".repeat(99) + "repo/.git/worktrees/wt");
         }),
-        ("more than the entry", |at| at.leads(at.said() + "\nx")),
-        ("an entry with a NUL", |at| at.leads(at.said() + "\0x")),
-        ("a space more", |at| at.leads(format!(" {}", at.said()))),
-        ("not what git writes", |at| {
+        ("more than the entry", Astray::GitFile, |at| {
+            at.leads(at.said() + "\nx")
+        }),
+        ("an entry with a NUL", Astray::GitFile, |at| {
+            at.leads(at.said() + "\0x")
+        }),
+        ("a space more", Astray::GitFile, |at| {
+            at.leads(format!(" {}", at.said()))
+        }),
+        ("not what git writes", Astray::GitFile, |at| {
             write_file(&at.worktree, ".git", &at.said())
         }),
-        ("bytes that are no text", |at| {
+        ("bytes that are no text", Astray::GitFile, |at| {
             fs::write(at.worktree.join(".git"), b"gitdir: /\xff\xfe\n").unwrap();
         }),
-        ("an empty file", |at| write_file(&at.worktree, ".git", "")),
-        ("nothing", |at| drop(at.without_git())),
-        ("a file over 1 MiB", |at| {
+        ("an empty file", Astray::GitFile, |at| {
+            write_file(&at.worktree, ".git", "")
+        }),
+        ("nothing", Astray::GitFile, |at| drop(at.without_git())),
+        ("a file over 1 MiB", Astray::GitFile, |at| {
             let said = at.said();
             at.leads(said + &"\n".repeat(1024 * 1024));
         }),
-        ("a folder", |at| {
+        ("a folder", Astray::GitFile, |at| {
             fs::create_dir(at.without_git()).unwrap();
             git_in(&at.worktree, &["init", "-q"]);
         }),
-        ("a link to a folder", |at| {
+        ("a link to a folder", Astray::GitFile, |at| {
             link_dir(&at.repo.root().join(".git"), &at.without_git());
         }),
-        ("a link to the entry", |at| {
+        ("a link to the entry", Astray::GitFile, |at| {
             link_dir(&at.entry, &at.without_git())
         }),
         #[cfg(unix)]
-        ("a link to a file that would do", |at| {
+        ("a link to a file that would do", Astray::GitFile, |at| {
             let kept = at.repo.base().join("kept");
             fs::rename(at.worktree.join(".git"), &kept).unwrap();
             std::os::unix::fs::symlink(&kept, at.worktree.join(".git")).unwrap();
         }),
         // On macOS it is the same one.
         #[cfg(target_os = "linux")]
-        ("an entry in another case", |at| {
+        ("an entry in another case", Astray::GitFile, |at| {
             at.leads(at.said().replace("/repo/", "/REPO/"));
         }),
-        ("a worktree that is a link", |at| {
+        ("a worktree that is a link", Astray::NotAFolder, |at| {
             let away = at.repo.base().join("away");
             fs::rename(&at.worktree, &away).unwrap();
             link_dir(&away, &at.worktree);
         }),
-        ("a worktree that is a file", |at| {
+        ("a worktree that is a file", Astray::NotAFolder, |at| {
             fs::remove_dir_all(&at.worktree).unwrap();
             fs::write(&at.worktree, "").unwrap();
         }),
-        ("an entry that names another worktree", |at| {
-            let other = text(&at.repo.base().join("other/.git"));
-            write_file(&at.entry, "gitdir", &other);
-        }),
-        ("an entry that names no `.git`", |at| {
+        (
+            "an entry that names another worktree",
+            Astray::WayBack,
+            |at| {
+                let other = text(&at.repo.base().join("other/.git"));
+                write_file(&at.entry, "gitdir", &other);
+            },
+        ),
+        ("an entry that names no `.git`", Astray::WayBack, |at| {
             write_file(&at.entry, "gitdir", &text(&at.worktree));
         }),
-        ("an entry without a way back", |at| {
+        ("an entry without a way back", Astray::WayBack, |at| {
             fs::remove_file(at.entry.join("gitdir")).unwrap();
         }),
-        ("an entry of another shared directory", |at| {
-            let other = TempRepo::new("belongs-shared");
-            write_file(&at.entry, "commondir", &text(&other.root().join(".git")));
-        }),
-        ("an entry with its own shared directory", |at| {
-            write_file(&at.entry, "commondir", ".\n");
-        }),
-        ("an entry without a shared directory", |at| {
-            fs::remove_file(at.entry.join("commondir")).unwrap();
-        }),
-        ("an entry that is a link", |at| {
+        (
+            "an entry of another shared directory",
+            Astray::Record,
+            |at| {
+                let other = TempRepo::new("belongs-shared");
+                write_file(&at.entry, "commondir", &text(&other.root().join(".git")));
+            },
+        ),
+        (
+            "an entry with its own shared directory",
+            Astray::Record,
+            |at| {
+                write_file(&at.entry, "commondir", ".\n");
+            },
+        ),
+        (
+            "an entry without a shared directory",
+            Astray::Record,
+            |at| {
+                fs::remove_file(at.entry.join("commondir")).unwrap();
+            },
+        ),
+        ("an entry that is a link", Astray::Record, |at| {
             let away = at.repo.base().join("away");
             fs::rename(&at.entry, &away).unwrap();
             link_dir(&away, &at.entry);
+        }),
+        (
+            "a changed `.git` and a changed way back",
+            Astray::Record,
+            |at| {
+                at.leads(at.said() + "x");
+                write_file(&at.entry, "gitdir", &text(&at.repo.root().join(".git")));
+            },
+        ),
+        ("an entry that is gone", Astray::Record, |at| {
+            fs::remove_dir_all(&at.entry).unwrap();
         }),
     ];
 
@@ -689,14 +944,126 @@ mod tests {
         at
     }
 
+    /// And whoever does what the refusal says has a worktree that belongs again, but
+    /// for the one refusal that says that git does not mend it.
     #[test]
-    fn test_a_changed_worktree_does_not_belong() {
-        for (what, change) in CHANGES {
+    fn test_a_changed_worktree_does_not_belong_until_the_advice_is_followed() {
+        for (what, why, change) in CHANGES {
             let repo = TempRepo::new("astray");
             let at = tied(&repo);
+            repo.git(&["worktree", "lock", &text(&at.worktree)]);
             change(&at);
-            assert!(!still_belongs(repo.root(), &at.worktree).unwrap(), "{what}");
+            let asked = || astray(repo.root(), &at.worktree).unwrap();
+            assert_eq!(asked(), Some(*why), "{what}");
+            let git_file = at.worktree.join(".git");
+            match why {
+                Astray::GitFile | Astray::Record => {
+                    if fs::symlink_metadata(&git_file).is_ok() {
+                        fs::rename(&git_file, repo.base().join("moved-out")).unwrap();
+                    }
+                    // It fails where git finds nothing to repair.
+                    let _ = run(
+                        &args_in(repo.root(), &["worktree", "repair"]),
+                        CREATE_TIMEOUT,
+                    );
+                }
+                Astray::WayBack => drop(git_in(&at.worktree, &["worktree", "repair"])),
+                Astray::NotAFolder => {
+                    let away = repo.base().join("away");
+                    if !away.exists() {
+                        continue;
+                    }
+                    let link = fs::remove_dir(&at.worktree);
+                    link.or_else(|_| fs::remove_file(&at.worktree)).unwrap();
+                    fs::rename(away, &at.worktree).unwrap();
+                }
+                Astray::RepositoryGone => unreachable!(),
+            }
+            let is_mended = *why != Astray::Record;
+            assert_eq!(asked().is_none(), is_mended, "{what}, as advised");
         }
+    }
+
+    /// A person renames the repository's folder and has git repair the worktree. Git
+    /// works there, but only the worktree's own files say where the repository is.
+    #[test]
+    fn test_a_repository_that_was_moved_is_asked_for_and_not_looked_for() {
+        for is_put_back in [false, true] {
+            for is_repaired in [false, true] {
+                let repo = TempRepo::new("belongs-moved");
+                let at = tied(&repo);
+                let (root, new) = (repo.root(), repo.base().join("new"));
+                fs::rename(root, &new).unwrap();
+                if is_repaired {
+                    git_in(&new, &["worktree", "repair", &text(&at.worktree)]);
+                    git_in(&at.worktree, &["status"]);
+                }
+                let asked = || astray(root, &at.worktree).unwrap();
+                assert_eq!(asked(), Some(Astray::RepositoryGone));
+                // A folder without a repository is none either.
+                fs::create_dir(root).unwrap();
+                assert_eq!(asked(), Some(Astray::RepositoryGone));
+                fs::remove_dir(root).unwrap();
+                if !is_put_back {
+                    link_dir(&new, root);
+                    assert_eq!(asked(), None, "{is_repaired}");
+                    continue;
+                }
+                fs::rename(&new, root).unwrap();
+                if is_repaired {
+                    assert_eq!(asked(), Some(Astray::GitFile));
+                    fs::remove_file(at.worktree.join(".git")).unwrap();
+                    repo.git(&["worktree", "repair"]);
+                }
+                assert_eq!(asked(), None, "{is_repaired}");
+            }
+        }
+    }
+
+    /// The worktree of one worker is the folder of another one.
+    #[test]
+    fn test_what_is_made_from_a_worktree_of_swarms_is_of_its_repository() {
+        let repo = TempRepo::new("belongs-nested");
+        let first = repo.add_worktree("w-0a1b2c3d", "swarm/a");
+        write_file(&first, "a/b.txt", "b\n");
+        let of_checkout = begin_from(&first).unwrap();
+        assert_eq!(of_checkout.repo_root, of_checkout.checkout, "not known");
+        remember(repo.root(), &first);
+        for folder in [&first, &first.join("a")] {
+            let begun = begin_from(folder).unwrap();
+            assert_eq!(begun.repo_root, repo.root());
+            assert_eq!(begun.checkout, of_checkout.checkout);
+        }
+        // An old log has the worktree for the repository of the second one.
+        let second = repo.base().join("w-4e5f6071");
+        git_in(
+            &first,
+            &["worktree", "add", "-q", "-b", "swarm/b", &text(&second)],
+        );
+        remember(&first, &second);
+        assert_eq!(repository_of(&second), repo.root());
+        assert_eq!(astray(&first, &second).unwrap(), None);
+
+        let theirs = TempRepo::new("belongs-theirs");
+        let leads = format!("gitdir: {}\n", text(&theirs.root().join(".git")));
+        write_file(&first, ".git", &leads);
+        for folder in [&first, &first.join("a")] {
+            let said = AppError::ThreadRead(Astray::GitFile.to_string()).to_string();
+            assert_eq!(begin_from(folder).unwrap_err().to_string(), said);
+            assert_eq!(toplevel_of(folder).unwrap_err().to_string(), said);
+        }
+        // The other one does not depend on it, nor on whether it is there.
+        assert_eq!(astray(&first, &second).unwrap(), None);
+        fs::remove_dir_all(&first).unwrap();
+        SHARED_DIRS.remove(repo.root());
+        assert_eq!(astray(&first, &second).unwrap(), None);
+        // A folder of a person's with such a name is not taken for it.
+        let own = repo.base().join("theirs/w-0a1b2c3d");
+        repo.git(&["clone", "-q", ".", &text(&own)]);
+        assert_eq!(
+            repository_of(&own.canonicalize().unwrap()),
+            own.canonicalize().unwrap()
+        );
     }
 
     /// Also the very entry of this repository, by way of a share.
@@ -793,6 +1160,7 @@ mod tests {
         fs::rename(repo.root(), repo.base().join("away")).unwrap();
         assert!(still_belongs(repo.root(), &at.worktree).unwrap());
         at.leads(at.said() + "x");
-        assert!(still_belongs(repo.root(), &at.worktree).is_err(), "no git");
+        let gone = astray(repo.root(), &at.worktree).unwrap();
+        assert_eq!(gone, Some(Astray::RepositoryGone));
     }
 }
