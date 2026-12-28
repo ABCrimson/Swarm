@@ -70,12 +70,12 @@ waiting, queued, finished, silent, stopped, new, idle, ended. A new state needs 
 Only a page that `swarmd` serves has a connection to lose. The transport reports it on `swarm://link` (`LINK_CHANNEL`),
 which Tauri never serves, so the desktop app draws none of this. `src/store/link.ts` holds what the frame says of it.
 
-- **One line says it, in the head of the list,** and of the thread where one column hides the list (`ServerLine`). It
-  stands under the name there, in 14 px that the head always has, and takes no press. Nothing may move when it comes or
-  goes: a line that took a row's height would put the next row under a pointer that is about to press
-  (`ThreadShell.browser.test.tsx`). So its words have to fit at 320 px, and what has no room is gone and not cut. Its box
-  is a `role="status"` that stands before its words, so they are read out once, and they name the time of the last frame
-  and never a count that runs.
+- **One line says it, in the head of the list,** and where one column hides the list in that of the thread, or of the
+  panel over it (`ServerLine`). It stands under the name there, in 14 px that the head always has, and takes no press.
+  Nothing may move when it comes or goes: a line that took a row's height would put the next row under a pointer that is
+  about to press (`ThreadShell.browser.test.tsx`). So its words have to fit at 320 px, and what has no room is gone and
+  not cut. Its box is a `role="status"` that stands before its words, so they are read out once, and they name the time
+  of the last frame and never a count that runs.
 - **A loss shorter than 2 s is not said** (`GRACE_MS`): the first attempts come after about half a second and a second.
   A dead link that nobody closed is noticed 5 to 10 s after its last frame (`IDLE_SILENCE_MS`), and until then the page
   still says what it said. A refused token is said at once, because no attempt mends it.
@@ -479,21 +479,27 @@ Beside the thread stands a panel with tabs: Why, which tells what led to the sel
 Family, which tells who started whom.
 
 - **What is not here is named by why it is not, and these are never merged:** each leaves a person something else to
-  do. The words are in `Why.tsx` and `Family.tsx`.
+  do. The words are in `Why.tsx`, `Family.tsx` and `Lack.tsx`.
 
   | It says | What is so | A press |
   | --- | --- | --- |
   | "Cause Not Recorded" | The log is here and names no cause. Two entries may still belong together, and then it says by what: "Same Turn" | None: nothing would bring one |
+  | "Message Not Recorded" | The log is here and has no message for the turn that it starts with. It stands for "Cause Not Recorded", so that one thing that is missing is said once | None |
   | "Its Cause Is Not In The Log Any More" | The log names a cause that it does not hold | None |
   | "Lies Before What Is Loaded" | It is in a part of this thread that is not loaded | Loads earlier turns |
   | "Lies In Another Thread" | No page of this thread would bring it | Goes there |
   | "Could Not Be Read" | A read failed | Reads it again |
   | "The Server Is Away" | Nothing can be read now | None until the server is back |
-  | "No Family" | The whole log is here and names no thread that started this one, and none that it started | None |
-  | "Family Not Known" | A part of the log is not here, or the thread that started this one is not in the list | Loads or reads that part |
+  | "Nothing Is Heard Now" | The whole log is here and the server is away: other threads go on without this page | None until the server is back |
+  | "No Family" | The whole log is here, the server is heard, and no thread started this one or was started by it | None |
+  | "Family Not Known" | A part of the log is not here, the server is away, or the thread that started this one is not in the list | Loads or reads that part |
 
 - **Why tells what the Recorder tells.** Both go by [the same chain](recorder.md#what-the-log-does-not-say) of causes
   (`src/lib/recorder/chain.ts`), and a link that the log does not name is called one here as well.
+- **A thread's own read holds only its own events.** What another thread did because of one of them is only in the log
+  of all threads, which may begin later. What Followed takes it from there, and says when a part of it is not here.
+- **W on a row asks for what the state of the thread rests on** (`restsOn` in `threads.ts`), never for the last event:
+  after a stop or an end that is the exit of the agent, which nothing in the log caused.
 - **The panel moves no line of the thread and covers no question.** It stands inside the tile, so that the tile keeps
   its width, and every `cqi` in it its size. It takes the free room beside the text; in a tile narrower than 1,016 px it
   lies over the thread and ends where the dock begins while a question is open. In a window of one column it is a third
@@ -504,7 +510,7 @@ Family, which tells who started whom.
   A fallback that made the panel high then would let nothing in it scroll, and put what is read back to its beginning.
 - **Every change of the panel goes through `usePanel`.** It holds the line that is read, gives the focus back to what had
   it before the panel, and on a phone, where the panel covers its own button, puts the focus into it, but never takes it
-  from a question.
+  from a question. What goes away inside the panel with the focus on it gives it to the selected tab (`useHandOff`).
 - **One thing at a time has the scroller** (`hold.ts`): a jump goes through `bringTo`, and whatever opens or closes
   around a line through `holdLine` or `holdReading`. Each takes over from the one before, and a reader who scrolls ends
   it. Whoever sets `scrollTop` calls `letGo` first, or two pull at one transcript.
