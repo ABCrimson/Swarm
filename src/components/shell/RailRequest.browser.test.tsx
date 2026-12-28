@@ -482,7 +482,7 @@ it.for([
     const { left, top, width } = under.element().getBoundingClientRect();
     const place = { inset: "auto", margin: "0", left: `${left}px`, top: `${top}px` };
     const size = { minWidth: "0", width: `${width}px`, padding: "0" };
-    Object.assign(menu.style, { positionArea: "none", ...place, ...size });
+    Object.assign(menu.style, { positionTryFallbacks: "none", ...place, ...size });
     let hit: EventTarget | null = null;
     host.addEventListener("click", ({ target }) => (hit = target), true);
     await entry.dblClick();
