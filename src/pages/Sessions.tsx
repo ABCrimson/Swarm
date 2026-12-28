@@ -297,7 +297,7 @@ export function Sessions(): React.ReactElement {
             if (confirmed) void handleDelete(deleteTarget);
           }}
         >
-          "{escapeForDisplay(deleteTarget.name)}" Will Be Deleted. This Cannot Be Undone.
+          "<bdi>{escapeForDisplay(deleteTarget.name)}</bdi>" Will Be Deleted. This Cannot Be Undone.
         </ConfirmDialog>
       )}
 
@@ -314,7 +314,8 @@ export function Sessions(): React.ReactElement {
             void deleteTemplateWithReport(templateToDelete);
           }}
         >
-          "{escapeForDisplay(templateToDelete.name)}" Will Be Deleted. This Cannot Be Undone.
+          "<bdi>{escapeForDisplay(templateToDelete.name)}</bdi>" Will Be Deleted. This Cannot Be
+          Undone.
         </ConfirmDialog>
       )}
 
@@ -383,7 +384,7 @@ function TemplateForm({
       }}
     >
       <p id={`${id}-title`} className="line-title">
-        Save "{escapeForDisplay(session.name)}" As A Template
+        Save "<bdi>{escapeForDisplay(session.name)}</bdi>" As A Template
       </p>
       <div>
         <label htmlFor={`${id}-name`}>Template Name</label>

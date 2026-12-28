@@ -67,11 +67,11 @@ function withinRange(session: Session, range: DateRange): boolean {
   return true;
 }
 
-/** `text` with every case-insensitive occurrence of `query` wrapped in `<mark>`. */
+/** `text`, in its own direction, with every case-insensitive occurrence of `query` wrapped in `<mark>`. */
 function Highlighted({ text: raw, query }: { readonly text: string; readonly query: string }) {
   // Matching runs on the escaped text, so the highlighted spans are exactly what is shown.
   const text = escapeForDisplay(raw);
-  if (query === "") return text;
+  if (query === "") return <bdi>{text}</bdi>;
   const nodes: React.ReactNode[] = [];
   let cursor = 0;
   for (const { 0: match, index } of text.matchAll(
@@ -81,7 +81,7 @@ function Highlighted({ text: raw, query }: { readonly text: string; readonly que
     cursor = index + match.length;
   }
   nodes.push(text.slice(cursor));
-  return nodes;
+  return <bdi>{nodes}</bdi>;
 }
 
 /**
@@ -233,9 +233,7 @@ function Hit({
             {tags.map((tag, index) => (
               <Fragment key={tag}>
                 {index > 0 && ", "}
-                <span>
-                  <Highlighted text={tag} query={query} />
-                </span>
+                <Highlighted text={tag} query={query} />
               </Fragment>
             ))}
           </span>

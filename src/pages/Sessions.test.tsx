@@ -461,6 +461,25 @@ describe("Sessions — Trojan Source", () => {
   });
 });
 
+it("reads a name that a person gave in its own direction, wherever it stands", async () => {
+  const user = userEvent.setup();
+  const name = `${String.fromCodePoint(0x5dc, 0x5d5, 0x5d7)} (v2)`;
+  const session = addSession();
+  useSessionStore.getState().updateSession(session.id, { name });
+  userTemplates = Promise.resolve({
+    templates: [{ id: "own", name, description: "", workerConfigs: [], builtIn: false }],
+    failed: false,
+  });
+  await renderPage();
+  await user.click(screen.getByRole("button", { name: `Actions For Session "${name}"` }));
+  await user.click(screen.getByRole("menuitem", { name: "Delete This Session" }));
+
+  // The line of the session, the question, and the template on the view behind.
+  const shown = screen.getAllByText(name);
+  expect(shown).toHaveLength(3);
+  for (const words of shown) expect(words.closest("bdi")).toHaveTextContent(name);
+});
+
 describe("Sessions — templates in the browser build", () => {
   it("holds every template with the reason and applies nothing", async () => {
     web.on = true;

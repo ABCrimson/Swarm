@@ -125,7 +125,7 @@ it("ends a shortcut capture when another field is clicked, so the field takes th
   root = createRoot(host);
   const mounted = root;
   flushSync(() => mounted.render(<Settings />));
-  const chip = page.getByRole("button", { name: "Change Shortcut For Performance Overlay" });
+  const chip = page.getByRole("button", { name: /Change Shortcut For Performance Overlay$/ });
   const retention = page.getByRole("spinbutton", { name: "Log Retention" });
   const binding = chip.element().textContent;
 

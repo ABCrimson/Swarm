@@ -135,9 +135,13 @@ function TemplateLine({
   return (
     <li className="template">
       <div className="template-words">
-        <h3 className="line-title">{name}</h3>
+        <h3 className="line-title">
+          <bdi>{name}</bdi>
+        </h3>
         {template.description !== "" && (
-          <p className="line-note">{escapeForDisplay(template.description)}</p>
+          <p className="line-note">
+            <bdi>{escapeForDisplay(template.description)}</bdi>
+          </p>
         )}
         <p className="template-starts">{whatItStarts(template)}</p>
       </div>

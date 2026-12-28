@@ -75,10 +75,14 @@ export function SessionCard({
       >
         <time dateTime={updatedAt}>{clock(Date.parse(updatedAt))}</time>
         <span className="session-words">
-          <span className="line-title">{escapeForDisplay(session.name)}</span>
+          <span className="line-title">
+            <bdi>{escapeForDisplay(session.name)}</bdi>
+          </span>
           <span className="line-note">{pluralize("Thread", threads)}</span>
           {tags.length > 0 && (
-            <span className="line-note">{tags.map((tag) => escapeForDisplay(tag)).join(", ")}</span>
+            <span className="line-note">
+              <bdi>{tags.map((tag) => escapeForDisplay(tag)).join(", ")}</bdi>
+            </span>
           )}
         </span>
         {isActive && <span className="line-end">In Use</span>}
