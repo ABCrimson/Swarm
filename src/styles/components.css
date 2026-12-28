@@ -424,6 +424,9 @@
     line-height: 20px;
     cursor: pointer;
     user-select: none;
+    /* The library draws no command that is out of sight. It has the height of one line until then, or the
+       list would change its length while it is scrolled, and move away under the pointer. */
+    contain-intrinsic-size: auto 20px;
 
     @media (width < 760px) {
       min-height: 44px;
