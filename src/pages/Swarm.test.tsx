@@ -16,12 +16,13 @@ vi.mock("#hooks/useRecorderFeed", () => ({
 const runs = (id: string) =>
   [id, { id, state: "running", startedAt: "2026-12-24T12:00:00Z" }] as const;
 
+/** All of `rows` that wait stand in the first group of the list. */
 const threadsOf = (...rows: readonly ThreadRow[]): Threads => ({
   status: "ready",
   error: null,
   retry: vi.fn(),
   rows: new Map(rows.map((row) => [row.id, row])),
-  order: new Map(),
+  order: new Map([["needs_you", rows.map(({ id }) => id)]]),
   now: 0,
   slots: null,
 });
@@ -40,14 +41,16 @@ it("says how many of them wait, and nothing before the server has said what runs
   const threads = threadsOf(
     threadRow("w-a", "Dock", { status }),
     threadRow("w-b", "Harbor", { status, unheard: true }),
+    threadRow("w-c", "Pier", { status: { kind: "failed", since: 1 } as ThreadRow["status"] }),
     threadRow("e-1", "Quay", { status }),
   );
-  useWorkerStore.setState({ listed: false, workers: new Map([runs("w-a"), runs("w-b")]) });
+  const workers = new Map([runs("w-a"), runs("w-b"), runs("w-c")]);
+  useWorkerStore.setState({ listed: false, workers });
   const { rerender } = render(<Swarm threads={threads} onAct={vi.fn()} />);
   expect(screen.getByRole("banner")).toHaveTextContent(/^Swarm$/);
   useWorkerStore.setState({ listed: true });
   rerender(<Swarm threads={threads} onAct={vi.fn()} />);
-  expect(screen.getByRole("banner")).toHaveTextContent("2 Threads, 1 Needs You");
+  expect(screen.getByRole("banner")).toHaveTextContent("3 Threads, 2 Need You");
 });
 
 it("leads to a thread, and to an event of it, by the ways out of the page", () => {

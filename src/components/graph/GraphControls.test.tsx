@@ -57,7 +57,7 @@ function renderControls(onImport = vi.fn(() => "Placed 1 Of 1 Nodes, Added 0 Ann
   render(
     <Provider store={store}>
       <ReactFlowProvider>
-        <div className="react-flow">
+        <div className="worker-graph">
           <GraphControls
             fitTop={88}
             onUserMove={onUserMove}

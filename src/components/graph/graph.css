@@ -248,29 +248,6 @@
     }
   }
 
-  /* Beside the threads the words begin where the title of the page does (view.css). */
-  .view {
-    .graph-legend {
-      margin-inline-start: 67px;
-    }
-
-    .react-flow__minimap {
-      margin-inline-start: 76px;
-    }
-  }
-
-  @container view (width < 600px) {
-    .view .graph-legend {
-      margin-inline-start: 35px;
-    }
-  }
-
-  @media (width < 760px) {
-    .view .graph-legend {
-      margin-inline-start: 19px;
-    }
-  }
-
   /* Beside the controls, whatever the width. */
   .worker-graph .graph-hint {
     inset-inline: 0;
@@ -424,6 +401,67 @@
     margin: 4px 0;
     border: none;
     background: var(--color-border);
+  }
+
+  /* ── The bar over the canvas, beside the threads ─ */
+  .view .worker-graph {
+    display: flex;
+    flex-direction: column;
+
+    /* The canvas ends here, and with it a card that the view has moved past its edge. */
+    > .react-flow {
+      flex: 1 1 0;
+      min-height: 0;
+      border-block-start: 1px solid var(--color-border);
+    }
+
+    .react-flow__minimap {
+      margin-inline-start: 76px;
+    }
+  }
+
+  /* What the lines say, or why there are none, and what moves the view. Under each other where the
+     words would be left with less than a sentence. */
+  .graph-bar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px 24px;
+
+    > :is(.graph-legend, .graph-why) {
+      flex: 1 1 260px;
+      min-width: 0;
+      padding: 6px 0;
+    }
+
+    > .graph-why {
+      color: var(--color-fg-muted);
+      font-size: 12px;
+      line-height: 16px;
+    }
+
+    > .graph-legend {
+      flex-flow: row wrap;
+      gap: 4px 20px;
+      max-width: none;
+
+      > hr {
+        width: 1px;
+        height: 16px;
+        margin: 0;
+      }
+    }
+
+    /* The last sign ends where the words of the page do. */
+    > .graph-controls {
+      position: static;
+      flex-direction: row;
+      align-self: flex-start;
+      margin-inline-end: -6px;
+      padding: 0;
+      border: 0;
+      background: none;
+    }
   }
 
   /* ── Causality inspector (modal <dialog>) ──────────────────────── */

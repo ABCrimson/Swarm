@@ -33,12 +33,12 @@ import { GraphContextMenu } from "#components/graph/GraphContextMenu";
 import {
   fitViewPadding,
   GraphControls,
-  roomAround,
+  roomBeside,
   showsMiniMap,
 } from "#components/graph/GraphControls";
 import { GraphLegend, legendClearance } from "#components/graph/GraphLegend";
 import type { GraphEdgeKind, ProvenanceFlowEdge, Standing } from "#components/graph/ProvenanceEdge";
-import { KIND_LABEL, ProvenanceEdge, strokeOf } from "#components/graph/ProvenanceEdge";
+import { KIND_LABEL, ProvenanceEdge, SHIFT, strokeOf } from "#components/graph/ProvenanceEdge";
 import type { WorkerFlowNode } from "#components/graph/WorkerNode";
 import {
   branchOf,
@@ -57,7 +57,7 @@ import { NODE_HEIGHT, NODE_WIDTH, useElkLayout } from "#hooks/useElkLayout";
 import type { Threads } from "#hooks/useThreads";
 import { useWaitingWorkers } from "#hooks/useWaitingWorkers";
 import { escapeForDisplay } from "#lib/display-escape";
-import { type Box, fits, nodeBeside, viewOf } from "#lib/graph-view";
+import { type Box, fits, isInside, nodeBeside, viewOf, wayBetween } from "#lib/graph-view";
 import { rename } from "#lib/thread/actions";
 import { type StatusKind, URGENCY } from "#lib/thread/status";
 import type { ThreadRow } from "#lib/thread/threads";
@@ -491,15 +491,41 @@ function WorkerGraphInner({ onSpawnRequest, threads }: WorkerGraphProps): React.
   // it that line stands out, and the others step back.
   const chosen = pointed ?? focused ?? nodes.find(({ selected }) => selected)?.id ?? null;
   const line = chosen === null ? NO_EDGE_IDS : lineTo(measuredEdges, chosen);
+  const boxOf = new Map(
+    nodes.map(({ id, position }): [string, Box] => [
+      id,
+      {
+        ...position,
+        width: NODE_WIDTH,
+        height: nodeUi.get(id)?.measured?.height ?? NODE_HEIGHT,
+      },
+    ]),
+  );
+  const boxes = [...boxOf.values()];
   const edges = [...measuredEdges, ...visibleManualEdges].map((edge): ProvenanceFlowEdge => {
     const selected = selectedEdgeIds.has(edge.id);
     const way: Standing = line.has(edge.id) ? "line" : "back";
     const standing = line.size === 0 ? undefined : way;
+    const from = boxOf.get(edge.source);
+    const to = boxOf.get(edge.target);
     return {
       ...edge,
       selected,
       ...(edge.data && {
-        data: { ...edge.data, standing },
+        data: {
+          ...edge.data,
+          standing,
+          ...(threads !== undefined &&
+            from !== undefined &&
+            to !== undefined && {
+              way: wayBetween(
+                from,
+                to,
+                boxes.filter((box) => box !== from && box !== to),
+                SHIFT[edge.data.kind],
+              ),
+            }),
+        },
         markerEnd: markerOf(edge.data.kind, selected ? "line" : standing),
       }),
       zIndex: standing === "line" ? 1 : 0,
@@ -507,23 +533,17 @@ function WorkerGraphInner({ onSpawnRequest, threads }: WorkerGraphProps): React.
   });
   const overlayOpen = isLayouting || layoutError !== null;
   const presentKinds = new Set<GraphEdgeKind>(edges.flatMap((e) => (e.data ? [e.data.kind] : [])));
-  const fitTop = legendClearance(presentKinds, threads !== undefined);
+  const fitTop = legendClearance(presentKinds);
   const selectedManualIds = visibleManualEdges
     .filter((edge) => selectedEdgeIds.has(edge.id))
     .map((edge) => edge.id);
 
-  const boxes = nodes.map(
-    ({ id, position }): Box => ({
-      ...position,
-      width: NODE_WIDTH,
-      height: nodeUi.get(id)?.measured?.height ?? NODE_HEIGHT,
-    }),
+  // Beside the threads the map is there while a part of a thread is out of sight.
+  const hasMiniMap = useViewportStore(
+    (pane) =>
+      showsMiniMap(pane.width) &&
+      (threads === undefined || boxes.some((box) => !isInside(box, pane))),
   );
-  // Beside the threads the map is there where the canvas is larger than its pane.
-  const hasMiniMap =
-    showsMiniMap(width) &&
-    (threads === undefined ||
-      (boxes.length > 0 && !fits(boxes, { width, height, pad: roomAround(fitTop, false) })));
 
   /**
    * Beside the threads no word gets too small to read: what has no room is
@@ -539,8 +559,10 @@ function WorkerGraphInner({ onSpawnRequest, threads }: WorkerGraphProps): React.
     const least = Math.min(...ids.map(urgency));
     const first = boxes[ids.findIndex((id) => urgency(id) === least)];
     if (first === undefined) return;
-    const pad = roomAround(fitTop, hasMiniMap);
-    void setViewport(viewOf(boxes, first, { width, height, pad }), { duration });
+    const pane = { width, height };
+    const isWhole = fits(boxes, { ...pane, pad: roomBeside(false) });
+    const pad = roomBeside(!isWhole && showsMiniMap(width));
+    void setViewport(viewOf(boxes, first, { ...pane, pad }), { duration });
   };
   const fitNow = useEffectEvent((): void => {
     const duration = reducedMotion ? 0 : 300;
@@ -855,6 +877,26 @@ function WorkerGraphInner({ onSpawnRequest, threads }: WorkerGraphProps): React.
     return waiting.includes(id) ? "var(--color-amber)" : STATE_COLOR[states[id] ?? "idle"];
   };
 
+  // No line, and why: once the layout has settled, so that it does not flash under its veil.
+  const why = !isLayouting && !layoutError && edges.length === 0 ? noLinks(threads) : null;
+  const legend = <GraphLegend presentKinds={presentKinds} besideThreads={threads !== undefined} />;
+  const controls = (
+    <GraphControls
+      fitTop={fitTop}
+      onUserMove={() => {
+        userMoved.current = true;
+      }}
+      onFitView={() => {
+        userMoved.current = false;
+      }}
+      onFit={threads === undefined ? undefined : fitThreads}
+      onResetLayout={resetLayout}
+      onDeleteEdge={selectedManualIds.length > 0 ? deleteSelectedManualEdges : undefined}
+      getWorkflow={getWorkflow}
+      onImport={importWorkflow}
+    />
+  );
+
   return (
     <div ref={rootRef} className="worker-graph relative size-full">
       <p role="status" className="sr-only">
@@ -893,6 +935,14 @@ function WorkerGraphInner({ onSpawnRequest, threads }: WorkerGraphProps): React.
         )}
       </div>
 
+      {/* Beside the threads nothing but the overview map lies over them. */}
+      {threads !== undefined && (
+        <div className="page-bar graph-bar">
+          {why === null ? legend : <p className="graph-why">{why}</p>}
+          {controls}
+        </div>
+      )}
+
       <NodeThreadsContext
         value={threads === undefined ? null : { rows: threads.rows, isRead, renaming, onRenamed }}
       >
@@ -927,9 +977,9 @@ function WorkerGraphInner({ onSpawnRequest, threads }: WorkerGraphProps): React.
           minZoom={0.2}
           // Focus leaving the graph disarms a pending link. (On the flow
           // wrapper, not the outer div: Biome rejects handlers on static elements.)
-          onBlur={(e) => {
+          onBlur={({ relatedTarget }) => {
             setFocused(null);
-            if (!e.currentTarget.contains(e.relatedTarget)) setLinkSource(null);
+            if (!rootRef.current?.contains(relatedTarget)) setLinkSource(null);
           }}
           // 13 flipped this default to true to ease reconnecting overlapping
           // edges; this app has no reconnect, so selection keeps 12's stacking.
@@ -940,20 +990,15 @@ function WorkerGraphInner({ onSpawnRequest, threads }: WorkerGraphProps): React.
         >
           {threads === undefined && <Background gap={20} size={1} />}
 
-          <GraphLegend presentKinds={presentKinds} besideThreads={threads !== undefined} />
+          {threads === undefined && legend}
 
-          {/* No line, and why: once the layout has settled, so that it does not
-            flash under its veil. */}
-          {!isLayouting && !layoutError && edges.length === 0 && (
+          {threads === undefined && why !== null && (
             <Panel
               position="bottom-center"
-              {...(threads === undefined && {
-                title:
-                  "Provenance Edges Are Session-Scoped In v1 — A Reload Shows Nodes Without Historical Edges By Design.",
-              })}
+              title="Provenance Edges Are Session-Scoped In v1 — A Reload Shows Nodes Without Historical Edges By Design."
               className="graph-hint"
             >
-              {noLinks(threads)}
+              {why}
             </Panel>
           )}
 
@@ -968,20 +1013,7 @@ function WorkerGraphInner({ onSpawnRequest, threads }: WorkerGraphProps): React.
               nodeStrokeWidth={12}
             />
           )}
-          <GraphControls
-            fitTop={fitTop}
-            onUserMove={() => {
-              userMoved.current = true;
-            }}
-            onFitView={() => {
-              userMoved.current = false;
-            }}
-            onFit={threads === undefined ? undefined : fitThreads}
-            onResetLayout={resetLayout}
-            onDeleteEdge={selectedManualIds.length > 0 ? deleteSelectedManualEdges : undefined}
-            getWorkflow={getWorkflow}
-            onImport={importWorkflow}
-          />
+          {threads === undefined && controls}
         </ReactFlow>
       </NodeThreadsContext>
 

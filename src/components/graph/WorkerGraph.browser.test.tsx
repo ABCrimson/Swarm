@@ -26,6 +26,7 @@
 import "#test/browser-styles";
 import "#styles/shell.css";
 import "#styles/rail.css";
+import "#styles/view.css";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -343,6 +344,8 @@ describe("WorkerGraph node context menu (real browser)", () => {
     it(`focuses the first item of a fresh menu on a second request at the same point of the same node${held ? ", with the button held until the release" : ""}`, async () => {
       mount();
       const node = await nodeA();
+      // The first fit moves the node, and a press during it can meet the empty canvas.
+      await settled();
       let point: { x: number; y: number } | undefined;
       node.addEventListener(
         "contextmenu",
@@ -493,6 +496,205 @@ describe("WorkerGraph beside the threads", () => {
     await userEvent.keyboard("{Enter}");
     expect(useThreadFacts.getState().facts.get("w-a")?.title).toBe("Pier");
     await expect.poll(() => document.activeElement).toBe(node);
+  });
+
+  /** The menu of a thread, from which its title is changed in its node. */
+  const renameA = async (): Promise<HTMLElement> => {
+    const node = await nodeA();
+    await settled();
+    node.focus();
+    const { x, y } = node.getBoundingClientRect();
+    requestMenu(node, { x: x + 4, y: y + 4 }, 0);
+    await userEvent.click(page.getByRole("menuitem", { name: "Rename" }));
+    await expect.element(page.getByRole("textbox", { name: "Title" })).toHaveFocus();
+    return node;
+  };
+
+  it("does not open the thread with the Enter that kept its title and is still down", async () => {
+    const threads = drawn();
+    mount(<WorkerGraph threads={threads} />);
+    const node = await renameA();
+    await userEvent.keyboard("{Enter>4/}");
+    await expect.poll(() => document.activeElement).toBe(node);
+    expect(threads.onOpen).not.toHaveBeenCalled();
+    await userEvent.keyboard("{Enter}");
+    expect(threads.onOpen).toHaveBeenCalledExactlyOnceWith("w-a");
+  });
+
+  it("leaves a right press in the field of a title to the engine", async () => {
+    mount(<WorkerGraph threads={drawn()} />);
+    await renameA();
+    const field = page.getByRole("textbox", { name: "Title" }).element();
+    const press = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 });
+    field.dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(false);
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+  });
+
+  it("leaves a thread that is selected where it is when an arrow key leads on", async () => {
+    mount(<WorkerGraph threads={drawn()} />);
+    const node = await nodeA();
+    await settled();
+    await userEvent.click(node);
+    await expect.poll(() => node.classList.contains("selected")).toBe(true);
+    node.focus();
+    const { transform } = node.style;
+    await userEvent.keyboard("{ArrowRight}{ArrowUp}");
+    await settled();
+    expect(node.style.transform).toBe(transform);
+  });
+
+  it("shares no id with another graph of the document, by which its arrows are found", async () => {
+    mount(
+      <>
+        <div style={{ blockSize: 300 }}>
+          <WorkerGraph />
+        </div>
+        <div style={{ blockSize: 300 }}>
+          <WorkerGraph threads={drawn()} />
+        </div>
+      </>,
+    );
+    await expect
+      .poll(() => document.querySelectorAll(".react-flow__edge path[marker-end]").length)
+      .toBe(2);
+    const ids = [...document.querySelectorAll("[id]")].map(({ id }) => id);
+    expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
+  });
+
+  const add = (id: string) =>
+    useWorkerStore
+      .getState()
+      .addWorker({ id, name: id, state: "running", startedAt: new Date().toISOString() });
+  const box = (selector: string): DOMRect | undefined =>
+    document.querySelector(selector)?.getBoundingClientRect();
+  const isApart = (a: DOMRect, b: DOMRect): boolean =>
+    a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+
+  // The pane beside the list, in windows of 390, 800 by 500, 1024, 1440 and 1440 at 200 percent.
+  it.each([
+    [390, 796],
+    [520, 452],
+    [720, 402],
+    [744, 720],
+    [1160, 852],
+  ])(
+    "lays nothing over the threads or over its words but the map, %i by %i px",
+    async (width, height) => {
+      await page.viewport(width < 500 ? width : width + 280, height + 48);
+      // The real layout, with more threads than have room, linked and not.
+      vi.unstubAllGlobals();
+      for (let i = 0; i < 18; i++) add(`w-${i}`);
+      const inPage = (threads: GraphThreads) => (
+        <main className="view" style={{ inlineSize: width, blockSize: height }}>
+          <WorkerGraph threads={threads} />
+        </main>
+      );
+      mount(inPage(drawn()));
+      await nodeA();
+      await settled();
+      const check = (words: string): void => {
+        const said = box(words);
+        const controls = box(".graph-controls");
+        const pane = box(".react-flow");
+        if (!(said && controls && pane)) throw new Error("No Bar");
+        expect(isApart(said, controls)).toBe(true);
+        // What the canvas cuts off is drawn nowhere, so what is not on it covers no thread.
+        for (const part of [said, controls]) {
+          expect(part.width).toBeGreaterThan(0);
+          expect(isApart(part, pane)).toBe(true);
+        }
+        expect(said.left).toBeGreaterThanOrEqual(0);
+        expect(controls.right).toBeLessThanOrEqual(width);
+        expect(pane.height).toBeGreaterThan(height / 2);
+      };
+      check(".graph-legend");
+      useProvenanceStore.getState().reset();
+      await expect.element(page.getByText(/^No Links Recorded/)).toBeVisible();
+      await settled();
+      check(".graph-why");
+      const pane = box(".react-flow") as DOMRect;
+      const isWhole = [...document.querySelectorAll(".react-flow__node")].every((node) => {
+        const { left, right, top, bottom } = node.getBoundingClientRect();
+        return left >= pane.left && right <= pane.right && top >= pane.top && bottom <= pane.bottom;
+      });
+      expect(box(".react-flow__minimap") !== undefined).toBe(width >= 640 && !isWhole);
+    },
+  );
+
+  it("has a map only while a part of a thread is out of sight", async () => {
+    for (const id of ["w-c", "w-d", "w-e"]) add(id);
+    mount(<WorkerGraph threads={drawn()} />);
+    await nodeA();
+    await settled();
+    const map = () => document.querySelector(".react-flow__minimap");
+    expect(map()).toBeNull();
+    await expect
+      .poll(async () => {
+        await userEvent.click(page.getByRole("button", { name: /^Zoom In/ }));
+        return map();
+      })
+      .not.toBeNull();
+    await userEvent.click(page.getByRole("button", { name: /^Fit View/ }));
+    await expect.poll(map).toBeNull();
+  });
+
+  it("draws no line under the two threads it joins, nor under one between them", async () => {
+    // The real layout puts the three that one thread started side by side.
+    vi.unstubAllGlobals();
+    for (const id of ["w-c", "w-d"]) add(id);
+    started("w-a", "w-c", 42);
+    started("w-a", "w-d", 43);
+    useProvenanceStore.getState().ingestEvent({
+      ts: 0,
+      seq: 44,
+      type: "bus_message",
+      originWorker: "w-a",
+      payload: { toWorker: "w-c" },
+    });
+    const ids = ["w-b", "w-c", "w-d"];
+    mount(<WorkerGraph threads={drawn()} />);
+    await nodeA();
+    await settled();
+    // Notes move no node: the three stay side by side, and one leads up.
+    const at = (id: string) =>
+      document.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"]`);
+    for (const [from, to] of [
+      ["w-b", "w-c"],
+      ["w-c", "w-d"],
+      ["w-d", "w-b"],
+      ["w-c", "w-a"],
+    ] as const) {
+      at(from)?.focus();
+      await userEvent.keyboard("l");
+      at(to)?.focus();
+      await userEvent.keyboard("{Enter}");
+    }
+    await expect.poll(() => document.querySelectorAll(".provenance-edge__path").length).toBe(8);
+    await settled();
+    const tops = ids.map((id) => box(`.react-flow__node[data-id="${id}"]`)?.top);
+    expect(new Set(tops).size).toBe(1);
+    const cards = [...document.querySelectorAll(".react-flow__node")].map((node) =>
+      node.getBoundingClientRect(),
+    );
+    const paths = [...document.querySelectorAll<SVGPathElement>(".provenance-edge__path")];
+    expect(paths).toHaveLength(8);
+    for (const path of paths) {
+      const matrix = path.getScreenCTM();
+      if (matrix === null) throw new Error("No Matrix");
+      const length = path.getTotalLength();
+      for (let at = 0; at <= 1; at += 0.05) {
+        const { x, y } = path.getPointAtLength(length * at).matrixTransform(matrix);
+        // It begins and ends at the border.
+        const under = cards.some(
+          (card) =>
+            x > card.left + 1 && x < card.right - 1 && y > card.top + 1 && y < card.bottom - 1,
+        );
+        expect(under, `${path.getAttribute("d")} at ${at}`).toBe(false);
+      }
+    }
+    // Two lines of the same two threads are two.
+    expect(new Set(paths.map((path) => path.getAttribute("d"))).size).toBe(8);
   });
 
   it("names the one that started a thread where that one is gone", async () => {

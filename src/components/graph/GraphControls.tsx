@@ -18,28 +18,28 @@ export function showsMiniMap(width: number): boolean {
 }
 
 /**
- * The room (px) a fit leaves around the nodes, so that no node ends up under
- * an overlay: the edge legend above (`top`, from `legendClearance`), the
- * button column on the right, and the minimap (or, without it, the sentence
- * about links that are not there) below.
+ * The room (px) that xyflow's fit leaves around the nodes in a pane of `width`
+ * px, so that no node ends up under an overlay of the classic page: the edge
+ * legend above (`top`, from `legendClearance`), the button column on the right,
+ * and the minimap (or, without it, the sentence about links that are not there)
+ * below.
  */
-export const roomAround = (top: number, hasMiniMap: boolean) => ({
-  top,
-  right: 72,
-  bottom: hasMiniMap ? 136 : 56,
-  left: 24,
-});
-
-/** The same in a pane of `width` px as xyflow's fit takes it. */
 export function fitViewPadding(width: number, top: number) {
-  const { right, bottom, left } = roomAround(top, showsMiniMap(width));
   return {
     top: `${top}px`,
-    right: `${right}px`,
-    bottom: `${bottom}px`,
-    left: `${left}px`,
+    right: "72px",
+    bottom: showsMiniMap(width) ? "136px" : "56px",
+    left: "24px",
   } satisfies FitViewOptions["padding"];
 }
+
+/** The room beside the threads, where the overview map alone lies over the canvas: legend and buttons have a bar of their own. */
+export const roomBeside = (hasMiniMap: boolean) => ({
+  top: 24,
+  right: 32,
+  bottom: hasMiniMap ? 136 : 24,
+  left: 32,
+});
 
 interface GraphControlsProps {
   /** The room (px) Fit View keeps free above the nodes for the edge legend. */
@@ -48,7 +48,10 @@ interface GraphControlsProps {
   readonly onUserMove: () => void;
   /** The user asked for a fit, which hands the view back to automatic refits. */
   readonly onFitView: () => void;
-  /** Fits the view in place of xyflow's own fit, which makes the nodes as small as it takes. */
+  /**
+   * Fits the view in place of xyflow's own fit, which makes the nodes as small as it takes. Given
+   * beside the threads, where the buttons are a row of the bar over the canvas.
+   */
   readonly onFit?: ((duration: number) => void) | undefined;
   readonly onResetLayout: () => void;
   /** Present while a manual edge is selected. */
@@ -84,7 +87,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 /**
- * Floating toolbar for the graph: zoom, fit view, reset
+ * The toolbar of the graph: zoom, fit view, reset
  * layout, delete the selected annotation edge, and export/import of the
  * layout and annotations as a workflow file.
  *
@@ -158,12 +161,12 @@ export function GraphControls({
 
   // Registered once; the Effect Event always sees the latest inspector
   // state and viewport actions. The listener is document-level, so it is
-  // gated on focus inside `.react-flow` and on the causality inspector
+  // gated on focus inside `.worker-graph` and on the causality inspector
   // (whose own keys must not zoom the canvas behind it).
   const onShortcut = useEffectEvent((e: KeyboardEvent): void => {
     if (causalityOpen || isTypingTarget(e.target)) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (!(e.target instanceof Element) || !e.target.closest(".react-flow")) return;
+    if (!(e.target instanceof Element) || !e.target.closest(".worker-graph")) return;
     if (e.key === "+" || e.key === "=") {
       e.preventDefault();
       handleZoomIn();
@@ -186,7 +189,7 @@ export function GraphControls({
     <div
       role="toolbar"
       aria-label="Graph Controls"
-      aria-orientation="vertical"
+      aria-orientation={onFit === undefined ? "vertical" : "horizontal"}
       className="graph-controls"
     >
       {onDeleteEdge && (

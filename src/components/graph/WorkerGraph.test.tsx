@@ -902,6 +902,13 @@ describe("WorkerGraph — beside the threads", () => {
     expect(nodeFor("w-e")).toHaveTextContent("w-eRunning");
   });
 
+  it("does not call a thread ended that runs beside the one it started", async () => {
+    const rows = [threadRow("w-a", "Dock"), threadRow("w-b", "Harbor", { parent: "w-a" })];
+    await renderThreads(known(rows), ["w-a", "w-b"]);
+    expect(nameOf("w-b")).toBe("Harbor, Idle");
+    expect(nodeFor("w-b")).not.toHaveTextContent("Started By");
+  });
+
   it("does not say that a thread works while nobody hears the server", async () => {
     const status = { kind: "working", since: 1, sinceKnown: true, turn: null, call: null } as const;
     act(() => useLink.setState({ link: { kind: "away", heardAt: 5, refused: false }, up: false }));

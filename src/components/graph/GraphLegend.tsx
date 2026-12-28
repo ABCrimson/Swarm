@@ -11,7 +11,7 @@ const MEASURED_KINDS = ["spawn", "kill", "command", "message"] as const satisfie
 interface GraphLegendProps {
   /** The edge kinds actually present on the current canvas. */
   readonly presentKinds: ReadonlySet<GraphEdgeKind>;
-  /** Beside the threads it says since when messages and commands are known: only this window hears them, the log knows who started whom. */
+  /** Beside the threads it is a line of the bar over the canvas, and says since when messages and commands are known: only this window hears them, the log knows who started whom. */
   readonly besideThreads?: boolean;
 }
 
@@ -20,20 +20,15 @@ const ANNOTATION_GROUP_LABEL = "Annotation";
 const HEARD_SINCE = "Messages And Commands Since This Window Opened";
 
 /**
- * The room (px) a fit keeps free at the top of the pane so that no node ends up
- * under the legend: 16 px below its bottom edge, and never less than 88 px. It is
- * computed from the kinds, not measured, so a fit needs no rendered legend.
+ * The room (px) a fit keeps free at the top of the classic page's pane so that no
+ * node ends up under the legend: 16 px below its bottom edge, and never less than
+ * 88 px. It is computed from the kinds, not measured, so a fit needs no rendered legend.
  */
-export function legendClearance(
-  presentKinds: ReadonlySet<GraphEdgeKind>,
-  besideThreads = false,
-): number {
+export function legendClearance(presentKinds: ReadonlySet<GraphEdgeKind>): number {
   const measured = MEASURED_KINDS.filter((kind) => presentKinds.has(kind)).length;
   const hasNote = presentKinds.has("manual");
-  // Under a rule of 11 px stands its own line, on the classic page with a header; beside the threads
-  // the line about messages and commands comes last.
-  const rows = measured + (hasNote ? 1 : 0) + (hasNote || besideThreads ? 1 : 0);
-  return Math.max(88, 43 + 22 * rows + (hasNote ? 11 : 0));
+  // Under a rule of 11 px stands a note's own line with its header.
+  return Math.max(88, 43 + 22 * measured + (hasNote ? 55 : 0));
 }
 
 /** One row: a piece of the line, long enough for one whole turn of its dash, and what it says. */
@@ -72,8 +67,8 @@ export function GraphLegend({
   const showManual = presentKinds.has("manual");
   if (measuredKinds.length === 0 && !showManual) return null;
 
-  return (
-    <Panel position="top-left" role="note" aria-label="Edge Legend" className="graph-legend">
+  const rows = (
+    <>
       {measuredKinds.map((kind) => (
         <LegendRow key={kind} kind={kind} />
       ))}
@@ -86,6 +81,14 @@ export function GraphLegend({
         </>
       )}
       {besideThreads && <p className="text-fg-muted">{HEARD_SINCE}</p>}
+    </>
+  );
+  const named = { role: "note", "aria-label": "Edge Legend", className: "graph-legend" };
+  return besideThreads ? (
+    <div {...named}>{rows}</div>
+  ) : (
+    <Panel position="top-left" {...named}>
+      {rows}
     </Panel>
   );
 }

@@ -6,7 +6,7 @@ import type { Threads } from "#hooks/useThreads";
 import { useViewDoors } from "#hooks/useViewDoors";
 import { pluralize } from "#lib/format";
 import { appLog } from "#lib/recorder/feed";
-import type { ThreadRow } from "#lib/thread/threads";
+import { needing, type ThreadRow } from "#lib/thread/threads";
 import { needs } from "#lib/thread/words";
 import { useWorkerStore } from "#store/workers";
 
@@ -20,16 +20,12 @@ export function Swarm({
 }): React.ReactElement {
   const doors = useViewDoors();
   const { recording, earlier } = useRecorderFeed(appLog).state;
-  const { status, error, retry, rows } = threads;
+  const { status, error, retry, rows, order } = threads;
   // What the canvas holds, not every thread that the log knows.
   const running = useWorkerStore(({ workers }) => workers.size);
-  const waiting = useWorkerStore(
-    ({ workers }) =>
-      workers
-        .keys()
-        .filter((id) => asks(rows.get(id)))
-        .toArray().length,
-  );
+  // Counted as the list counts them: one that failed or met a limit needs you, too.
+  const needy = needing(rows, order).filter(({ unheard }) => !unheard);
+  const waiting = useWorkerStore(({ workers }) => needy.filter(({ id }) => workers.has(id)).length);
   const listed = useWorkerStore((s) => s.listed);
   const count = pluralize("Thread", running);
   return (
@@ -56,6 +52,3 @@ export function Swarm({
     </div>
   );
 }
-
-const asks = (row: ThreadRow | undefined): boolean =>
-  row !== undefined && !row.unheard && row.status.kind === "needs_you";
