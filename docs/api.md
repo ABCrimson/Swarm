@@ -523,16 +523,6 @@ Giving a worker its own `git worktree` is opt-in per spawn, via [`spawn_worker`]
 
 A still-locked worktree is not dirty, and a permission error can strike *after* git has already started deleting tracked files, so neither is reported as preserved. `"failed"` is the signal that something needs a human to look at it; `"preserved_dirty"` is reserved strictly for the one refusal of git's that means "your uncommitted work is intact, untouched, right where it was."
 
-<a id="a-worktree-that-swarm-runs-no-git-in"></a>**A worktree that Swarm runs no git in.** Git goes where the `.git` file of a worktree says, and an agent can write that file. So Ship, `worker_changes`, `worker_file_diff`, the kill, and a spawn or [`validate_repo_root`](#validate_repo_root) for a folder in a worker's worktree first check that it still belongs to its repository, and otherwise refuse with one of these texts:
-
-| Text | When |
-|---|---|
-| ``This Worktree No Longer Belongs To The Repository It Was Made From, So Swarm Runs No Git In It — Move Its `.git` Out Of The Worktree, Run `git worktree repair` In The Repository, Then Refresh.`` | Its `.git` is gone or leads elsewhere, and the repository still has a record of the worktree |
-| ``The Repository Has Another Place On Record For This Worktree, So Swarm Runs No Git In It — Leave Its `.git` As It Is, Run `git worktree repair` In The Worktree, Then Refresh.`` | Its `.git` is right, and the record in the repository (`gitdir` of its entry) names another place, for example a copy of the worktree in which somebody ran `git worktree repair` |
-| ``The Repository's Own Record Of This Worktree Is Gone Or Was Changed, And `git worktree repair` Does Not Mend That, So Swarm Runs No Git In It — Copy The Files You Need Out Of The Worktree, And Take What Was Committed From Its Branch.`` | The record in the repository is gone, or leads to another repository (`commondir`), or both ends were changed. Git has no command that mends this |
-| ``Something Else Stands Where Swarm Made This Worktree, So Swarm Runs No Git There — Put The Folder Itself Back At That Path, Then Refresh.`` | A link or a file stands where the folder was |
-| ``The Repository That This Worktree Was Made From Is No Longer At Its Path, So Swarm Runs No Git In The Worktree — Move The Repository Back, Or Put A Link To It There, Then Refresh.`` | No repository is at the recorded path, for example because its folder was renamed. That is refused also when git works in the worktree again after `git worktree repair`: only the worktree's own files say where the repository is now, and an agent can write them. A link at the old path is enough |
-
 **The Preserve-On-Dirty Guarantee:** `git worktree remove` is invoked without `--force`, which is the entire mechanism -- git itself refuses to remove a worktree that has uncommitted changes or untracked files. Swarm never deletes a worktree's contents itself, and no code path anywhere in the git module can construct a `--force`/`-f` argument for `worktree remove` (enforced by a unit test on the argv builder, `git::worktree::tests::test_remove_args_never_contains_force`).
 
 **A surviving child process can produce `"failed"`.** A process that detached from the terminal survives the kill, and on Linux so does a background job until its next output. The PTY layer (`portable-pty` 0.9) uses no Windows job object or Unix process group, so only the shell is signalled and its jobs normally end when the terminal closes (macOS revokes it when the shell exits; Windows closes the pseudoconsole; Linux hangs up the foreground job with the shell). A process that outlives the kill can hold the worktree directory open as its own cwd, which makes `git worktree remove` fail with a permission error. That is correctly reported as `disposition: "failed"` (never laundered into "preserved"), but the worktree is then stuck on disk until the surviving process exits, at which point a retry or manual cleanup is needed. Killing the whole process tree (a job object on Windows, a process group on Unix) is not implemented.
@@ -545,7 +535,21 @@ A still-locked worktree is not dirty, and a permission error can strike *after* 
 
 **Startup probe:** on launch, `Runtime::start` (so the desktop app and `swarmd` alike) runs `git --version` off the startup path and requires >= 2.32 (`swarm_core::git::cli::MIN_GIT_VERSION`; the floor is the newest git feature the ship chain uses, `git commit --trailer`). A missing or too-old git is never silently degraded -- it logs a warning and emits a `system_log` envelope (`level: "warn"`, message "Git Unavailable — Isolated Spawns Will Fail Until Git Is Installed Or Upgraded: <reason>") and keeps the same payload for [`startup_notices`](#startup_notices). The event is ephemeral and can go out before any client is connected (on `swarmd` it nearly always does), so `useSystemLogEvents` listens for it and `App` pulls the kept notices once the event stream is connected (`pullStartupNotices`), and the Logs page shows it once. It does not mean workers spawn unisolated -- a `repoRoot`-bearing spawn still hard-fails per the failure policy above; this only makes that fact visible before the user hits it as a spawn error.
 
-**Startup prune:** the same task also runs `git worktree prune` against the persisted `default_repo_root` config key (see the Project Root picker on the Workers page), logging the pruned count.
+**Startup prune:** the same task also runs `git worktree prune` against the persisted `default_repo_root` config key, or when that is a worker's worktree against the repository of it (see the Project Root picker on the Workers page), logging the pruned count.
+
+---
+
+### A Worktree That Swarm Runs No Git In
+
+Git goes where the `.git` file of a worktree says, and an agent can write that file. So Ship, `worker_changes`, `worker_file_diff`, the kill, and a spawn or [`validate_repo_root`](#validate_repo_root) for a folder in a worker's worktree first check that it still belongs to its repository, and otherwise refuse with one of these texts:
+
+| Text | When |
+|---|---|
+| ``This Worktree No Longer Belongs To The Repository It Was Made From, So Swarm Runs No Git In It — Move Its `.git` Out Of The Worktree, Run `git worktree repair` In The Repository, Then Refresh.`` | Its `.git` is gone or leads elsewhere, and the repository still has a record of the worktree |
+| ``The Repository Has Another Place On Record For This Worktree, So Swarm Runs No Git In It — Leave Its `.git` As It Is, Run `git worktree repair` In The Worktree, Then Refresh.`` | Its `.git` is right, and the record in the repository (`gitdir` of its entry) names another place, for example a copy of the worktree in which somebody ran `git worktree repair` |
+| ``The Repository's Own Record Of This Worktree Is Gone Or Was Changed, And `git worktree repair` Does Not Mend That, So Swarm Runs No Git In It — Copy The Files You Need Out Of The Worktree, And Take What Was Committed From Its Branch.`` | The record in the repository is gone, or leads to another repository (`commondir`), or both ends were changed. Git has no command that mends this |
+| ``Something Else Stands Where Swarm Made This Worktree, So Swarm Runs No Git There — Put The Folder Itself Back At That Path, Then Refresh.`` | A link or a file stands where the folder was |
+| ``The Repository That This Worktree Was Made From Is No Longer At Its Path, So Swarm Runs No Git In The Worktree — Move The Repository Back, Or Put A Link To It There, Then Refresh.`` | No repository is at the recorded path, for example because its folder was renamed. That is refused also when git works in the worktree again after `git worktree repair`: only the worktree's own files say where the repository is now, and an agent can write them. A link at the old path is enough |
 
 ---
 
