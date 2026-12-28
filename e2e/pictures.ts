@@ -10,7 +10,7 @@
  * `site/img/<scene>-<light|dark>.webp`. It needs ImageMagick 7 (`magick`) on PATH.
  *
  * The page says how things stand in a picture ("two agents ask"), and its notes
- * stand level with a row of it (`--row` in `site/site.css`), so look at the page
+ * stand level with a row of it (`.notes` in `site/site.css`), so look at the page
  * after a run.
  */
 import { execFileSync } from "node:child_process";
@@ -99,8 +99,9 @@ const SCENES: Readonly<Record<string, Scene>> = {
   },
   work: { width: 968, height: 878, part: thread, when: at(5, 30, 20), thread: TOLD },
   "work-phone": { width: 390, height: 806, part: phone, when: at(5, 30, 20), thread: TOLD },
-  list: { width: 968, height: 1128, part: { x: 0, width: 264 } },
-  "list-phone": { width: 346, height: 828 },
+  // While its last command runs: the hour at which another thread asks.
+  list: { width: 968, height: 864, part: { x: 0, width: 264 }, when: at(5, 44, 0) },
+  "list-phone": { width: 346, height: 856, when: at(5, 44, 0) },
   done: { width: 968, height: 560, part: thread, when: at(6, 9, 0), thread: TOLD },
   "done-phone": { width: 390, height: 640, part: phone, when: at(6, 9, 0), thread: TOLD },
 };

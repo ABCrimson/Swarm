@@ -1,6 +1,8 @@
 /* biome-ignore-all lint/style/noDescendingSpecificity: the rules are grouped by part, and a later part is a later layer */
 /* The front page and the docs pages. Colours, faces and manners are the app's own: src/styles/tokens.css under
    `:root[data-shell]`, and shell.css for the axis (72 px from the line), the column (680 px) and the margin.
+   What holds words is in rem, so the page grows with the size a reader has set, and with the text alone;
+   what belongs to a picture of the app or to the line is in px.
    scripts/build-site.ts brings the fonts from the Fontsource packages and writes the places of the marks. */
 
 @font-face {
@@ -60,8 +62,8 @@
     --amber: light-dark(oklch(0.51 0.105 65), oklch(0.8 0.12 75));
     --sans: "Hanken Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
     --mono: "IBM Plex Mono", ui-monospace, monospace;
-    --axis: 72px;
-    --col: 680px;
+    --axis: 4.5rem;
+    --col: 42.5rem;
     scrollbar-color: var(--spine) transparent;
   }
 
@@ -75,12 +77,18 @@
   html {
     background: var(--ground);
     color: var(--ink);
-    font: 400 17px / 28px var(--sans);
+    font: 400 100% / 1.5 var(--sans);
     font-synthesis: none;
     font-variant-numeric: tabular-nums;
     text-size-adjust: 100%;
     -webkit-text-size-adjust: 100%;
     -webkit-font-smoothing: antialiased;
+  }
+
+  /* The size of the words is the body's, so that a rem stays the size that the reader has set. */
+  body {
+    font-size: 1.0625rem;
+    line-height: 1.75rem;
   }
 
   @media (prefers-reduced-motion: no-preference) {
@@ -135,8 +143,8 @@
   .skip {
     position: fixed;
     z-index: 9;
-    inset: 8px auto auto 8px;
-    padding: 4px 12px;
+    inset: 0.5rem auto auto 0.5rem;
+    padding: 0.25rem 0.75rem;
     border-radius: 6px;
     background: var(--ink);
     color: var(--ground);
@@ -149,7 +157,7 @@
   .brand {
     display: inline-flex;
     align-items: center;
-    gap: 10px;
+    gap: 0.625rem;
     font-weight: 600;
     text-decoration: none;
   }
@@ -174,7 +182,7 @@
   }
 
   .m {
-    --at: 12px;
+    --at: 0.75rem;
     position: sticky;
     z-index: 3;
     inset-block: calc(20px + var(--n, 0) * 4px) calc(20px + var(--k, 0) * 4px);
@@ -189,7 +197,7 @@
     &::after {
       position: absolute;
       inset: 1px auto auto 0;
-      width: var(--long, 10px);
+      width: var(--long);
       height: var(--thick, 1px);
       background: var(--tone, var(--ink-2));
       content: "";
@@ -223,6 +231,10 @@
     --long: 13px;
   }
 
+  .m-step {
+    --long: 10px;
+  }
+
   .m-say {
     --long: 3px;
     --thick: 3px;
@@ -237,15 +249,15 @@
   .quiet {
     position: relative;
     color: var(--ink-3);
-    font-size: 13px;
-    line-height: 20px;
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
 
     &::before {
       position: absolute;
       z-index: 2;
-      inset: 4px auto auto calc(-1 * var(--axis));
+      inset: 0.25rem auto auto calc(-1 * var(--axis));
       width: 3px;
-      height: 12px;
+      height: 0.75rem;
       border-block: 1px solid var(--spine);
       background: var(--ground);
       content: "";
@@ -321,21 +333,25 @@
 @layer front {
   /* ── The front page ──────────────────────────────── */
   .front {
-    --wide: 1180px;
-    width: min(var(--wide), 100% - 48px);
+    --wide: 73.75rem;
+    width: min(var(--wide), 100% - 3rem);
     margin-inline: auto;
 
     > header {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
+      align-content: center;
       justify-content: space-between;
-      height: 88px;
-      font-size: 15px;
+      min-height: 5.5rem;
+      padding-block: 0.75rem;
+      font-size: 0.9375rem;
     }
 
     nav {
       display: flex;
-      gap: 28px;
+      flex-wrap: wrap;
+      gap: 0 1.75rem;
     }
 
     nav a {
@@ -349,18 +365,18 @@
 
     /* The sign stands over the line, and the word on the axis would be too far from it. */
     .brand {
-      font-size: 17px;
+      font-size: 1.0625rem;
     }
 
     main {
-      --from: 66px;
+      --from: 4.125rem;
       display: flex;
       flex-direction: column;
-      padding-top: 40px;
+      padding-top: 2.5rem;
     }
 
     h1 {
-      --size: clamp(34px, 1.2rem + 2.9vw, 54px);
+      --size: clamp(2.125rem, 1.275rem + 2.9vw, 3.375rem);
       max-width: 19em;
       margin-inline-start: var(--axis);
       font-size: var(--size);
@@ -369,18 +385,18 @@
     }
 
     h2 {
-      font-size: 26px;
+      font-size: 1.625rem;
       letter-spacing: -0.012em;
-      line-height: 34px;
+      line-height: 2.125rem;
     }
 
     h3 {
-      font-size: 17px;
-      line-height: 28px;
+      font-size: 1.0625rem;
+      line-height: 1.75rem;
     }
 
     .m-first {
-      --at: 24px;
+      --at: 1.5rem;
     }
   }
 
@@ -390,7 +406,7 @@
     position: relative;
     display: grid;
     grid-template-columns: var(--col) minmax(0, 1fr);
-    gap: 12px 56px;
+    gap: 0.75rem 3.5rem;
     margin-inline-start: var(--axis);
 
     > * {
@@ -404,18 +420,20 @@
     > .note {
       grid-area: 1 / 2 / span 3;
       align-self: start;
-      margin-top: 6px;
+      margin-top: 0.375rem;
       color: var(--ink-3);
-      font-size: 14px;
-      line-height: 22px;
+      font-size: 0.875rem;
+      line-height: 1.375rem;
     }
 
-    > time {
+    /* It ends at the axis, and grows away from the heading. */
+    > .time {
       position: absolute;
-      inset: 4px auto auto -44px;
+      inset: 0.25rem calc(100% + 0.875rem) auto auto;
       color: var(--ink-3);
-      font-size: 12px;
-      line-height: 28px;
+      font-size: 0.75rem;
+      line-height: 1.75rem;
+      white-space: nowrap;
     }
   }
 
@@ -426,7 +444,7 @@
     inset-inline-start: calc(-1 * var(--axis) + 3px);
     width: 3px;
     height: 3px;
-    margin-top: 13px;
+    margin-top: 0.8125rem;
     background: var(--spine);
     content: "";
   }
@@ -434,17 +452,17 @@
   .do {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 8px;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
 
     a {
-      padding: 7px 16px 8px;
+      padding: 0.4375rem 1rem 0.5rem;
       border-radius: 8px;
       background: var(--well);
       color: var(--ink);
-      font-size: 15px;
+      font-size: 0.9375rem;
       font-weight: 500;
-      line-height: 25px;
+      line-height: 1.5625rem;
       text-decoration: none;
 
       &:hover {
@@ -463,7 +481,7 @@
   }
 
   /* What is said of the list, where the picture has no list. */
-  @media (width < 640px) {
+  @media (width < 40rem) {
     .beside {
       display: none;
     }
@@ -471,132 +489,116 @@
 
   /* A picture of the app at its true size. The line is its left edge, as it is in the app. */
   .shot {
-    --margin: calc(var(--axis) + var(--col) + 56px);
-    position: relative;
-
-    picture {
-      display: block;
+    picture,
+    .paper {
       width: fit-content;
       max-width: 100%;
-      overflow: clip;
       border: 1px solid var(--rule);
       border-inline-start: 0;
       border-radius: 0 12px 12px 0;
     }
 
-    > :is(p, figcaption) {
+    picture {
+      display: block;
+      overflow: clip;
+    }
+
+    :is(p, figcaption) {
       max-width: var(--col);
-      margin: 12px 0 0 var(--axis);
+      margin: 0.75rem 0 0 var(--axis);
       color: var(--ink-3);
-      font-size: 14px;
-      line-height: 22px;
+      font-size: 0.875rem;
+      line-height: 1.375rem;
+    }
+
+    strong {
+      font-weight: 500;
+
+      &:not(.live) {
+        color: var(--ink-2);
+      }
     }
   }
 
-  /* What is said of one row of a picture stands level with it, in the margin; the list leaves its words more
-     room. Under the picture where there is no margin, as a list of its own. */
-  .shot-list > p strong {
-    font-weight: 500;
+  /* The picture that is printed: by day, whatever the screen shows, and asked for only when the page is
+     printed, because a lazy picture that is not displayed is not loaded. */
+  .paper {
+    display: none;
+  }
 
-    &:not(.live) {
-      color: var(--ink-2);
+  .shot-list {
+    --px: 1px;
+  }
+
+  /* What is said of one row of a picture stands level with it, in the margin: --row is the first one's way
+     from the picture's top, and each row of the grid is the way to the next, or more where the words need
+     more. --px is a pixel of the picture. Under the picture where there is no margin. */
+  @media (width >= 40rem) {
+    .shot-list {
+      display: grid;
+      grid-template-columns: max-content minmax(0, 27.5rem);
+      gap: 0 48px;
+      align-items: start;
+
+      .notes {
+        display: grid;
+        grid-template-rows:
+          minmax(calc(54 * var(--px)), auto) minmax(calc(108 * var(--px)), auto)
+          minmax(calc(76 * var(--px)), auto) minmax(calc(236 * var(--px)), auto)
+          minmax(calc(192 * var(--px)), auto);
+        padding-top: calc(77 * var(--px));
+      }
+
+      p {
+        margin: 0;
+        padding-bottom: 0.625rem;
+      }
     }
   }
 
-  @media (width >= 640px) {
-    .shot-list > p {
-      position: absolute;
-      inset: var(--row) auto auto calc(var(--axis) + 264px + 48px);
-      width: min(440px, 100% - var(--axis) - 264px - 48px);
-      margin: 0;
-    }
-
-    .shot-list > .row-asks {
-      --row: 77px;
-    }
-
-    .shot-list > .row-over {
-      --row: 171px;
-    }
-
-    .shot-list > .row-failed {
-      --row: 445px;
-    }
-
-    .shot-list > .row-limited {
-      --row: 477px;
-    }
-
-    .shot-list > .row-working {
-      --row: 553px;
-    }
-
-    .shot-list > .row-finished {
-      --row: 661px;
-    }
-
-    .shot-list > .row-told {
-      --row: 725px;
-    }
-
-    .shot-list > .row-silent {
-      --row: 993px;
+  @media (width < 40rem) {
+    .shot-list p + p {
+      margin-top: 0.375rem;
     }
   }
 
-  /* The phone's picture of the list ends above the thread that this note is about. */
-  @media (width < 640px) {
-    .shot-list > .row-told {
-      display: none;
+  @media (width >= 71.25rem) {
+    .shot:has(.notes):not(.shot-list) {
+      display: grid;
+      grid-template-columns: calc(var(--axis) + var(--col) + 3.5rem) minmax(0, 1fr);
+      align-items: start;
+
+      .notes {
+        display: grid;
+        grid-template-rows: var(--rows);
+        padding-top: var(--row);
+      }
+
+      p {
+        max-width: none;
+        margin: 0;
+        padding-bottom: 0.625rem;
+      }
     }
 
-    .shot-list > p + p {
-      margin-top: 6px;
-    }
-  }
-
-  @media (width >= 1140px) {
-    .shot:not(.shot-list) > p {
-      position: absolute;
-      inset: var(--row) 0 auto var(--margin);
-      max-width: none;
-      margin: 0;
-    }
-
-    .shot-new > p {
+    .shot-new {
       --row: 255px;
-
-      + p {
-        --row: 367px;
-      }
-
-      + p + p {
-        --row: 457px;
-      }
+      --rows: minmax(112px, auto) minmax(90px, auto);
     }
 
-    .shot-ask > p {
+    .shot-ask {
       --row: 449px;
-
-      + p {
-        --row: 546px;
-      }
+      --rows: minmax(97px, auto);
     }
 
-    .shot-work > p {
+    .shot-work {
       --row: 573px;
-
-      + p {
-        --row: 693px;
-      }
+      --rows: minmax(120px, auto);
     }
 
-    .shot-done > p {
+    .shot-done {
       --row: 148px;
-
-      + p {
-        --row: 446px;
-      }
+      --rows: minmax(298px, auto);
     }
   }
 
@@ -613,64 +615,64 @@
     }
 
     > .shot {
-      margin-top: 36px;
+      margin-top: 2.25rem;
     }
 
     > .lead {
-      margin-top: 24px;
+      margin-top: 1.5rem;
     }
 
     > .step {
-      margin-top: 112px;
+      margin-top: 7rem;
     }
 
     > .after-quiet {
-      margin-top: 44px;
+      margin-top: 2.75rem;
     }
 
     > .log {
-      margin-top: 56px;
+      margin-top: 3.5rem;
     }
 
     > .m:has(+ .shot) {
-      --gap: 36px;
-      --at: 24px;
+      --gap: 2.25rem;
+      --at: 1.5rem;
     }
 
     > .m:has(+ .step) {
-      --gap: 112px;
-      --at: 15px;
+      --gap: 7rem;
+      --at: 0.9375rem;
     }
 
     > .m:has(+ .after-quiet) {
-      --gap: 44px;
+      --gap: 2.75rem;
     }
 
     > .m:has(+ .log) {
-      --gap: 56px;
-      --at: 13px;
+      --gap: 3.5rem;
+      --at: 0.8125rem;
     }
 
     > .quiet {
-      margin: 76px 0 0 var(--axis);
+      margin: 4.75rem 0 0 var(--axis);
     }
   }
 
   .ways {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 32px;
-    margin-top: 28px;
+    gap: 2rem;
+    margin-top: 1.75rem;
 
     h3 + p {
       color: var(--ink-2);
     }
 
     .code {
-      margin-top: 10px;
+      margin-top: 0.625rem;
 
       + p {
-        margin-top: 10px;
+        margin-top: 0.625rem;
         color: var(--ink-2);
       }
     }
@@ -678,16 +680,16 @@
     ul {
       display: flex;
       flex-wrap: wrap;
-      gap: 4px 20px;
-      margin-block: 10px;
+      gap: 0.25rem 1.25rem;
+      margin-block: 0.625rem;
       padding: 0;
       list-style: none;
     }
 
     ul + p {
       color: var(--ink-3);
-      font-size: 14px;
-      line-height: 22px;
+      font-size: 0.875rem;
+      line-height: 1.375rem;
     }
   }
 
@@ -700,14 +702,14 @@
   /* The numbered events: a plain table on the page's ground. */
   .log {
     > p {
-      margin-bottom: 8px;
+      margin-bottom: 0.5rem;
     }
 
     caption {
-      padding-top: 12px;
+      padding-top: 0.75rem;
       color: var(--ink-3);
-      font-size: 14px;
-      line-height: 22px;
+      font-size: 0.875rem;
+      line-height: 1.375rem;
       text-align: start;
       text-wrap: pretty;
       caption-side: bottom;
@@ -719,11 +721,15 @@
     }
   }
 
+  .tablewrap {
+    overflow: auto;
+  }
+
   table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 14px;
-    line-height: 22px;
+    font-size: 0.875rem;
+    line-height: 1.375rem;
   }
 
   th {
@@ -734,7 +740,7 @@
   }
 
   :is(th, td) {
-    padding: 8px 20px 8px 0;
+    padding: 0.5rem 1.25rem 0.5rem 0;
     border-bottom: 1px solid var(--rule);
     vertical-align: top;
 
@@ -746,24 +752,24 @@
   .code {
     pre {
       overflow: auto;
-      padding: 14px 18px;
+      padding: 0.875rem 1.125rem;
       border-radius: 8px;
       background: var(--well);
-      font-size: 13px;
-      line-height: 22px;
+      font-size: 0.8125rem;
+      line-height: 1.375rem;
     }
   }
 
   #now {
-    scroll-margin-top: 24px;
+    scroll-margin-top: 1.5rem;
   }
 
   .pages {
-    scroll-margin-top: 24px;
-    margin: 120px 0 0 var(--axis);
+    scroll-margin-top: 1.5rem;
+    margin: 7.5rem 0 0 var(--axis);
 
     h2 {
-      margin-bottom: 16px;
+      margin-bottom: 1rem;
     }
 
     ul {
@@ -773,13 +779,13 @@
 
     a {
       display: grid;
-      grid-template-columns: 240px minmax(0, 1fr);
-      gap: 0 24px;
-      margin-inline: -12px;
-      padding: 9px 12px;
+      grid-template-columns: 15rem minmax(0, 1fr);
+      gap: 0 1.5rem;
+      margin-inline: -0.75rem;
+      padding: 0.5625rem 0.75rem;
       border-radius: 6px;
-      font-size: 15px;
-      line-height: 24px;
+      font-size: 0.9375rem;
+      line-height: 1.5rem;
       text-decoration: none;
 
       &:hover {
@@ -799,28 +805,28 @@
   .front > footer {
     display: grid;
     grid-template-columns: var(--col) auto;
-    gap: 8px 56px;
-    margin: 96px 0 0 var(--axis);
-    padding-block: 0 56px;
+    gap: 0.5rem 3.5rem;
+    margin: 6rem 0 0 var(--axis);
+    padding-block: 0 3.5rem;
     color: var(--ink-3);
-    font-size: 14px;
-    line-height: 22px;
+    font-size: 0.875rem;
+    line-height: 1.375rem;
 
     nav {
-      gap: 20px;
+      gap: 0 1.25rem;
     }
   }
 }
 
 @layer narrow {
   /* ── Narrower ────────────────────────────────────── */
-  @media (640px <= width < 1140px) {
+  @media (40rem <= width < 71.25rem) {
     .shot-hero picture {
-      padding-inline-start: 32px;
+      padding-inline-start: 2rem;
     }
   }
 
-  @media (width < 1140px) {
+  @media (width < 71.25rem) {
     .turn {
       grid-template-columns: minmax(0, var(--col));
 
@@ -835,74 +841,74 @@
     }
 
     .pages a {
-      grid-template-columns: 200px minmax(0, 1fr);
+      grid-template-columns: 12.5rem minmax(0, 1fr);
     }
   }
 
   /* On a phone the page has the measures of the app at that width: the line at the window's edge, the
      axis 24 px from it, and the time over the request. */
-  @media (width < 640px) {
+  @media (width < 40rem) {
     :root {
       --axis: 24px;
     }
 
-    html {
-      font-size: 16px;
-      line-height: 26px;
+    body {
+      font-size: 1rem;
+      line-height: 1.625rem;
     }
 
     .front {
       width: auto;
-      margin-inline: 4px 0;
+      margin-inline: 0.25rem 0;
 
       > header {
-        height: 64px;
-        padding-inline: 8px 16px;
+        min-height: 4rem;
+        padding-inline: 0.5rem 1rem;
       }
 
       nav {
-        gap: 18px;
+        gap: 0 1.125rem;
       }
 
       main {
-        --from: 40px;
-        padding-top: 16px;
+        --from: 2.5rem;
+        padding-top: 1rem;
       }
 
       h1 {
-        margin-inline-end: 16px;
+        margin-inline-end: 1rem;
       }
 
       h2 {
-        font-size: 23px;
-        line-height: 30px;
+        font-size: 1.4375rem;
+        line-height: 1.875rem;
       }
 
       .m-first {
-        --at: 20px;
+        --at: 1.25rem;
       }
     }
 
     .log :is(th, td):not(:last-child) {
-      padding-inline-end: 10px;
+      padding-inline-end: 0.625rem;
     }
 
     .turn {
-      margin-inline-end: 16px;
+      margin-inline-end: 1rem;
 
-      > time {
+      > .time {
         position: static;
-        margin-bottom: -10px;
-        line-height: 20px;
+        margin-bottom: -0.625rem;
+        line-height: 1.25rem;
       }
     }
 
-    .front main > .m:has(+ .step > time) {
-      --at: 36px;
+    .front main > .m:has(+ .step > .time) {
+      --at: 2.25rem;
     }
 
-    .shot > :is(p, figcaption) {
-      margin-inline-end: 16px;
+    .shot :is(p, figcaption) {
+      margin-inline-end: 1rem;
     }
 
     .shot picture {
@@ -914,13 +920,27 @@
       padding: 0;
     }
 
-    /* A card in a picture comes closer to the line than a mark is wide. */
-    .m {
+    /* In a picture the app's cards begin 12 px from the line. The marks, which stand over the pictures once
+       they are pressed together, end before that. */
+    .front .m {
+      width: 9px;
       background: none;
     }
 
+    .front :is(.m-you, .m-ask, .m-now) {
+      --long: 8px;
+    }
+
+    .front .m-shot {
+      --long: 6px;
+    }
+
+    .front .m-step {
+      --long: 5px;
+    }
+
     .pages {
-      margin-inline-end: 16px;
+      margin-inline-end: 1rem;
 
       a {
         grid-template-columns: minmax(0, 1fr);
@@ -928,16 +948,12 @@
     }
 
     .front > footer {
-      margin-inline-end: 16px;
-
-      nav {
-        flex-wrap: wrap;
-      }
+      margin-inline-end: 1rem;
     }
   }
 
   /* The names of threads wrap, and a path breaks where it has to. */
-  @media (width < 380px) {
+  @media (width < 23.75rem) {
     .log td {
       white-space: normal;
 
@@ -953,44 +969,44 @@
      The window of the app: the list on the left, the line, the page on the axis, its contents in the
      margin. No bar at the top. */
   .doc {
-    --toc: 240px;
+    --toc: 15rem;
     display: grid;
-    grid-template: 48px minmax(0, 1fr) / 264px minmax(0, 1fr);
-    font-size: 16px;
-    line-height: 26px;
+    grid-template: 3rem minmax(0, 1fr) / 16.5rem minmax(0, 1fr);
+    font-size: 1rem;
+    line-height: 1.625rem;
 
     main {
-      --from: 21px;
+      --from: 1.3125rem;
       position: relative;
       grid-area: 1 / 2 / span 2;
-      margin: 48px 0 0 4px;
-      padding-inline: var(--axis) 24px;
+      margin: 3rem 0 0 0.25rem;
+      padding-inline: var(--axis) 1.5rem;
     }
 
     article {
       max-width: var(--col);
-      padding-bottom: 72px;
+      padding-bottom: 4.5rem;
 
       > * + :is(p, ul, ol, .tablewrap, .code, .note, hr) {
-        margin-top: 16px;
+        margin-top: 1rem;
       }
 
       > .dek {
-        margin-top: 12px;
+        margin-top: 0.75rem;
         color: var(--ink-2);
-        font-size: 18px;
-        line-height: 28px;
+        font-size: 1.125rem;
+        line-height: 1.75rem;
       }
     }
 
     .m {
       /* The space above a heading, and half its line. */
-      --at: calc(64px + 14px);
+      --at: calc(4rem + 0.875rem);
       margin-inline-start: calc(-1 * var(--axis));
     }
 
     .m-first {
-      --at: 20px;
+      --at: 1.25rem;
     }
 
     /* A small mark for each thing between two headings goes with its row, and does not wait. */
@@ -999,9 +1015,9 @@
     .heading:has(h3)::before {
       position: absolute;
       inset-inline-start: 0;
-      width: 6px;
+      width: 0.375rem;
       height: 1px;
-      margin-top: 13px;
+      margin-top: 0.8125rem;
       background: var(--spine);
       content: "";
     }
@@ -1009,65 +1025,65 @@
     article > p::before {
       width: 3px;
       height: 3px;
-      margin: 12px 0 0 3px;
+      margin: 0.75rem 0 0 3px;
     }
 
     article > .tablewrap::before {
-      width: 13px;
+      width: 0.8125rem;
     }
 
     .heading:has(h3)::before {
-      width: 10px;
+      width: 0.625rem;
       background: var(--ink-2);
     }
 
     h1 {
-      font-size: 34px;
+      font-size: 2.125rem;
       letter-spacing: -0.018em;
-      line-height: 42px;
+      line-height: 2.625rem;
     }
 
     h2 {
-      font-size: 22px;
+      font-size: 1.375rem;
       letter-spacing: -0.01em;
-      line-height: 32px;
+      line-height: 2rem;
     }
 
     h3 {
-      font-size: 17px;
-      line-height: 26px;
+      font-size: 1.0625rem;
+      line-height: 1.625rem;
     }
 
     h4 {
-      margin-top: 24px;
-      font-size: 16px;
+      margin-top: 1.5rem;
+      font-size: 1rem;
       font-weight: 500;
-      line-height: 26px;
+      line-height: 1.625rem;
     }
 
     .heading {
       display: flex;
       align-items: baseline;
-      gap: 8px;
-      margin-top: 64px;
+      gap: 0.5rem;
+      margin-top: 4rem;
 
       &:has(h3) {
-        margin-top: 40px;
+        margin-top: 2.5rem;
       }
 
       + :is(p, ul, ol, .note, .tablewrap, .code) {
-        margin-top: 10px;
+        margin-top: 0.625rem;
       }
 
       + .heading {
-        margin-top: 24px;
+        margin-top: 1.5rem;
       }
     }
 
     :is(h1, h2, h3, h4) {
       min-width: 0;
       overflow-wrap: anywhere;
-      scroll-margin-top: 32px;
+      scroll-margin-top: 2rem;
     }
 
     .anchor {
@@ -1083,18 +1099,18 @@
 
     ul,
     ol {
-      padding-inline-start: 18px;
+      padding-inline-start: 1.125rem;
     }
 
     li {
-      padding-inline-start: 4px;
+      padding-inline-start: 0.25rem;
 
       &::marker {
         color: var(--ink-3);
       }
 
       > :where(p, ul, ol, .code) {
-        margin-top: 10px;
+        margin-top: 0.625rem;
       }
 
       > p:first-child {
@@ -1102,7 +1118,7 @@
       }
 
       + li {
-        margin-top: 10px;
+        margin-top: 0.625rem;
       }
     }
 
@@ -1115,7 +1131,7 @@
     }
 
     :not(pre) > code {
-      padding: 1px 4px;
+      padding: 1px 0.25rem;
       border-radius: 4px;
       background: var(--well);
       font-size: 0.86em;
@@ -1129,24 +1145,20 @@
       white-space: nowrap;
     }
 
-    .tablewrap {
-      overflow: auto;
-    }
-
     hr {
       display: none;
     }
 
     /* An aside of the text. Its kind, where it has one, is a word and not a colour. */
     .note {
-      padding: 14px 18px;
+      padding: 0.875rem 1.125rem;
       border-radius: 8px;
       background: var(--well);
-      font-size: 15px;
-      line-height: 24px;
+      font-size: 0.9375rem;
+      line-height: 1.5rem;
 
       > * + * {
-        margin-top: 10px;
+        margin-top: 0.625rem;
       }
 
       :not(pre) > code {
@@ -1168,12 +1180,12 @@
     }
 
     button {
-      padding: 6px 14px;
+      padding: 0.375rem 0.875rem;
       border: 0;
       border-radius: 6px;
       background: var(--well);
       color: var(--ink);
-      font: 500 14px / 20px var(--sans);
+      font: 500 0.875rem / 1.25rem var(--sans);
       cursor: pointer;
 
       &:hover {
@@ -1189,17 +1201,17 @@
   }
 
   .rail {
-    font-size: 14px;
-    line-height: 20px;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
 
     h2 {
-      margin-top: 16px;
-      padding: 0 12px;
+      margin-top: 1rem;
+      padding: 0 0.75rem;
       color: var(--ink-3);
-      font-size: 13px;
+      font-size: 0.8125rem;
       font-weight: 400;
       letter-spacing: 0;
-      line-height: 28px;
+      line-height: 1.75rem;
 
       &:first-child {
         margin-top: 0;
@@ -1207,7 +1219,7 @@
     }
 
     ul {
-      padding: 0 4px;
+      padding: 0 0.25rem;
       list-style: none;
     }
 
@@ -1219,7 +1231,7 @@
 
     a {
       display: block;
-      padding: 6px 8px;
+      padding: 0.375rem 0.5rem;
       border-radius: 6px;
       color: var(--ink-2);
       text-decoration: none;
@@ -1242,9 +1254,9 @@
 
   /* What is on the page: under its first words, or in the margin where there is one. */
   .toc {
-    margin-top: 24px;
-    font-size: 14px;
-    line-height: 20px;
+    margin-top: 1.5rem;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
 
     summary {
       width: fit-content;
@@ -1267,7 +1279,7 @@
 
     a {
       display: block;
-      padding-block: 5px;
+      padding-block: 0.3125rem;
       color: var(--ink-2);
       text-decoration: none;
 
@@ -1278,7 +1290,7 @@
 
     li > * + ol {
       margin-top: 0;
-      padding-inline-start: 14px;
+      padding-inline-start: 0.875rem;
 
       a {
         color: var(--ink-3);
@@ -1295,28 +1307,29 @@
     }
 
     details > ol {
-      margin-top: 6px;
+      margin-top: 0.375rem;
     }
 
     + * {
-      margin-top: 24px;
+      margin-top: 1.5rem;
     }
   }
 
   .doc-foot {
-    margin-top: 80px;
+    margin-top: 5rem;
     color: var(--ink-3);
-    font-size: 14px;
-    line-height: 22px;
+    font-size: 0.875rem;
+    line-height: 1.375rem;
 
     .pager {
       display: flex;
+      flex-wrap: wrap;
       justify-content: space-between;
-      gap: 24px;
-      margin-bottom: 32px;
+      gap: 1.5rem;
+      margin-bottom: 2rem;
       color: var(--ink);
-      font-size: 16px;
-      line-height: 26px;
+      font-size: 1rem;
+      line-height: 1.625rem;
 
       a {
         text-decoration: none;
@@ -1334,22 +1347,22 @@
       .dir {
         display: block;
         color: var(--ink-3);
-        font-size: 13px;
-        line-height: 20px;
+        font-size: 0.8125rem;
+        line-height: 1.25rem;
       }
     }
   }
 
-  @media (width >= 900px) {
+  @media (width >= 56.25rem) {
     .head {
       position: sticky;
       z-index: 4;
       inset-block-start: 0;
-      padding-inline: 12px;
+      padding-inline: 0.75rem;
       background: var(--ground);
 
       .brand {
-        font-size: 15px;
+        font-size: 0.9375rem;
       }
 
       button {
@@ -1361,13 +1374,13 @@
     .rail {
       position: sticky;
       grid-area: 2 / 1;
-      inset: 48px auto auto;
+      inset: 3rem auto auto;
       display: block;
       align-self: start;
-      width: 264px;
-      height: calc(100dvh - 48px);
+      width: 16.5rem;
+      height: calc(100dvh - 3rem);
       max-height: none;
-      padding: 12px 0 24px;
+      padding: 0.75rem 0 1.5rem;
       border: 0;
       overflow: auto;
       background: none;
@@ -1380,9 +1393,9 @@
   }
 
   /* The margin. A closed `details` shows what it holds there, and needs no press. */
-  @media (width >= 1280px) {
+  @media (width >= 80rem) {
     .doc article {
-      max-width: min(var(--col), 100% - var(--toc) - 56px);
+      max-width: min(var(--col), 100% - var(--toc) - 3.5rem);
     }
 
     .toc {
@@ -1390,17 +1403,17 @@
       inset-block: 0;
       inset-inline-start: calc(
         var(--axis) +
-        min(var(--col), 100% - var(--axis) - 24px - var(--toc) - 56px) +
-        56px
+        min(var(--col), 100% - var(--axis) - 1.5rem - var(--toc) - 3.5rem) +
+        3.5rem
       );
       width: var(--toc);
       margin: 0;
-      font-size: 13px;
+      font-size: 0.8125rem;
 
       details {
         position: sticky;
-        inset-block-start: 48px;
-        max-height: calc(100dvh - 96px);
+        inset-block-start: 3rem;
+        max-height: calc(100dvh - 6rem);
         overflow: auto;
         scrollbar-width: thin;
       }
@@ -1431,27 +1444,28 @@
     }
   }
 
-  @media (width < 900px) {
+  @media (width < 56.25rem) {
     .doc {
       display: block;
 
       main {
-        margin-top: 24px;
-        padding-inline-end: 16px;
+        margin-top: 1.5rem;
+        padding-inline-end: 1rem;
       }
     }
 
     .head {
-      height: 56px;
-      padding-inline: 16px;
+      flex-wrap: wrap;
+      min-height: 3.5rem;
+      padding-inline: 1rem;
     }
 
     .rail {
       position: fixed;
-      inset: 56px 8px auto;
+      inset: 3.5rem 0.5rem auto;
       width: auto;
-      max-height: calc(100dvh - 72px);
-      padding: 12px 4px;
+      max-height: calc(100dvh - 4.5rem);
+      padding: 0.75rem 0.25rem;
       border: 0;
       border-radius: 12px;
       overflow: auto;
@@ -1462,7 +1476,7 @@
         0 1px 4px -1px oklch(0.2 0.02 230 / 0.14);
 
       a {
-        padding-block: 11px;
+        padding-block: 0.6875rem;
 
         &[aria-current] {
           background: var(--well);
@@ -1471,35 +1485,35 @@
     }
 
     .toc a {
-      padding-block: 9px;
+      padding-block: 0.5625rem;
     }
 
     .to-all {
-      margin-top: 24px;
+      margin-top: 1.5rem;
     }
   }
 
-  @media (width < 640px) {
+  @media (width < 40rem) {
     .doc {
       h1 {
-        font-size: 29px;
-        line-height: 36px;
+        font-size: 1.8125rem;
+        line-height: 2.25rem;
       }
 
       /* Three columns of sentences need more than a phone: the table scrolls. */
       table:has(th:nth-child(3)) {
-        width: 680px;
+        width: 42.5rem;
       }
 
       .note {
-        padding-inline: 14px;
+        padding-inline: 0.875rem;
       }
     }
   }
 }
 
 @layer print {
-  /* Paper: the text alone, in black on white, with code that does not run off the sheet. */
+  /* Paper: the text and the pictures, in black on white, with nothing cut by the edge of a sheet. */
   @media print {
     :root {
       color-scheme: light;
@@ -1514,6 +1528,10 @@
     .pager,
     .anchor,
     .doc-foot,
+    .front nav,
+    .shot picture,
+    .of-line,
+    .quiet::before,
     .thread::before,
     .turn > p::before,
     .doc article ::before {
@@ -1533,10 +1551,69 @@
       }
     }
 
+    /* A picture is as high as a sheet has room for beside its words, and the rows of its notes with it. */
+    .shot .paper {
+      display: block;
+      width: auto;
+      max-width: calc(100% - var(--axis));
+      max-height: 7.5in;
+      margin-inline-start: var(--axis);
+      border-inline-start: 1px solid var(--rule);
+      border-radius: 6px;
+    }
+
+    .shot-list {
+      --px: calc(7.5in / 864);
+    }
+
+    .do {
+      gap: 1.5rem;
+
+      a:nth-child(n) {
+        padding: 0;
+        background: none;
+        color: var(--ink);
+        text-decoration: underline;
+      }
+    }
+
+    /* Over its heading: Chromium leaves out of a sheet what stands in the gutter. */
+    .turn > .time {
+      position: static;
+      margin-bottom: -0.625rem;
+    }
+
+    .front main {
+      > .step {
+        margin-top: 4rem;
+      }
+
+      > .after-quiet {
+        margin-top: 1rem;
+      }
+
+      > .quiet {
+        margin-top: 3rem;
+      }
+
+      > .log {
+        margin-bottom: 1.5rem;
+      }
+    }
+
+    .pages,
+    .front > footer {
+      margin-top: 4rem;
+      padding-bottom: 0;
+    }
+
     h1,
     h2,
     h3,
-    h4 {
+    h4,
+    .time,
+    .quiet,
+    .step:has(+ .m + .shot) {
       break-after: avoid;
     }
 
@@ -1551,7 +1628,10 @@
     }
 
     tr,
-    figure {
+    figure,
+    .step:has(+ .m + .shot),
+    .ways > div,
+    .pages li {
       break-inside: avoid;
     }
   }

@@ -709,7 +709,7 @@ function renderPage(
 }
 
 /** A stroke on the page's line. The headings say the same, so it is not read out. */
-const mark = (kind: string): string => `<i class="m m-${kind}" aria-hidden="true"></i>`;
+const mark = (kind: string): string => `<span class="m m-${kind}" aria-hidden="true"></span>`;
 
 /**
  * Puts a mark before each h2: a stroke of 6 to 18 px, as long as its section
@@ -732,7 +732,7 @@ function markSections(body: string): string {
  * it, for the page with the most.
  */
 function markPlaces(pages: readonly string[]): string {
-  const most = Math.max(...pages.map((html) => html.match(/<i class="m\b/g)?.length ?? 0));
+  const most = Math.max(...pages.map((html) => html.match(/<span class="m\b/g)?.length ?? 0));
   return Array.from(
     { length: most },
     (_, i) =>
