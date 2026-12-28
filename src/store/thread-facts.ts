@@ -281,19 +281,23 @@ function kept(all: ReadonlyMap<string, unknown>): ReadonlyMap<string, unknown> {
   return new Map(byAge.slice(0, MOST_ROWS).map(({ id, row }) => [id, row]));
 }
 
-/** What this window keeps for the next one, as far as it knows; null when that is nothing. */
-let keptHere: readonly Act[] | null = null;
+/** Stands behind what a window keeps, for JSON to pass over, while the server may have it from another one. */
+const SENT = " ";
+/** What this window keeps for the next one, as far as it knows, and as which text; null when that is nothing. */
+let keptHere: { readonly acts: readonly Act[]; readonly text: string } | null = null;
 /**
  * Without Web Locks no window can tell that another one still lives, and saves what that one keeps
  * too. This one sees by it that its acts may be on the server, and that somebody was told.
  */
 function noteTaken(): void {
-  if (keptHere === null || tellsWindows() || pageRead(UNSAVED + PAGE_ID) !== null) return;
-  for (const act of keptHere) {
-    act.back ??= beforeIt(act);
-    act.isTaken = true;
-  }
-  keptHere = null;
+  if (keptHere === null || tellsWindows()) return;
+  const { acts, text: before } = keptHere;
+  const text = pageRead(UNSAVED + PAGE_ID);
+  if (text === before) return;
+  for (const act of acts) act.back ??= beforeIt(act);
+  keptHere = text === null ? null : { acts, text };
+  if (text !== null) return;
+  for (const act of acts) act.isTaken = true;
   useThreadFacts.setState({ gaveWay: new Map() });
 }
 
@@ -307,11 +311,9 @@ function remember(): void {
     gaveWay: [...gaveWay],
   };
   const isNothing = kept.acts.length === 0 && kept.gaveWay.length === 0;
-  pageWrite(
-    UNSAVED + PAGE_ID,
-    isNothing ? null : JSON.stringify(kept, (_, value: unknown) => value ?? null),
-  );
-  keptHere = isNothing || !pageStoreTakes() ? null : queue;
+  const text = isNothing ? null : JSON.stringify(kept, (_, value: unknown) => value ?? null);
+  pageWrite(UNSAVED + PAGE_ID, text);
+  keptHere = text === null || !pageStoreTakes() ? null : { acts: queue, text };
   useThreadFacts.setState({ keeps: pageStoreTakes() });
 }
 
@@ -341,13 +343,21 @@ async function leftHere() {
     if (!(await pageLives(key.slice(UNSAVED.length)))) texts.set(key, pageRead(key) ?? "");
   }
   const kept = [...texts.values()].map(keptIn);
+  /** Leaves what a window that lives after all has kept there since. */
+  const change = (to: (text: string) => string | null): void => {
+    for (const [key, text] of texts) {
+      if (pageRead(key)?.trimEnd() === text.trimEnd()) pageWrite(key, to(text));
+    }
+  };
   return {
     acts: kept.flatMap(({ acts }): readonly Act[] => acts),
     gaveWay: kept.flatMap(({ gaveWay }) => gaveWay),
-    /** It is saved, but for what a window that lives after all has kept there since. */
-    clear(): void {
-      for (const [key, text] of texts) if (pageRead(key) === text) pageWrite(key, null);
-    },
+    /** The server may have it from now on. */
+    send: () => change((text) => text.trimEnd() + SENT),
+    /** The server did not take it. */
+    keep: () => change((text) => text),
+    /** It is saved. */
+    clear: () => change(() => null),
   };
 }
 
@@ -407,12 +417,18 @@ async function save(): Promise<void> {
       const backsBefore = acts.map(({ back }) => back);
       for (const [act, back] of backs) act.back = back;
       failed = (isUnknown) => {
-        if (!isUnknown) for (const [i, act] of acts.entries()) act.back = backsBefore[i];
+        if (!isUnknown) {
+          for (const [i, act] of acts.entries()) act.back = backsBefore[i];
+          left.keep();
+        }
         show(all, began);
       };
       wrote = [...next].some(([id, row]) => row !== all.get(id));
       const rest = wrote ? kept(next) : all;
-      if (wrote) await writeConfig(KEY, Object.fromEntries(rest));
+      if (wrote) {
+        left.send();
+        await writeConfig(KEY, Object.fromEntries(rest));
+      }
       left.clear();
       queue = [...waits, ...queue.filter((act) => !found.includes(act))];
       if (told.size + left.gaveWay.length > 0) {

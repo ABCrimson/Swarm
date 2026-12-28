@@ -507,7 +507,9 @@ that was done twice cannot.
   by: what the press changed, what the window showed before it, the row that the window knew, and the time. A window
   that is closed while the server is away saves nothing more, so the next window that reads the facts does it, and tells
   what that one could not. Only where the storage takes nothing does a change last as long as its window, and the list
-  says that.
+  says that. Over plain http there are no Web Locks, and no window can tell whether another one still lives. There it
+  saves what each of them keeps, and marks that before it sends it: the window whose act it is sees by the mark that an
+  undo has something to take back.
 - **Pinned, settled and snoozed are one kind of act, and a name is another.** A row says when the last act of each kind
   was done and in which browser (`placedAt` and `placedBy`, `namedAt` and `namedBy`; a browser names itself once, under
   `swarm.browser`), and in `placedAs` what it did. `placedOver` and `namedOver` say the same of the last act from

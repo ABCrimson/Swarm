@@ -822,6 +822,16 @@ describe("what a window changed that was closed while the server was away", () =
     expect(now().facts.get(A)?.pinned).toBe(false);
   });
 
+  it("leaves nothing to send once it is undone, also where the storage takes nothing", async () => {
+    const { update } = await openWindow();
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Full", "QuotaExceededError");
+    });
+    update(A, { pinned: true })();
+    await written();
+    expect(writeConfig).not.toHaveBeenCalled();
+  });
+
   it("is told apart where the storage takes nothing", async () => {
     const { now, update } = await openWindow();
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {

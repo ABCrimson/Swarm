@@ -302,28 +302,30 @@ async function world(hasLocks: boolean) {
   const arrive = (plan: Plan): void => {
     ({ row, history } = plan);
   };
-  /** What each thing was laid over, now that the server has it or may have it. */
-  const noteSent = ({ acts, seen }: Page, { over, from }: Plan): void => {
+  /** What each thing was laid over, now that the server has it or may have it. A window from which it was taken knows only what it showed. */
+  const noteSent = ({ acts, seen }: Page, plan: Plan): void => {
+    const { over, from, others } = plan;
     for (const act of acts) {
       if (over.has(act)) Object.assign(act, { sent: true, gives: over.get(act) });
     }
     for (const move of seen) {
       if (from.has(move)) Object.assign(move, { sent: true, gives: from.get(move) });
     }
+    for (const other of others) {
+      for (const one of [...other.acts, ...other.seen]) {
+        if (![...plan.acts, ...plan.seen].includes(one)) continue;
+        Object.assign(one, { sent: true, gives: one.gives ?? one.before });
+      }
+    }
   };
   const finish = (page: Page, plan: Plan): void => {
     noteSent(page, plan);
-    for (const act of plan.gaveWay) act.gives = null;
+    for (const act of page.acts) if (plan.gaveWay.has(act)) act.gives = null;
     page.acts = page.acts.filter((act) => !plan.acts.includes(act));
     page.seen = page.seen.filter((move) => !plan.seen.includes(move));
     page.browser.left = page.browser.left.filter((one) => !plan.left.includes(one));
     for (const other of plan.others) {
-      for (const act of other.acts) {
-        Object.assign(act, { sent: true, gives: act.gives ?? act.before, isTaken: true });
-      }
-      for (const move of other.seen) {
-        Object.assign(move, { sent: true, gives: move.gives ?? move.before });
-      }
+      for (const act of other.acts) if (plan.acts.includes(act)) act.isTaken = true;
       other.untold = null;
     }
     Object.assign(page, { row: plan.row, history: plan.history.length, untold: plan.untold });
@@ -930,8 +932,8 @@ it(
 
 describe("an act on the list", () => {
   /** What the server holds after `ops`, and what was told of it. */
-  const play = async (ops: readonly Op[]) => {
-    const { step, look, said, row } = await world(true);
+  const play = async (ops: readonly Op[], hasLocks = true) => {
+    const { step, look, said, row } = await world(hasLocks);
     for (const op of ops) {
       await step(op);
       await look();
@@ -1087,6 +1089,82 @@ describe("an act on the list", () => {
       expect(await play([...ops, ["pass", 1000]])).toMatchObject({ ...stands, said });
     },
   );
+
+  it.each([
+    ["at once, where its reply was lost", ["lost after"], [], []],
+    ["at once, where the write was lost", ["lost before"], [], []],
+    ["later, where its reply was lost", ["lost after"], [["pass", 1000]], []],
+    ["at once, while the reply is on its way", ["slow"], [], [[1, "release"]]],
+  ] as const)(
+    "that another window sent without Web Locks can be undone %s",
+    async (_, [fate], before, after) => {
+      const sent: Op[] = [
+        [0, "pin"],
+        [1, fate],
+        [1, "read"],
+      ];
+      const undone: Op[] = [...before, [0, "undo", 0], ...after, ["pass", 1000]];
+      expect(await play([...sent, ...undone], false)).toMatchObject({ pinned: false, said: [] });
+      expect(Reflect.get(Object(server), THREAD)).toMatchObject({ pinned: false });
+    },
+  );
+
+  it("is told once, where the window it was taken from without Web Locks keeps it and is closed", async () => {
+    const ops: Op[] = [
+      [0, "cut"],
+      [0, "pin"],
+      ["pass", 1000],
+      [2, "settle"],
+      ["pass", 6000],
+      [1, "read"],
+      [0, "name it Tides"],
+      [0, "close"],
+      [1, "read"],
+    ];
+    expect(await play(ops, false)).toMatchObject({ title: "Tides", said: ["Settled"] });
+  });
+
+  it("leaves nothing to undo once it gave way, where another window without Web Locks lost it first", async () => {
+    const ops: Op[] = [
+      [0, "cut"],
+      [0, "pin"],
+      ["pass", 1000],
+      [2, "pin"],
+      ["pass", 6000],
+      [1, "lost before"],
+      [1, "name it Tides"],
+      ["pass", 1000],
+      [0, "join"],
+      [0, "undo", 0],
+      ["pass", 1000],
+    ];
+    expect(await play(ops, false)).toMatchObject({ pinned: true, title: "Tides", said: [] });
+  });
+
+  it("leaves nothing to send once it is undone, where the server refused it from another window", async () => {
+    const refused: Op[] = [
+      [0, "pin"],
+      [1, "refused"],
+      [1, "read"],
+      [0, "undo", 0],
+      ["pass", 1000],
+    ];
+    await play(refused, false);
+    expect(server).toBeNull();
+  });
+
+  it("is kept where it is done while another window saves without Web Locks what was kept before", async () => {
+    const ops: Op[] = [
+      [0, "pin"],
+      [1, "slow"],
+      [1, "read"],
+      [0, "name it Tides"],
+      [0, "close"],
+      [1, "release"],
+      [1, "read"],
+    ];
+    expect(await play(ops, false)).toMatchObject({ pinned: true, title: "Tides" });
+  });
 
   it("stands where another window acted while the clock was ahead", async () => {
     const ops: Op[] = [
