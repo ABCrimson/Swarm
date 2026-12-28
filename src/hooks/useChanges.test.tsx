@@ -1,4 +1,5 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, render, renderHook } from "@testing-library/react";
+import { Activity } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChanges } from "#hooks/useChanges";
 import { ShipCommandError } from "#lib/tauri";
@@ -135,6 +136,12 @@ const read = async (seal: string, paths: readonly string[], over: Partial<Live> 
   order.length = 0;
   return hook;
 };
+
+/** Who shows the changes, in a frame that may be hidden. */
+function Tab({ tell }: { readonly tell: (changes: ReturnType<typeof useChanges>) => void }) {
+  tell(useChanges(thread(), QUIET));
+  return null;
+}
 
 const leave = () => act(async () => void window.dispatchEvent(new Event("blur")));
 const comeBack = () => act(async () => void window.dispatchEvent(new Event("focus")));
@@ -321,6 +328,45 @@ describe("is current", () => {
     expect(order).toEqual(["preflight"]);
     await answer("preflight", sealed("s2"));
     expect(result.current.isCurrent).toBe(true);
+  });
+
+  it.each([
+    ["somebody left the window", leave, comeBack],
+    ["the server was away", () => link(false), () => link(true)],
+    ["nothing happened that this window hears of", async () => {}, async () => {}],
+  ])("not by what was read before the classic view hid it, while %s", async (_, go, back) => {
+    let changes: ReturnType<typeof useChanges> | undefined;
+    const tell = (next: ReturnType<typeof useChanges>) => {
+      changes = next;
+    };
+    const frame = (mode: "visible" | "hidden") => (
+      <Activity mode={mode}>
+        <Tab tell={tell} />
+      </Activity>
+    );
+    const { rerender } = render(frame("visible"));
+    await answer("preflight", sealed("s1"));
+    await answer("changes", listOf());
+    expect(changes?.isCurrent).toBe(true);
+    order.length = 0;
+    await act(async () => rerender(frame("hidden")));
+    await go();
+    await back();
+    expect(order).toEqual([]);
+    await act(async () => rerender(frame("visible")));
+    expect(changes?.isCurrent).toBe(false);
+    expect(order).toEqual(["preflight"]);
+    await answer("preflight", sealed("s2"));
+    expect(changes?.isCurrent).toBe(true);
+    await answer("changes", listOf());
+    // Shown again in a window that nobody has come back to.
+    await act(async () => rerender(frame("hidden")));
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    await act(async () => rerender(frame("visible")));
+    expect(changes?.isCurrent).toBe(false);
+    order.length = 0;
+    await comeBack();
+    expect(order).toEqual(["preflight"]);
   });
 
   it("not while the last reading of it failed", async () => {

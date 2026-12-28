@@ -389,11 +389,25 @@ function readerOf(thread: string, now: Now, send: (said: Said) => void): Reader 
 }
 
 /**
- * The number of the watch that this window keeps, which ends when somebody leaves it and when the
- * server goes, and is another one when both are there again. Null in between.
+ * The number of the watch that this window keeps, which ends when somebody leaves it, when the server
+ * goes and when the classic view hides the threads, and is another one when all are there again. Null
+ * while the window or the server is away.
  */
 function useWatch(): number | null {
   const [isHere, setHere] = useState(() => document.hasFocus());
+  const [shown, showAgain] = useReducer((times: number) => times + 1, 0);
+  const wasHidden = useRef(false);
+  // Before it is drawn: a hidden frame runs no effects, so it heard neither of the two go.
+  useLayoutEffect(() => {
+    if (wasHidden.current) {
+      setHere(document.hasFocus());
+      showAgain();
+    }
+    wasHidden.current = false;
+    return () => {
+      wasHidden.current = true;
+    };
+  }, []);
   useEffect(() => {
     const listeners = new AbortController();
     const { signal } = listeners;
@@ -403,15 +417,17 @@ function useWatch(): number | null {
   }, []);
   const isUp = useLink(({ up }) => up);
   const isKept = isHere && isUp;
-  const [last, setLast] = useState({ number: 0, isKept });
-  if (last.isKept !== isKept) setLast({ number: last.number + 1, isKept });
+  const [last, setLast] = useState({ number: 0, isKept, shown });
+  if (last.isKept !== isKept || last.shown !== shown) {
+    setLast({ number: last.number + 1, isKept, shown });
+  }
   return isKept ? last.number : null;
 }
 
 /**
  * What `thread` changed. It is read when the thread opens, when a turn of it
  * ends, when a ship stands otherwise than before, when the mode changes, when
- * somebody comes back to the window or the server does, and, while a turn runs
+ * somebody comes back to the window or from the classic view or the server does, and, while a turn runs
  * and the tab is on screen, shortly after a step wrote.
  */
 export function useChanges(
