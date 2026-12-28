@@ -28,7 +28,7 @@
     font-size: 12px;
     font-variant-ligatures: none;
     line-height: 20px;
-    /* As a length: of a number WebKit makes one by a space that is not always of this face. */
+    /* As a length: with the number 8 WebKit on Linux sets what follows a tab more than a letter off. */
     tab-size: 8ch;
   }
 
