@@ -234,23 +234,24 @@ export const RPC_DEADLINE_MARGIN_MS = 30_000;
  * its own, plus {@link RPC_DEADLINE_MARGIN_MS}. Counted from the
  * daemon source (`crates/swarm-core/src`), each call once:
  *
- * - `git_stage_commit` (`stage_and_commit` in `git/ship/commit.rs`): 15 of
+ * - `git_stage_commit` (`stage_and_commit` in `git/ship/commit.rs`): 21 of
  *   `SCAN_TIMEOUT` (`stays_on_this_machine`'s `ls-files --stage` and
  *   `--others`; `StatusSnapshot::read` twice; in each of two
  *   `deny::partition` runs the look at the names with a `~` and
  *   `index_blob_sizes`' `ls-files --stage` and `cat-file --batch-check`; the
- *   `ls-files --stage` and the reading of the files of two seals; then
- *   `commit_diff_stat`'s `show --numstat`), 3 mutations (the
+ *   `ls-files --stage`, `check-attr` and the reading of the files of two seals;
+ *   `update-index --force-remove`; `unlike_the_disk`'s `ls-tree`,
+ *   `update-index` and `diff`; then `commit_diff_stat`'s `show --numstat`), 3 mutations (the
  *   `restore --staged`, `add` and `commit` `mutate` calls; `MUTATE_TIMEOUT`
  *   each) and 10 reads (`repo::locate` in `guard_not_primary_checkout`,
  *   `resolve_live_branch`'s `symbolic-ref`, `repo::locate` and `--version` in
  *   `stays_on_this_machine`, `write-tree`, `repo::head_sha`, then `made`'s
  *   `show`, `stripspace`, `interpret-trailers` and `symbolic-ref`;
- *   `READ_TIMEOUT` each) = 15 × 60 s + 3 × 600 s + 10 × 15 s, plus the margin.
+ *   `READ_TIMEOUT` each) = 21 × 60 s + 3 × 600 s + 10 × 15 s, plus the margin.
  *   A submodule that changed costs one read more for each seal, which the sum
  *   does not hold. The first partition measures index blobs (2 scans) and the
- *   second seal lists the index only for "staged" mode, `add` runs only for
- *   "all", and the seals and `made` only for a call with `expectedSeal`, so no
+ *   second seal lists the index and the attributes only for "staged" mode, `add`
+ *   and the removal run only for "all", and the seals and `made` only for a call with `expectedSeal`, so no
  *   single call runs every one; the deadline takes the union because it does
  *   not see the arguments.
  * - `git_push` (`push` in `git/ship/push.rs`): the push (`mutate` with
@@ -260,15 +261,15 @@ export const RPC_DEADLINE_MARGIN_MS = 30_000;
  *   `resolve_push_sha`'s `rev-parse refs/heads/<branch>`; and, after the
  *   push, `set_upstream_args`' `branch --set-upstream-to`, a `mutate` call
  *   that runs under `READ_TIMEOUT`) = 600 s + 7 × 15 s.
- * - `git_ship_preflight` (`preflight` in `git/ship/preflight.rs`): 12 of
+ * - `git_ship_preflight` (`preflight` in `git/ship/preflight.rs`): 13 of
  *   `SCAN_TIMEOUT` (`stays_on_this_machine`'s two `ls-files`;
  *   `StatusSnapshot::read`; `ahead_since_base`'s `rev-list --count`;
  *   `deny::partition`'s look at the names with a `~`, `ls-files --stage` and
  *   `cat-file --batch-check`; `preview_diff_stat`'s `diff --numstat`; the
- *   seal's `ls-files --stage` and reading of the files; `log` and `diff-tree`
+ *   seal's `ls-files --stage`, `check-attr` and reading of the files; `log` and `diff-tree`
  *   for what waits to be pushed) and 6 reads (`repo::locate` twice,
  *   `--version`, `resolve_base_branch`'s two queries, `push_urls`;
- *   `READ_TIMEOUT` each) = 12 × 60 s + 6 × 15 s. The two index-blob scans run
+ *   `READ_TIMEOUT` each) = 13 × 60 s + 6 × 15 s. The two index-blob scans run
  *   only in "staged" mode; the bound covers it.
  * - `ship_compare_url` (`compare_url_with_record` in `git/ship/push.rs`):
  *   4 reads (`resolve_live_branch`, which runs only when no push is on
@@ -291,7 +292,7 @@ export function rpcDeadlineMs(cmd: string): number {
   switch (cmd) {
     case "git_stage_commit":
       return (
-        15 * GIT_SCAN_BUDGET_MS +
+        21 * GIT_SCAN_BUDGET_MS +
         3 * GIT_MUTATE_BUDGET_MS +
         10 * GIT_READ_BUDGET_MS +
         RPC_DEADLINE_MARGIN_MS
@@ -299,7 +300,7 @@ export function rpcDeadlineMs(cmd: string): number {
     case "git_push":
       return GIT_PUSH_BUDGET_MS + 7 * GIT_READ_BUDGET_MS + RPC_DEADLINE_MARGIN_MS;
     case "git_ship_preflight":
-      return 12 * GIT_SCAN_BUDGET_MS + 6 * GIT_READ_BUDGET_MS + RPC_DEADLINE_MARGIN_MS;
+      return 13 * GIT_SCAN_BUDGET_MS + 6 * GIT_READ_BUDGET_MS + RPC_DEADLINE_MARGIN_MS;
     case "ship_compare_url":
       return 4 * GIT_READ_BUDGET_MS + RPC_DEADLINE_MARGIN_MS;
     case "worker_changes":

@@ -854,7 +854,7 @@ impl Sealed {
         let temp = std::path::absolute(std::env::temp_dir())?;
         sweep(&temp, SystemTime::now());
         let private = PrivateDir::create(&temp)?;
-        let dir = private.0.as_path();
+        let dir = private.path();
         for below in ["refs", "objects", "info"] {
             fs::create_dir(dir.join(below))?;
         }
@@ -1086,18 +1086,18 @@ impl Sealed {
 
     #[cfg(test)]
     fn dir(&self) -> &Path {
-        &self.private.0
+        self.private.path()
     }
 }
 
 /// The private directory itself, removed on drop.
 #[derive(Debug)]
-struct PrivateDir(PathBuf);
+pub(super) struct PrivateDir(PathBuf);
 
 impl PrivateDir {
     /// Creates one below `temp`, for this user alone. One that is there already
     /// is an error.
-    fn create(temp: &Path) -> io::Result<Self> {
+    pub(super) fn create(temp: &Path) -> io::Result<Self> {
         let dir = temp.join(format!("{PREFIX}{}", Uuid::new_v4()));
         #[cfg_attr(windows, expect(unused_mut, reason = "the unix arm sets the mode"))]
         let mut builder = DirBuilder::new();
@@ -1105,6 +1105,11 @@ impl PrivateDir {
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
         builder.create(&dir)?;
         Ok(Self(dir))
+    }
+
+    /// Where it is.
+    pub(super) fn path(&self) -> &Path {
+        &self.0
     }
 }
 

@@ -16,7 +16,9 @@ use super::{
     worktree_info_for_worker,
 };
 use crate::error::AppError;
-use crate::git::cli::{GitOutput, MUTATE_TIMEOUT, READ_TIMEOUT, args_in, run_with_stdin};
+use crate::git::cli::{
+    GitOutput, MUTATE_TIMEOUT, READ_TIMEOUT, SCAN_TIMEOUT, args_in, run_with_stdin,
+};
 use crate::git::repo;
 use crate::worker::registry::{WorkerId, WorkerRegistry};
 
@@ -141,6 +143,17 @@ fn add_args(worktree: &Path) -> Vec<String> {
     args_in(
         worktree,
         &["add", "--pathspec-from-file=-", "--pathspec-file-nul"],
+    )
+}
+
+/// Argv for `git update-index --force-remove` over a stdin path list: takes
+/// files that are gone out of the index. `git add` is not told that a file is
+/// gone, because it takes all that is below its path, which can be a directory
+/// now that holds what the deny list keeps out.
+fn remove_args(worktree: &Path) -> Vec<String> {
+    args_in(
+        worktree,
+        &["update-index", "--force-remove", "-z", "--stdin"],
     )
 }
 
@@ -314,6 +327,17 @@ fn unread(path: &str) -> ShipError {
     )
 }
 
+/// The refusal when the index has another text for `path` than the file, and git
+/// does not know it. The seal still holds, so to read again changes nothing.
+fn unlike(path: &str) -> ShipError {
+    ShipError::new(
+        ShipErrorKind::Unknown,
+        format!(
+            "`{path}` Is Another Text On Disk Than Git Has Staged, So Nothing Was Committed — Run `git update-index --force-remove` On It And Stage It Again, Then Read The Changes Again."
+        ),
+    )
+}
+
 /// Writes the index as a tree, and returns its id.
 fn write_tree(repo_locks: &RepoLocks, repo_root: &Path, wt: &Path) -> Result<String, AppError> {
     let args = args_in(wt, &["write-tree"]);
@@ -426,15 +450,17 @@ fn still_staged(paths: &[&str]) -> ShipError {
 ///    committed.
 ///    With `expected_seal`, the seal of what is left is taken before that, and
 ///    another one than the expected is [`ShipErrorKind::Changed`].
-/// 4. "all" mode stages the survivors that still differ from the index
-///    (`git add`), and the source of each one that is a working-tree
-///    rename, unless step 3 took that source out of the index; a change
-///    that is only staged is already in the index, and `git add` refuses
-///    the path of a staged deletion.
+/// 4. "all" mode stages the survivors that still differ from the index: those
+///    that are gone from the disk, and the source of each one that is a
+///    working-tree rename, are taken out of it (`git update-index
+///    --force-remove`), and the others are added (`git add`). A change that is
+///    only staged is already in the index, and `git add` refuses the path of a
+///    staged deletion.
 /// 5. A second snapshot: an empty index is
 ///    [`ShipErrorKind::NothingToCommit`], and a denied path still in the
 ///    index aborts the commit. With `expected_seal` the index is written as a
-///    tree before it, and what the seal covers is compared once more.
+///    tree before it, what the seal covers is compared once more, and then the
+///    tree with the files (`seal::unlike_the_disk`).
 /// 6. `git commit`, hooks and all. With `expected_seal` the commit is then
 ///    compared with that tree: [`CommitOutcome::as_shown`].
 ///
@@ -467,7 +493,7 @@ fn still_staged(paths: &[&str]) -> ShipError {
 /// * [`ShipErrorKind::Timeout`] — a git call exceeded its budget.
 /// * [`ShipErrorKind::Unknown`] — merge conflicts, a repository in the
 ///   worktree that leads git to another machine, a sealed file that cannot be
-///   read, a failed unstage or stage, a denied file still staged, or any other
+///   read or that is staged with another text than it has, a failed unstage or stage, a denied file still staged, or any other
 ///   git failure.
 pub fn stage_and_commit(
     registry: &WorkerRegistry,
@@ -554,26 +580,32 @@ pub fn stage_and_commit(
     }
 
     if request.mode == StagingMode::All {
-        let mut to_add: Vec<&str> = survivors
+        let gone_from_disk: HashSet<&str> = before
+            .entries
+            .iter()
+            .filter(|entry| entry.worktree == b'D')
+            .map(|entry| entry.path.as_str())
+            .collect();
+        let (mut to_remove, to_add): (Vec<&str>, Vec<&str>) = survivors
             .iter()
             .map(String::as_str)
             .filter(|path| pending.contains(path))
-            .collect();
+            .partition(|path| gone_from_disk.contains(path));
         let adding: HashSet<&str> = to_add.iter().copied().collect();
-        // Unstaging a denied path that `HEAD` lacks took it out of the
-        // index, so `git add` would refuse it.
-        let left_the_index: HashSet<&str> = before
-            .entries
-            .iter()
-            .filter(|entry| matches!(entry.index, b'A' | b'R' | b'C'))
-            .map(|entry| entry.path.as_str())
-            .filter(|path| denied_staged.contains(path))
-            .collect();
-        to_add.extend(
-            before
-                .worktree_rename_sources_of(&adding)
-                .filter(|source| !left_the_index.contains(source)),
-        );
+        to_remove.extend(before.worktree_rename_sources_of(&adding));
+        if !to_remove.is_empty() {
+            let paths: Vec<&str> = to_remove.iter().flat_map(|&path| [path, "\0"]).collect();
+            let output = mutate(
+                repo_locks,
+                repo_root,
+                &remove_args(wt),
+                Some(paths.concat().as_bytes()),
+                SCAN_TIMEOUT,
+            )?;
+            if !output.success() {
+                return Err(stage_failure(&output));
+            }
+        }
         if !to_add.is_empty() {
             let output = mutate(
                 repo_locks,
@@ -595,11 +627,15 @@ pub fn stage_and_commit(
         None => None,
     };
     let after = StatusSnapshot::read(wt)?;
-    if let Some(seal) = &seal
-        && (seal::strange(&after, &paths, &seal::gone(&before), request.mode)
-            || !seal.still_holds(wt, &after, &paths)?)
-    {
-        return Err(changed());
+    if let (Some(seal), Some(tree)) = (&seal, &tree) {
+        if seal::strange(&after, &paths, &seal::gone(&before), request.mode)
+            || !seal.still_holds(wt, &after, &paths)?
+        {
+            return Err(changed());
+        }
+        if let Some(path) = seal::unlike_the_disk(wt, tree, &paths)? {
+            return Err(unlike(&path));
+        }
     }
     let staged_now = after.classify().staged;
     if staged_now.is_empty() {

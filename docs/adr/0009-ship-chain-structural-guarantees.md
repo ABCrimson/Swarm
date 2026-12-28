@@ -46,7 +46,9 @@ hold because the code cannot express the unsafe thing:
   person's look at the changes and the press of the button. Preflight answers a seal, the digest of what the
   commit would hold; `git_stage_commit` with `expectedSeal` refuses with `changed` when it no longer holds,
   before it stages anything and again when everything is staged, and says of the finished commit whether it is
-  what was shown (`asShown`), because a hook runs last. The seal is an optional comparison and never an input, so an older client
+  what was shown (`asShown`), because a hook runs last. A page shows files and a commit takes the index, so
+  what would be committed is compared with the files themselves: `git status` calls a file unchanged by a mark,
+  or by its size and time. The seal is an optional comparison and never an input, so an older client
   works as it did.
 - **Push resolves its own facts.** `git_push` takes no sha to send. `expectedBranch` and `expectedSha` are
   compared with the branch checked out now and its tip, and only refuse. It uses the branch checked out now
@@ -78,8 +80,9 @@ hold because the code cannot express the unsafe thing:
   commit took away, so that the page need not offer a push that sends a credential; the command itself does not refuse it.
 - A process that stages a file between the final check and `git commit` is not stopped. With a seal it is told
   afterwards: `asShown` is `false`, so that a page shows the commit before it pushes it.
-- The seal compares the files before a clean filter. A filter that the repository's configuration names, and
-  that changes between the look and the button, is not noticed.
+- The seal covers the attributes of the files, so one that gets a filter or another encoding between the look
+  and the button is refused. It does not cover what a filter does that a file already had, of which a page
+  shows nothing, nor the line ends that `core.autocrlf` and `core.eol` ask for.
 - The frontend waits 30 s for the receipt (`SHIP_SETTLED_TIMEOUT_MS`), counted from when the final call
   resolves, so the wait never competes with the backend's 600 s commit and push budgets. When it expires
   the flow shows Awaiting Confirmation and reconciles from the persisted ship events, bounded by

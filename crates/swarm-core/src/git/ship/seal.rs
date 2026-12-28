@@ -4,12 +4,15 @@
 //! input: nothing is read out of it.
 //!
 //! It is `<head>.<all|staged>.<index>.<disk>`. *index* covers the name of the
-//! branch, every path whose removal is staged, and what the index has for the
-//! files that would be committed. *disk* covers those files as they stand in the
-//! worktree, in both modes, because that is what a page shows of them. Their raw
-//! bytes, without a filter: the question is whether something changed, and not
-//! what git makes of it. So a clean filter that the repository's configuration
-//! names, and that changes between the look and the button, is not noticed.
+//! branch, every path whose removal is staged, and of the files that would be
+//! committed what the index has for them and their attributes, which say what git
+//! makes of a file. *disk* covers those files as they stand in the worktree, in
+//! both modes, because that is what a page shows of them. Their raw bytes: the
+//! question is whether something changed. A page shows nothing of a file that a
+//! filter keeps in another form, so what such a filter does is not sealed.
+//!
+//! A commit takes the index, and that it has the text of the disk is only what
+//! `git status` believes. [`unlike_the_disk`] looks.
 //!
 //! [`unpushed`] is the other half: the commits that a push would send, also those
 //! that the agent made.
@@ -30,10 +33,11 @@ use super::push::is_object_id;
 use super::status::StatusSnapshot;
 use super::{ShipError, ShipErrorKind, git, reads};
 use crate::error::AppError;
-use crate::git::cli::{SCAN_TIMEOUT, run_with_stdin};
+use crate::git::cli::{GitOutput, SCAN_TIMEOUT, run_with_env, run_with_stdin};
 use crate::git::index_file::hexadecimal;
 use crate::git::inside::{Blocked, Found, Known};
 use crate::git::repo;
+use crate::git::sealed::PrivateDir;
 
 /// See the module doc.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,6 +184,92 @@ fn field(hash: &mut Sha256, bytes: &[u8]) {
     hash.update([0]);
 }
 
+/// The settings for an index of our own. The first would mark every entry as
+/// unchanged, the second leave a part of it in the repository, the third have a
+/// program say what changed.
+const OWN_INDEX: [&str; 6] = [
+    "-c",
+    "core.ignoreStat=false",
+    "-c",
+    "core.splitIndex=false",
+    "-c",
+    "core.fsmonitor=false",
+];
+
+/// The first of `paths` that `tree` has with another content, mode or kind than
+/// the disk. An index says of a file that it did not change when it has a mark,
+/// "assume unchanged" or "skip worktree", or the size and the time that the index
+/// remembers. So git compares the disk with an index that is made of `tree` and
+/// remembers nothing. It converts each file as `git add` does.
+///
+/// # Errors
+///
+/// What git failed with.
+pub(super) fn unlike_the_disk(
+    worktree: &Path,
+    tree: &str,
+    paths: &BTreeSet<&str>,
+) -> Result<Option<String>, AppError> {
+    let listed = git(
+        worktree,
+        &["ls-tree", "-r", "-z", "--full-tree", tree],
+        SCAN_TIMEOUT,
+    )?;
+    if !listed.success() {
+        return Err(failed("ls-tree", &listed));
+    }
+    let is_sealed = |path: &[u8]| paths.contains(String::from_utf8_lossy(path).as_ref());
+    let mut entries = Vec::new();
+    for record in listed.stdout.split_inclusive(|&byte| byte == 0) {
+        // `<mode> <type> <object>\t<path>`. Git looks for the attributes that are
+        // gone from the disk in the index.
+        let path = record.split(|&byte| byte == b'\t').nth(1);
+        let path = path.unwrap_or_default().trim_suffix(b"\0");
+        if is_sealed(path) || path == b".gitattributes" || path.ends_with(b"/.gitattributes") {
+            entries.extend_from_slice(record);
+        }
+    }
+
+    let private = PrivateDir::create(&std::path::absolute(std::env::temp_dir())?)?;
+    let env = [("GIT_INDEX_FILE", private.path().join("index").into())];
+    // No hook hears of this index: there is nothing at this path.
+    let hooks = format!("core.hooksPath={}", private.path().join("hooks").display());
+    let ask = |args: &[&str], stdin: Option<&[u8]>| {
+        let args = [&OWN_INDEX[..], &["-c", &hooks], args].concat();
+        run_with_env(&reads(worktree, &args), &env, stdin, SCAN_TIMEOUT)
+    };
+    let made = ask(&["update-index", "-z", "--index-info"], Some(&entries))?;
+    if !made.success() {
+        return Err(failed("update-index", &made));
+    }
+    let compared = ask(
+        &[
+            "-c",
+            // Drops the files that git had to open to find them equal.
+            "diff.autoRefreshIndex=true",
+            "diff",
+            "--name-only",
+            "-z",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            // What is not committed in a submodule stays there.
+            "--ignore-submodules=dirty",
+        ],
+        None,
+    )?;
+    if !compared.success() {
+        return Err(failed("diff", &compared));
+    }
+    let mut differing = compared.stdout.split(|&byte| byte == 0);
+    let first = differing.find(|path| !path.is_empty() && is_sealed(path));
+    Ok(first.map(|path| String::from_utf8_lossy(path).into_owned()))
+}
+
+fn failed(command: &str, output: &GitOutput) -> AppError {
+    AppError::Git(format!("git {command} failed: {}", output.stderr.trim()))
+}
+
 fn index_part(
     worktree: &Path,
     snapshot: &StatusSnapshot,
@@ -197,10 +287,7 @@ fn index_part(
     field(&mut hash, b"");
     let listed = git(worktree, &["ls-files", "--stage", "-z"], SCAN_TIMEOUT)?;
     if !listed.success() {
-        return Err(AppError::Git(format!(
-            "git ls-files --stage failed: {}",
-            listed.stderr.trim()
-        )));
+        return Err(failed("ls-files", &listed));
     }
     for record in listed.stdout.split(|&byte| byte == 0) {
         // `<mode> <object> <stage>\t<path>`
@@ -211,6 +298,16 @@ fn index_part(
             field(&mut hash, record);
         }
     }
+    let asked: Vec<&str> = paths.iter().flat_map(|&path| [path, "\0"]).collect();
+    let attributes = run_with_stdin(
+        &reads(worktree, &["check-attr", "--all", "-z", "--stdin"]),
+        asked.concat().as_bytes(),
+        SCAN_TIMEOUT,
+    )?;
+    if !attributes.success() {
+        return Err(failed("check-attr", &attributes));
+    }
+    field(&mut hash, &attributes.stdout);
     Ok(hexadecimal(&hash.finalize()))
 }
 
@@ -336,10 +433,7 @@ pub(super) fn unpushed(
         SCAN_TIMEOUT,
     )?;
     if !log.success() {
-        return Err(AppError::Git(format!(
-            "git log failed: {}",
-            log.stderr.trim()
-        )));
+        return Err(failed("log", &log));
     }
     let text = String::from_utf8_lossy(&log.stdout);
     let mut fields = text.split('\0');
@@ -377,10 +471,7 @@ pub(super) fn unpushed(
         SCAN_TIMEOUT,
     )?;
     if !tree.success() {
-        return Err(AppError::Git(format!(
-            "git diff-tree failed: {}",
-            tree.stderr.trim()
-        )));
+        return Err(failed("diff-tree", &tree));
     }
     let files = files_by_commit(&tree.stdout);
     let commits = commits

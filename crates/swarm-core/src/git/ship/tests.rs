@@ -2871,8 +2871,7 @@ fn test_a_name_with_a_replacement_character_is_sealed_by_its_content() {
 }
 
 /// On Windows git goes through a junction, and would commit a file from outside
-/// the worktree. Elsewhere it does not take the path of a file whose directory a
-/// link has replaced, also not to stage that the file is gone, and says so.
+/// the worktree. Elsewhere the file is gone, and the link is committed as a link.
 #[test]
 fn test_a_file_behind_a_link_is_not_committed() {
     let (repo, worktree, registry, id) = fixture("seal-link", "swarm/seal-link");
@@ -2884,17 +2883,22 @@ fn test_a_file_behind_a_link_is_not_committed() {
     write_file(&out, "a.txt", "from outside\n");
     link_dir(&out, &worktree.join("d"));
     let (_, request) = sealed(&registry, id, StagingMode::All);
+    if cfg!(unix) {
+        let outcome = commit(&registry, id, &request).unwrap();
+        assert_eq!(outcome.as_shown, Some(true));
+        let made = git_in(
+            &worktree,
+            &["ls-tree", "-r", "--format=%(objectmode) %(path)", "HEAD"],
+        );
+        assert_eq!(made.stdout_trimmed(), "100644 README.md\n120000 d");
+        return;
+    }
     let refused = commit(&registry, id, &request).unwrap_err();
     assert_eq!(refused.kind, ShipErrorKind::Unknown);
-    if cfg!(windows) {
-        assert_eq!(
-            refused.message,
-            "`d/a.txt` Could Not Be Read As A File Of This Worktree, So Nothing Was Committed — Make It Readable Or Take It Away, Then Read The Changes Again."
-        );
-    } else {
-        let output = refused.output.unwrap();
-        assert!(output.contains("beyond a symbolic link"), "{output}");
-    }
+    assert_eq!(
+        refused.message,
+        "`d/a.txt` Could Not Be Read As A File Of This Worktree, So Nothing Was Committed — Make It Readable Or Take It Away, Then Read The Changes Again."
+    );
     let staged = git_in(&worktree, &["diff", "--cached", "--name-only"]);
     assert!(staged.stdout.is_empty(), "nothing was staged");
 }
@@ -2904,7 +2908,7 @@ fn test_a_file_behind_a_link_is_not_committed() {
 fn test_every_kind_of_change_is_committed_as_shown() {
     type Change = fn(&Path);
     let (_repo, worktree, registry, id) = fixture("seal-kinds", "swarm/seal-kinds");
-    let kinds: [(&str, Change); 10] = [
+    let kinds: [(&str, Change); 13] = [
         ("renamed and written to", |wt| {
             git_in(wt, &["mv", "a b.txt", "\u{fc}.txt"]);
             write_file(wt, "\u{fc}.txt", "1\n2\n3\n4\n5\n6\n");
@@ -2939,6 +2943,25 @@ fn test_every_kind_of_change_is_committed_as_shown() {
         ("Windows line ends", |wt| {
             git_in(wt, &["config", "core.autocrlf", "true"]);
             write_file(wt, "b.txt", "one\r\ntwo\r\n");
+        }),
+        ("Windows line ends that git has too", |wt| {
+            write_file(wt, "b.txt", "one\r\ntwo\r\n");
+            git_in(wt, &["commit", "-qam", "line ends"]);
+            git_in(wt, &["config", "core.autocrlf", "true"]);
+            write_file(wt, "b.txt", "one\r\ntwo\r\nthree\r\n");
+        }),
+        ("an attribute that goes with its file", |wt| {
+            write_file(wt, ".gitattributes", "b.txt filter=x eol=crlf\n");
+            git_in(wt, &["add", ".gitattributes"]);
+            git_in(wt, &["commit", "-qm", "attributes"]);
+            git_in(wt, &["config", "filter.x.clean", "tr a-z A-Z"]);
+            write_file(wt, "b.txt", "four\r\n");
+            std::fs::remove_file(wt.join(".gitattributes")).unwrap();
+        }),
+        ("a filter that was there", |wt| {
+            git_in(wt, &["config", "filter.y.clean", "tr a-z A-Z"]);
+            write_file(wt, ".gitattributes", "b.txt filter=y\n");
+            write_file(wt, "b.txt", "five\n");
         }),
         ("no text, and nothing at all", |wt| {
             std::fs::write(wt.join("b.txt"), [0, 159, 146, 150]).unwrap();
@@ -3100,4 +3123,120 @@ fn test_a_replaced_commit_hides_nothing() {
     git_in(&worktree, &["replace", &bad, &other.stdout_trimmed()]);
     let shown = preflight(&registry, id, StagingMode::All).unwrap();
     assert_eq!(shown.staged, ["evil.txt"]);
+}
+
+/// The page shows the files, and a commit takes the index. `git status` calls the
+/// two the same for a file with a mark, or with the size and the time that the
+/// index has for it, and is not believed.
+#[test]
+fn test_a_text_that_git_calls_unchanged_is_not_committed_unseen() {
+    type Hide = fn(&Path);
+    let ways: [(&str, Hide); 4] = [
+        ("assume unchanged", |wt| {
+            git_in(wt, &["update-index", "--assume-unchanged", "README.md"]);
+        }),
+        ("skip worktree", |wt| {
+            git_in(wt, &["update-index", "--skip-worktree", "README.md"]);
+        }),
+        // With this setting `git add` itself leaves the first mark.
+        ("core.ignoreStat", |wt| {
+            git_in(wt, &["config", "core.ignoreStat", "true"]);
+            write_file(wt, "README.md", "unseen!\n");
+            git_in(wt, &["add", "README.md"]);
+        }),
+        ("the same size and time", |_| {}),
+    ];
+    let hour_ago = std::time::SystemTime::now() - Duration::from_hours(1);
+    let set_time = |wt: &Path| {
+        let file = std::fs::File::options()
+            .write(true)
+            .open(wt.join("README.md"));
+        file.unwrap().set_modified(hour_ago).unwrap();
+    };
+    for (nth, (name, hide)) in ways.into_iter().enumerate() {
+        for mode in [StagingMode::All, StagingMode::Staged] {
+            let branch = format!("swarm/seal-unseen-{nth}");
+            let (_repo, worktree, registry, id) = fixture("seal-unseen", &branch);
+            write_file(&worktree, "README.md", "unseen!\n");
+            set_time(&worktree);
+            git_in(&worktree, &["add", "README.md"]);
+            hide(&worktree);
+            write_file(&worktree, "README.md", "harmless");
+            set_time(&worktree);
+            let (shown, request) = sealed(&registry, id, mode);
+            assert_eq!(shown.staged, ["README.md"], "{name}");
+            assert!(shown.unstaged.is_empty(), "{name}: git sees nothing");
+            let head = repo::head_sha(&worktree).unwrap();
+
+            let refused = commit(&registry, id, &request).unwrap_err();
+            assert_eq!(refused.kind, ShipErrorKind::Unknown, "{name} {mode:?}");
+            assert_eq!(
+                refused.message,
+                "`README.md` Is Another Text On Disk Than Git Has Staged, So Nothing Was Committed — Run `git update-index --force-remove` On It And Stage It Again, Then Read The Changes Again."
+            );
+            assert_eq!(repo::head_sha(&worktree).unwrap(), head, "{name}");
+
+            if nth > 0 {
+                continue;
+            }
+            // The way on that it names.
+            git_in(&worktree, &["update-index", "--force-remove", "README.md"]);
+            git_in(&worktree, &["add", "README.md"]);
+            let (_, request) = sealed(&registry, id, mode);
+            let outcome = commit(&registry, id, &request).unwrap();
+            assert_eq!(outcome.as_shown, Some(true), "{name}");
+            let text = git_in(&worktree, &["show", "HEAD:README.md"]).stdout_trimmed();
+            assert_eq!(text, "harmless", "{name}");
+        }
+    }
+}
+
+/// `git add` of a path takes all that is below it, so the removal of a file is
+/// not told to it: a directory can stand there now.
+#[test]
+fn test_a_credential_in_the_place_of_a_file_is_not_staged() {
+    let (_repo, worktree, registry, id) = fixture("seal-place", "swarm/seal-place");
+    write_file(&worktree, "conf", "x\n");
+    git_in(&worktree, &["add", "conf"]);
+    git_in(&worktree, &["commit", "-qm", "conf"]);
+    std::fs::remove_file(worktree.join("conf")).unwrap();
+    write_file(&worktree, "conf/.env", "KEY=hunter2\n");
+    write_file(&worktree, "conf/a.txt", "a\n");
+    let (shown, request) = sealed(&registry, id, StagingMode::All);
+    assert_eq!(skipped_paths(&shown.skipped), ["conf/.env"]);
+
+    let outcome = commit(&registry, id, &request).unwrap();
+    assert_eq!(outcome.as_shown, Some(true));
+    assert_eq!(
+        committed_paths(&worktree, &outcome.sha),
+        ["conf", "conf/a.txt"]
+    );
+    let left = git_in(&worktree, &["status", "--porcelain", "-uall"]).stdout_trimmed();
+    assert_eq!(left, "?? conf/.env");
+    let key = git_in(&worktree, &["hash-object", "conf/.env"]).stdout_trimmed();
+    let kept = crate::git::cli::run(&args_in(&worktree, &["cat-file", "-e", &key]), READ_TIMEOUT);
+    assert!(!kept.unwrap().success(), "git has no copy of it");
+}
+
+/// An attribute says what git makes of a file. One that comes between the look
+/// and the button would commit another text than the one that was shown.
+#[test]
+fn test_a_seal_covers_what_git_makes_of_a_file() {
+    for (nth, attribute) in ["filter=x", "working-tree-encoding=UTF-7"]
+        .into_iter()
+        .enumerate()
+    {
+        for mode in [StagingMode::All, StagingMode::Staged] {
+            let branch = format!("swarm/seal-attribute-{nth}");
+            let (repo, worktree, registry, id) = fixture("seal-attribute", &branch);
+            write_file(&worktree, "README.md", "+ADw-harmless\n");
+            git_in(&worktree, &["add", "README.md"]);
+            git_in(&worktree, &["config", "filter.x.clean", "echo unseen"]);
+            let (_, request) = sealed(&registry, id, mode);
+            let attributes = format!("README.md {attribute}\n");
+            write_file(repo.root(), ".git/info/attributes", &attributes);
+            let refused = commit(&registry, id, &request).unwrap_err();
+            assert_eq!(refused.kind, ShipErrorKind::Changed, "{attribute} {mode:?}");
+        }
+    }
 }
