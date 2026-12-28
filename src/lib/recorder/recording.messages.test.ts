@@ -451,7 +451,7 @@ describe("a question", () => {
       "denied",
       "You Denied It After 1 s: Not\\u202E Now.\nUse The Copy",
     ],
-    ["timeout", {}, "timedOut", "Nobody Answered, So It Was Denied After 1 s"],
+    ["timeout", {}, "timedOut", "Auto-Denied After 1 s, Nobody Answered"],
     ["turn_cancelled", {}, "abandoned", "The Turn Was Stopped Before Anybody Answered"],
     ["provider", {}, "abandoned", "The Agent Withdrew It After 1 s"],
     ["turn_ended", {}, "abandoned", "The Turn Ended Before Anybody Answered"],

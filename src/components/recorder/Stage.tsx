@@ -467,7 +467,7 @@ function Playhead({
       <div
         className="rec-veil"
         hidden={dimmed}
-        style={{ transform: `translateX(${Math.max(0, Math.min(width, x))}px)` }}
+        style={{ transform: `scaleX(${width > 0 ? Math.max(0, Math.min(1, 1 - x / width)) : 0})` }}
       />
       <div className="rec-line" hidden={!seen} style={{ transform: `translateX(${x}px)` }} />
       <Grip

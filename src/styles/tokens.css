@@ -125,7 +125,9 @@
   --color-diff-del-ink: oklch(0.8 0.025 20);
 
   /* ── The recorder's strip ──────────────────────── */
-  /* The canvases read these by computed style (#lib/recorder/paint). The soft tones only back a mark. */
+  /* The canvases read these by computed style (#lib/recorder/paint). The soft tones only back a mark. By
+     night the strip is a sheet a little lighter than the page, and its folds are cut by shadow. By day it is
+     white paper on a grey desk: a fold is the shadow of paper, and its lit edge shows only beside one. */
   --color-strip: var(--color-surface-2);
   --color-strip-lit: oklch(0.262 0.006 230);
   --color-strip-line: oklch(0.188 0.004 230);

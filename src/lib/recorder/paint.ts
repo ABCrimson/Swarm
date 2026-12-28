@@ -30,6 +30,7 @@ import {
 } from "#lib/recorder/recording";
 import type { Scale } from "#lib/recorder/scale";
 import { callName } from "#lib/recorder/words";
+import { isLimit } from "#lib/thread/status";
 
 const MINUTE = 60_000;
 /** From this many pixels a minute on, a tool call is drawn as long as it took. */
@@ -56,7 +57,6 @@ const INKS = {
   waitSoft: "var(--color-wait-soft)",
   fail: "var(--color-rose)",
   failSoft: "var(--color-fail-soft)",
-  good: "var(--color-lime)",
   still: "var(--color-still)",
   stillSoft: "var(--color-still-soft)",
   text: "var(--color-fg)",
@@ -96,7 +96,6 @@ export function readInk(host: Element): Ink {
     waitSoft: resolve(INKS.waitSoft),
     fail: resolve(INKS.fail),
     failSoft: resolve(INKS.failSoft),
-    good: resolve(INKS.good),
     still: resolve(INKS.still),
     stillSoft: resolve(INKS.stillSoft),
     text: resolve(INKS.text),
@@ -332,7 +331,6 @@ class Pen {
     // Not heard from again, and not known to have ended either.
     ctx.save();
     ctx.setLineDash([1.5, 5]);
-    ctx.strokeStyle = ink.stillSoft;
     this.rule(Math.max(start, last + 4), this.end, cy);
     ctx.restore();
   }
@@ -390,7 +388,9 @@ class Pen {
         const x = this.x(call.at);
         const end = asked.has(call.seq) ? call.at : (call.end ?? call.at);
         ctx.fillStyle = call.failed ? ink.fail : tone;
-        this.band(x, x + Math.max(2, this.x(end) - x - 1), y0 + 3, y0 + bar - 3);
+        // One that failed is as high as its turn, so it is told without its colour.
+        const inset = call.failed ? 0 : 3;
+        this.band(x, x + Math.max(2, this.x(end) - x - 1), y0 + inset, y0 + bar - inset);
         ctx.fill();
       }
       return;
@@ -469,13 +469,15 @@ class Pen {
   }
 }
 
-function turnTone({ outcome }: Turn): "work" | "fail" | "still" {
-  if (outcome === "failed") return "fail";
+function turnTone({ outcome, error }: Turn): "work" | "wait" | "fail" | "still" {
+  if (outcome === "failed") return isLimit(error) ? "wait" : "fail";
   return outcome === "interrupted" || outcome === "cut" ? "still" : "work";
 }
 
-function softOf(ink: Ink, tone: "work" | "fail" | "still"): string {
+function softOf(ink: Ink, tone: "work" | "wait" | "fail" | "still"): string {
   switch (tone) {
+    case "wait":
+      return ink.waitSoft;
     case "fail":
       return ink.failSoft;
     case "still":
@@ -498,8 +500,15 @@ function pathOf(data: string): Path2D {
 function drawGlyph(ctx: Context, glyph: Glyph, x: number, y: number, r: number, ink: Ink): void {
   const tone = ink[glyph.tone satisfies Tone];
   if (r < 4) {
+    // Too small for its glyph. A failure is whole, a wait is cut in two, any other mark is thin.
     ctx.fillStyle = tone;
-    ctx.fillRect(x - 1.5, y - r - 0.5, 3, r * 2 + 1);
+    if (glyph.tone === "wait") {
+      ctx.fillRect(x - 1.5, y - r - 0.5, 3, r - 0.5);
+      ctx.fillRect(x - 1.5, y + 1, 3, r - 0.5);
+    } else {
+      const wide = glyph.tone === "fail" ? 3 : 1.5;
+      ctx.fillRect(x - wide / 2, y - r - 0.5, wide, r * 2 + 1);
+    }
     return;
   }
   const body = (grow: number) => {
@@ -676,7 +685,7 @@ function paintWords(pen: Pen): Written {
       }
     }
     if (scale.ppm < NAMES_FROM_PPM) continue;
-    ctx.font = `400 10px ${mono}`;
+    ctx.font = `400 11px ${mono}`;
     ctx.fillStyle = ink.textSoft;
     const calls = row.lane.turns
       .filter(({ start, last }) => start <= pen.to && last >= pen.from)
@@ -984,7 +993,10 @@ export function paintReel(
     ctx.fillRect((x0 + x1) / 2, 0, 1, height);
   }
   for (const { at, tone } of spots) {
+    // A failure is whole and a wait is cut in two, as on the strip.
     ctx.fillStyle = ink[tone];
-    ctx.fillRect(scale.x(at) - 1, 1, 2, 5);
+    const x = scale.x(at) - 1;
+    if (tone === "fail") ctx.fillRect(x, 1, 2, 6);
+    else for (const y of [1, 5]) ctx.fillRect(x, y, 2, 2);
   }
 }

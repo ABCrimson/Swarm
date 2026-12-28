@@ -286,6 +286,13 @@ describe("tell, for events the night does not have", () => {
     ).toEqual(["Could Not Ship", "Turn Failed"]);
   });
 
+  it("says a limit where a limit ended the turn", () => {
+    const error = "You've hit your session limit · resets 3pm";
+    expect(lines(["agent_turn_settled", { turnId: "t", status: "error", error }])).toEqual([
+      `Limit Reached ${error}`,
+    ]);
+  });
+
   it("tells the steps of a chain that the strip does not mark", () => {
     const { calls } = [...recording.turns.values()].find((turn) => turn.calls.length > 1) ?? {};
     const [call] = calls ?? [];
@@ -326,7 +333,7 @@ describe("answerWords", () => {
   it.each([
     ["allowed", /^Allowed\. .* Its Result Arrived 5 s Later$/],
     ["denied", /^You Denied It Within 5 s$/],
-    ["timedOut", /^Nobody Answered, So It Was Denied After 5 s$/],
+    ["timedOut", /^Auto-Denied After 5 s, Nobody Answered$/],
     ["abandoned", /^The Turn Ended Before/],
     ["unanswered", /^No Answer Is Recorded\. A Subagent Asked/],
     ["unclear", /After 5 s; The Log Does Not Say Who Decided$/],

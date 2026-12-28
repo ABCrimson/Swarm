@@ -57,6 +57,7 @@ const settled = (more: object = {}): Row => [
   { turnId: "t", status: "ok", costUsd: 2, durationMs: 900, ...more },
 ];
 const failed = settled({ status: "error", error: "Boom" });
+const limited = settled({ status: "error", error: "You've hit your session limit · resets 3pm" });
 const died = settled({
   status: "error",
   error: "Process Exited Without A Receipt (x)",
@@ -430,6 +431,7 @@ describe("what a worker needs", () => {
   const gone = "Probe Stopped By Itself";
   it.each<[string, readonly Row[], Lack, readonly string[]]>([
     ["a failed turn", [spawned, call, failed], ALL, ["Probe Stopped At A Failed Turn"]],
+    ["a limit", [spawned, call, limited], ALL, ["Probe Stopped At A Limit"]],
     [
       "then a gap",
       [spawned, call, failed],

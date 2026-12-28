@@ -261,9 +261,6 @@
     &[data-tone="fail"] {
       color: var(--color-rose);
     }
-    &[data-tone="good"] {
-      color: var(--color-lime);
-    }
     &[data-tone="still"] {
       color: var(--color-still);
     }
@@ -513,18 +510,20 @@
     }
   }
 
-  /* What the playhead has not reached. It moves by `transform` and is cut off
-     by its box: `clip-path` inside a group that has `opacity` leaves the whole
-     group blank in WebKit. */
+  /* No line at an edge widens the page. Not by `clip-path`, which inside a group that
+     has `opacity` leaves the whole group blank in WebKit. */
   .rec-stage:has(> .rec-veil) {
     overflow: clip;
     overflow-clip-margin: 4px;
   }
 
+  /* What the playhead has not reached, down to the foot under the lanes (`FOOT` of #lib/recorder/layout):
+     by day it would be seen to lie over the page beside the paper. */
   .rec-veil {
     position: absolute;
-    inset: var(--ruler) 0 0;
+    inset: var(--ruler) 0 9px;
     background: var(--color-veil);
+    transform-origin: right;
     pointer-events: none;
     will-change: transform;
   }
@@ -2042,7 +2041,6 @@
       --color-wait-soft: Canvas;
       --color-rose: LinkText;
       --color-fail-soft: GrayText;
-      --color-lime: CanvasText;
       --color-still: GrayText;
       --color-still-soft: GrayText;
       --color-thread: Highlight;

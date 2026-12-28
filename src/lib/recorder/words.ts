@@ -25,6 +25,7 @@ import {
   tornIn,
   wasStopped,
 } from "#lib/recorder/recording";
+import { isLimit } from "#lib/thread/status";
 
 /** A sentence, and what it quotes from the log. */
 export interface Line {
@@ -259,7 +260,10 @@ export function tell(recording: Recording, moment: Moment): Line {
     }
     case "failed": {
       const error = recording.turns.get(moment.turn)?.error ?? null;
-      return line("Turn Failed", error === null ? null : escapeForDisplay(error));
+      return line(
+        isLimit(error) ? "Limit Reached" : "Turn Failed",
+        error === null ? null : escapeForDisplay(error),
+      );
     }
     case "interrupted":
     case "cut":
@@ -470,8 +474,9 @@ function needWords(recording: Recording, { kind, moment }: Need): string {
     case "killedWithWork":
       return `${name} Was Killed, Its Work Is Kept`;
     case "turnFailed":
-      return moment.kind === "cut"
-        ? `${name} Lost Its Agent Mid-Turn`
+      if (moment.kind === "cut") return `${name} Lost Its Agent Mid-Turn`;
+      return moment.kind === "failed" && isLimit(recording.turns.get(moment.turn)?.error ?? null)
+        ? `${name} Stopped At A Limit`
         : `${name} Stopped At A Failed Turn`;
     case "unanswered":
       return `${name}'s Subagent Asked You, No Answer Is Recorded`;
@@ -493,7 +498,7 @@ export function remedyWords(remedy: string): string {
 const ENDED: Readonly<Record<EndedBy, (request: PermissionRequest, took: string) => string>> = {
   user: ({ outcome }, took) =>
     `You ${outcome === "denied" ? "Denied" : "Allowed"} It After ${took}`,
-  timeout: (_, took) => `Nobody Answered, So It Was Denied After ${took}`,
+  timeout: (_, took) => `Auto-Denied After ${took}, Nobody Answered`,
   turn_cancelled: () => "The Turn Was Stopped Before Anybody Answered",
   provider: ({ note }, took) =>
     note === null ? `The Agent Withdrew It After ${took}` : "Swarm Declined It",
@@ -531,7 +536,7 @@ export function answerWords(
     case "denied":
       return `You Denied It Within ${took}`;
     case "timedOut":
-      return `Nobody Answered, So It Was Denied After ${took}`;
+      return `Auto-Denied After ${took}, Nobody Answered`;
     case "abandoned":
       if (tornIn(recording, request.at, request.end ?? recording.to)) {
         return "No Answer Is Loaded; Part Of The Log After It Could Not Be Read";

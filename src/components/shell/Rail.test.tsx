@@ -484,6 +484,7 @@ describe("Rail", () => {
   it.each([
     [{ status: "ok", error: null }, "Answered"],
     [{ status: "error", error: "API Error: 500" }, "Turn Failed"],
+    [{ status: "error", error: "You've hit your session limit · resets 3pm" }, "Limit Reached"],
     [{ status: "error", error: "Process Exited Without A Receipt (No Stderr Output)" }, "Cut Off"],
   ])("says in the second line what a turn that only spoke came to: %o", (end, words) => {
     store.set(frameAtom, (was) => ({ ...was, dense: true, byProject: false }));

@@ -9,6 +9,7 @@ import type { DomainEvent } from "#lib/event-bus";
 import { Deck } from "#lib/recorder/deck";
 import { stageOf } from "#lib/recorder/layout";
 import { foldLog, LogFold, type Recording } from "#lib/recorder/recording";
+import { luminance } from "#test/contrast";
 
 const HOUR = 3_600_000;
 const END = new Date(2026, 11, 24, 6, 40).getTime();
@@ -105,6 +106,29 @@ describe("the grip's value", () => {
     fold.append([paid(5)]);
     show(fold.snapshot(END, { earlier }));
     expect(value()).toMatch(words);
+  });
+});
+
+describe("the strip in both themes", () => {
+  afterEach(() => document.documentElement.removeAttribute("data-theme"));
+
+  /** What the canvas shows a little inside its left edge, between two lanes' marks. */
+  const paper = (): number => {
+    const canvas = document.querySelector("canvas");
+    const at = canvas?.getContext("2d")?.getImageData(4, Math.round(canvas.height * 0.6), 1, 1);
+    const [r = 0, g = 0, b = 0] = at?.data ?? [];
+    return luminance([`rgb(${r} ${g} ${b})`]);
+  };
+
+  it("is drawn again when the theme changes under it, without an event of its own", async () => {
+    const { documentElement: html } = document;
+    html.setAttribute("data-theme", "dark");
+    show(foldLog([typed(1, END - HOUR), typed(2, END)]));
+    await expect.poll(paper).toBeLessThan(0.1);
+    html.setAttribute("data-theme", "light");
+    await expect.poll(paper).toBeGreaterThan(0.8);
+    html.setAttribute("data-theme", "dark");
+    await expect.poll(paper).toBeLessThan(0.1);
   });
 });
 

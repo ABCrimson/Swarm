@@ -167,7 +167,7 @@ more is an absence. Do not reduce this to `visibilitychange`.
   own above the folds' tabs; a tab that made way for it in the same row would have to move under a drag.
 - While dragging, the lane headers follow on every frame, and what stands under the strip at most every
   60 ms (`desk` in `DeckState`). A component picks its pace through `useSwarmAt`.
-- **The veil is cut off by its box, not by `clip-path`.** A `clip-path` inside a group that has `opacity`
+- **The stage is cut off by its box, not by `clip-path`.** A `clip-path` inside a group that has `opacity`
   leaves the whole group blank in WebKit.
 - Canvas text is drawn in a fallback font until the fonts are in, and canvas colours do not follow a theme.
   `useInk` reads both again; a colour read once at mount goes stale. Under reduced motion every element has a

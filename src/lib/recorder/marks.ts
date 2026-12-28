@@ -13,9 +13,10 @@ import {
   waitedUntil,
   wasStopped,
 } from "#lib/recorder/recording";
+import { isLimit } from "#lib/thread/status";
 
 /** The colour roles of a mark: the strip's inks and the stylesheet's `data-tone`. */
-export type Tone = "text" | "work" | "wait" | "fail" | "good" | "still";
+export type Tone = "text" | "work" | "wait" | "fail" | "still";
 
 export interface Glyph {
   readonly body: "disc" | "ring" | "square" | "dot";
@@ -38,6 +39,8 @@ const GLYPHS = {
   running: glyph("ring", "work", "M-1.6-2.8 2.6 0-1.6 2.8Z"),
   finished: glyph("ring", "work", "M-2.8.2-.8 2.2 2.8-2"),
   failed: glyph("disc", "fail", CROSS),
+  // An hourglass: nothing broke, and time mends it.
+  limited: glyph("disc", "wait", "M-2.4-3.2H2.4L-2.4 3.2H2.4Z"),
   interrupted: glyph("disc", "still", PAUSE),
   cut: glyph("disc", "still", PAUSE),
   silent: glyph("ring", "work", `M-1.8-1.8C-1.6-3.6 1.9-3.6 1.9-1.6 1.9-.3 0-.3 0 1M0 3.3${DOT}`),
@@ -49,7 +52,7 @@ const GLYPHS = {
   refused: glyph("disc", "wait", MINUS),
   subagents: glyph("ring", "text", "M-3 0 2.8-2.7M-3 0H3.2M-3 0 2.8 2.7"),
   commit: glyph("ring", "text", `M-.7 0A.7.7 0 1 0 .7 0 .7.7 0 1 0-.7 0`),
-  shipped: glyph("square", "good", "M0 3.6V-3.2M-2.8-.6 0-3.4 2.8-.6"),
+  shipped: glyph("square", "text", "M0 3.6V-3.2M-2.8-.6 0-3.4 2.8-.6"),
   shipFailed: glyph("square", "fail", "M0 3.8V-.6M-3-3.4H3M-2.4 1.4 0-1 2.4 1.4"),
   message: glyph("ring", "text", "M-3-1.4H3M-3 1.4H.8"),
   model: glyph("ring", "text", "M-3-1.5H3L1.2-3.3M3 1.5H-3L-1.2 3.3"),
@@ -69,6 +72,7 @@ const WEIGHTS: Readonly<Record<keyof typeof GLYPHS | "waiting" | "waited", numbe
   killed: 88,
   exited: 87,
   failed: 86,
+  limited: 85,
   unsent: 85,
   timedOut: 84,
   waited: 72,
@@ -141,7 +145,7 @@ export function markOf(
         return { glyph: GLYPHS.asked, weight: WEIGHTS.waiting, label };
       }
       if (request?.outcome === "timedOut") {
-        return plain("timedOut", `Timed Out After ${elapsed(lasted)}`);
+        return plain("timedOut", `Auto-Denied After ${elapsed(lasted)}`);
       }
       if (request?.outcome === "denied") return plain("denied", "Denied By You");
       return lasted > LONG_WAIT_MS
@@ -164,6 +168,10 @@ export function markOf(
       const ended = lane?.kind !== "unknown" && lane?.ends.some(({ seq }) => seq === moment.seq);
       return plain("exited", ended || lane?.kind === "chat" ? LABELS.exited : "Shell Exited");
     }
+    case "failed":
+      return isLimit(recording.turns.get(moment.turn)?.error ?? null)
+        ? plain("limited", LIMITED)
+        : plain("failed", LABELS.failed);
     case "interrupted":
     case "cut": {
       const { cancelled = false } = recording.turns.get(moment.turn) ?? {};
@@ -188,15 +196,17 @@ export function markOf(
 
 /** What a person ended. */
 const STOPPED = "Stopped";
+/** What the provider's limit ended. */
+const LIMITED = "Limit Reached";
 
-/** How a turn ended that did not finish. */
+/** How a turn ended that neither finished nor failed. */
 const endLabel = ({
   outcome,
   cancelled,
 }: {
-  readonly outcome: "failed" | "interrupted" | "cut";
+  readonly outcome: "interrupted" | "cut";
   readonly cancelled: boolean;
-}): string => (cancelled && outcome !== "failed" ? STOPPED : LABELS[outcome]);
+}): string => (cancelled ? STOPPED : LABELS[outcome]);
 
 /**
  * What a turn that only spoke came to, for the thread and its row in the list. A turn that did not finish
@@ -206,11 +216,13 @@ const endLabel = ({
 export function spokenLabel({
   outcome,
   cancelled,
-}: Pick<Turn, "outcome" | "cancelled">): string | null {
+  error,
+}: Pick<Turn, "outcome" | "cancelled" | "error">): string | null {
   switch (outcome) {
     case "finished":
       return "Answered";
     case "failed":
+      return isLimit(error) ? LIMITED : LABELS.failed;
     case "interrupted":
     case "cut":
       return endLabel({ outcome, cancelled });

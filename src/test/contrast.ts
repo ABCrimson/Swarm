@@ -10,7 +10,7 @@ if (context === null) throw new Error("No 2D context");
 const pixel = context;
 
 /** The relative luminance of the pixel that `colors`, painted one over the other, leave. */
-function luminance(colors: readonly string[]): number {
+export function luminance(colors: readonly string[]): number {
   pixel.clearRect(0, 0, 1, 1);
   for (const color of colors) {
     pixel.fillStyle = color;

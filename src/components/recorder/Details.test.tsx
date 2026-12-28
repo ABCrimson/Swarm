@@ -374,10 +374,7 @@ describe("the card of a moment", () => {
     });
     expect(answers).toEqual([
       ["pnpm add iconv-lite@0.7.2", expect.stringMatching(/^Allowed\. The Answer Itself Is Not/)],
-      [
-        expect.any(String),
-        expect.stringMatching(/^Nobody Answered, So It Was Denied After 10 min$/),
-      ],
+      [expect.any(String), expect.stringMatching(/^Auto-Denied After 10 min, Nobody Answered$/)],
       ["pnpm migrate --database harbor_dev", "No Answer Is Recorded Yet"],
     ]);
   });

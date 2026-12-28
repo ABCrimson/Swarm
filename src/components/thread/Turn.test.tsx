@@ -224,18 +224,19 @@ describe("Turn", () => {
   });
 
   it.each([
-    ["finished", false, "Answered"],
-    ["failed", false, "Turn Failed"],
-    ["cut", false, "Cut Off"],
-    ["cut", true, "Stopped"],
-    ["interrupted", true, "Stopped"],
-    ["interrupted", false, "Interrupted"],
-    ["lost", false, null],
+    ["finished", false, null, "Answered"],
+    ["failed", false, null, "Turn Failed"],
+    ["failed", false, "You've hit your session limit · resets 3pm", "Limit Reached"],
+    ["cut", false, null, "Cut Off"],
+    ["cut", true, null, "Stopped"],
+    ["interrupted", true, null, "Stopped"],
+    ["interrupted", false, null, "Interrupted"],
+    ["lost", false, null, null],
   ] as const)(
-    "heads words of a turn that is %s, cancelled: %s, with %s",
-    (outcome, cancelled, head) => {
+    "heads words of a turn that is %s, cancelled: %s, with the error %j, with %s",
+    (outcome, cancelled, error, head) => {
       const items = [{ kind: "say", seq: 1, at: NOW, text: "One" }] as const;
-      const turn = { ...done.turn, outcome, cancelled, error: null, dollars: null };
+      const turn = { ...done.turn, outcome, cancelled, error, dollars: null };
       const { container } = show({
         ...done,
         items,
