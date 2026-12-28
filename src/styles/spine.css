@@ -1222,6 +1222,8 @@
       display: flex;
       inset-block-end: 0;
       flex-direction: column;
+      /* As high as the turn, like the line: a browser would hold it in place of the words that are read. */
+      overflow-anchor: none;
     }
 
     .turn-edits,
