@@ -11,6 +11,7 @@ import { Button } from "#components/ui/Button";
 import { ConfirmDialog } from "#components/ui/ConfirmDialog";
 import { Input } from "#components/ui/Input";
 import { SEGMENT_LIST_CLASS, SEGMENT_TAB_CLASS } from "#components/ui/Tabs";
+import { isNowhere } from "#hooks/usePageKeys";
 import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
 import { exportAsMarkdown, saveToFile, sessionFileSlug } from "#lib/export";
 import { pluralize } from "#lib/format";
@@ -243,7 +244,7 @@ export function Sessions(): React.ReactElement {
     const at = buttons.findIndex(([id]) => id === session.id);
     if (!(await deleteSessionWithReport(session))) return;
     // Wherever a person has gone meanwhile, it stays.
-    if (document.activeElement !== document.body) return;
+    if (!isNowhere(document.activeElement)) return;
     focusFirst(
       buttons[at + 1]?.[1],
       buttons[at - 1]?.[1],

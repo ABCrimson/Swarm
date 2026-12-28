@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { PageHeader } from "#components/layout/PageHeader";
 import { Button } from "#components/ui/Button";
+import { isNowhere } from "#hooks/usePageKeys";
 
 /** The strip with nothing on it: it is being read, there is nothing yet, or what there may be is not loaded or could not be read. */
 export function BlankStrip({
@@ -30,7 +31,7 @@ export function BlankStrip({
   useLayoutEffect(() => {
     if (state === "loading" || !retriedRef.current) return;
     retriedRef.current = false;
-    if (document.activeElement === document.body) buttonRef.current?.focus();
+    if (isNowhere(document.activeElement)) buttonRef.current?.focus();
   }, [state, retriedRef]);
   return (
     <>

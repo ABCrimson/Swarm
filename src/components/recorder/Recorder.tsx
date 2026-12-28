@@ -13,6 +13,7 @@ import { RecorderTitle, RecorderTools } from "#components/recorder/RecorderHead"
 import { Stage, useRuler } from "#components/recorder/Stage";
 import { Keys, Transport } from "#components/recorder/Transport";
 import { useDeck } from "#hooks/useDeck";
+import { isNowhere } from "#hooks/usePageKeys";
 import { usePresent } from "#hooks/usePresent";
 import { useRecorderFeed } from "#hooks/useRecorderFeed";
 import { escapeForDisplay } from "#lib/display-escape";
@@ -224,7 +225,7 @@ function Recorded({
   // the document, where the strip's keys are dead, so it goes on from there.
   useLayoutEffect(() => {
     const had = focusedRef.current;
-    if (had === null || had.isConnected || document.activeElement !== document.body) return;
+    if (had === null || had.isConnected || !isNowhere(document.activeElement)) return;
     if (picked !== null && detailsRef.current !== null) {
       detailsRef.current.focus({ preventScroll: true });
     } else toStrip();
@@ -236,7 +237,7 @@ function Recorded({
     retriedRef.current = false;
     const at = document.activeElement;
     // The title of a page has taken it already where it would have been nowhere.
-    if (at === document.body || at === rootRef.current?.querySelector("h1")) {
+    if (isNowhere(at) || at === rootRef.current?.querySelector("h1")) {
       gripRef.current?.focus({ preventScroll: true });
     }
   }, [retriedRef]);

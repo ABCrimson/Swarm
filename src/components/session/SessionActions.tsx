@@ -2,6 +2,7 @@ import { useActionState, useId, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Button } from "#components/ui/Button";
 import { Input } from "#components/ui/Input";
+import { isNowhere } from "#hooks/usePageKeys";
 import { escapeForDisplay } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
 import { createAndActivateSession, importSessionFromFile } from "#lib/session-lifecycle";
@@ -75,7 +76,7 @@ export function SessionActions(): React.ReactElement {
           ref={(el) => {
             if (el == null || !restoreFocus.current) return;
             restoreFocus.current = false;
-            if (document.activeElement == null || document.activeElement === document.body) {
+            if (isNowhere(document.activeElement)) {
               el.focus();
             }
           }}

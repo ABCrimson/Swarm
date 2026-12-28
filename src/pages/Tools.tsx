@@ -6,6 +6,7 @@ import { PageHeader } from "#components/layout/PageHeader";
 import { ToolBuilder } from "#components/tools/ToolBuilder";
 import { ToolList } from "#components/tools/ToolList";
 import { Button } from "#components/ui/Button";
+import { isNowhere } from "#hooks/usePageKeys";
 import type { CustomToolDef } from "#lib/custom-tools";
 import { escapeForDisplay } from "#lib/display-escape";
 import { toolRegistry } from "#lib/tools";
@@ -68,7 +69,7 @@ export function Tools(): React.ReactElement {
     if (!(await deleteTool(tool.id))) return;
     // The pressed Delete button goes with its row. Focus the user has moved since stays put.
     const active = document.activeElement;
-    if (active === pressed || active === document.body) focusToolOrNew(pageRef.current, neighbour);
+    if (active === pressed || isNowhere(active)) focusToolOrNew(pageRef.current, neighbour);
     toast.success(`Deleted ${escapeForDisplay(tool.name)}`, {
       action: { label: "Undo", onClick: () => void saveTool(tool) },
     });

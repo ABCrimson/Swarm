@@ -22,6 +22,7 @@ import { ThreadTile } from "#components/thread/ThreadTile";
 import { enterTile, focusView } from "#hooks/useHandOff";
 import { useKeptFocus } from "#hooks/useKeptFocus";
 import { useNavigate } from "#hooks/useNavigate";
+import { usePageKeys } from "#hooks/usePageKeys";
 import { usePanel } from "#hooks/usePanel";
 import { useRecorderFeed } from "#hooks/useRecorderFeed";
 import { useShellKeys } from "#hooks/useShellKeys";
@@ -144,6 +145,7 @@ export function ThreadShell(): React.ReactElement {
   /** Whether a control of the frame has the focus, for as long as nobody takes it away on purpose. */
   const heldRef = useRef(false);
   useKeptFocus(frameRef);
+  usePageKeys();
 
   // It has no cleanup: a hidden `<Activity>` would stop the queues each time the classic view is opened.
   useEffect(startThreads, []);

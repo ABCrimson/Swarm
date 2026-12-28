@@ -1,5 +1,6 @@
 import "#styles/view.css";
 import { use, useLayoutEffect, useRef } from "react";
+import { isNowhere } from "#hooks/usePageKeys";
 import { HeadContext, useViewDoors } from "#hooks/useViewDoors";
 import { needs } from "#lib/thread/words";
 
@@ -31,7 +32,7 @@ function PageTitle({
     // The head before this one went with its page still there, or the page was loading. A focus that
     // stood in what is gone went with it.
     const isLate = ledRef.current !== null && ledRef.current !== at;
-    const goesOn = (shownRef?.current || isLate) && at !== document.body;
+    const goesOn = (shownRef?.current || isLate) && !isNowhere(at);
     const page = heading?.closest<HTMLElement>("[data-view]");
     const last = lastRef.current;
     const coarse = globalThis.matchMedia?.("(pointer: coarse)").matches ?? false;

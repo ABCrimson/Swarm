@@ -8,6 +8,7 @@ import { Button } from "#components/ui/Button";
 import { EmptyState } from "#components/ui/EmptyState";
 import { Reveal } from "#components/ui/Reveal";
 import { Spinner } from "#components/ui/Spinner";
+import { isNowhere } from "#hooks/usePageKeys";
 import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
 import { basename, loadFilePreview } from "#lib/file-preview";
 import { errorMessage } from "#lib/is-error";
@@ -92,7 +93,7 @@ export function WorkspacePanel(): React.ReactElement {
       });
       // Open Project left with the empty page. What opens another folder is there at once, the tree
       // after its listing, and never for a folder that is empty or cannot be read.
-      if (document.activeElement === document.body) changeRef.current?.focus();
+      if (isNowhere(document.activeElement)) changeRef.current?.focus();
     }
   };
 

@@ -1,7 +1,7 @@
 // Every page of the shell in both themes at the sizes people have: what axe
 // finds, what runs out of the window or of a box, what is too small to read or
-// to touch, what the keyboard reaches, where a press leaves the focus, and that
-// the classic frame is left as it was.
+// to touch, what the keyboard reaches, and that the classic frame is left as it
+// was. Where a press leaves the focus is asked in focus.spec.ts.
 
 import type { Locator, Page } from "@playwright/test";
 import axe, { type AxeResults, type RunOptions } from "axe-core";
@@ -184,88 +184,55 @@ for (const theme of ["dark", "light"] as const) {
   }
 }
 
-/** What has the focus, in a few words, or `null` where a key would go nowhere. */
-const holder = (page: Page): Promise<string | null> =>
-  page.evaluate(() => {
-    const at = document.activeElement;
-    return at === null || at === document.body ? null : at.outerHTML.slice(0, 120);
-  });
-
 for (const width of [390, 1440]) {
   test(`Tab reaches every control of every page at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     const shell = await openShell(page);
     for (const title of VIEWS) {
       const view = await read(shell, title);
-      await view.evaluate((el: HTMLElement) => el.focus());
-      const stops = await view.evaluateHandle(() => new Set<Element>());
-      for (let inside = true, i = 0; inside && i < 200; i++) {
-        await page.keyboard.press("Tab");
-        inside = await view.evaluate((el, seen) => {
-          const at = document.activeElement;
-          if (at === null || at === el || !el.contains(at) || seen.has(at)) return false;
-          seen.add(at);
-          return true;
+      // A head that comes late takes the focus for its title, behind the way back: from the page again.
+      await soft(async () => {
+        await view.evaluate((el: HTMLElement) => el.focus());
+        const stops = await view.evaluateHandle(() => new Set<Element>());
+        for (let inside = true, i = 0; inside && i < 200; i++) {
+          await page.keyboard.press("Tab");
+          inside = await view.evaluate((el, seen) => {
+            const at = document.activeElement;
+            if (at === null || at === el || !el.contains(at) || seen.has(at)) return false;
+            seen.add(at);
+            return true;
+          }, stops);
+        }
+        const { missed, hidden } = await view.evaluate((el, seen) => {
+          const words = (one: Element) => one.outerHTML.slice(0, 160);
+          const drawn = (one: Element) =>
+            one.checkVisibility({ visibilityProperty: true }) && one.getClientRects().length > 0;
+          /** Arrow keys walk these, and Tab stops at one of them. */
+          const group = (one: Element) =>
+            one instanceof HTMLInputElement && one.type === "radio"
+              ? [...el.querySelectorAll(`input[name="${CSS.escape(one.name)}"]`)]
+              : [
+                  ...(one
+                    .closest('[role="toolbar"], [role="tree"], [role="listbox"], [role="tablist"]')
+                    ?.querySelectorAll("*") ?? [one]),
+                ];
+          const controls = el.querySelectorAll(
+            ":is(a[href], button, input, select, textarea, summary, [tabindex='0']):not(:disabled)",
+          );
+          return {
+            missed: [...controls]
+              .filter((one) => drawn(one) && group(one).every((other) => !seen.has(other)))
+              .map(words),
+            hidden: [...seen].filter((one) => !drawn(one)).map(words),
+          };
         }, stops);
-      }
-      const { missed, hidden } = await view.evaluate((el, seen) => {
-        const words = (one: Element) => one.outerHTML.slice(0, 160);
-        const drawn = (one: Element) =>
-          one.checkVisibility({ visibilityProperty: true }) && one.getClientRects().length > 0;
-        /** Arrow keys walk these, and Tab stops at one of them. */
-        const group = (one: Element) =>
-          one instanceof HTMLInputElement && one.type === "radio"
-            ? [...el.querySelectorAll(`input[name="${CSS.escape(one.name)}"]`)]
-            : [
-                ...(one
-                  .closest('[role="toolbar"], [role="tree"], [role="listbox"], [role="tablist"]')
-                  ?.querySelectorAll("*") ?? [one]),
-              ];
-        const controls = el.querySelectorAll(
-          ":is(a[href], button, input, select, textarea, summary, [tabindex='0']):not(:disabled)",
-        );
-        return {
-          missed: [...controls]
-            .filter((one) => drawn(one) && group(one).every((other) => !seen.has(other)))
-            .map(words),
-          hidden: [...seen].filter((one) => !drawn(one)).map(words),
-        };
-      }, stops);
-      expect.soft(missed, `${title}: Not Reached`).toEqual([]);
-      expect.soft(hidden, `${title}: Reached And Not Drawn`).toEqual([]);
-      expect(await stops.evaluate((seen) => seen.size), title).toBeGreaterThan(0);
+        expect(missed, `${title}: Not Reached`).toEqual([]);
+        expect(hidden, `${title}: Reached And Not Drawn`).toEqual([]);
+        expect(await stops.evaluate((seen) => seen.size), title).toBeGreaterThan(0);
+      }).toPass({ timeout: 15_000 });
     }
   });
 }
-
-test("a press on a page leaves the focus somewhere, whatever it takes away", async ({ page }) => {
-  test.slow();
-  const shell = await openShell(page);
-  for (const title of VIEWS) {
-    const view = await read(shell, title);
-    const buttons = () => view.locator("button:enabled:visible");
-    const count = await buttons().count();
-    for (let i = 0; i < count; i++) {
-      const button = buttons().nth(i);
-      // What an earlier press took away.
-      if ((await button.count()) === 0) break;
-      const name = await button.evaluate((el) => el.ariaLabel ?? el.textContent);
-      await button.click();
-      await expect.soft.poll(() => holder(page), `${title}: ${name}`).not.toBeNull();
-      if (await page.locator("dialog[open], [role=menu]").count())
-        await page.keyboard.press("Escape");
-      if (await view.isHidden()) await shell.view(title);
-    }
-    // Blank ground takes nothing: the strip beside the end of every line, under the head.
-    const control = view.locator("button:enabled:visible").first();
-    await control.focus();
-    const held = await holder(page);
-    const box = await view.boundingBox();
-    if (box === null) throw new Error(`${title} is not drawn`);
-    await page.mouse.click(box.x + box.width - 6, box.y + 60);
-    expect.soft(await holder(page), `${title}: Blank Ground`).toBe(held);
-  }
-});
 
 test("a line of Settings that is put back leaves the focus in its control", async ({ page }) => {
   const shell = await openShell(page);

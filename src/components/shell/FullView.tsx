@@ -13,6 +13,7 @@ import {
 import type { ThreadAct } from "#components/shell/ThreadMenu";
 import { Button } from "#components/ui/Button";
 import { ErrorBoundary } from "#components/ui/ErrorBoundary";
+import { isNowhere } from "#hooks/usePageKeys";
 import type { Threads } from "#hooks/useThreads";
 import { HeadContext, type ViewDoors, ViewDoorsContext } from "#hooks/useViewDoors";
 import type { ThreadRow } from "#lib/thread/threads";
@@ -34,7 +35,7 @@ function WayOut({ onBack }: { readonly onBack: () => void }): React.ReactElement
   return (
     <Button
       ref={(button) => {
-        if (document.activeElement === document.body) button?.focus({ preventScroll: true });
+        if (isNowhere(document.activeElement)) button?.focus({ preventScroll: true });
       }}
       variant="ghost"
       size="sm"
