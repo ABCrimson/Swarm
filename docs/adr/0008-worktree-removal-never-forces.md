@@ -21,7 +21,8 @@ for a permission error partway through a delete, when git may already have remov
   permission error, a missing path, an unrecognised message) is an error that the caller reports as
   `disposition: "failed"`. Unlock failing is `failed` directly and removal is not attempted.
 - Git is not asked at all in a worktree that no longer belongs to its repository (`git/belongs.rs`): it would
-  obey the repository that the changed `.git` names. The outcome is `preserved_astray`; the worktree, its lock
+  obey the repository that the changed `.git` names. Nor on Windows in one that holds a repository that leads to
+  another machine: git looks into it before it refuses the removal. The outcome is `preserved_astray`; the worktree, its lock
   and its branch stay for a person to look at.
 - After a `removed` disposition, and only then, the branch is compared with the `base_commit`
   recorded at spawn. Unchanged: `git branch -d` (never `-D`) deletes it so `swarm/*` branches do not
