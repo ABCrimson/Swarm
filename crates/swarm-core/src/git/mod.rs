@@ -15,6 +15,10 @@
 //! and obeys nothing in the repository: git runs in a private git directory
 //! (`sealed`), and a file is opened without following a link (`inside`).
 //!
+//! Git goes where the worktree's `.git` file says, and an agent can write it. So
+//! whoever is about to run git in a worktree that Swarm made asks [`belongs`]
+//! first whether it still leads to the repository it was made from.
+//!
 //! `swarm-core` stays Tauri-free here too. Every module that runs git
 //! shells out to the system `git` binary (argument vectors only, never a
 //! shell string): [`repo`], [`worktree`] and [`ship`] through [`cli::run`],
@@ -35,6 +39,7 @@
 //! exactly the behavior they already trust — including the hooks a
 //! ship's `git commit`/`git push` must run.
 
+pub mod belongs;
 pub mod causal;
 pub mod changes;
 pub mod cli;
@@ -92,12 +97,12 @@ const MAX_SLUG_LEN: usize = 48;
 ///
 /// Keying is by `repo_root: &Path` exactly as given — callers must
 /// already hold the *canonical* toplevel path (the output of
-/// [`repo::discover_toplevel`]), not an arbitrary spelling of the same
+/// [`belongs::begin_from`]), not an arbitrary spelling of the same
 /// directory: `RepoLocks` does no normalization of its own, so two
 /// spellings of one repo (a trailing slash, a symlink, mixed
 /// separators) would hash to different keys and defeat serialization.
 /// Both call sites hold the canonical path: `worker::lifecycle` routes
-/// through `discover_toplevel` before its first lock, and [`ship`] keys
+/// through `begin_from` before its first lock, and [`ship`] keys
 /// by the `repo_root` lifecycle recorded on the worker at spawn.
 #[derive(Clone, Default)]
 pub struct RepoLocks {

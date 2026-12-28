@@ -682,7 +682,7 @@ impl ClaudeCodeAdapter {
                 .is_ok_and(|meta| meta.is_dir());
         if !cwd_ok {
             return Err(AppError::Ai(format!(
-                "Agent Session Needs An Absolute, Existing Working Directory (Got {:?})",
+                "Agent Session Needs An Absolute, Existing Working Directory (Got \"{}\")",
                 spec.folder.path()
             )));
         }

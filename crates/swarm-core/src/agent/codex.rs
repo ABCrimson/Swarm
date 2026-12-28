@@ -728,7 +728,7 @@ impl AgentAdapter for CodexAdapter {
                 .is_ok_and(|meta| meta.is_dir());
         if !cwd_ok {
             return Err(AppError::Ai(format!(
-                "Agent Session Needs An Absolute, Existing Working Directory (Got {cwd:?})",
+                "Agent Session Needs An Absolute, Existing Working Directory (Got \"{cwd}\")",
             )));
         }
         let tier = parse_trust_tier(spec.permission_mode.as_deref())?;

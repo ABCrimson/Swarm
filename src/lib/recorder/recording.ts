@@ -294,6 +294,13 @@ interface Ship extends ShipRecord {
   readonly commit: number | null;
 }
 
+/** Why a killed worker's worktree stays, by the log's word for it. */
+const KEPT = new Map<unknown, "dirty" | "astray">([
+  ["preserved_dirty", "dirty"],
+  ["preserved_astray", "astray"],
+]);
+type Kept = "dirty" | "astray" | null;
+
 /** What a mark on the strip says; `running`, `sent`, `shipStarted`, `called` and `result` are never in {@link Recording.moments}. */
 type MomentDetail =
   | { readonly kind: "spawned" }
@@ -334,8 +341,11 @@ type MomentDetail =
       readonly topic: string | null;
       readonly body: unknown;
     }
-  /** `kept` when its worktree held uncommitted work; `turn` is the one it cut off. */
-  | { readonly kind: "killed"; readonly kept: boolean; readonly turn: string | null }
+  /**
+   * `kept` says why its worktree stays: uncommitted work, or it no longer belonged to its
+   * repository. `turn` is the one it cut off.
+   */
+  | { readonly kind: "killed"; readonly kept: Kept; readonly turn: string | null }
   | { readonly kind: "exited" }
   | { readonly kind: "state"; readonly state: string }
   /** The provider moved to another model by itself. */
@@ -720,7 +730,7 @@ class LaneDraft {
   chats = false;
   /** Whether an agent session runs: it is a process of its own, which its worker's shell can go before. */
   agent = false;
-  kept = false;
+  kept: Kept = null;
   /** The provider thread its token total belongs to. */
   thread: string | null = null;
   /** Whether its shell exited while its agent ran on. */
@@ -1301,7 +1311,7 @@ class Folding {
         lane.baseCommit = text(p.baseCommit);
         return true;
       case "worktree_removed":
-        lane.kept = p.disposition === "preserved_dirty";
+        lane.kept = KEPT.get(p.disposition) ?? null;
         return true;
       case "worker_killed": {
         // A kill also settles what waited behind the turn that it cut.

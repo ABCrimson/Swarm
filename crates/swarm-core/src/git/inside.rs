@@ -420,12 +420,12 @@ pub(super) fn open_regular(path: &Path) -> io::Result<(File, u64)> {
 
 /// One part of a path as this system has it.
 #[cfg(unix)]
-type Part<'a> = &'a [u8];
+pub(super) type Part<'a> = &'a [u8];
 #[cfg(windows)]
-type Part<'a> = &'a str;
+pub(super) type Part<'a> = &'a str;
 
 /// `part` as one part of a file's path in a worktree, if it can be one.
-fn as_name(part: &[u8]) -> Option<Part<'_>> {
+pub(super) fn as_name(part: &[u8]) -> Option<Part<'_>> {
     if matches!(part, b"" | b"." | b"..") || part.eq_ignore_ascii_case(b".git") || part.contains(&0)
     {
         return None;

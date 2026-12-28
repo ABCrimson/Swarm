@@ -6,7 +6,7 @@ import { useAnswerGate, useEvidence } from "#hooks/useAnswerGate";
 import { ARMING_DELAY_MS } from "#hooks/useArmed";
 import { focusTile, leaveBox, useHandOff } from "#hooks/useHandOff";
 import { useNow } from "#hooks/useNow";
-import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
+import { escapeForDisplay, escapePathForDisplay, isWindowsPath } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
 import { clock } from "#lib/recorder/clock";
 import { titled } from "#lib/recorder/marks";
@@ -134,13 +134,17 @@ function Fact({
   );
 }
 
-/** A separator in an escaped path: `/`, a spelled `\\`, or a `\` that begins no other escape. */
+/** The separators in a path with a drive or a server, as it is shown. */
+const WINDOWS_SEPARATORS = /[\\/]+/g;
+
+/** A separator in any other escaped path: `/`, a spelled `\\`, or a `\` that begins no other escape. */
 const SEPARATORS = /\/|\\\\|\\(?!u[{0-9A-Fa-f]|[nrt])/g;
 
 /** A path: each name, with the separator after it, is a box that breaks only when it is longer than the line (shell.css). */
 function PathText({ path }: { readonly path: string }): React.ReactNode {
   const drawn = escapePathForDisplay(path);
-  const ends = [...drawn.matchAll(SEPARATORS)].map(({ 0: { length }, index }) => index + length);
+  const separators = isWindowsPath(path) ? WINDOWS_SEPARATORS : SEPARATORS;
+  const ends = [...drawn.matchAll(separators)].map(({ 0: { length }, index }) => index + length);
   return [0, ...ends].map((from, index) => {
     const name = drawn.slice(from, ends[index]);
     if (name === "") return null;

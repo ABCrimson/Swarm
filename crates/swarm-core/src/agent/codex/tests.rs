@@ -1432,7 +1432,7 @@ async fn a_teardown_whose_stop_panics_still_reaps_exits_closes_and_releases_the_
     let homes = h.adapter.homes.clone().expect("the harness has homes");
     let session = h.spawn().await;
     let pid = recorded_pid(&h).await;
-    *super::teardown::PANIC_STOP_FOR.lock() = Some(h.worker_id);
+    super::teardown::PANIC_STOP_FOR.lock().push(h.worker_id);
 
     let exit = session.shutdown().await.expect("shutdown");
 
@@ -1495,7 +1495,7 @@ async fn a_teardown_whose_stop_panics_ends_the_app_server_beneath_its_npm_shim()
     )
     .expect("a pid fits u32");
     assert!(node.is_running(), "the app-server runs beneath its shim");
-    *super::teardown::PANIC_STOP_FOR.lock() = Some(h.worker_id);
+    super::teardown::PANIC_STOP_FOR.lock().push(h.worker_id);
     let since = super::process::TREE_KILLS.lock().len();
 
     let exit = session.shutdown().await.expect("shutdown");
@@ -6616,7 +6616,7 @@ async fn spawn_refuses_an_empty_or_relative_cwd() {
         };
         assert_eq!(
             detail,
-            format!("Agent Session Needs An Absolute, Existing Working Directory (Got {cwd:?})")
+            format!("Agent Session Needs An Absolute, Existing Working Directory (Got \"{cwd}\")")
         );
     }
     // The fake records `started` the moment it runs, so nothing recorded

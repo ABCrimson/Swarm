@@ -1,7 +1,7 @@
 # ADR-0009: The ship chain's guarantees are structural, not conventional
 
 - **Status:** Accepted
-- **Date:** 2026-08-14 (hardened 2026-09-23 and 2026-12-27)
+- **Date:** 2026-08-14 (hardened 2026-09-23, 2026-12-27 and 2026-12-28)
 
 ## Context
 
@@ -31,6 +31,12 @@ hold because the code cannot express the unsafe thing:
   `blockers`. `stage_and_commit` and `push` do not trust that anyone read `canShip`: each runs
   `guard_not_primary_checkout` before touching anything, so a stale preflight or a caller that skips
   preflight can never mutate the repo's primary checkout.
+- **No git runs in a worktree that left its repository.** The agent can write the worktree's `.git`, and git
+  obeys the hooks, filters and configuration of the repository it names. Preflight, commit, push and the compare
+  page reach the worktree only through `worktree_that_belongs`, which reads the files that tie it to the
+  repository it was made from (`git/belongs.rs`) and refuses when they do not. The folder of a submodule is the
+  agent's too, so no comparison looks at the files in it (`NOT_INTO_SUBMODULES`): a commit takes only the commit
+  that is checked out there.
 - **A deny list is enforced, not narrated.** A credential-shaped name (a case-insensitive heuristic over
   key, keystore and credential-file names, listed in the API reference under `SkippedFile`, or
   `secret` anywhere in the path, but not as the beginning of an ordinary word such as `secretary`), a file over 5 MiB, an untracked nested git repository (`git add`
@@ -72,7 +78,7 @@ hold because the code cannot express the unsafe thing:
   degenerate range; a co-author containing a newline is dropped, not sanitised.
 - **Ownership split.** Worktree creation, naming and removal belong to the worktree feature. Ship owns
   commit and push and is the only writer of `last_shipped_seq` and `last_shipped_commit`, set only
-  after a successful push. The two meet at one accessor, `worktree_info_for_worker`.
+  after a successful push. The two meet at one accessor, `worktree_info_for_worker`, which `worktree_that_belongs` asks.
 
 ## Consequences
 
@@ -91,7 +97,7 @@ hold because the code cannot express the unsafe thing:
 - A process that stages a file between the final check and `git commit` is not stopped. With a seal it is told
   afterwards: `asShown` is `false`, so that a page shows the commit before it pushes it.
 - The preflight asks the repository itself, before anybody presses a button. So git starts the programs there that
-  the repository names for reading a file: the clean filter of one that may have changed, also in a submodule. A
+  the repository names for reading a file: the clean filter of one that may have changed, but none in a submodule. A
   file system monitor (`core.fsmonitor`) is not asked, because it could call a file unchanged, and nothing is fetched. After the button git starts what
   it starts by hand: hooks, filters, a monitor, a program that signs, and on a push one that knows a password.
 - The seal covers the attributes of the files, so one that gets a filter or another encoding between the look

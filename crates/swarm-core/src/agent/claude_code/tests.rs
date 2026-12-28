@@ -2283,7 +2283,7 @@ async fn a_teardown_whose_stop_panics_still_reaps_exits_and_releases_the_lease()
     let spec = harness.spec();
     let worker_id = spec.worker_id;
     let session = adapter.spawn(spec).await.expect("spawn");
-    *super::teardown::PANIC_STOP_FOR.lock() = Some(worker_id);
+    super::teardown::PANIC_STOP_FOR.lock().push(worker_id);
 
     let exit = session.shutdown().await.expect("shutdown");
 
@@ -2327,7 +2327,7 @@ async fn a_teardown_whose_stop_panics_ends_the_clis_grandchild() {
     harness.recorder.wait_for("agent_turn_delta", 1).await;
     let (cli, grandchild) = grandchild_pids(&harness.cwd);
     assert!(grandchild.is_running());
-    *super::teardown::PANIC_STOP_FOR.lock() = Some(worker_id);
+    super::teardown::PANIC_STOP_FOR.lock().push(worker_id);
     let since = process::TREE_KILLS.lock().len();
 
     let exit = session.shutdown().await.expect("shutdown");
@@ -3327,7 +3327,7 @@ async fn spawn_refuses_an_empty_or_relative_cwd() {
         };
         assert_eq!(
             detail,
-            format!("Agent Session Needs An Absolute, Existing Working Directory (Got {cwd:?})")
+            format!("Agent Session Needs An Absolute, Existing Working Directory (Got \"{cwd}\")")
         );
     }
 }

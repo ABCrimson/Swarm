@@ -165,7 +165,7 @@ function needOf(recording: Recording, moment: Moment, lane: Lane): NeedKind | nu
         ? "exited"
         : null;
     case "killed":
-      return moment.kept ? "killedWithWork" : null;
+      return moment.kept !== null ? "killedWithWork" : null;
     case "failed":
     case "cut": {
       const last = lane.turns.at(-1);

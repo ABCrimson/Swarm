@@ -18,10 +18,12 @@ use crate::agent::{
 use crate::events::{AgentSessionExitedPayload, AgentTurnSettledPayload, Provenance, SwarmEvent};
 use crate::worker::proc::{ExitSequence, stop_tree, stop_tree_and_leftovers};
 
-/// The worker whose teardown stop panics before it stops anything: a
-/// test-only seam for a teardown step that fails.
+/// The workers whose teardown stop panics before it stops anything: a
+/// test-only seam for a teardown step that fails. Tests run in parallel, so each
+/// adds its own.
 #[cfg(test)]
-pub(super) static PANIC_STOP_FOR: parking_lot::Mutex<Option<Uuid>> = parking_lot::Mutex::new(None);
+pub(super) static PANIC_STOP_FOR: parking_lot::Mutex<Vec<Uuid>> =
+    parking_lot::Mutex::new(Vec::new());
 
 /// Arms teardown for a guard dropped without being dismissed (a
 /// panicking reader): spawns a teardown with [`teardown`]'s grace on the
@@ -164,7 +166,7 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
             let joined = tokio::task::spawn_blocking(move || {
                 let stopped = catch_step_panic(|| {
                     #[cfg(test)]
-                    if *PANIC_STOP_FOR.lock() == Some(worker_id) {
+                    if PANIC_STOP_FOR.lock().contains(&worker_id) {
                         panic!("test: stop panicked");
                     }
                     let close_stdin = || drop(writer);

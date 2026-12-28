@@ -220,6 +220,21 @@ pub(crate) fn arm(repo: &TempRepo, worktree: &Path) -> PathBuf {
     marker
 }
 
+/// Has the `.git` of `worktree` lead to a repository of somebody else, which names
+/// programs ([`arm`]), and sees that git runs them there. Returns that repository
+/// and the file into which each of them writes its name, which is not there.
+#[track_caller]
+pub(crate) fn lead_astray(worktree: &Path) -> (TempRepo, PathBuf) {
+    let other = TempRepo::new("astray-other");
+    let marker = arm(&other, worktree);
+    let git_dir = other.root().join(".git");
+    let leads = format!("gitdir: {}\n", git_dir.display());
+    std::fs::write(worktree.join(".git"), leads).expect("lead the worktree astray");
+    git_in(worktree, &["status"]);
+    std::fs::remove_file(&marker).expect("git ran a program there");
+    (other, marker)
+}
+
 /// Every file below `dir` with its bytes; a link counts as its target's text.
 #[track_caller]
 pub(crate) fn bytes_below(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
