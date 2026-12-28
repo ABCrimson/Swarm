@@ -58,7 +58,8 @@ function equalEnds(a: readonly string[], b: readonly string[]): { head: number; 
 /**
  * Where two lists agree, in order: pairs of places. Equal ends are taken first,
  * so an edit in a long list is cheap. Null when the rest needs more than
- * `cells` steps.
+ * `cells` steps. A step compares two numbers, never two texts: long lines that
+ * differ in their last letter alone would be read to it in each step.
  */
 function agreeing(
   a: readonly string[],
@@ -69,6 +70,14 @@ function agreeing(
   const rows = a.length - head - tail;
   const width = b.length - head - tail + 1;
   if (rows * width > cells) return null;
+  const numbers = new Map<string, number>();
+  const numbered = (texts: readonly string[]): Uint32Array =>
+    Uint32Array.from(texts.slice(head, texts.length - tail), (text) => {
+      const number = numbers.get(text) ?? numbers.size;
+      numbers.set(text, number);
+      return number;
+    });
+  const [ours, theirs] = [numbered(a), numbered(b)];
   const pairs: [number, number][] = [];
   for (let at = 0; at < head; at += 1) pairs.push([at, at]);
   // The length of the longest common rest from each pair of places on.
@@ -77,7 +86,7 @@ function agreeing(
   for (let row = rows - 1; row >= 0; row -= 1) {
     for (let column = width - 2; column >= 0; column -= 1) {
       rest[row * width + column] =
-        a[head + row] === b[head + column]
+        ours[row] === theirs[column]
           ? from(row + 1, column + 1) + 1
           : Math.max(from(row + 1, column), from(row, column + 1));
     }
@@ -85,7 +94,7 @@ function agreeing(
   let row = 0;
   let column = 0;
   while (row < rows && column < width - 1) {
-    if (a[head + row] === b[head + column]) {
+    if (ours[row] === theirs[column]) {
       pairs.push([head + row, head + column]);
       row += 1;
       column += 1;

@@ -13,6 +13,10 @@ export function computed(): number {
  * What `work` returns, once it has taken less than `limit` milliseconds of
  * computing. It has three tries, because a processor that others share is slower
  * for a while; work that grows too fast with what it is given fails each of them.
+ *
+ * Leave room in `limit`: CI computes at half the speed of a desk computer, and
+ * with coverage on, where work that goes letter by letter takes up to 25 times as
+ * long. What grows too fast takes minutes.
  */
 export function within<T>(limit: number, work: () => T): T {
   let least = Number.POSITIVE_INFINITY;

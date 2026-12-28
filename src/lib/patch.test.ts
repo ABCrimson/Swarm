@@ -297,10 +297,10 @@ describe("a hostile patch", () => {
     const rows = (end: string) =>
       Array.from({ length: 990 }, (_, at) => `${"x".repeat(1000)}${at}${end}\n`).join("");
     const [before, after] = [rows("a"), rows("b")];
-    within(500, () => diffTexts(before, after));
+    within(2000, () => diffTexts(before, after));
   });
 
   it("two texts that never agree are compared in bounded steps", () => {
-    within(500, () => diffTexts("a\n".repeat(LETTERS / 2), "b\na\n".repeat(LETTERS / 4)));
+    within(2000, () => diffTexts("a\n".repeat(LETTERS / 2), "b\na\n".repeat(LETTERS / 4)));
   });
 });
