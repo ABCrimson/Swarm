@@ -382,6 +382,20 @@ it("takes the focus on a phone, whose thread it covers, and gives it back to the
   expect(document.activeElement).toBe(step);
 });
 
+it("takes the focus of a button that it lies over, and gives it back", async () => {
+  await page.viewport(1000, 900);
+  await expect.element(page.getByRole("button", { name: /^Changes: 3 Files/ })).toBeVisible();
+  for (const selector of [".tile-counts", PANEL]) {
+    const button = find(selector);
+    button.focus();
+    flushSync(() => button.click());
+    await expect.element(tab).toHaveFocus();
+    expect(isFree(button)).toBe(false);
+    await page.getByRole("button", { name: "Close The Panel" }).click();
+    expect(document.activeElement).toBe(button);
+  }
+});
+
 it("takes no focus from a question, and none beside a thread that is in sight", async () => {
   await page.viewport(390, 844);
   await open(asking);

@@ -8,10 +8,18 @@ const SELECTED_TAB = '[role="tab"][aria-selected="true"]';
 /** What has the focus of a panel that covers its tile: the selected tab, or the way back while the tabs are still being read. */
 const COVERS = `.panel ${SELECTED_TAB}, .panel[data-late] > .panel-head > .back`;
 
-/** That of the panel that covers the tile of `from`, as an open one does in a window of one column (spine.css); else null. */
+/**
+ * That of the panel that covers `from`: an open one covers its whole tile in a window of one column, and
+ * else what stands under it at the far side of a narrow tile (spine.css). Null where none does.
+ */
 export function coverOf(from: Element | null): HTMLElement | null {
+  const tile = from?.closest("[data-tile]");
+  const panel = tile?.querySelector(".panel");
+  if (!from || !panel) return null;
   const narrow = globalThis.matchMedia?.("(width < 760px)").matches ?? false;
-  return narrow ? (from?.closest("[data-tile]")?.querySelector<HTMLElement>(COVERS) ?? null) : null;
+  const under = (): boolean =>
+    !panel.contains(from) && from.getBoundingClientRect().left > panel.getBoundingClientRect().left;
+  return narrow || under() ? (tile?.querySelector<HTMLElement>(COVERS) ?? null) : null;
 }
 
 /**
