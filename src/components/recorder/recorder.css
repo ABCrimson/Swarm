@@ -464,13 +464,17 @@
   /* The strip stands before its lane headers in the document: it is the
      first of the two for a keyboard, and to its left for the eye. */
   .rec-body {
+    /* The strip's least height, and `--lanes`: what its lanes ask for, which can be more (`heightFor`). */
+    --least: 300px;
+    --foot: 44px;
+    --strip: max(var(--least), var(--lanes, 0px));
     display: grid;
-    grid-template: minmax(300px, 1fr) 44px / var(--gutter) minmax(0, 1fr);
+    grid-template: minmax(var(--strip), 1fr) var(--foot) / var(--gutter) minmax(0, 1fr);
     padding-inline: var(--axis) var(--end);
   }
 
   .rec-page > .rec-body {
-    flex: 1 0 344px;
+    flex: 1 0 calc(var(--strip) + var(--foot));
     /* The strip is set into the height this has. Were that never less than the
        strip's, a window made lower would keep the strip of the higher one. */
     min-height: 0;
@@ -556,8 +560,6 @@
 
   .rec-grip {
     z-index: 2;
-    height: 23px;
-    line-height: 23px;
     border-radius: var(--radius-md);
     background: var(--color-fg-bright);
     color: var(--color-void);
@@ -572,8 +574,9 @@
   }
 
   .rec-tab {
-    /* The playhead's line passes behind it, and does not show through. */
-    z-index: 1;
+    /* The playhead's line passes behind it, and does not show through. The second row lies over
+       what the first reaches down with. */
+    z-index: calc(1 + var(--row));
     border-radius: var(--radius-md);
     background: color-mix(in oklab, var(--color-fg-bright) 9%, var(--color-void));
     background-clip: padding-box;
@@ -601,12 +604,12 @@
       z-index: 3;
     }
 
-    /* The finger's room reaches under the grip and over the times, of which neither is pressed. */
+    /* The finger's room reaches down, under the row of tabs below or over the times, which nobody
+       presses, so the 24 pixels that are drawn stay the tab's own. */
     @media (width < 760px) {
       height: 44px;
-      margin-block-start: -10px;
-      border-block: 10px solid transparent;
-      border-radius: 6px / 16px;
+      border-block-end: 20px solid transparent;
+      border-radius: 6px 6px 6px 6px / 6px 6px 26px 26px;
     }
   }
 
@@ -1581,11 +1584,8 @@
 
       /* Under a long brief the strip gives up some height before the totals lose their last line. */
       .rec-body {
-        grid-template-rows: minmax(260px, 1fr) 42px;
-      }
-
-      .rec-page > .rec-body {
-        flex-basis: 302px;
+        --least: 260px;
+        --foot: 42px;
       }
     }
   }

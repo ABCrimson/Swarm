@@ -2,7 +2,7 @@ import { useDeck, useSwarmAt } from "#hooks/useDeck";
 import { pluralize } from "#lib/format";
 import type { LaneAt } from "#lib/recorder/as-of";
 import { countWords, type Deck } from "#lib/recorder/deck";
-import type { Row, Stage } from "#lib/recorder/layout";
+import type { Stage } from "#lib/recorder/layout";
 import { costOf, spoken, stamp, stateLine, workerName } from "#lib/recorder/words";
 
 /** The height of a name and its state under each other. */
@@ -56,7 +56,6 @@ export function LaneHeaders({
                   words={spoken(stateLine(recording, lane, swarm.at, { short: single || slim }))}
                   whole={spoken(stateLine(recording, lane, swarm.at))}
                   single={single}
-                  bar={row}
                   on={picked === row.lane.id}
                   kept={kept === row.lane.id}
                 />
@@ -76,7 +75,6 @@ function LaneButton({
   words,
   whole,
   single,
-  bar: { h },
   on,
   kept,
 }: {
@@ -87,7 +85,6 @@ function LaneButton({
   /** The same with everything the lane has no room for. */
   readonly whole: string;
   readonly single: boolean;
-  readonly bar: Row;
   readonly on: boolean;
   readonly kept: boolean;
 }): React.ReactElement {
@@ -99,7 +96,6 @@ function LaneButton({
       className="rec-lane"
       data-state={lane.state}
       data-single={single || undefined}
-      data-tight={h < 24 || undefined}
       data-on={on || undefined}
       data-kept={kept || undefined}
       aria-disabled={explains === null || undefined}

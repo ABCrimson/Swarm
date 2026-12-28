@@ -495,6 +495,21 @@ describe("a page beside the threads", () => {
         })
         .map(({ outerHTML }) => outerHTML.slice(0, 120));
     expect(small()).toEqual([]);
+    // The rows of the ruler are 24 pixels high, and what reaches further takes nothing of another's.
+    const over = [...(host?.querySelectorAll(".rec-tab, .rec-left") ?? [])].filter((button) => {
+      const { left, width, top } = button.getBoundingClientRect();
+      return [1, 23].some((y) => {
+        const hit = document.elementFromPoint(left + width / 2, top + y);
+        return hit?.closest(".rec-grip") == null && !button.contains(hit);
+      });
+    });
+    expect(over.map(({ textContent }) => textContent)).toEqual([]);
+    const tabs = [...(host?.querySelectorAll(".rec-tab") ?? [])];
+    const { bottom } = grip().element().getBoundingClientRect();
+    expect(tabs.length).toBeGreaterThan(0);
+    for (const tab of tabs) {
+      expect(tab.getBoundingClientRect().top).toBeGreaterThanOrEqual(bottom);
+    }
     // The marks of a lane begin where the target of its name ends.
     const lane = host?.querySelector(".rec-lane");
     expect(lane?.getBoundingClientRect().height).toBe(44);

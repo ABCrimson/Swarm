@@ -22,7 +22,7 @@ import { clock, DAY_MS, day } from "#lib/recorder/clock";
 import { Deck, type DeckInput } from "#lib/recorder/deck";
 import { answered, named, narrow, newestStretch } from "#lib/recorder/digest";
 import { appLog, type FeedState, type LogSource, PAGE_EVENTS } from "#lib/recorder/feed";
-import { stageOf } from "#lib/recorder/layout";
+import { heightFor, leastLane, stageOf } from "#lib/recorder/layout";
 import type { Moment, Recording } from "#lib/recorder/recording";
 import { rangeWords } from "#lib/recorder/words";
 import { oneColumnAtom } from "#store/ui";
@@ -205,8 +205,10 @@ function Recorded({
   const rows = useDeck(deck, (state) => state.rows);
   const shown = useDeck(deck, (state) => state.recording);
   const ruler = useRuler(deck, slim);
+  const lanes = slim ? null : heightFor(rows.length, ruler.height, root.height);
   const layout = stageOf(shown, rows, {
-    height: slim ? root.height : Math.max(STAGE_MIN, strip.height),
+    height: slim ? root.height : Math.max(STAGE_MIN, strip.height, lanes ?? 0),
+    least: leastLane(root.height),
     ruler: ruler.height,
     slim,
   });
@@ -298,7 +300,10 @@ function Recorded({
           onList={(only) => setListed({ only, pages: 1 })}
         />
         {listed === null ? (
-          <div className="rec-body">
+          <div
+            className="rec-body"
+            style={lanes === null ? undefined : { "--lanes": `${lanes}px` }}
+          >
             <div ref={windowRef} className="rec-window">
               <Stage
                 deck={deck}

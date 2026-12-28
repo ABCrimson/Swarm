@@ -34,6 +34,14 @@ const LIP = 8;
 export const FOOT = 9;
 /** Under this a lane has no room for a name, and the strip offers stretches of time instead. */
 export const CROWD_BELOW = 14;
+/**
+ * A lane's name is pressed, and a target has 24 pixels at the least. A recorder from
+ * `HIGH_BOX` on gives every lane that, for up to `LANES_ASK` of its height; a lower one
+ * keeps its lanes on one page, where the list has the same marks in rows high enough.
+ */
+const LANE_TARGET = 24;
+const HIGH_BOX = 800;
+const LANES_ASK = 0.7;
 const LANE_MAX = 60;
 /** A finger's target of 44 pixels over the marks, and their height. */
 const LANE_SLIM = 68;
@@ -121,19 +129,38 @@ export interface Stage {
   readonly crowded: boolean;
 }
 
+/** The least height of a lane in a recorder of `box` pixels; with less for each the strip is crowded. */
+export const leastLane = (box: number): number => (box >= HIGH_BOX ? LANE_TARGET : CROWD_BELOW);
+
+/**
+ * How high the strip must be so that each of `lanes` is a target, or null where the
+ * recorder is low or that is too much of it. It follows from their number and not
+ * from the height the strip has, so asking for it never moves the answer.
+ */
+export function heightFor(lanes: number, ruler: number, box: number): number | null {
+  const need = ruler + LIP + FOOT + lanes * LANE_TARGET;
+  return box >= HIGH_BOX && need <= box * LANES_ASK ? need : null;
+}
+
 /**
  * Sets the lanes into `height` pixels. `slim` gives each a fixed height and lets
- * the page scroll; `height` is then the box the page scrolls in.
+ * the page scroll; `height` is then the box the page scrolls in. Lanes that would
+ * be lower than `least` are a crowd.
  */
 export function stageOf(
   recording: Recording,
   ids: readonly string[],
-  { height, ruler, slim }: { height: number; ruler: number; slim: boolean },
+  {
+    height,
+    ruler,
+    slim,
+    least = CROWD_BELOW,
+  }: { height: number; ruler: number; slim: boolean; least?: number },
 ): Stage {
   const lanes = ids.flatMap((id) => recording.lanes.get(id) ?? []);
   const room = (slim ? height / 2 : height) - ruler - LIP - FOOT;
   const even = room / Math.max(1, lanes.length);
-  const crowded = slim ? lanes.length * LANE_SLIM > height * SLIM_BOXES : even < CROWD_BELOW;
+  const crowded = slim ? lanes.length * LANE_SLIM > height * SLIM_BOXES : even < least;
   const fair = crowded ? (room - CROWD_FOOT) / lanes.length : even;
   const h = slim && !crowded ? LANE_SLIM : Math.min(LANE_MAX, fair);
   const bar = Math.max(3, Math.min(17, h * 0.38));
@@ -340,7 +367,8 @@ function timeWidth(words: string): number {
  * The times at both edges of the folds in view. Two that would meet between
  * their folds each move a little over their own one, and when that is not
  * enough the one whose own tab is above it is lifted to a second line, so that a
- * tab and the time right under it speak of the same fold.
+ * tab and the time right under it speak of the same fold. One that would still
+ * lie on another is left out whole.
  */
 export function placeEdges(
   scale: Scale,
@@ -359,7 +387,13 @@ export function placeEdges(
     const w = timeWidth(words);
     const beside = side === "from" ? fold.x0 - EDGE_GAP - w + shift : fold.x1 + EDGE_GAP - shift;
     const left = beside - offset;
-    if (left >= 0 && left + w <= width) edges.push({ words, left, width: w, lifted });
+    const free = edges.every(
+      (edge) =>
+        edge.lifted !== lifted ||
+        left >= edge.left + edge.width + GAP ||
+        left + w <= edge.left - GAP,
+    );
+    if (free && left >= 0 && left + w <= width) edges.push({ words, left, width: w, lifted });
   };
   for (const [i, fold] of folds.entries()) {
     const last = folds[i - 1];
@@ -408,21 +442,32 @@ export function rulerOf(
 
 /**
  * The stretches a crowded strip is cut into: at every quiet of a night's
- * length, else at every quiet, else into quarters, so there is always
- * something large enough to press.
+ * length, else at every quiet, else into quarters. One that begins within
+ * `least` pixels of the one before is a part of it, so each can be pressed.
  */
 export function clustersOf(
   recording: Recording,
   from: number,
   to: number,
   present: Present,
+  { x, least }: { readonly x: (at: number) => number; readonly least: number },
 ): Cluster[] {
+  const joined = (stretches: readonly { readonly from: number; readonly to: number }[]) => {
+    const wide: { from: number; to: number }[] = [];
+    for (const { from: start, to: end } of stretches) {
+      const last = wide.at(-1);
+      if (last !== undefined && x(start) - x(last.from) < least) last.to = end;
+      else wide.push({ from: start, to: end });
+    }
+    return wide;
+  };
   const cut = (quiet: readonly { readonly from: number; readonly to: number }[]) => {
     const edges = [from, ...quiet.flatMap((gap) => [gap.from, gap.to]), to];
-    return Array.from({ length: edges.length / 2 }, (_, i) => ({
+    const between = Array.from({ length: edges.length / 2 }, (_, i) => ({
       from: edges[i * 2] ?? from,
       to: edges[i * 2 + 1] ?? to,
-    })).filter((stretch) => stretch.to > stretch.from);
+    }));
+    return joined(between.filter((stretch) => stretch.to > stretch.from));
   };
   const quiet = [...recording.quiet, ...recording.tears]
     .filter((gap) => gap.from >= from && gap.to <= to)
