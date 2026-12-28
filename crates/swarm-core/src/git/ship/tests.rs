@@ -9,7 +9,9 @@ use std::time::Duration;
 use uuid::Uuid;
 
 use super::*;
-use crate::git::test_support::{TempRepo, git_in, install_hook, lead_astray, link_dir, write_file};
+use crate::git::test_support::{
+    TempRepo, arm, git_in, install_hook, lead_astray, link_dir, write_file,
+};
 use crate::worker::handle::{WorkerHandle, WorkerState};
 use crate::worker::registry::PushRecord;
 
@@ -2700,7 +2702,7 @@ fn test_a_repository_behind_the_name_of_a_device_stops_the_ship() {
         assert_eq!(
             error.message,
             format!(
-                "The Repository In `lib` Leads Git To Another Machine, `{named}` — Move Its `.git` Out Of The Worktree, Then Refresh Preflight."
+                "The Repository In `lib` Leads Git To Another Machine, `{named}` — Move Its `.git` Out Of The Worktree, Then Refresh."
             )
         );
     }
@@ -2710,7 +2712,7 @@ fn test_a_repository_behind_the_name_of_a_device_stops_the_ship() {
 #[test]
 fn test_a_repository_that_leads_to_another_machine_stops_the_ship() {
     type Put = fn(&Path);
-    let ways: [(&str, Put); 6] = [
+    let ways: [(&str, Put); 5] = [
         ("lib", |wt| {
             std::fs::remove_dir_all(with_submodule(wt)).unwrap();
             write_file(wt, "lib/.git", &format!("gitdir: {AWAY}\n"));
@@ -2724,14 +2726,6 @@ fn test_a_repository_that_leads_to_another_machine_stops_the_ship() {
         ("a/new", |wt| {
             write_file(wt, "a/new/.git/HEAD", "ref: refs/heads/main\n");
             write_file(wt, "a/new/.git/commondir", AWAY);
-        }),
-        // Git starts `git status` in a submodule, which looks into this one.
-        ("lib/a/new", |wt| {
-            write_file(
-                &with_submodule(wt),
-                "a/new/.git",
-                &format!("gitdir: {AWAY}\n"),
-            );
         }),
         // Git goes through a junction as through a directory.
         ("j", |wt| {
@@ -2753,7 +2747,7 @@ fn test_a_repository_that_leads_to_another_machine_stops_the_ship() {
             assert_eq!(
                 error.message,
                 format!(
-                    "The Repository In `{folder}` Leads Git To Another Machine, `localhost` — Move Its `.git` Out Of The Worktree, Then Refresh Preflight."
+                    "The Repository In `{folder}` Leads Git To Another Machine, `localhost` — Move Its `.git` Out Of The Worktree, Then Refresh."
                 ),
                 "{nth}"
             );
@@ -2788,6 +2782,74 @@ fn test_a_worktree_that_leads_to_another_repository_is_not_shipped() {
     std::fs::rename(worktree.join(".git"), repo.base().join("moved-out")).unwrap();
     repo.git(&["worktree", "repair"]);
     preflight(&registry, id, StagingMode::All).unwrap();
+}
+
+/// An agent can put a repository of its own into the folder of a submodule, whose
+/// configuration names programs, and write into `.gitmodules` that git is to look.
+#[test]
+fn test_no_program_of_a_repository_in_a_submodules_folder_runs() {
+    let (_repo, worktree, registry, id) = fixture("ship-sub-evil", "swarm/sub-evil");
+    let lib = with_submodule(&worktree);
+    let modules = "[submodule \"lib\"]\n\tpath = lib\n\turl = ./lib\n\tignore = none\n";
+    write_file(&worktree, ".gitmodules", modules);
+    git_in(&worktree, &["add", ".gitmodules"]);
+    git_in(&worktree, &["commit", "-qm", "modules"]);
+    let theirs = TempRepo::new("ship-sub-theirs");
+    let marker = arm(&theirs, &lib);
+    write_file(&lib, ".gitattributes", "* filter=evil\n");
+    let config = theirs.root().join(".git/config");
+    std::fs::copy(config, lib.join(".git/config")).unwrap();
+    write_file(&lib, "README.md", "HELLO\n");
+    let ran = || std::fs::remove_file(&marker).is_ok();
+    git_in(&worktree, &["status"]);
+    assert!(ran(), "what is to be avoided");
+
+    // What is not committed in there is no change of this worktree.
+    let nothing = preflight(&registry, id, StagingMode::All).unwrap();
+    assert_eq!((nothing.unstaged.len(), nothing.can_ship), (0, false));
+    commit_in_submodule(&lib);
+    let _ = std::fs::remove_file(&marker);
+    for (mode, change) in [(StagingMode::All, "a.txt"), (StagingMode::Staged, "b.txt")] {
+        write_file(&worktree, change, "x\n");
+        git_in(&worktree, &["add", change]);
+        write_file(&lib, "README.md", &format!("{change}\n"));
+        let (shown, request) = sealed(&registry, id, mode);
+        assert_eq!(shown.staged, [change]);
+        let outcome = commit(&registry, id, &request).unwrap();
+        assert_eq!(outcome.as_shown, Some(true));
+        let committed = committed_paths(&worktree, &outcome.sha);
+        assert_eq!(
+            committed.contains(&"lib".to_owned()),
+            mode == StagingMode::All
+        );
+        let _ = push(&registry, &RepoLocks::new(), id, Expected::default());
+        assert!(!ran(), "{mode:?}");
+    }
+}
+
+/// A person can tell git to leave a submodule out of what is changed, in the
+/// configuration also against `.gitmodules`. A commit leaves it out as well.
+#[test]
+fn test_a_submodule_that_git_is_told_to_ignore_is_not_shipped() {
+    let (_repo, worktree, registry, id) = fixture("ship-sub-ignore", "swarm/sub-ignore");
+    let lib = with_submodule(&worktree);
+    let modules =
+        |ignore: &str| format!("[submodule \"a.lib\"]\n\tpath = lib\n\turl = ./lib\n{ignore}");
+    write_file(&worktree, ".gitmodules", &modules("\tignore = all\n"));
+    git_in(&worktree, &["add", ".gitmodules"]);
+    git_in(&worktree, &["commit", "-qm", "modules"]);
+    commit_in_submodule(&lib);
+    let unstaged = || preflight(&registry, id, StagingMode::All).unwrap().unstaged;
+    assert_eq!(unstaged().len(), 0);
+    git_in(&worktree, &["config", "submodule.a.lib.ignore", "none"]);
+    assert_eq!(unstaged(), ["lib"]);
+    git_in(&worktree, &["config", "submodule.a.lib.ignore", "all"]);
+    write_file(&worktree, ".gitmodules", &modules(""));
+    assert_eq!(unstaged(), [".gitmodules"]);
+    let (_, request) = sealed(&registry, id, StagingMode::All);
+    let outcome = commit(&registry, id, &request).unwrap();
+    assert_eq!(outcome.as_shown, Some(true));
+    assert_eq!(committed_paths(&worktree, &outcome.sha), [".gitmodules"]);
 }
 
 /// A git that trusts every directory goes to the share, finds nobody, and says
