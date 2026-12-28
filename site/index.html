@@ -2,303 +2,237 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'inline-speculation-rules'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<meta name="description" content="SWARM Orchestrator supervises many coding agents at once: each worker is a shell on its own pseudo-terminal, optionally in its own git worktree and driving Claude Code or Codex, and everything that happens is an event on one ordered stream.">
+<meta name="description" content="Swarm runs Claude Code and Codex agents side by side and keeps one record of what they do. A desktop app, and a small server for your browser.">
 <!-- META -->
-<title>SWARM Orchestrator</title>
+<title>Swarm</title>
 <link rel="icon" href="./favicon.ico" sizes="32x32">
 <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+<link rel="preload" href="./fonts/hanken-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="./site.css">
-<script type="speculationrules">{"prerender":[{"where":{"href_matches":"/Swarm/*.html"},"eagerness":"moderate"}]}</script>
 </head>
-<body>
+<body class="front">
 <a class="skip" href="#content">Skip To Content</a>
-
-<header class="site-header">
-  <a class="brand" href="./index.html" aria-current="page"><img src="./mark.svg" srcset="./mark.svg 1x, ./mark.svg#x1.25 1.25x, ./mark.svg#x1.5 1.5x, ./mark.svg#x1.75 1.75x, ./mark.svg#x2 2x" alt="" width="24" height="24">SWARM Orchestrator</a>
-  <nav class="nav" aria-label="Documentation">
-    <a href="./architecture.html">Architecture</a>
-    <a href="./api.html">API</a>
-    <a href="./daemon.html">Daemon</a>
-    <a href="./recorder.html">Recorder</a>
-    <a href="./threads.html">Threads</a>
-    <a href="./performance.html">Performance</a>
-    <a href="./e2e.html">E2E Testing</a>
-    <a href="./contributing.html">Contributing</a>
-    <a href="./updater-keys.html">Updater Keys</a>
-    <a href="./roadmap.html">Roadmap</a>
+<header>
+  <a class="brand" href="./index.html" aria-current="page"><img src="./mark.svg" srcset="./mark.svg 1x, ./mark.svg#x1.25 1.25x, ./mark.svg#x1.5 1.5x, ./mark.svg#x1.75 1.75x, ./mark.svg#x2 2x" alt="" width="24" height="24">Swarm</a>
+  <nav aria-label="Site">
+    <a href="#docs">Docs</a>
+    <a href="https://github.com/ABCrimson/Swarm/blob/main/CHANGELOG.md#unreleased">Changelog</a>
     <a href="https://github.com/ABCrimson/Swarm">GitHub</a>
   </nav>
 </header>
 
-<main id="content">
-  <section class="hero" aria-labelledby="title">
-    <h1 id="title">SWARM Orchestrator</h1>
-    <p class="lede">Supervises many coding agents at once. Each worker is a shell on its own pseudo-terminal, optionally in its own git worktree and driving Claude Code or Codex, and everything that happens is an event on one ordered stream backed by a SQLite log.</p>
-    <dl class="release">
-      <dt>Latest Release</dt>
-      <dd><!-- LATEST_RELEASE --></dd>
-      <dt>On <code>main</code></dt>
-      <dd>Changes since the latest release are listed under Unreleased in the changelog. <a href="https://github.com/ABCrimson/Swarm/blob/main/CHANGELOG.md#unreleased">Read The Changelog</a></dd>
-    </dl>
-    <p class="actions">
-      <a class="primary" href="./architecture.html">Read The Architecture</a>
-      <a href="https://github.com/ABCrimson/Swarm">View The Source On GitHub</a>
-    </p>
-  </section>
+<main id="content" class="thread">
+<i class="m m-you m-first" aria-hidden="true"></i>
+<h1>Swarm runs Claude Code and Codex agents side by side, and keeps one record of what they do.</h1>
+<div class="turn lead">
+  <p>It is a desktop app, and a small server for your browser. Each agent works in a thread of its own, where you see what you asked, what it ran, what it changed and where it waits for you.</p>
+  <p class="do"><a href="#now">Run It From Source</a><a href="https://github.com/ABCrimson/Swarm/releases/tag/v0.14.1">Download v0.14.1</a></p>
+  <p class="note">The pictures show Threads, the view being built on <code>main</code>. No release has it yet, and the app does not open with it: run it from source, then press Threads in the sidebar.</p>
+</div>
+<i class="m m-shot" aria-hidden="true"></i>
+<figure class="shot shot-hero window">
+  <picture>
+    <source media="(prefers-color-scheme: dark) and (width < 640px)" srcset="./img/hero-phone-dark.webp" width="386" height="744">
+    <source media="(width < 640px)" srcset="./img/hero-phone-light.webp" width="386" height="744">
+    <source media="(prefers-color-scheme: dark) and (width < 1140px)" srcset="./img/hero-mid-dark.webp" width="800" height="652">
+    <source media="(width < 1140px)" srcset="./img/hero-mid-light.webp" width="800" height="652">
+    <source media="(prefers-color-scheme: dark)" srcset="./img/hero-dark.webp" width="1108" height="788">
+    <img src="./img/hero-light.webp" width="1108" height="788" alt="The thread Offline Tide Tables in Swarm. Under a message are the steps its agent took, then Working 5 min, a second message that is Queued, and the message box. In a wide window the list of threads stands beside it: Search Index and Backfill Old Segments ask for permission, with Deny and Allow Once under them, and others are at work or finished." fetchpriority="high">
+  </picture>
+  <figcaption>Threads at 07:01. <span class="beside">In the list two agents ask for permission, one has failed, one has reached its provider’s limit and others are at work. </span>The thread that is open has worked for five minutes, and a second message waits its turn. The work is invented: it is the log that Swarm’s own tests run on.</figcaption>
+</figure>
 
-  <section class="section" aria-labelledby="fit">
-    <h2 id="fit">How It Fits Together</h2>
-    <figure class="arch">
-      <svg class="dg arch-wide" viewBox="0 0 960 504" role="img" aria-labelledby="wide-title wide-desc">
-        <title id="wide-title">SWARM Orchestrator Architecture</title>
-        <desc id="wide-desc">The React 19 frontend reaches two shells: swarm-desktop, the Tauri 3 alpha shell, over Tauri IPC, and swarmd, the headless daemon, over a WebSocket at /ws. Both shells run swarm-core, the Tauri-free Rust core, through one command registry of 41 commands: the desktop calls Registry::dispatch and swarmd calls dispatch_remote. Inside the core, the agent adapters drive the Claude Code CLI over stream-json and the Codex CLI over app-server JSON-RPC; workers each run a shell on a pseudo-terminal, optionally in their own git worktree on their own branch; the ship chain commits, pushes the exact commit sha to origin and prefills a compare page; and the ordered event core, the one writer that issues every seq, appends each persisted event to swarm-events.db, a SQLite log in WAL mode flushed on every commit.</desc>
+<i class="m m-say" aria-hidden="true"></i>
+<div class="turn step">
+  <h2>One thread, from the first message to the last answer.</h2>
+  <p>Someone keeps tide tables, and one station is wrong. The times are the thread’s own.</p>
+  <p class="note">The line beside this page is its record: a stroke for each thing on it. What you have passed is pressed together at the top, what is to come at the foot.</p>
+</div>
 
-        <rect class="box" x="16" y="12" width="928" height="52" rx="8"/>
-        <text class="t" x="32" y="34">React 19 Frontend</text>
-        <text class="s" x="32" y="54">src/: the desktop webview, or the browser build that swarmd serves</text>
+<i class="m m-you" aria-hidden="true"></i>
+<div class="turn step">
+  <time>05:19</time>
+  <h2>You say what is wrong.</h2>
+  <p>You pick the agent, the folder, and how far you trust it. Then it works by itself, and comes to you when it has to.</p>
+</div>
+<i class="m m-shot" aria-hidden="true"></i>
+<figure class="shot shot-new">
+  <picture>
+    <source media="(prefers-color-scheme: dark) and (width < 640px)" srcset="./img/new-phone-dark.webp" width="386" height="760">
+    <source media="(width < 640px)" srcset="./img/new-phone-light.webp" width="386" height="760">
+    <source media="(prefers-color-scheme: dark)" srcset="./img/new-dark.webp" width="700" height="516">
+    <img src="./img/new-light.webp" width="700" height="516" alt="The New Thread page. In the box: High water at Gull Point is predicted about six minutes early all through December. The gauge itself is right. Find the cause and fix it. Below it Codex is chosen, the folder almanac, a new worktree, and the trust Standard." loading="lazy" decoding="async">
+  </picture>
+  <p>Swarm runs the <code>claude</code> or <code>codex</code> that is installed on your machine. Claude Code has to be 2.1.318 or newer.</p>
+  <p>In a new worktree the agent works on a branch of its own, beside your checkout and not in it.</p>
+  <p>None of the three turns the provider’s own permission checks off.</p>
+</figure>
 
-        <path class="edge" pathLength="1" d="M250 64V104"/>
-        <path class="edge" pathLength="1" d="M710 64V104"/>
-        <circle class="dot" cx="250" cy="64" r="3"/><circle class="dot" cx="250" cy="104" r="3"/>
-        <circle class="dot" cx="710" cy="64" r="3"/><circle class="dot" cx="710" cy="104" r="3"/>
-        <text class="lbl" x="262" y="89">Tauri IPC</text>
-        <text class="lbl" x="722" y="89">WebSocket /ws</text>
+<i class="m m-ask" aria-hidden="true"></i>
+<div class="turn step">
+  <time>05:20</time>
+  <h2>It asks before it runs this.</h2>
+  <p>The command reads a file outside the agent’s folder, so Codex asks first. Swarm shows you all of it, and it does not run until you answer.</p>
+</div>
+<i class="m m-shot" aria-hidden="true"></i>
+<figure class="shot shot-ask">
+  <picture>
+    <source media="(prefers-color-scheme: dark) and (width < 640px)" srcset="./img/ask-phone-dark.webp" width="386" height="740">
+    <source media="(width < 640px)" srcset="./img/ask-phone-light.webp" width="386" height="740">
+    <source media="(prefers-color-scheme: dark)" srcset="./img/ask-dark.webp" width="700" height="636">
+    <img src="./img/ask-light.webp" width="700" height="636" alt="The thread High Water Is Six Minutes Early At Gull Point. Under the steps so far, a card says Codex Asks To Run A Command, with its reason, the whole command, the trust tier, the worktree, and the buttons Deny and Allow Once." loading="lazy" decoding="async">
+  </picture>
+  <p>Allow stays off until the last line of the command has been in view for half a second. That is for the click that was meant for something else.</p>
+  <p>Deny does not wait for the last line. <a href="./threads.html#when-a-question-may-be-answered">Every rule, and the test that holds it</a></p>
+</figure>
 
-        <rect class="box" x="130" y="104" width="240" height="56" rx="8"/>
-        <text class="t" x="146" y="128">swarm-desktop</text>
-        <text class="s" x="146" y="148">Tauri 3 alpha shell</text>
-        <rect class="box" x="590" y="104" width="240" height="56" rx="8"/>
-        <text class="t" x="606" y="128">swarmd</text>
-        <text class="s" x="606" y="148">Headless daemon</text>
+<p class="quiet">5 min Of Quiet</p>
 
-        <path class="edge" pathLength="1" d="M250 160V200"/>
-        <path class="edge" pathLength="1" d="M710 160V200"/>
-        <circle class="dot" cx="250" cy="160" r="3"/><circle class="dot" cx="710" cy="160" r="3"/>
-        <text class="lbl" x="262" y="185">Registry::dispatch</text>
-        <text class="lbl" x="722" y="185">dispatch_remote</text>
+<i class="m m-you" aria-hidden="true"></i>
+<div class="turn step after-quiet">
+  <time>05:27</time>
+  <h2>It has found the cause. You say yes.</h2>
+  <p>It stopped to ask, so you answer when you have read it. Then it edits, runs the tests, and tries the fix on a year it has not seen.</p>
+</div>
+<i class="m m-shot" aria-hidden="true"></i>
+<figure class="shot shot-work">
+  <picture>
+    <source media="(prefers-color-scheme: dark) and (width < 640px)" srcset="./img/work-phone-dark.webp" width="386" height="806">
+    <source media="(width < 640px)" srcset="./img/work-phone-light.webp" width="386" height="806">
+    <source media="(prefers-color-scheme: dark)" srcset="./img/work-dark.webp" width="700" height="878">
+    <img src="./img/work-light.webp" width="700" height="878" alt="The same thread at 05:30. The first answer explains the missing correction, with a table. After 5 minutes of quiet comes the reply: Yes. Fit first, and prove it on a year the fit has not seen. Below it are the edits, the test run, a command that is still running, and the line Working 3 min 12 s." loading="lazy" decoding="async">
+  </picture>
+  <p>Every step opens to show what came of it.</p>
+  <p>The four lines move while it works.</p>
+</figure>
 
-        <rect class="core" x="16" y="200" width="928" height="180" rx="12"/>
-        <text class="t" x="32" y="226">swarm-core</text>
-        <text class="s" x="136" y="226">The Tauri-free Rust core both shells run</text>
+<i class="m " aria-hidden="true"></i>
+<div class="turn step">
+  <time>05:33</time>
+  <h2>The next command takes half an hour.</h2>
+  <p>You look at the others. Whoever needs you stands first in the list. You can read the question there and answer it, without leaving the thread you are in.</p>
+  <p class="note">Settle a thread, snooze it until tomorrow at nine, pin it or rename it. The server keeps the list, so every window shows the same one.</p>
+</div>
+<i class="m m-shot" aria-hidden="true"></i>
+<figure class="shot shot-list window">
+  <picture>
+    <source media="(prefers-color-scheme: dark) and (width < 640px)" srcset="./img/list-phone-dark.webp" width="346" height="828">
+    <source media="(width < 640px)" srcset="./img/list-phone-light.webp" width="346" height="828">
+    <source media="(prefers-color-scheme: dark)" srcset="./img/list-dark.webp" width="264" height="1128">
+    <img src="./img/list-light.webp" width="264" height="1128" alt="The list of threads. Under Needs You: Search Index with a command and the buttons Deny and Allow Once, Columnar Segments with the threads it started, one that failed and one at its limit. Under Working: two threads. In a wide window also Finished, with Docs Sweep, Invoice PDF, High Water and others, and Quiet, with CSV Importer." loading="lazy" decoding="async">
+  </picture>
+  <p class="row-asks"><strong>Asks</strong>: it waits for your answer, which you can give under its row.</p>
+  <p class="row-over">An agent that started others stands over them, and stays in sight while one of them waits for you.</p>
+  <p class="row-failed"><strong>Failed</strong>: an error, or its process died.</p>
+  <p class="row-limited"><strong>Limited</strong>: the provider said that a limit was reached.</p>
+  <p class="row-working"><strong class="live">Working</strong>: at work now, and the only thing in this colour.</p>
+  <p class="row-finished"><strong>Finished</strong>: done, and you have not looked yet.</p>
+  <p class="row-told">The thread told here, 52 minutes after its last answer.</p>
+  <p class="row-silent"><strong>Silent</strong>: in the middle of a turn, and not heard of for 15 minutes.</p>
+</figure>
 
-        <rect class="box" x="32" y="240" width="896" height="40" rx="6"/>
-        <text class="t" x="48" y="265">Command Registry</text>
-        <text class="s" x="204" y="265">41 commands, each with a remote policy</text>
+<i class="m m-say" aria-hidden="true"></i>
+<div class="turn step">
+  <time>06:08</time>
+  <h2>The answer is there when you come back.</h2>
+  <p>Messages, steps, questions and answers go into a log on your own disk. Close the window, open the thread another day, and it reads the same. An agent whose process has ended is not picked up again: its thread leads on into a new one.</p>
+</div>
+<i class="m m-shot" aria-hidden="true"></i>
+<figure class="shot shot-done">
+  <picture>
+    <source media="(prefers-color-scheme: dark) and (width < 640px)" srcset="./img/done-phone-dark.webp" width="386" height="640">
+    <source media="(width < 640px)" srcset="./img/done-phone-light.webp" width="386" height="640">
+    <source media="(prefers-color-scheme: dark)" srcset="./img/done-dark.webp" width="700" height="560">
+    <img src="./img/done-light.webp" width="700" height="560" alt="The end of the thread at 06:09. The request: Good. Refit every station overnight and list the ones that move more than two minutes. It ran 2 commands in 35 min 59 s. The answer: all 84 stations are refitted, and five move by more than two minutes, listed with their minutes." loading="lazy" decoding="async">
+  </picture>
+  <p>Codex reports no price, so Swarm names none.</p>
+  <p>Your messages stay in the log as well, and nothing deletes them yet. The <a href="https://github.com/ABCrimson/Swarm/blob/main/SECURITY.md">Security Policy</a> says what is hidden there and what is not.</p>
+</figure>
+<i class="m m-shot" aria-hidden="true"></i>
+<div class="turn log">
+  <p>Every agent writes into the same log. What happens gets a number, in the order in which it happened, whichever agent it came from.</p>
+  <table>
+    <caption>Ten events of the log behind these pictures. The numbers between them went to other events, and to words shown while an agent was still writing, which the log keeps once they are finished.</caption>
+    <thead>
+      <tr><th scope="col">Event</th><th scope="col">Thread</th><th scope="col">What Happened</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>495046</td><td>Docs Sweep</td><td>Ran <code>pnpm typecheck</code></td></tr>
+      <tr><td>495055</td><td>Offline Tide Tables</td><td>Wrote <code>src/tides/cache.test.ts</code></td></tr>
+      <tr><td>495063</td><td>Invoice PDF</td><td>Ran <code>pnpm vitest run src/invoices</code></td></tr>
+      <tr><td>495066</td><td>Offline Tide Tables</td><td>Ran <code>pnpm vitest run src/tides</code></td></tr>
+      <tr><td>495076</td><td>Offline Tide Tables</td><td>The tests failed, exit code 1</td></tr>
+      <tr><td>495110</td><td>Docs Sweep</td><td>Edited <code>docs/getting-started.md</code></td></tr>
+      <tr><td>495124</td><td>Invoice PDF</td><td>31 tests passed</td></tr>
+      <tr><td>495131</td><td>Offline Tide Tables</td><td>Ran one test again, to print what it stored</td></tr>
+      <tr><td>495143</td><td>Docs Sweep</td><td>Ran <code>pnpm docs:check</code></td></tr>
+      <tr><td>495184</td><td>Invoice PDF</td><td>The turn ended, at $0.87</td></tr>
+    </tbody>
+  </table>
+</div>
 
-        <rect class="box" x="32" y="296" width="218" height="64" rx="8"/>
-        <text class="t" x="48" y="323">Agent Adapters</text>
-        <text class="s" x="48" y="344">Trait pair, three trust tiers</text>
-        <rect class="box" x="258" y="296" width="218" height="64" rx="8"/>
-        <text class="t" x="274" y="323">Workers</text>
-        <text class="s" x="274" y="344">Each a shell on its own PTY</text>
-        <rect class="box" x="484" y="296" width="218" height="64" rx="8"/>
-        <text class="t" x="500" y="323">Ship Chain</text>
-        <text class="s" x="500" y="344">Commit, push, compare page</text>
-        <rect class="box log" x="710" y="296" width="218" height="64" rx="8"/>
-        <text class="t" x="726" y="323">Ordered Event Core</text>
-        <text class="s" x="726" y="344">One writer issues every seq</text>
-
-        <path class="edge" pathLength="1" d="M141 360V420"/>
-        <path class="edge" pathLength="1" d="M367 360V420"/>
-        <path class="edge" pathLength="1" d="M593 360V420"/>
-        <path class="edge" pathLength="1" d="M819 360V420"/>
-        <circle class="dot" cx="141" cy="420" r="3"/><circle class="dot" cx="367" cy="420" r="3"/>
-        <circle class="dot" cx="593" cy="420" r="3"/><circle class="dot" cx="819" cy="420" r="3"/>
-
-        <rect class="box ext" x="32" y="420" width="218" height="72" rx="8"/>
-        <text class="t" x="48" y="444">Provider CLIs</text>
-        <text class="s" x="48" y="464">Claude Code: stream-json</text>
-        <text class="s" x="48" y="482">Codex: app-server JSON-RPC</text>
-        <rect class="box ext" x="258" y="420" width="218" height="72" rx="8"/>
-        <text class="t" x="274" y="444">Git Worktrees</text>
-        <text class="s" x="274" y="464">At most one per worker</text>
-        <text class="s" x="274" y="482">Removal never forces</text>
-        <rect class="box ext" x="484" y="420" width="218" height="72" rx="8"/>
-        <text class="t" x="500" y="444">origin</text>
-        <text class="s" x="500" y="464">Push of the exact commit sha</text>
-        <text class="s" x="500" y="482">Prefilled compare page</text>
-        <rect class="box log" x="710" y="420" width="218" height="72" rx="8"/>
-        <text class="t" x="726" y="444">swarm-events.db</text>
-        <text class="s" x="726" y="464">SQLite in WAL mode</text>
-        <text class="s" x="726" y="482">Flushed on every commit</text>
-      </svg>
-
-      <svg class="dg dg-tall arch-tall" viewBox="0 0 320 636" role="img" aria-labelledby="tall-title tall-desc">
-        <title id="tall-title">SWARM Orchestrator Architecture</title>
-        <desc id="tall-desc">The React 19 frontend reaches two shells: swarm-desktop, the Tauri 3 alpha shell, over Tauri IPC, and swarmd, the headless daemon, over a WebSocket at /ws. Both shells run swarm-core, the Tauri-free Rust core, through one command registry of 41 commands. Inside the core, the agent adapters drive the Claude Code and Codex CLIs; workers each run a shell on a pseudo-terminal, optionally in their own git worktree on their own branch; the ship chain commits, pushes the exact commit sha to origin and prefills a compare page; and the event core, the one writer that issues every seq, appends each persisted event to swarm-events.db, a SQLite log flushed on every commit.</desc>
-
-        <rect class="box" x="8" y="8" width="304" height="56" rx="8"/>
-        <text class="t" x="20" y="31">React 19 Frontend</text>
-        <text class="s" x="20" y="51">Webview UI or browser build</text>
-
-        <path class="edge" pathLength="1" d="M82 64V100"/>
-        <path class="edge" pathLength="1" d="M238 64V100"/>
-        <circle class="dot" cx="82" cy="64" r="3"/><circle class="dot" cx="82" cy="100" r="3"/>
-        <circle class="dot" cx="238" cy="64" r="3"/><circle class="dot" cx="238" cy="100" r="3"/>
-        <text class="lbl" x="90" y="87">Tauri IPC</text>
-        <text class="lbl" x="230" y="87" text-anchor="end">WebSocket /ws</text>
-
-        <rect class="box" x="8" y="100" width="148" height="56" rx="8"/>
-        <text class="t" x="18" y="123">swarm-desktop</text>
-        <text class="s" x="18" y="143">Tauri 3 alpha shell</text>
-        <rect class="box" x="164" y="100" width="148" height="56" rx="8"/>
-        <text class="t" x="174" y="123">swarmd</text>
-        <text class="s" x="174" y="143">Headless daemon</text>
-
-        <path class="edge" pathLength="1" d="M82 156V196"/>
-        <path class="edge" pathLength="1" d="M238 156V176H128V196"/>
-        <circle class="dot" cx="82" cy="156" r="3"/><circle class="dot" cx="238" cy="156" r="3"/>
-
-        <rect class="core" x="8" y="196" width="160" height="428" rx="12"/>
-        <text class="t" x="20" y="220">swarm-core</text>
-        <text class="s" x="20" y="238">Tauri-free Rust core</text>
-
-        <rect class="box" x="20" y="250" width="136" height="64" rx="6"/>
-        <text class="t" x="30" y="272">Registry</text>
-        <text class="s" x="30" y="290">41 commands, each</text>
-        <text class="s" x="30" y="305">with a remote policy</text>
-
-        <rect class="box" x="20" y="326" width="136" height="64" rx="8"/>
-        <text class="t" x="30" y="348">Agent Adapters</text>
-        <text class="s" x="30" y="366">Trait pair, three</text>
-        <text class="s" x="30" y="381">trust tiers</text>
-        <rect class="box" x="20" y="400" width="136" height="64" rx="8"/>
-        <text class="t" x="30" y="422">Workers</text>
-        <text class="s" x="30" y="440">Each a shell on</text>
-        <text class="s" x="30" y="455">its own PTY</text>
-        <rect class="box" x="20" y="474" width="136" height="64" rx="8"/>
-        <text class="t" x="30" y="496">Ship Chain</text>
-        <text class="s" x="30" y="514">Commit, push,</text>
-        <text class="s" x="30" y="529">compare page</text>
-        <rect class="box log" x="20" y="548" width="136" height="64" rx="8"/>
-        <text class="t" x="30" y="570">Event Core</text>
-        <text class="s" x="30" y="588">One writer issues</text>
-        <text class="s" x="30" y="603">every seq</text>
-
-        <path class="edge" pathLength="1" d="M156 358H184"/>
-        <path class="edge" pathLength="1" d="M156 432H184"/>
-        <path class="edge" pathLength="1" d="M156 506H184"/>
-        <path class="edge" pathLength="1" d="M156 580H184"/>
-
-        <rect class="box ext" x="184" y="326" width="128" height="64" rx="8"/>
-        <text class="t" x="194" y="348">Provider CLIs</text>
-        <text class="s" x="194" y="366">Claude Code,</text>
-        <text class="s" x="194" y="381">Codex</text>
-        <rect class="box ext" x="184" y="400" width="128" height="64" rx="8"/>
-        <text class="t" x="194" y="422">Git Worktrees</text>
-        <text class="s" x="194" y="440">At most one</text>
-        <text class="s" x="194" y="455">per worker</text>
-        <rect class="box ext" x="184" y="474" width="128" height="64" rx="8"/>
-        <text class="t" x="194" y="496">origin</text>
-        <text class="s" x="194" y="514">Push by sha,</text>
-        <text class="s" x="194" y="529">compare page</text>
-        <rect class="box log" x="184" y="548" width="128" height="64" rx="8"/>
-        <text class="t" x="194" y="570">swarm-events.db</text>
-        <text class="s" x="194" y="588">SQLite, flushed</text>
-        <text class="s" x="194" y="603">every commit</text>
-      </svg>
-
-      <figcaption><span class="key cyan"></span>Cyan marks the ordered event log. <span class="key amber"></span>Amber marks what runs outside SWARM's own process: the provider CLIs, git and the remote. The dashed outline is swarm-core. Names follow <a href="./architecture.html#system-overview">Architecture</a>, which has the full picture.</figcaption>
-    </figure>
-  </section>
-
-  <section class="section claims" aria-labelledby="today">
-    <h2 id="today">What The Code Does Today</h2>
-    <p>Each item is true of the code this site was built from and links to the record that pins it. An item tagged v0.14.1 is new or changed in v0.14.1 (2026-12-01); one tagged v0.14.0 was new or changed in v0.14.0 (2026-10-14) and has not changed since; the untagged items already held in v0.13.1.</p>
-    <ul>
-      <li class="claim">
-        <h3>One Core, Two Shells</h3>
-        <p>The Tauri 3 (alpha) desktop app and the headless <code>swarmd</code> daemon both run <code>swarm-core</code>, a Rust library with no Tauri dependency, and dispatch through the same command registry; a few native commands exist only on the desktop.</p>
-        <p class="source"><span class="tag">v0.14.0</span><a href="./architecture.html#runtime-modes">Runtime Modes</a><a href="https://github.com/ABCrimson/Swarm/blob/main/docs/adr/0001-tauri-free-core-two-shells.md">ADR-0001</a></p>
-      </li>
-      <li class="claim">
-        <h3>A Daemon You Reattach To</h3>
-        <p><code>swarmd</code> serves the registry and the event stream over one WebSocket at <code>/ws</code>, bound to <code>127.0.0.1:8787</code> by default and gated by a 64-hex-character token. A client that reconnects replays the log from the last seq it saw, and <code>--serve-ui</code> serves the browser build from disk. Plain <code>ws://</code> is served to loopback clients only, and to private-LAN ones only with <code>--allow-plaintext-lan</code>.</p>
-        <p class="source"><span class="tag">v0.14.1</span><a href="./daemon.html">Daemon</a><a href="https://github.com/ABCrimson/Swarm/blob/main/docs/adr/0022-swarmd-authentication-and-exposure.md">ADR-0022</a><a href="https://github.com/ABCrimson/Swarm/blob/main/docs/adr/0023-swarmd-one-ordered-lane.md">ADR-0023</a></p>
-      </li>
-      <li class="claim">
-        <h3>Two Providers Behind One Trait Pair</h3>
-        <p>Claude Code runs over its stream-json control protocol and Codex over <code>codex app-server</code> JSON-RPC, both behind the <code>AgentAdapter</code> and <code>AgentSession</code> traits. A session runs in one of three trust tiers, <code>restricted</code>, <code>standard</code> or <code>write_enabled</code>, and bypass modes cannot be constructed.</p>
-        <p class="source"><span class="tag">v0.14.0</span><a href="./architecture.html#adapter-layer">Adapter Layer</a><a href="https://github.com/ABCrimson/Swarm/blob/main/docs/adr/0013-provider-adapter-trait-pair.md">ADR-0013</a><a href="https://github.com/ABCrimson/Swarm/blob/main/docs/adr/0015-trust-tiers-closed-vocabulary.md">ADR-0015</a></p>
-      </li>
-      <li class="claim">
-        <h3>Agent Sessions Trust No Repo Configuration</h3>
-        <p>Claude Code sessions start with <code>--setting-sources ""</code>, so a repo's <code>.claude/settings.json</code> cannot run an <code>apiKeyHelper</code> or redirect the CLI. From the repo's settings SWARM takes only the <code>permissions.deny</code> entries, so those settings can narrow a session and nothing else. On <code>main</code> since v0.14.1, Standard and Write-Enabled Claude Code sessions also get the repo's <code>AGENTS.md</code> and <code>CLAUDE.md</code> as system-prompt text, each cut at 32 KiB; Restricted sessions get neither. Both adapters look for the CLI on absolute <code>PATH</code> entries only. Claude Code 2.1.318 or newer is required, and each Codex worker runs with a private <code>CODEX_HOME</code> that holds no MCP servers or plugins.</p>
-        <p class="source"><span class="tag">v0.14.1</span><a href="https://github.com/ABCrimson/Swarm/blob/main/docs/adr/0038-agent-provider-trust-model.md">ADR-0038</a></p>
-      </li>
-      <li class="claim">
-        <h3>A Kill Stops The Session First</h3>
-        <p><code>kill_worker</code> marks the worker closing, waits for attaches in flight and shuts the provider session down before it touches the shell or the worktree. A provider that outlives its exit sequence is killed with its whole process tree. When it returns, no session of that worker is registered, still handshaking or still shutting down.</p>
-        <p class="source"><span class="tag">v0.14.1</span><a href="./architecture.html#workers-and-ptys">Workers And PTYs</a><a href="https://github.com/ABCrimson/Swarm/blob/main/docs/adr/0040-kill-stops-the-session-first.md">ADR-0040</a></p>
-      </li>
-      <li class="claim">
-        <h3>The Event Log Flushes Every Commit</h3>
-        <blockquote cite="https://github.com/ABCrimson/Swarm/blob/main/docs/adr/0039-event-log-flushes-every-commit.md"><p><code>EventLog::init</code> sets <code>PRAGMA synchronous = EXTRA</code> and <code>PRAGMA fullfsync = 1</code> on the writer connection, reads both back (neither pragma echoes its value) and fails the open with <code>AppError::EventLog</code> unless they read 3 and 1.</p></blockquote>
-        <p>The cost per persistent event at the shipped setting: about 2 ms on an ext4 WSL2 disk (2026-10-13), 0.75 ms p50 on macOS APFS and 3.37 ms p50 on native Windows NTFS on GitHub-hosted runners (2026-10-14), all under the 5 ms gate of ADR-0039.</p>
-        <p class="source"><span class="tag">v0.14.0</span><a href="https://github.com/ABCrimson/Swarm/blob/main/docs/adr/0039-event-log-flushes-every-commit.md">ADR-0039</a><a href="./performance.html#event-log-persistence">Event Log Persistence</a></p>
-      </li>
-      <li class="claim">
-        <h3>A Git Worktree Per Worker</h3>
-        <p>A worker spawned with a repo root runs in its own locked git worktree on a fresh <code>swarm/</code> branch. Removal never forces: a dirty worktree is preserved, and the branch is deleted with <code>git branch -d</code> only when its tip is still the commit it started from.</p>
-        <p class="source"><a href="./architecture.html#worktree-isolation">Worktree Isolation</a><a href="https://github.com/ABCrimson/Swarm/blob/main/docs/adr/0007-worktree-per-worker-system-git.md">ADR-0007</a><a href="https://github.com/ABCrimson/Swarm/blob/main/docs/adr/0008-worktree-removal-never-forces.md">ADR-0008</a></p>
-      </li>
-      <li class="claim">
-        <h3>A Ship Chain With Receipts</h3>
-        <p>A finished worker becomes a real commit, a push of that exact commit (<code>&lt;sha&gt;:refs/heads/&lt;branch&gt;</code>, never forced) and a prefilled compare page. Each attempt ends with exactly one <code>ship_settled</code> receipt, and the compare page is built from the worker's recorded push.</p>
-        <p class="source"><span class="tag">v0.14.0</span><a href="./architecture.html#ship-chain">Ship Chain</a><a href="https://github.com/ABCrimson/Swarm/blob/main/docs/adr/0009-ship-chain-structural-guarantees.md">ADR-0009</a></p>
-      </li>
-      <li class="claim">
-        <h3>The Browser Build Says What It Cannot Do</h3>
-        <p>Over <code>swarmd</code>, the browser build reads capability flags from its transport. Desktop-only controls are hidden or disabled with “Available In The Desktop App Only” instead of failing.</p>
-        <p class="source"><span class="tag">v0.14.0</span><a href="./daemon.html#what-the-browser-build-offers">What The Browser Build Offers</a></p>
-      </li>
-      <li class="claim">
-        <h3>React Compiler Through Oxc</h3>
-        <p>Memoization is left to the React Compiler, run as the Oxc port with a WASI fallback binding. <code>pnpm check:compiler</code> fails the build when key components ship uncompiled.</p>
-        <p class="source"><span class="tag">v0.14.0</span><a href="https://github.com/ABCrimson/Swarm/blob/main/docs/adr/0032-react-compiler-oxc-wasi.md">ADR-0032</a></p>
-      </li>
-      <li class="claim">
-        <h3>Temporal For Dates And Times</h3>
-        <p>Dates and durations use <code>Temporal</code> and <code>Intl</code>, with no date library. Older WebKit webviews ship without <code>Temporal</code>, so <code>src/boot.ts</code> installs <code>temporal-polyfill</code> before the app loads.</p>
-        <p class="source"><span class="tag">v0.14.0</span><a href="https://github.com/ABCrimson/Swarm/blob/main/docs/adr/0031-temporal-polyfill-boot-entry.md">ADR-0031</a></p>
-      </li>
-    </ul>
-  </section>
-
-  <section class="section doc-list" aria-labelledby="docs">
-    <h2 id="docs">Documentation</h2>
-    <ul>
-      <li><a href="./architecture.html"><strong>Architecture</strong><span>How the system is put together at this commit: the core, the ordered event log, workers, the ship chain, the adapters, both shells and the frontend.</span></a></li>
-      <li><a href="./api.html"><strong>API Reference</strong><span>The command, event and wire-protocol contract: 49 commands, one ordered event stream, two transports.</span></a></li>
-      <li><a href="./daemon.html"><strong>The <code>swarmd</code> Daemon</strong><span>Running SWARM headless as a per-user program reachable over an authenticated WebSocket: install, connect URL and security model.</span></a></li>
-      <li><a href="./recorder.html"><strong>The Flight Recorder</strong><span>What the Recorder page can and cannot know from the event log, how it finds out when you were away, and the traps in drawing and measuring it.</span></a></li>
-      <li><a href="./threads.html"><strong>Threads</strong><span>How the thread view decides what each agent is doing, when a question may be answered, and what a turn's receipt counts.</span></a></li>
-      <li><a href="./performance.html"><strong>Performance Architecture</strong><span>Targets, budgets and implementation details for the frontend, the backend and the GPU, including the measured cost of the event log.</span></a></li>
-      <li><a href="./e2e.html"><strong>End-to-End Testing</strong><span>The Playwright suite for the frontend shell, its hard boundary (no Tauri backend), and the documented path past it, not yet built.</span></a></li>
-      <li><a href="./contributing.html"><strong>Contributing</strong><span>Development setup, code standards and the contribution process; the house rules live in <code>AGENTS.md</code>.</span></a></li>
-      <li><a href="./updater-keys.html"><strong>Updater Keys</strong><span>How the in-app updater is signed: the Ed25519 keypair, CI signing, signed-version enforcement and how each Linux bundle would update.</span></a></li>
-      <li><a href="./roadmap.html"><strong>Roadmap</strong><span>The next ten major releases and the minor releases between them, as planned on 2026-10-13 and amended by the owner's decisions since.</span></a></li>
-    </ul>
-  </section>
-
-  <section class="section" aria-labelledby="project">
-    <h2 id="project">Project</h2>
-    <ul class="project-links">
-      <li><a href="https://github.com/ABCrimson/Swarm">Repository</a></li>
-      <li><a href="https://github.com/ABCrimson/Swarm/releases">Releases</a></li>
-      <li><a href="https://github.com/ABCrimson/Swarm/blob/main/CHANGELOG.md">Changelog</a></li>
-      <li><a href="https://github.com/ABCrimson/Swarm/blob/main/SECURITY.md">Security Policy</a></li>
-      <li><a href="https://github.com/ABCrimson/Swarm/blob/main/LICENSE">MIT License</a></li>
-    </ul>
-  </section>
+<i class="m m-now" aria-hidden="true"></i>
+<div class="turn step" id="now">
+  <time>Now</time>
+  <h2>What you can run today.</h2>
+  <p>Threads is on <code>main</code>. The app still opens with its older pages, and Threads is one press away in the sidebar. Changes, shipping and the terminal are in the older pages so far.</p>
+  <p>One thread is open at a time. Two to four beside each other are not built yet.</p>
+  <p class="note">Swarm is early. It stands on Tauri 3, which is an alpha, and on a nightly Rust, both pinned to exact versions.</p>
+  <div class="ways">
+    <div>
+      <h3>From Source</h3>
+      <p>With Threads. You need git, pnpm and rustup; the repository pins the rest, and pnpm fetches Node. Linux needs WebKitGTK as well: see <a href="./contributing.html#prerequisites">Contributing</a>.</p>
+      <div class="code"><pre tabindex="0" role="group" aria-label="Shell Code"><code>git clone https://github.com/ABCrimson/Swarm.git
+cd Swarm
+pnpm install --frozen-lockfile
+pnpm tauri:dev</code></pre></div>
+      <p>Then press Threads in the sidebar.</p>
+    </div>
+    <div>
+      <h3>In A Browser</h3>
+      <p>From the same clone, without the desktop app. <code>swarmd</code> serves the page on your machine and prints the address to open. <a href="./daemon.html">Its own page</a> says how to reach it from another one.</p>
+      <div class="code"><pre tabindex="0" role="group" aria-label="Shell Code"><code>pnpm build:web
+cargo build -p swarmd --release
+target/release/swarmd --serve-ui dist-web</code></pre></div>
+    </div>
+    <div>
+      <h3>The Last Release</h3>
+      <p><!-- LATEST_RELEASE -->. It does not have Threads. Its files are still named SWARM Orchestrator.</p>
+      <ul>
+        <li><a href="https://github.com/ABCrimson/Swarm/releases/download/v0.14.1/SWARM.Orchestrator_0.14.1_x64-setup.exe">Windows</a></li>
+        <li><a href="https://github.com/ABCrimson/Swarm/releases/download/v0.14.1/SWARM.Orchestrator_0.14.1_aarch64.dmg">macOS On Apple Silicon</a></li>
+        <li><a href="https://github.com/ABCrimson/Swarm/releases/download/v0.14.1/SWARM.Orchestrator_0.14.1_x64.dmg">macOS On Intel</a></li>
+        <li><a href="https://github.com/ABCrimson/Swarm/releases/download/v0.14.1/SWARM.Orchestrator_0.14.1_amd64.deb">Linux, .deb</a></li>
+        <li><a href="https://github.com/ABCrimson/Swarm/releases/download/v0.14.1/SWARM.Orchestrator_0.14.1_amd64.AppImage">Linux, AppImage</a></li>
+      </ul>
+      <p>macOS has to be 15.4 or newer. The files are not signed for Windows or notarized by Apple, so your system may warn you.</p>
+    </div>
+  </div>
+</div>
 </main>
 
-<footer class="site-footer">
-  <span>SWARM Orchestrator is released under the <a href="https://github.com/ABCrimson/Swarm/blob/main/LICENSE">MIT License</a>.</span>
-  <span>Generated from <code>site/</code> and <code>docs/</code> by <code>scripts/build-site.ts</code>.</span>
+<section class="pages" aria-labelledby="docs">
+  <h2 id="docs">Documentation</h2>
+  <ul>
+    <li><a href="./threads.html"><strong>Threads</strong><span>What decides a thread’s state, and when a question may be answered.</span></a></li>
+    <li><a href="./recorder.html"><strong>The Flight Recorder</strong><span>What every agent did, as one strip of time, and what the log cannot tell.</span></a></li>
+    <li><a href="./daemon.html"><strong>The <code>swarmd</code> Daemon</strong><span>Running Swarm for a browser: install, connect, and stay safe.</span></a></li>
+    <li><a href="./architecture.html"><strong>Architecture</strong><span>The core, the ordered event log, the agents and the two shells.</span></a></li>
+    <li><a href="./api.html"><strong>API Reference</strong><span>Commands, events and the wire protocol.</span></a></li>
+    <li><a href="./performance.html"><strong>Performance Architecture</strong><span>Budgets, and what was measured.</span></a></li>
+    <li><a href="./contributing.html"><strong>Contributing</strong><span>Setting up, the standards, and how a change gets in.</span></a></li>
+    <li><a href="./e2e.html"><strong>End-to-End Testing</strong><span>What the Playwright suite covers, and where it stops.</span></a></li>
+    <li><a href="./updater-keys.html"><strong>Updater Keys</strong><span>How updates are signed and checked.</span></a></li>
+    <li><a href="./roadmap.html"><strong>Roadmap</strong><span>The next ten major releases, in order. No dates.</span></a></li>
+  </ul>
+</section>
+
+<footer>
+  <p>Swarm is released under the <a href="https://github.com/ABCrimson/Swarm/blob/main/LICENSE">MIT License</a>. Claude Code is made by Anthropic and Codex by OpenAI; Swarm runs them and is made by neither.</p>
+  <nav aria-label="Project"><a href="https://github.com/ABCrimson/Swarm">GitHub</a><a href="https://github.com/ABCrimson/Swarm/blob/main/CHANGELOG.md">Changelog</a><a href="https://github.com/ABCrimson/Swarm/blob/main/SECURITY.md">Security</a></nav>
 </footer>
 </body>
 </html>

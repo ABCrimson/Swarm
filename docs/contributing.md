@@ -190,6 +190,17 @@ Run `pnpm check:mark` when `src/assets/mark.svg`, `scripts/make-mark.ts` or a fi
 
 An incremental Rust build does not see a new `icon.ico` (tauri-build does not watch it), so the `.exe` keeps the old one until `src-tauri/tauri.conf.json` is touched.
 
+### The Pictures Of The App
+
+`site/img/` holds the pictures of the app on the site's front page and in the README. They are taken, not drawn: `e2e/pictures.ts` opens the built desktop bundle over the e2e suite's stand-in shell, with the log that the thread tests run on (`src/test/threads-fixture.ndjson`) and the clock set to the thread's own times.
+
+```bash
+pnpm build && pnpm pictures   # all of them, by day and by night; needs ImageMagick 7 (`magick`)
+pnpm pictures hero list       # only the scenes named
+```
+
+Take them again when the thread view changes in a way they show, and look at the page afterwards. Nothing checks them, and three things hang on what is in them: the alternative texts and the notes in `site/index.html`, the heights in its `<source>` elements, and `--row` in `site/site.css`, which puts a note level with the row it speaks of.
+
 ### Rust
 
 **Formatter:** `cargo fmt`

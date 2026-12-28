@@ -52,19 +52,19 @@ It is a Tauri 3 desktop app (alpha, `tauri-runtime-wry`) with a React 19 fronten
 core also runs headless as `swarmd`:
 
 ```text
-   ┌─────────────────────────── React 19 frontend (src/) ───────────────────────────┐
+   ┌─────────────────────────── React 19 frontend (src/) ────────────────────────────┐
    │  pages · components · hooks · Zustand/Jotai stores · event bus · WebGPU canvas  │
-   └───────────────┬───────────────────────────────────────────────┬─────────────────┘
-        Tauri IPC  │ invoke() / listen("swarm://events")           │ WebSocket /ws  (pnpm build:web)
-   ┌───────────────┴──────────────┐                 ┌──────────────┴───────────────┐
-   │ swarm-desktop  (src-tauri/)  │                 │ swarmd  (crates/swarmd)      │
-   │ forwarders · plugins · window│                 │ auth · replay · rpc · UI dir │
-   └───────────────┬──────────────┘                 └──────────────┬───────────────┘
-                   └──────────────────┬───────────────────────────┘
-                     ┌────────────────┴────────────────┐
-                     │ swarm-core  (crates/swarm-core) │  Tauri-free
-                     │ Runtime · Registry · engine · … │
-                     └─────────────────────────────────┘
+   └───────────────┬────────────────────────────────┬────────────────────────────────┘
+        Tauri IPC  │ invoke() / listen()            │ WebSocket /ws  (pnpm build:web)
+   ┌───────────────┴───────────────┐ ┌──────────────┴───────────────┐
+   │ swarm-desktop  (src-tauri/)   │ │ swarmd  (crates/swarmd)      │
+   │ forwarders · plugins · window │ │ auth · replay · rpc · UI dir │
+   └───────────────┬───────────────┘ └──────────────┬───────────────┘
+                   └────────────────┬───────────────┘
+                   ┌────────────────┴────────────────┐
+                   │ swarm-core  (crates/swarm-core) │  Tauri-free
+                   │ Runtime · Registry · engine · … │
+                   └─────────────────────────────────┘
 ```
 
 Principles that hold throughout:
@@ -89,7 +89,7 @@ Principles that hold throughout:
 | `crates/swarmd/` | The headless daemon: `auth`, `cli`, `exposure` (the plaintext exposure gate), `ws`, `serve_ui`, `stall` (the HTTP write-stall watch), and per-user service units in `service/`. |
 | `src-tauri/` | `swarm-desktop`, the Tauri shell: `lib.rs`, `startup.rs`, `lifecycle.rs`, `message_box.rs`, `quit_guard.rs`, `attention.rs`, `dialog_grants.rs`, `build.rs` (ACL manifest), `commands/{mod,native,command_list}.rs`, the test-only contract checks `capability_contract.rs`, `config_contract.rs` and `frontend_contract.rs`, `capabilities/default.json`, `tauri.conf.json`. |
 | `src/` | The frontend. `boot.ts` → `main.tsx` → `App.tsx`; `components/`, `hooks/`, `lib/`, `store/`, `pages/`, `workers/elk.worker.ts`, `styles/`, `test/`. |
-| `e2e/` | Playwright specs against the web build; no Tauri backend (the transcript, recorder, thread and rail specs stand one in at the IPC boundary, `e2e/tauri-ipc.ts`), and `serve-ui.spec.ts`, `thread.serve-ui.spec.ts` and `thread-history.serve-ui.spec.ts` drive the `--mode web` bundle against a stand-in for the `swarmd` socket (`e2e/swarmd-ws.ts`). Chromium by default locally, WebKit and Firefox as opt-in projects; CI runs the Chromium and WebKit projects with `--shuffle` ([e2e.md](e2e.md)). |
+| `e2e/` | Playwright specs against the web build; no Tauri backend (the transcript, recorder, thread and rail specs stand one in at the IPC boundary, `e2e/tauri-ipc.ts`), and `serve-ui.spec.ts`, `thread.serve-ui.spec.ts` and `thread-history.serve-ui.spec.ts` drive the `--mode web` bundle against a stand-in for the `swarmd` socket (`e2e/swarmd-ws.ts`). `pictures.ts` (`pnpm pictures`) takes the site's pictures of the app the same way. Chromium by default locally, WebKit and Firefox as opt-in projects; CI runs the Chromium and WebKit projects with `--shuffle` ([e2e.md](e2e.md)). |
 | `biome-plugins/` | The raw-OKLCH GritQL plugins, their fixtures and `check-raw-oklch.ts` (`pnpm check:raw-oklch`). |
 | `scripts/`, `site/` | The React Compiler gate (`check-react-compiler.ts`), the first screen's weight gate (`check-first-screen.ts`), the mark's files (`make-mark.ts`, `pnpm mark`), `sync-reference-repos.ts` (pinned upstream sources into the gitignored `.repos/`) and the documentation site build. |
 | `docs/` | This file, [api.md](api.md), [daemon.md](daemon.md), [adr/](adr/README.md), and the rest. |
