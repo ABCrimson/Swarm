@@ -506,6 +506,19 @@ describe("how far the thread is on its way out", () => {
     expect(slider()).toHaveFocus();
   });
 
+  it("gives it to the panel where that covers Panel", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("width") }));
+    git(["fit.py"]);
+    store.set(frameAtom, (was) => ({ ...was, panel: { open: true, tab: "why" } }));
+    const shown = show(here);
+    const offer = await screen.findByRole("button", { name: "Ship" });
+    act(() => offer.focus());
+    working();
+    again(shown, { ...here });
+    expect(button("Ship")).toBeNull();
+    expect(within(panel()).getByRole("tab", { selected: true })).toHaveFocus();
+  });
+
   it("offers no ship by what was read before the last one ended", async () => {
     git(["fit.py"]);
     const shown = show(here);

@@ -143,6 +143,12 @@ describe("shipStand", () => {
     const bare = ship({ step: { name: "commit", status: "ok", at: 1000 } });
     const sent = ship({ id: "s2", seq: 20, end: 2000, ok: true, pushedRef: "origin/x" });
     expect(standAt(2001, bare, sent)).toBe("awaiting");
+    // Its own push still runs, and may bring a commit made since.
+    const pushes = ship({ sha: "c0ffee", step: { name: "push", status: "running", at: 1000 } });
+    const brought = { ok: true, sha: "c0ffee", pushedRef: "origin/x" } as const;
+    expect(
+      standAt(2001, pushes, ship({ id: "s2", seq: 20, at: 1500, end: 2000, ...brought })),
+    ).toBe("awaiting");
   });
 
   it("gives a step as long as its command may take, and one it does not know the longest", () => {
