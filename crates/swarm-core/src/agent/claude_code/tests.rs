@@ -509,8 +509,8 @@ async fn subagent_traffic_never_touches_the_top_level_transcript() {
     assert_eq!(settled_for(&harness.recorder, &turn)[0]["status"], "ok");
 }
 
-/// A turn the CLI starts on its own while SWARM's prompt is queued is
-/// neither attributed to the SWARM turn nor allowed to settle it, and
+/// A turn the CLI starts on its own while Swarm's prompt is queued is
+/// neither attributed to the Swarm turn nor allowed to settle it, and
 /// its cost is not billed to it.
 #[tokio::test]
 async fn a_turn_the_cli_started_itself_is_not_pinned_on_the_swarm_turn() {
@@ -531,7 +531,7 @@ async fn a_turn_the_cli_started_itself_is_not_pinned_on_the_swarm_turn() {
         .into_iter()
         .map(|block| block["content"]["text"].clone())
         .collect();
-    assert_eq!(texts, [json!("SWARM answer.")]);
+    assert_eq!(texts, [json!("Swarm answer.")]);
 }
 
 /// Work the CLI starts by itself is nobody's message.
@@ -1499,7 +1499,7 @@ async fn an_ask_that_needs_the_cli_dialog_is_denied_and_reported() {
     session.shutdown().await.expect("shutdown");
 }
 
-/// An ask raised while no SWARM turn is running is denied at once and
+/// An ask raised while no Swarm turn is running is denied at once and
 /// never reaches the human.
 #[tokio::test]
 async fn an_ask_outside_a_swarm_turn_is_denied_at_once() {

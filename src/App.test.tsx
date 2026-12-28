@@ -78,7 +78,7 @@ describe("App (event bus connection failure)", () => {
 
     expect(toast.error).toHaveBeenCalledExactlyOnceWith("Live Updates Unavailable", {
       id: "live-updates-unavailable",
-      description: "The SWARM Daemon Rejected The Access Token. Reopen The Link Printed By swarmd.",
+      description: "The Swarm Daemon Rejected The Access Token. Reopen The Link Printed By swarmd.",
       duration: Number.POSITIVE_INFINITY,
     });
   });
@@ -138,7 +138,7 @@ describe("App (event bus connection failure)", () => {
     await vi.waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
     expect(toast.error).toHaveBeenCalledWith("Live Updates Unavailable", {
       id: "live-updates-unavailable",
-      description: "The SWARM Daemon Rejected The Access Token. Reopen The Link Printed By swarmd.",
+      description: "The Swarm Daemon Rejected The Access Token. Reopen The Link Printed By swarmd.",
       duration: Number.POSITIVE_INFINITY,
     });
   });

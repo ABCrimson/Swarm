@@ -1,5 +1,5 @@
 name: Bug Report
-description: File a bug report for SWARM Orchestrator
+description: File a bug report for Swarm
 labels: ["bug"]
 body:
   - type: input

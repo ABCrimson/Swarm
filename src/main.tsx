@@ -36,7 +36,7 @@ function SettingsGate({ children }: { readonly children: ReactNode }): ReactNode
 function AppLoader(): React.ReactElement {
   return (
     <div className="flex h-screen w-screen items-center justify-center bg-void font-mono text-[14px] text-plasma">
-      Initializing SWARM…
+      Initializing Swarm…
     </div>
   );
 }

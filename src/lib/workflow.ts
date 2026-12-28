@@ -128,7 +128,7 @@ export function parseWorkflow(text: string): WorkflowDefinition {
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     const where = issue?.path.length ? ` At ${issue.path.join(".")}` : "";
-    throw new WorkflowFileError(`Not A SWARM Workflow File (Invalid Value${where})`);
+    throw new WorkflowFileError(`Not A Swarm Workflow File (Invalid Value${where})`);
   }
   return parsed.data;
 }

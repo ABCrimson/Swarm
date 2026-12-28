@@ -362,7 +362,7 @@ export function isOutcomeUnknown(err: unknown): err is RpcTimeoutError | RpcConn
  */
 export class DaemonAuthError extends Error {
   constructor() {
-    super("The SWARM Daemon Rejected The Access Token. Reopen The Link Printed By swarmd.");
+    super("The Swarm Daemon Rejected The Access Token. Reopen The Link Printed By swarmd.");
     this.name = "DaemonAuthError";
   }
 }
@@ -622,7 +622,7 @@ export class WsTransport implements Transport {
     this.connection = conn;
 
     const handshakeTimer = setTimeout(() => {
-      settle(() => reject(new Error("The SWARM Daemon Did Not Complete The Handshake In Time.")));
+      settle(() => reject(new Error("The Swarm Daemon Did Not Complete The Handshake In Time.")));
       this.abandon(conn);
     }, DEFAULT_RPC_DEADLINE_MS);
 
@@ -895,7 +895,7 @@ export class WsTransport implements Transport {
     await this.connect();
     const conn = this.connection;
     if (conn === null || !conn.ready || conn.ws.readyState !== WebSocket.OPEN) {
-      throw new Error("Not Connected To The SWARM Daemon.");
+      throw new Error("Not Connected To The Swarm Daemon.");
     }
     const id = `r${++this.lastRpcId}`;
     const { promise, resolve, reject } = Promise.withResolvers<T>();

@@ -417,7 +417,7 @@ fn trust_tiers_map_to_approval_policy_and_sandbox() {
         ),
     ];
     for (token, approval, sandbox) in cases {
-        let tier = parse_trust_tier(token).expect("a SWARM tier token");
+        let tier = parse_trust_tier(token).expect("a Swarm tier token");
         assert_eq!(policy(tier), (approval, sandbox), "{token:?}");
     }
 }
@@ -570,7 +570,7 @@ fn a_thread_whose_approvals_bypass_swarm_is_refused() {
             AskForApproval::OnRequest,
             SandboxMode::WorkspaceWrite,
         )
-        .expect_err("approvals must reach SWARM");
+        .expect_err("approvals must reach Swarm");
         assert_matches!(error, AppError::PermissionDenied(m) if m.contains("approvals reviewer"), "{reviewer:?}");
     }
 }

@@ -20,9 +20,9 @@ const PALETTE_PAGES = [
 
 test.describe("Navigation", () => {
   test("loads the dashboard inside the app shell's landmarks", async ({ app, page }) => {
-    await expect(page).toHaveTitle("SWARM Orchestrator");
+    await expect(page).toHaveTitle("Swarm");
     const banner = page.getByRole("banner");
-    await expect(banner).toContainText("SWARM");
+    await expect(banner).toContainText("Swarm");
     // The app name is not a heading: every page renders its own <h1>.
     await expect(banner.getByRole("heading")).toHaveCount(0);
     await expect(app.nav).toBeVisible();
@@ -50,17 +50,38 @@ test.describe("Navigation", () => {
     app,
     page,
   }) => {
+    // What the browser paints its own bars with, beside the ground of the page they stand over.
+    const bars = () =>
+      page.evaluate(() => {
+        const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+        const asked = new Option().style;
+        asked.color = meta?.content ?? "";
+        const ground = getComputedStyle(document.documentElement).getPropertyValue("--color-void");
+        const drawn = new Option().style;
+        drawn.color = ground;
+        return [asked.color, drawn.color];
+      });
+    const classic = ["oklch(0.06 0.02 220)", "oklch(0.06 0.02 220)"];
+    expect(await bars()).toEqual(classic);
     await app.goTo("Logs");
     await app.nav.getByRole("button", { name: "Threads" }).click();
     const rail = page.getByRole("navigation", { name: "Threads" });
     await expect(rail).toBeVisible();
     await expect(app.nav).toBeHidden();
     await expect(page.locator("html")).toHaveAttribute("data-shell", "");
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
+      const [asked, drawn] = await bars();
+      expect(asked).toBe(drawn);
+      expect(asked).toContain(colorScheme === "light" ? "0.968" : "0.188");
+    }
     // A press never leaves the focus on the page's body.
     await expect(rail.getByRole("button").first()).toBeFocused();
     await rail.getByRole("button", { name: "Classic View" }).click();
     await expect(app.heading("Logs")).toBeVisible();
     await expect(page.locator("html")).not.toHaveAttribute("data-shell");
+    expect(await bars()).toEqual(classic);
     await expect(app.nav.getByRole("button", { name: "Logs" })).toBeFocused();
   });
 

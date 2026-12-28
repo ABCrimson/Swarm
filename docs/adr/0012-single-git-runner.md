@@ -29,7 +29,7 @@ spawned:
 - **Environment hygiene:** `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, `GIT_OPTIONAL_LOCKS=0`,
   `LC_ALL=C` (the push-error classifier matches English phrases), and every inherited repository
   location variable (`GIT_DIR`, `GIT_INDEX_FILE`, and the rest of `git rev-parse --local-env-vars`)
-  removed, so a SWARM launched from a git hook cannot redirect calls to the hook's repository.
+  removed, so a Swarm launched from a git hook cannot redirect calls to the hook's repository.
   `CREATE_NO_WINDOW` on Windows.
 - **stdout raw, stderr redacted.** stdout is returned as bytes untouched; stderr is redacted (URL
   userinfo, GitHub, GitLab, Anthropic and AWS token shapes) and then truncated to 8 KB, in that order
@@ -50,7 +50,7 @@ spawned:
 
 - The frontend's 30 s ship receipt wait starts only when the final call has resolved, so it never cuts a
   commit or push budget short; see [Ship Chain](../architecture.md#ship-chain).
-- An `ssh` passphrase or host-key prompt is not suppressed; under a terminal-launched SWARM on Unix it
+- An `ssh` passphrase or host-key prompt is not suppressed; under a terminal-launched Swarm on Unix it
   stops git until its budget expires.
 - Callers run these blocking functions inside `spawn_blocking`.
 

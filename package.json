@@ -24,6 +24,7 @@
     "check:compiler": "node scripts/check-react-compiler.ts",
     "mark": "node scripts/make-mark.ts",
     "check:mark": "node scripts/make-mark.ts --check",
+    "pictures": "node e2e/pictures.ts",
     "check:first-screen": "node scripts/check-first-screen.ts",
     "check:raw-oklch": "node biome-plugins/check-raw-oklch.ts",
     "check": "biome check --write .",

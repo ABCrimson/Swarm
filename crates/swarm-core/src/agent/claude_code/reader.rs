@@ -231,7 +231,7 @@ fn handle_init(shared: &Arc<Shared>, init: &InitLine) {
     if init.has_message_lifecycle() || inner.lifecycle == Some(true) {
         inner.lifecycle = Some(true);
     } else {
-        // No lifecycle frames will come: this init opens the turn SWARM
+        // No lifecycle frames will come: this init opens the turn Swarm
         // queued, unless its message has not left yet. It names no message,
         // so it does not write the turn's start.
         inner.lifecycle = Some(false);
@@ -492,7 +492,7 @@ fn report_denial(
 fn handle_permission_denied(shared: &Arc<Shared>, denied: PermissionDeniedLine) {
     let mut inner = shared.state.lock();
     let Some(turn) = inner.turn_of(shared, |_| None) else {
-        tracing::debug!(worker_id = %shared.worker_id, tool = %denied.tool_name, "claude code: permission_denied outside a SWARM turn");
+        tracing::debug!(worker_id = %shared.worker_id, tool = %denied.tool_name, "claude code: permission_denied outside a Swarm turn");
         return;
     };
     if denied.tool_use_id.is_empty() || !turn.surfaced.insert(denied.tool_use_id.clone()) {
@@ -558,7 +558,7 @@ fn handle_control_request(shared: &Arc<Shared>, request: ControlRequestLine) {
 
 /// Surfaces a `can_use_tool` ask as a pending `agent_permission_request`
 /// for [`AgentSession::respond_permission`] to answer. Three kinds are
-/// denied at once instead: an ask raised outside a running SWARM turn, one
+/// denied at once instead: an ask raised outside a running Swarm turn, one
 /// that comes while the session closes, which nobody can answer any more,
 /// and a `requires_user_interaction` ask (the tool's approval card is
 /// where the user answers it, so a one-tap Allow would pass its input
@@ -709,7 +709,7 @@ fn handle_result(shared: &Arc<Shared>, result: ResultLine) {
     let mut guard = shared.state.lock();
     let inner = &mut *guard;
     // Every result moves the running total, including results of
-    // turns SWARM did not start: the next turn's cost must not
+    // turns Swarm did not start: the next turn's cost must not
     // include theirs.
     let cost_usd = advance_cost(&mut inner.cost_baseline, result.total_cost_usd);
     let owned = inner
@@ -717,7 +717,7 @@ fn handle_result(shared: &Arc<Shared>, result: ResultLine) {
         .as_mut()
         .is_some_and(|turn| turn.takes(result.answers(&turn.id)));
     let Some(mut turn) = inner.turn.take_if(|_| owned) else {
-        tracing::debug!(worker_id = %shared.worker_id, subtype = %result.subtype, "claude code: result of a turn SWARM did not start");
+        tracing::debug!(worker_id = %shared.worker_id, subtype = %result.subtype, "claude code: result of a turn Swarm did not start");
         return;
     };
     turn.begin(shared);

@@ -745,7 +745,7 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
       const unsubscribe = store.sub(commandPaletteOpenAtom, () => (closedAt = performance.now()));
       try {
         await expect
-          .element(page.getByRole("dialog", { name: "SWARM Command Palette" }))
+          .element(page.getByRole("dialog", { name: "Swarm Command Palette" }))
           .toBeVisible();
         // The open palette hides the page from the accessibility tree, so the button is found by its text.
         const allowUnder = () =>

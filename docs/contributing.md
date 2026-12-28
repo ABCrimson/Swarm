@@ -1,6 +1,6 @@
 # Contributing
 
-> Development setup, code standards, and contribution guidelines for SWARM Orchestrator.
+> Development setup, code standards, and contribution guidelines for Swarm.
 
 The house rules (exact pins, pnpm only, no manual memoization, `parking_lot`, and the traps that waste an afternoon) live in [`AGENTS.md`](../AGENTS.md) and apply to every contributor, human or agent. This page covers setup, standards and process.
 
@@ -28,6 +28,12 @@ The house rules (exact pins, pnpm only, no manual memoization, `parking_lot`, an
 | Rust    | nightly-2026-12-28 (`rust-toolchain.toml`; rustc 1.103.0-nightly) | Backend compilation (`rust-version` 1.101)   |
 
 Every version is pinned exactly: `package.json`, `pnpm-workspace.yaml`, the root `Cargo.toml` and `rust-toolchain.toml` are the source of truth, and this table follows them. The Node pin is the newest nightly whose `index.json` and `SHASUMS256.txt` list a Windows x64 build, because `devEngines.runtime` provisioning needs that checksum; a pin held back for any other reason is recorded in `.peak-modern-holds.json`. A version must also be a day old before it resolves: `minimumReleaseAge` for npm packages (a same-day pin needs a `minimumReleaseAgeExclude` entry) and `.cargo/config.toml` for crates (cargo ignores a younger release when it resolves, unless `Cargo.lock` already holds it; a same-day crate is taken with `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update -p <crate> --precise <version>`, and once `Cargo.lock` holds it, every command accepts it). `strictPeerDependencies` makes an unmet npm peer fail the install; a `"<package>><peer>:peer"` entry under `overrides` in `pnpm-workspace.yaml` sets the range a package accepts instead of the one it publishes.
+
+What a desktop app is built with on each system comes from the system and not from the repository:
+
+- **Windows:** the Microsoft C++ Build Tools with **Desktop development with C++**, which the pinned `x86_64-pc-windows-msvc` target links with. The app is drawn by WebView2, which Windows 10 (from version 1803) and Windows 11 have already.
+- **macOS:** Xcode's Command Line Tools (`xcode-select --install`).
+- **Linux:** Tauri's WebKitGTK system libraries. The `packages:` input of the Rust job's `.github/actions/ubuntu-container` step in `.github/workflows/ci.yml` lists the exact packages (the job runs in an `ubuntu:26.10` container).
 
 ### Rust Toolchain
 
@@ -66,8 +72,6 @@ cargo check --workspace
 # Start the desktop app
 pnpm tauri:dev
 ```
-
-On Linux, Tauri's WebKitGTK system libraries must be installed first; the `packages:` input of the Rust job's `.github/actions/ubuntu-container` step in `.github/workflows/ci.yml` lists the exact packages (the job runs in an `ubuntu:26.10` container).
 
 A bundled build lets one instance run: a second launch focuses the first and exits. `pnpm tauri:dev` leaves that plugin out (it keys on the bundle identifier the installed app shares), so beside a running installed app it still starts and shows the data-directory lock dialog instead of silently focusing the installed app ([ADR-0025](adr/0025-single-instance-lock.md)).
 
@@ -189,6 +193,17 @@ Four rules hold the family together:
 Run `pnpm check:mark` when `src/assets/mark.svg`, `scripts/make-mark.ts` or a file they draw changes. CI does not: the script draws with the pinned Playwright's Chromium (`pnpm exec playwright install --only-shell chromium`). There `src/assets/mark.test.ts` holds the sizes, the threads on whole pixels, the unbroken rim, the colour and the favicon's two inks.
 
 An incremental Rust build does not see a new `icon.ico` (tauri-build does not watch it), so the `.exe` keeps the old one until `src-tauri/tauri.conf.json` is touched.
+
+### The Pictures Of The App
+
+`site/img/` holds the pictures of the app on the site's front page and in the README. They are taken, not drawn: `e2e/pictures.ts` opens the built desktop bundle over the e2e suite's stand-in shell, with the log that the thread tests run on (`src/test/threads-fixture.ndjson`) and the clock set to the thread's own times. While it runs it serves the bundle on port 4346, and fails when something else answers there.
+
+```bash
+pnpm build && pnpm pictures   # all of them, by day and by night; needs ImageMagick 7 (`magick`)
+pnpm pictures hero list       # only the scenes named
+```
+
+Take them again when the thread view changes in a way they show, and look at the page afterwards. Nothing checks them, and three things hang on what is in them: the alternative texts and the notes in `site/index.html` (each picture stands there twice, the second time for paper), the heights in its `<source>` and `<img>` elements, and in `site/site.css` the rows of `.notes`, which put a note level with the row it speaks of.
 
 ### Rust
 

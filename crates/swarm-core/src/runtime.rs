@@ -80,7 +80,7 @@ pub struct RuntimeConfig {
 pub enum RuntimeStartError {
     /// Another process already holds the data directory (or the lock
     /// could not be acquired for another I/O reason). Its message is the
-    /// user-facing "SWARM Is Already Running" text.
+    /// user-facing "Swarm Is Already Running" text.
     #[error(transparent)]
     Lock(#[from] LockError),
     /// The event log could not be opened, or its writer not started.

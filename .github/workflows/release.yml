@@ -148,7 +148,7 @@ jobs:
         with:
           # Empty on workflow_dispatch: build only, create no release.
           tagName: ${{ github.event_name == 'push' && github.ref_name || '' }}
-          releaseName: ${{ github.event_name == 'push' && format('SWARM Orchestrator {0}', github.ref_name) || '' }}
+          releaseName: ${{ github.event_name == 'push' && format('Swarm {0}', github.ref_name) || '' }}
           releaseBody: "See CHANGELOG.md for details."
           releaseDraft: true
           # Only semver pre-release tags (v0.14.0-beta.1) are GitHub

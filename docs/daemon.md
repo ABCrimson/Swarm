@@ -1,6 +1,6 @@
 # The `swarmd` Daemon
 
-> Running SWARM Orchestrator headless -- as a per-user background program, reachable over an authenticated WebSocket instead of the desktop webview.
+> Running Swarm headless -- as a per-user background program, reachable over an authenticated WebSocket instead of the desktop webview.
 
 ---
 
@@ -68,13 +68,13 @@ On Linux and macOS it raises its own soft open-file limit to 1024 at startup, as
 On startup, **when stdout is a terminal**, it prints the connect URL, with the token in the URL **fragment** (never sent to the server, never logged by an intermediary):
 
 ```text
-SWARM Daemon Listening On http://127.0.0.1:8787/#t=<token>
+Swarm Daemon Listening On http://127.0.0.1:8787/#t=<token>
 ```
 
 Anywhere else (a service manager, a redirect) it prints only the address and the command that produces the URL, so the token never reaches a log:
 
 ```text
-SWARM Daemon Listening On http://127.0.0.1:8787/ (Run `swarmd connect-url` For The Connect URL)
+Swarm Daemon Listening On http://127.0.0.1:8787/ (Run `swarmd connect-url` For The Connect URL)
 ```
 
 Either way a status line follows (the log's `swarmd started` line records the policy as `serves`). It names the networks plaintext clients are served on through this bind: `Serving Plaintext Clients On: Loopback Only` for a loopback bind (even with `--allow-plaintext-lan`, because no LAN peer can reach a loopback socket) and for a wildcard bind without the flag, which adds ` (LAN Clients Are Refused Without --allow-plaintext-lan)`. Only a wildcard or private-LAN bind with `--allow-plaintext-lan` prints `Loopback And Private IPv4 Networks (RFC 1918, 100.64.0.0/10)`.
@@ -124,7 +124,7 @@ swarmd connect-url [--bind ADDR] [--data-dir PATH]
 
 Flags other than `--allow-plaintext-lan` take their value as the next argument or inline (`--bind=ADDR`). `RUST_LOG` overrides the default log filter (`swarm_core=info,swarmd=info,warn`), except that the WebSocket library never logs below `debug`: its `trace` lines hold whole frames, so the token and every message.
 
-**Exit status:** `0` clean stop, `2` bad command line, `75` (`EX_TEMPFAIL`) another SWARM instance holds the data directory, `1` any other startup failure.
+**Exit status:** `0` clean stop, `2` bad command line, `75` (`EX_TEMPFAIL`) another Swarm instance holds the data directory, `1` any other startup failure.
 
 ## Installing as a User Service
 
@@ -225,4 +225,4 @@ To upgrade, re-run the install script; it replaces the binary and restarts the s
 .\uninstall.ps1                # add -PurgeBinary to also remove the binary
 ```
 
-Uninstalling removes the service (the systemd unit and drop-in, the LaunchAgent, or the Scheduled Task), stops the daemon, and (optionally) removes the binary. It **never** touches your SWARM data directory or event log.
+Uninstalling removes the service (the systemd unit and drop-in, the LaunchAgent, or the Scheduled Task), stops the daemon, and (optionally) removes the binary. It **never** touches your Swarm data directory or event log.

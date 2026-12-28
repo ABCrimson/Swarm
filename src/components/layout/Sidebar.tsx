@@ -208,9 +208,9 @@ export function Sidebar(): React.ReactElement {
       <div className="flex h-12 items-center border-border border-b px-5">
         <span
           aria-hidden="true"
-          className={`font-display font-extrabold text-plasma tracking-[0.08em] [text-shadow:0_0_20px_oklch(from_var(--color-plasma)_l_c_h/0.3)] ${collapsed ? "text-base" : "text-xl"}`}
+          className={`font-display font-extrabold text-plasma [text-shadow:0_0_20px_oklch(from_var(--color-plasma)_l_c_h/0.3)] ${collapsed ? "text-base" : "text-xl"}`}
         >
-          {collapsed ? "S" : "SWARM"}
+          {collapsed ? "S" : "Swarm"}
         </span>
       </div>
 

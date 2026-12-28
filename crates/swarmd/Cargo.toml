@@ -1,6 +1,6 @@
 [package]
 name                   = "swarmd"
-description            = "Headless SWARM Orchestrator daemon: the swarm-core runtime behind an authenticated WebSocket"
+description            = "Headless Swarm daemon: the swarm-core runtime behind an authenticated WebSocket"
 version.workspace      = true
 edition.workspace      = true
 rust-version.workspace = true

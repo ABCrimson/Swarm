@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 # Removes the swarmd logon Scheduled Task installed by install.ps1, stopping
 # the daemon first. Leaves the binary in place unless -PurgeBinary is given.
-# Never touches your SWARM data directory or event log.
+# Never touches your Swarm data directory or event log.
 #
 # Keep this file ASCII-only (see install.ps1).
 [CmdletBinding()]
@@ -33,4 +33,4 @@ if ($PurgeBinary -and (Test-Path -LiteralPath $BinDest)) {
     Remove-Item -LiteralPath $BinDest -Force
     Write-Host "Removed binary: $BinDest"
 }
-Write-Host 'Your SWARM data directory and event log were left untouched.'
+Write-Host 'Your Swarm data directory and event log were left untouched.'

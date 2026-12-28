@@ -231,7 +231,7 @@ test.describe("swarmd --serve-ui", () => {
     await app.waitUntilReady();
 
     const refusal = page.getByText(
-      "The SWARM Daemon Rejected The Access Token. Reopen The Link Printed By swarmd.",
+      "The Swarm Daemon Rejected The Access Token. Reopen The Link Printed By swarmd.",
       { exact: true },
     );
     await expect(refusal).toBeVisible();
@@ -266,7 +266,7 @@ test.describe("swarmd --serve-ui", () => {
     await daemon.drop(1001, "Daemon Shutting Down.");
 
     const refusal = page.getByText(
-      "The SWARM Daemon Rejected The Access Token. Reopen The Link Printed By swarmd.",
+      "The Swarm Daemon Rejected The Access Token. Reopen The Link Printed By swarmd.",
       { exact: true },
     );
     await expect(refusal).toBeVisible();

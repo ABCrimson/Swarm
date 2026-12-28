@@ -97,7 +97,7 @@ $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoi
 
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger `
     -Principal $principal -Settings $settings `
-    -Description 'SWARM Orchestrator headless daemon' -Force | Out-Null
+    -Description 'Swarm headless daemon' -Force | Out-Null
 
 $registered = (Get-ScheduledTask -TaskName $TaskName).Settings
 if ($registered.ExecutionTimeLimit -ne 'PT0S') {
