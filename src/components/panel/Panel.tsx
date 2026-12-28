@@ -119,6 +119,8 @@ export function Panel({
   swarm,
   changes,
   stand,
+  lack,
+  onReadLog,
   busy,
   selected,
   wide,
@@ -148,6 +150,9 @@ export function Panel({
   /** How its newest ship stands, and what the thread is at: a ship waits for both. */
   readonly stand: ShipStand;
   readonly busy: "turn" | "question" | null;
+  /** Why the log cannot say that no ship runs, null when it can; and the way to read it again. */
+  readonly lack: "reading" | "failed" | null;
+  readonly onReadLog: () => void;
   /** The selected event of this thread. */
   readonly selected: number | null;
   readonly wide: boolean;
@@ -218,7 +223,7 @@ export function Panel({
         return (
           <Late words="Reading The Changes">
             <Changes
-              {...{ thread, changes, recording, wide, stand, busy, selected }}
+              {...{ thread, changes, recording, wide, stand, lack, onReadLog, busy, selected }}
               {...{ onDraft, toShip, onShip, toFile, onFile }}
               turn={turnAt(turns, selected)}
               isPart={ofLog.isPart}

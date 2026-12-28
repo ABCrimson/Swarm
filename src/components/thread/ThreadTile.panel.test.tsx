@@ -16,6 +16,7 @@ import { longestStep, type ShipRecord } from "#lib/thread/ship";
 import { NO_FACTS, type ThreadRow, threadsOf } from "#lib/thread/threads";
 import { turnsOf } from "#lib/thread/turns";
 import { useAgentSessionStore } from "#store/agent-sessions";
+import { noteShip, useOwnShips } from "#store/own-ships";
 import { frameAtom } from "#store/places";
 import { selectedEventAtom } from "#store/selection";
 import { useThreadFacts } from "#store/thread-facts";
@@ -138,6 +139,7 @@ beforeEach(() => {
   vi.mocked(gitShipPreflight).mockReturnValue(new Promise(() => {}));
   vi.mocked(workerChanges).mockReturnValue(new Promise(() => {}));
   useAgentSessionStore.setState({ transcripts: new Map() });
+  useOwnShips.setState({ ships: new Map() });
   useThreadFacts.setState({ status: "ready", facts: new Map() });
 });
 
@@ -414,6 +416,7 @@ describe("how far the thread is on its way out", () => {
   });
 
   it("Ship is gone while a turn runs and while a question is open, and comes back", async () => {
+    const { state } = feed;
     git(["fit.py"]);
     const shown = show(here);
     expect(await screen.findByRole("button", { name: "Ship" })).toBeVisible();
@@ -422,15 +425,7 @@ describe("how far the thread is on its way out", () => {
     expect(button("Ship")).toBeNull();
     again(shown, here);
     expect(button("Ship")).toBeVisible();
-    // The last turn of the log runs on.
-    const { state } = feed;
-    const lane = recording.lanes.get(here.id);
-    if (state === null || lane === undefined) throw new Error("No lane");
-    const turns = lane.turns.map((turn, i) =>
-      i < lane.turns.length - 1 ? turn : { ...turn, end: null, endSeq: null, outcome: "open" },
-    );
-    const lanes = new Map(recording.lanes).set(here.id, { ...lane, turns } as never);
-    feed.state = { ...state, recording: { ...recording, lanes } };
+    working();
     again(shown, here);
     expect(button("Ship")).toBeNull();
     expect(button(/^Changes:/)).toBeVisible();
@@ -530,6 +525,108 @@ describe("how far the thread is on its way out", () => {
     expect(button(/^Commit 1 File And Push/)).toBeEnabled();
     expect(within(panel()).getByText(/^Nobody Recorded How The Last Push Ended/)).toBeVisible();
     expect(gitShipPreflight).toHaveBeenCalledOnce();
+  });
+
+  /** The last turn of the log runs on. */
+  const working = (): void => {
+    const { state } = feed;
+    const lane = recording.lanes.get(here.id);
+    if (state === null || lane === undefined) throw new Error("No lane");
+    const turns = lane.turns.map((turn, i) =>
+      i < lane.turns.length - 1 ? turn : { ...turn, end: null, endSeq: null, outcome: "open" },
+    );
+    const lanes = new Map(recording.lanes).set(here.id, { ...lane, turns } as never);
+    feed.state = { ...state, recording: { ...recording, lanes } };
+  };
+  const toShip = () => button(/^(?:Commit|Push) /);
+  const inChangesNow = () =>
+    store.set(frameAtom, (was) => ({ ...was, panel: { open: true, tab: "changes" } }));
+
+  it("the foot has no button while a turn runs, nor while a question is open", async () => {
+    git(["fit.py"]);
+    inChangesNow();
+    const shown = show(here);
+    await waitFor(() => expect(toShip()).not.toBeNull());
+    again(shown, { ...here, status: asks.status });
+    expect(toShip()).toBeNull();
+    expect(within(panel()).getByText(/Once You Have Answered$/)).toBeVisible();
+    working();
+    again(shown, { ...here });
+    expect(toShip()).toBeNull();
+    expect(within(panel()).getByText(/Once This Turn Has Ended$/)).toBeVisible();
+  });
+
+  it("offers no ship before the log says whether one runs, and leads to the log", async () => {
+    git(["fit.py"]);
+    inChangesNow();
+    const { state: ready } = feed;
+    if (ready === null) throw new Error("No state");
+    feed.state = { ...ready, status: "loading", recording: null };
+    const shown = show(here);
+    await waitFor(() => expect(toShip()).toBeDisabled());
+    expect(toShip()).toHaveAccessibleDescription("Reading Whether A Ship Still Runs");
+    expect(button("Ship")).toBeNull();
+    feed.state = { ...ready, status: "failed", recording: null, error: "Database Is Locked" };
+    again(shown, { ...here });
+    expect(toShip()).toBeDisabled();
+    feed.retry.mockClear();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Read The Log Again" }));
+    expect(feed.retry).toHaveBeenCalledOnce();
+    // A part of it is missing, which may tell of a ship.
+    const last = recording.lanes.get(here.id)?.heard.at(-1) ?? 0;
+    const tear = { from: NOW, to: NOW, fromSeq: last + 1, toSeq: last + 9 };
+    feed.state = { ...ready, recording: { ...recording, tears: [tear as never] } };
+    again(shown, { ...here });
+    expect(toShip()).toBeDisabled();
+    expect(button("Ship")).toBeNull();
+    // It begins later than a push that still runs may have begun.
+    const lane = recording.lanes.get(here.id);
+    const lanes = new Map(recording.lanes).set(here.id, { ...lane, spawn: null } as never);
+    const earlier = { seq: 1, at: 1 };
+    const late = { ...recording, lanes, from: Date.now() - 1000 };
+    feed.state = { ...ready, earlier, recording: late };
+    again(shown, { ...here });
+    expect(toShip()).toBeDisabled();
+    feed.state = ready;
+    again(shown, { ...here });
+    await waitFor(() => expect(toShip()).toBeEnabled());
+    expect(button("Ship")).toBeVisible();
+  });
+
+  it("offers nothing in the header that the foot does not let go", async () => {
+    const waits = [{ ...CLEAN, withheld: [{ path: ".env", reason: "Looks Like A Credential" }] }];
+    vi.mocked(workerChanges).mockResolvedValue(LIST);
+    for (const over of [
+      { headSha: null },
+      { unpushed: waits },
+      { blockers: ["No `origin` Remote Configured."] },
+    ]) {
+      const { preflight } = at("s1", over);
+      vi.mocked(gitShipPreflight).mockResolvedValue(preflight as never);
+      const { unmount } = show(here);
+      expect(await screen.findByRole("button", { name: /^Changes:/ })).toBeVisible();
+      expect(button("Ship")).toBeNull();
+      unmount();
+    }
+  });
+
+  it("the header says of this window's own ship what the foot says", async () => {
+    git(["fit.py"]);
+    const own = { id: "one", at: NOW, cmd: null };
+    const step = { name: "commit", status: "ok", at: Date.now() } as const;
+    act(() => noteShip(here.id, { ...own, how: "runs" }));
+    show(here);
+    expect(await banner().findByText("Shipping")).toBeVisible();
+    // No row of it is in the log.
+    act(() => noteShip(here.id, { ...own, how: "lost", cmd: "git_stage_commit" }));
+    expect(banner().getByText("Awaiting Confirmation")).toBeVisible();
+    // A hook changed the commit, and nobody pushes it.
+    vi.mocked(gitShipPreflight).mockResolvedValue(
+      at("s2", { headSha: SHA, ahead: 1, unpushed: [{ ...CLEAN, sha: SHA }] }).preflight as never,
+    );
+    logged(ship({ end: null, endSeq: null, ok: null, pushedRef: null, step, at: Date.now() }));
+    act(() => noteShip(here.id, { ...own, how: "over" }));
+    expect(await screen.findByRole("button", { name: "Committed, Not Pushed" })).toBeVisible();
   });
 
   it("goes to the message box with the way out of a refused push", async () => {

@@ -82,6 +82,8 @@ const recordingOf = (...files: readonly FileWrite[]): Recording => ({
 const read = vi.fn(async () => {});
 const QUIET = {
   stand: { kind: "none" },
+  lack: null,
+  onReadLog: () => {},
   busy: null,
   onDraft: () => {},
   toShip: false,
@@ -513,6 +515,12 @@ describe("the way out below it", () => {
     ]);
     expect(screen.getAllByText("Not In This Commit")).toHaveLength(2);
     expect(ship()).toHaveTextContent("Commit 1 File And Push");
+  });
+
+  it("speaks of no commit once what was staged went out", () => {
+    const changes = staged("staged");
+    draw({ ...changes, preflight: changes.preflight && { ...changes.preflight, staged: [] } });
+    expect(screen.queryByText("Not In This Commit")).toBeNull();
   });
 
   it("says nothing of it where everything goes, and names a file once with why it stays", () => {

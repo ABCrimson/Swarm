@@ -35,6 +35,17 @@ export interface ShipRecord {
   } | null;
 }
 
+/** What this window knows of the ship that it sent last for a thread (`#store/own-ships`). */
+export interface OwnShip {
+  readonly id: string;
+  /** When it was pressed. */
+  readonly at: number;
+  /** `lost`: the answer to a command of it did not come. `over`: nothing of it goes on. */
+  readonly how: "runs" | "lost" | "over";
+  /** The command whose answer was lost. */
+  readonly cmd: string | null;
+}
+
 export type ShipStand =
   | { readonly kind: "none" }
   /** A step may still run and nobody has said how it ended. Nothing may be sent. */
@@ -68,25 +79,53 @@ const arrived = ({ step }: ShipRecord): boolean =>
 function mayRun(ship: ShipRecord, now: number, longest: (step: string) => number): boolean {
   if (ship.end !== null || arrived(ship)) return false;
   const { name, status, at } = ship.step ?? { name: "staging", status: "running", at: ship.at };
+  // Whether the window that sent it pushes older commits then is told by its next step.
+  if (status === "error") return false;
   return now - at < (status === "running" ? longest(name) : BETWEEN_STEPS_MS);
 }
+
+/** Whether it was refused before it made anything, and wrote no receipt: it left nothing to speak of. */
+const cameToNothing = ({ end, sha, step }: ShipRecord): boolean =>
+  end === null && sha === null && step?.status === "error";
+
+/** A ship of this window of which the log has no row. */
+const unheard = ({ id, at }: OwnShip, worker: string): ShipRecord => ({
+  id,
+  worker,
+  seq: 0,
+  at,
+  end: null,
+  endSeq: null,
+  ok: null,
+  sha: null,
+  step: null,
+  pushedRef: null,
+  url: null,
+  error: null,
+});
 
 /**
  * How the ships of `thread` stand at `now`: one that may still run comes before
  * a newer one that ended, which another window may have been refused. `longest`
- * is the most that a step can take ({@link longestStep}).
+ * is the most that a step can take ({@link longestStep}). Of its `own` ship this
+ * window knows better than the clock whether anything of it goes on.
  */
 export function shipStand(
   ships: Iterable<ShipRecord>,
   thread: string,
   now: number,
   longest: (step: string) => number,
+  own?: OwnShip,
 ): ShipStand {
-  const [ship, ...older] = [...ships]
-    .filter((one) => one.worker === thread)
-    .sort((a, b) => b.seq - a.seq);
+  const all = [...ships].filter((one) => one.worker === thread);
+  if (own !== undefined && own.how !== "over") {
+    const mine = all.find(({ id }) => id === own.id) ?? unheard(own, thread);
+    if (mine.end === null) return { kind: "awaiting", ship: mine };
+  }
+  const told = all.filter((one) => !cameToNothing(one)).sort((a, b) => b.seq - a.seq);
+  const [ship] = told;
   if (ship === undefined) return { kind: "none" };
-  const running = [ship, ...older].find((one) => mayRun(one, now, longest));
+  const running = told.find((one) => one.id !== own?.id && mayRun(one, now, longest));
   if (running !== undefined) return { kind: "awaiting", ship: running };
   if (ship.end !== null) return { kind: ship.ok === true ? "shipped" : "failed", ship };
   if (arrived(ship)) return { kind: "shipped", ship };
@@ -101,19 +140,23 @@ export function commitPaths(preflight: ShipPreflight, mode: StagingMode): readon
 }
 
 /**
- * Whether what the ship sent is still all there is: its commit is the newest,
- * no commit waits, and no file differs from it but those that are never sent.
- * A ship whose compare page alone failed did send it.
+ * Whether what the ship sent is still all there is that goes in by `mode`: its
+ * commit is the newest, no commit waits, and no file differs from it but those
+ * that are never sent. A ship whose compare page alone failed did send it.
  */
-export function isAllShipped(stand: ShipStand, preflight: ShipPreflight | null): boolean {
+export function isAllShipped(
+  stand: ShipStand,
+  preflight: ShipPreflight | null,
+  mode: StagingMode,
+): boolean {
   if (stand.kind !== "shipped" && stand.kind !== "failed") return false;
   if (stand.ship.pushedRef === null || preflight === null) return false;
-  return !hasMore(preflight) && preflight.headSha === stand.ship.sha;
+  return !hasMore(preflight, mode) && preflight.headSha === stand.ship.sha;
 }
 
 /** Whether there is a file to commit or a commit to push. */
-function hasMore(preflight: ShipPreflight): boolean {
-  return commitPaths(preflight, "all").length > 0 || waiting(preflight) > 0;
+function hasMore(preflight: ShipPreflight, mode: StagingMode): boolean {
+  return commitPaths(preflight, mode).length > 0 || waiting(preflight) > 0;
 }
 
 /** How many commits a push would send. What the thread took over from its base branch waits for nobody. */
@@ -159,10 +202,14 @@ function whyNotElsewhere({ withheld, allRead }: UnpushedElsewhere): string | nul
  * What of `stand` is still true of the files and commits there are now: people
  * push by hand, and agents go on working. The foot and the header both ask this.
  */
-export function stillTrue(stand: ShipStand, preflight: ShipPreflight): ShipStand {
+export function stillTrue(
+  stand: ShipStand,
+  preflight: ShipPreflight,
+  mode: StagingMode,
+): ShipStand {
   if (stand.kind === "none" || stand.kind === "awaiting") return stand;
   const { ship } = stand;
-  if (isAllShipped(stand, preflight)) return { kind: "shipped", ship };
+  if (isAllShipped(stand, preflight, mode)) return { kind: "shipped", ship };
   const { unpushed, unpushedMore, unpushedElsewhere } = preflight;
   // A commit that `origin` has did arrive, whoever sent it. A list that was cut does not say so.
   // One that only another branch has did not get to its own.
@@ -171,7 +218,7 @@ export function stillTrue(stand: ShipStand, preflight: ShipPreflight): ShipStand
   const waits = unpushedMore === true || isElsewhere || isListed;
   const holds = {
     shipped: false,
-    failed: hasMore(preflight),
+    failed: hasMore(preflight, "all"),
     stopped: waits,
     unknown: ship.sha === null || waits,
   }[stand.kind];
@@ -179,17 +226,30 @@ export function stillTrue(stand: ShipStand, preflight: ShipPreflight): ShipStand
 }
 
 /**
- * What a header can say of it in a word: what is left of the last ship; else, where nothing is in
- * the way, that there is something to send. `mayShip`: no turn runs, and no question is open.
+ * What a header can say of it in a word, as the foot says it: what is left of the last ship; else,
+ * where nothing is in the way, that there is something to send. `isCut`: not every file is listed.
+ * `mayShip`: no turn runs, no question is open, and the log says that no ship runs.
  */
 export function shipWord(
   stand: ShipStand,
-  preflight: ShipPreflight | null,
-  mayShip: boolean,
-): "offer" | "shipped" | "rejected" | "failed" | "awaiting" | "committed" | null {
-  if (stand.kind === "awaiting") return "awaiting";
+  {
+    preflight,
+    mode,
+    isCut,
+    mayShip,
+  }: {
+    readonly preflight: ShipPreflight | null;
+    readonly mode: StagingMode;
+    readonly isCut: boolean;
+    readonly mayShip: boolean;
+  },
+  own: OwnShip | undefined,
+): "offer" | "shipped" | "rejected" | "failed" | "shipping" | "awaiting" | "committed" | null {
+  if (stand.kind === "awaiting") {
+    return own?.how === "runs" && own.id === stand.ship.id ? "shipping" : "awaiting";
+  }
   if (preflight === null) return null;
-  const left = stillTrue(stand, preflight);
+  const left = stillTrue(stand, preflight, mode);
   switch (left.kind) {
     case "shipped":
       return "shipped";
@@ -198,7 +258,7 @@ export function shipWord(
     case "stopped":
       return "committed";
     default:
-      return mayShip && hasMore(preflight) ? "offer" : null;
+      return mayShip && !isCut && whyNever(preflight, mode) === null ? "offer" : null;
   }
 }
 
@@ -266,6 +326,21 @@ export function whyNot(
   }
   return null;
 }
+
+/**
+ * Why nothing can leave from here by `mode`, however long somebody waits or writes; null when a
+ * message and a moment are all that a push may lack.
+ */
+export function whyNever(preflight: ShipPreflight, mode: StagingMode): string | null {
+  const seal = preflight.seal ?? null;
+  const count = commitPaths(preflight, mode).length;
+  const why = whyNot(preflight, mode, "x", { list: seal, files: [], error: null }, count, true);
+  return why ?? whyNoHead(preflight);
+}
+
+/** A push names the commit that it stands on. */
+export const whyNoHead = ({ headSha }: ShipPreflight): string | null =>
+  headSha ? null : "This Branch Has No Commit To Stand On.";
 
 /** Whether the index holds a file otherwise than the disk does, which is what the page shows. */
 function isStale({ staged, unstaged, untracked, skipped }: ShipPreflight): boolean {

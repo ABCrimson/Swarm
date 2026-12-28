@@ -19,6 +19,8 @@ import {
 } from "#lib/tauri";
 import { RpcConnectionLostError } from "#lib/transport";
 import { useCompose } from "#store/compose";
+import { useLink } from "#store/link";
+import { useOwnShips } from "#store/own-ships";
 import type { ShipError } from "#store/types";
 import {
   at,
@@ -84,7 +86,7 @@ const WIP = {
   withheld: [{ path: ".env", reason: "Skipped \u2014 Looks Like A Credential" }],
 };
 
-type Props = React.ComponentProps<typeof ShipFoot>;
+type Props = React.ComponentProps<typeof ShipFoot> & { readonly key?: string };
 const onDraft = vi.fn();
 /** Of its own in every case: a ship that a case leaves open bars the next one of its thread. */
 let id = "";
@@ -99,6 +101,8 @@ const props = (over: Partial<Props> = {}): React.ReactElement => (
     onDraft={onDraft}
     toShip={false}
     onShip={() => {}}
+    lack={null}
+    onReadLog={() => {}}
     {...over}
   />
 );
@@ -156,6 +160,7 @@ beforeEach(() => {
   cases += 1;
   id = `${ID}-${cases}`;
   useCompose.setState({ drafts: new Map() });
+  useLink.setState({ up: true });
   generate.mockReset();
   vi.mocked(hasCapability).mockReturnValue(true);
   vi.mocked(shipContext).mockImplementation(async (worker) => makeContext(worker));
@@ -300,6 +305,21 @@ describe("what may be sent", () => {
     expect(document.body).toHaveTextContent("");
   });
 
+  it("a press that began on what is gone sends nothing where it ends", () => {
+    fakeClock();
+    foot({ changes: at("s1") });
+    arm();
+    // The window comes back under it: what stands there is armed anew before the finger lifts.
+    fireEvent.pointerDown(ship());
+    act(() => void window.dispatchEvent(new Event("focus")));
+    arm();
+    fireEvent.click(ship(), { detail: 1 });
+    expect(gitStageCommit).not.toHaveBeenCalled();
+    fireEvent.pointerDown(ship());
+    fireEvent.click(ship(), { detail: 1 });
+    expect(gitStageCommit).toHaveBeenCalledOnce();
+  });
+
   it("one press sends once, however often it is pressed", async () => {
     foot({ changes: at("s1") });
     await armed();
@@ -364,7 +384,9 @@ describe("what may be sent", () => {
     foot();
     await press();
     expect(heading()).toHaveTextContent("Awaiting Confirmation");
-    expect(screen.getByText(/The Push May Have Arrived\.$/)).toBeInTheDocument();
+    expect(
+      screen.getByText("The Push Was Sent And Nobody Has Said How It Ended. It May Have Arrived."),
+    ).toBeInTheDocument();
     noShip();
     await act(async () => {
       const [, shipId] = vi.mocked(gitPush).mock.lastCall ?? [];
@@ -374,7 +396,164 @@ describe("what may be sent", () => {
   });
 });
 
+describe("an answer that was lost", () => {
+  const row = async (step: string, status: string, detail: string | null = null) => {
+    const [, shipId] = vi.mocked(gitStageCommit).mock.lastCall ?? [];
+    await act(async () => emit("ship_progress", { shipId, workerId: id, step, status, detail }));
+  };
+  const loseCommit = async (over: Partial<Props> = {}) => {
+    vi.mocked(gitStageCommit).mockRejectedValue(new RpcConnectionLostError("git_stage_commit"));
+    const shown = foot(over);
+    await press();
+    return shown;
+  };
+
+  it("to the commit is told by what the log brings after it, and no push is claimed", async () => {
+    await loseCommit();
+    expect(heading()).toHaveTextContent("Awaiting Confirmation");
+    expect(
+      screen.getByText(
+        "The Commit Was Asked For And Nobody Has Said How It Ended. It May Have Been Made. No Push Was Sent.",
+      ),
+    ).toBeInTheDocument();
+    await row("staging", "ok");
+    await row("commit", "ok", SHA);
+    expect(heading()).toHaveTextContent("Awaiting Confirmation");
+    expect(screen.getByText("The Commit Was Made. No Push Was Sent.")).toBeInTheDocument();
+    expect(screen.queryByText(/Pushing/)).toBeNull();
+    noShip();
+  });
+
+  it("leaves a way out where nobody heard of the ship", async () => {
+    const read = vi.fn(async () => {});
+    await loseCommit({ changes: { ...at("s1"), read } });
+    expect(screen.getByText(/^Nothing Was Heard Of It/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Read Again" }));
+    await settled();
+    expect(read).toHaveBeenCalledOnce();
+    expect(heading()).toHaveTextContent("Ready To Ship");
+    expect(gitPush).not.toHaveBeenCalled();
+  });
+
+  it("offers no way out while the server is away, or once a row of it came", async () => {
+    useLink.setState({ up: false });
+    const { rerender } = await loseCommit();
+    const readAgain = () => screen.queryByRole("button", { name: "Read Again" });
+    expect(readAgain()).toBeNull();
+    act(() => useLink.setState({ up: true }));
+    expect(readAgain()).not.toBeNull();
+    // Whoever comes back to the thread has the log alone.
+    rerender(props({ key: "back", stand: awaiting("commit") }));
+    expect(readAgain()).toBeNull();
+    rerender(props({ key: "back" }));
+    await row("staging", "running");
+    expect(readAgain()).toBeNull();
+  });
+
+  it("says of its own ship that it runs also to who comes back to the thread", async () => {
+    heldCommit();
+    const { rerender } = foot();
+    await press();
+    const ship = useOwnShips.getState().ships.get(id);
+    if (ship === undefined) throw new Error("Nobody knows of it");
+    const stand = awaiting("commit", "error");
+    if (!("ship" in stand)) throw new Error("No ship");
+    const mine = { ...stand, ship: { ...stand.ship, id: ship.id } };
+    rerender(props({ key: "back", stand: mine }));
+    expect(heading()).toHaveTextContent("Shipping");
+    expect(screen.getByText("The Commit Was Refused At 07:41.")).toBeInTheDocument();
+    noShip();
+  });
+});
+
+describe("a log that does not say whether a ship runs", () => {
+  it("holds the button while it is read, and leads to it when that failed", () => {
+    const onReadLog = vi.fn();
+    const { rerender } = foot({ lack: "reading", onReadLog });
+    expect(heading()).toHaveTextContent("Ready To Ship");
+    expect(ship()).toBeDisabled();
+    expect(ship()).toHaveAccessibleDescription("Reading Whether A Ship Still Runs");
+    expect(screen.queryByRole("button", { name: "Read The Log Again" })).toBeNull();
+    fireEvent.click(more());
+    for (const one of screen.getAllByRole("menuitem"))
+      expect(one).toHaveAttribute("aria-disabled", "true");
+
+    rerender(props({ lack: "failed", onReadLog }));
+    expect(heading()).toHaveTextContent("Not Ready To Ship");
+    expect(ship()).toHaveAccessibleDescription(
+      "The Log Could Not Be Read, So Nobody Knows Whether A Ship Still Runs.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Read The Log Again" }));
+    expect(onReadLog).toHaveBeenCalledOnce();
+    rerender(props());
+    expect(ship()).toBeEnabled();
+  });
+});
+
 describe("what goes is named", () => {
+  it("shows another place on the same host as another place", () => {
+    const { rerender } = foot();
+    const before = part("To").textContent;
+    expect(before).toContain("https://github.com/example/repo.git");
+    rerender(props({ changes: at("s2", { remote: "https://github.com/other/repo.git" }) }));
+    expect(part("To").textContent).not.toBe(before);
+    expect(part("To")).toHaveTextContent("https://github.com/other/repo.git");
+  });
+
+  it("names the new place when origin leads elsewhere than what was pressed", async () => {
+    const message =
+      "The `origin` Push URL Changed After The Preview, So Nothing Was Pushed \u2014 Refresh Preflight To Review The New Destination.";
+    vi.mocked(gitPush).mockRejectedValue(
+      new ShipCommandError({ kind: "unknown", message, remedy: null, output: null }),
+    );
+    const { rerender } = foot();
+    await press();
+    rerender(
+      props({ changes: at("s2", { ...LEFT, remote: "https://github.com/other/repo.git" }) }),
+    );
+    expect(notice("Ship Failed")).toHaveTextContent(
+      "So Nothing Was Pushed \u2014 Read Again To Review The New Destination.",
+    );
+    expect(notice("Ship Failed")).toHaveTextContent(
+      "origin Leads To https://github.com/other/repo.git Now.",
+    );
+    expect(document.body).not.toHaveTextContent("Refresh Preflight");
+  });
+
+  it("counts the files of each commit that goes along", () => {
+    foot({ changes: at("s1", { unpushed: [CLEAN, { ...CLEAN, sha: "f00d", files: 12 }] }) });
+    const rows = within(holds()).getAllByRole("listitem");
+    expect(rows.map(({ textContent }) => textContent)).toEqual([
+      expect.stringMatching(/^wipbeef1 File/),
+      expect.stringMatching(/^wipf00d12 Files/),
+    ]);
+  });
+
+  it("does not say of a file behind a link that it is back where it began", () => {
+    foot({ changes: at("s1", { unstaged: ["shared/a.py"] }, listOf("shared")) });
+    expect(holds()).toHaveTextContent("shared/a.pyNot Shown Above: Behind A Link");
+    expect(holds()).not.toHaveTextContent("Back To Where It Began");
+  });
+
+  it("is not ready where nothing may leave however long one waits", () => {
+    const { rerender } = foot({ changes: at("s1", { unpushed: [WIP] }) });
+    expect(heading()).toHaveTextContent("Not Ready To Ship");
+    rerender(props({ changes: at("s1", { unstaged: [], ...LEFT, unpushed: [WIP] }) }));
+    expect(heading()).toHaveTextContent("Not Ready To Ship");
+    // What a moment or a word mends is no lack.
+    rerender(props({ changes: { ...at("s1"), seal: null } }));
+    expect(heading()).toHaveTextContent(/^Ready To Ship$/);
+    fireEvent.change(messageField(), { target: { value: " " } });
+    expect(heading()).toHaveTextContent(/^Ready To Ship$/);
+  });
+
+  it("offers no push from a branch without a commit", () => {
+    foot({ changes: at("s1", { headSha: null }) });
+    expect(heading()).toHaveTextContent("Not Ready To Ship");
+    expect(ship()).toBeDisabled();
+    expect(ship()).toHaveAccessibleDescription("This Branch Has No Commit To Stand On.");
+  });
+
   it("names a file that the commit takes away and leaves on the disk", () => {
     const skipped = [{ path: ".env", reason: "Skipped \u2014 Looks Like A Credential" }];
     foot({ changes: at("s1", { staged: [".env"], unstaged: [], skipped, gone: [".env"] }) });
@@ -464,6 +643,10 @@ describe("what goes is named", () => {
       screen.getByText(/^Not Every File Could Be Listed, So Nothing Can Be Sent/),
     ).toBeInTheDocument();
     expect(heading()).toHaveTextContent("Not Ready To Ship");
+    // The reason stands under the heading, and there is nothing to fill in.
+    expect(heading().nextElementSibling).toHaveTextContent(/^Not Every File Could Be Listed/);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("list", { name: "Steps" })).toBeNull();
   });
 
   it("says why there is nothing to send", () => {
@@ -485,10 +668,8 @@ describe("what goes is named", () => {
   it("names where it comes from and where it goes", () => {
     const { rerender } = foot();
     expect(part("From")).toHaveTextContent("swarm/tides0123456");
-    expect(part("To")).toHaveTextContent("origin, github.comswarm/tidesNew There");
-    expect(screen.getByText("origin, github.com")).toHaveAttribute(
-      "title",
-      "https://github.com/example/repo.git",
+    expect(part("To")).toHaveTextContent(
+      "origin, github.comswarm/tidesNew Therehttps://github.com/example/repo.git",
     );
     rerender(props({ changes: at("s1", { upstream: "origin/swarm/tides" }) }));
     expect(part("To")).not.toHaveTextContent("New There");
@@ -683,14 +864,14 @@ const HOOK_FAILED: ShipError = {
 /** One of each kind: its title, a lead the server sends, and how that is shown. */
 const KINDS: readonly [title: string, error: ShipError, shown: string][] = [
   [
-    "Worker Not Found",
+    "Thread Not Found",
     {
       kind: "workerNotFound",
       message: "This Worker No Longer Exists \u2014 Select Another Worker To Ship.",
       remedy: null,
       output: null,
     },
-    "This Worker No Longer Exists \u2014 Select Another Worker To Ship.",
+    "This Thread No Longer Exists \u2014 Select Another Thread To Ship.",
   ],
   [
     "No Worktree To Ship",
@@ -701,7 +882,7 @@ const KINDS: readonly [title: string, error: ShipError, shown: string][] = [
       remedy: null,
       output: null,
     },
-    "This Worker Runs Without Worktree Isolation, So There Is Nothing Ship Can Commit From \u2014 Spawn A New Worker With Worktree Isolation To Ship.",
+    "This Thread Runs Without Worktree Isolation, So There Is Nothing Ship Can Commit From \u2014 Spawn A New Thread With Worktree Isolation To Ship.",
   ],
   [
     "Primary Checkout Is Protected",
@@ -751,7 +932,7 @@ const KINDS: readonly [title: string, error: ShipError, shown: string][] = [
       remedy: null,
       output: null,
     },
-    "The Working Tree Matches HEAD \u2014 Make A Change, Then Refresh Preflight.",
+    "The Working Tree Matches HEAD \u2014 Make A Change, Then Read Again.",
   ],
   [
     "Git Identity Missing",
@@ -849,6 +1030,7 @@ describe("what the last ship left", () => {
   ])("the command of %s on %s", (remedy, branch, command) => {
     foot({ stand: rejected(remedy), changes: at("s1", { ...LEFT, branch }) });
     expect(document.querySelector(".ship-command")?.textContent).toBe(command);
+    expect(document.body).not.toHaveTextContent(/Worker/);
   });
 
   it("puts the way out into the message box and does not send it", () => {
@@ -1075,6 +1257,49 @@ describe("Shipped", () => {
     expect(screen.getByText(/A Hook Of Git Added/).nextElementSibling).toHaveTextContent(
       "Ticket: 42",
     );
+  });
+
+  it.each([
+    ["a space at the end of a line", "fix  \n\nmore", "fix\n\nmore", null],
+    ["two blank lines", "fix\n\n\nmore\n\n", "fix\n\nmore", null],
+    ["a line that git dropped", "fix\n\n# note", "fix", "Git Kept It As:"],
+    ["a line before it", "fix", "[T-42] fix", "Git Kept It As:"],
+    [
+      "a line under it",
+      "fix",
+      "fix\n\nTicket: 42",
+      "A Hook Of Git Added To Its Message. It Reads:",
+    ],
+  ])("tells how git kept the message: %s", async (_, typed, kept, words) => {
+    vi.mocked(gitStageCommit).mockResolvedValue({
+      ...COMMITTED,
+      message: `${kept}\n\nSwarm-Seq-Range: 0..1\n`,
+    });
+    foot();
+    fireEvent.change(messageField(), { target: { value: typed } });
+    await press();
+    expect(heading()).toHaveTextContent("Shipped");
+    expect(document.querySelector(".ship-words")?.previousElementSibling?.textContent ?? null).toBe(
+      words,
+    );
+  });
+
+  it("stands after only what was staged went out, with its link and the way to the rest", async () => {
+    const setMode = vi.fn();
+    const staged = (over: Parameters<typeof at>[1]) =>
+      ({ ...at("s1", { unstaged: ["late.py"], ...over }), mode: "staged", setMode }) as const;
+    vi.stubGlobal("isTauri", false);
+    using _open = vi.spyOn(window, "open").mockReturnValue(null);
+    const { rerender } = foot({ changes: staged({ staged: ["fit.py"] }) });
+    await chooses("Commit 1 File, Push And Open Compare Page");
+    rerender(props({ changes: staged({ staged: [], headSha: SHA }) }));
+    expect(heading()).toHaveTextContent("Shipped");
+    expect(part("Commit")).toHaveTextContent("c0ffee1");
+    expect(screen.getByRole("button", { name: "Open Compare Page" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Everything" }));
+    expect(setMode).toHaveBeenCalledExactlyOnceWith("all");
+    rerender(props({ changes: { ...staged({ headSha: SHA }), mode: "all" } }));
+    expect(heading()).toHaveTextContent("Ready To Ship");
   });
 
   it("opens the compare page by the opener, and in a tab without one", async () => {

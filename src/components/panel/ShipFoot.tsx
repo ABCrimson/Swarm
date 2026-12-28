@@ -30,25 +30,30 @@ import { Menu, type MenuEntry } from "#components/ui/Menu";
 import { ARMING_DELAY_MS, useArmed } from "#hooks/useArmed";
 import type { Changes } from "#hooks/useChanges";
 import { useHandOff } from "#hooks/useHandOff";
-import { type ShipProgressRow, type UseShipReturn, useShip } from "#hooks/useShip";
+import { type ShipProgressRow, stopAwaiting, type UseShipReturn, useShip } from "#hooks/useShip";
 import { escapeForDisplay, escapePathForDisplay, spellInvisibleInCode } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
 import { clock } from "#lib/recorder/clock";
-import { plainLead } from "#lib/ship-lead";
+import { plainLead, splitLead } from "#lib/ship-lead";
 import { DESKTOP_ONLY_REASON, hasCapability } from "#lib/tauri";
 import {
   commitPaths,
   ELSEWHERE_SOURCE,
   elsewhereLines,
   type OnScreen,
+  type OwnShip,
   type ShipRecord,
   type ShipStand,
   stillTrue,
   waiting,
+  whyNever,
+  whyNoHead,
   whyNot,
 } from "#lib/thread/ship";
 import type { ThreadRow } from "#lib/thread/threads";
 import { useCompose } from "#store/compose";
+import { useLink } from "#store/link";
+import { useOwnShips } from "#store/own-ships";
 import type { ShipPreflight, ShipRemedy, StagingMode, UnpushedCommit } from "#store/types";
 
 type Head = RefObject<HTMLHeadingElement | null>;
@@ -71,7 +76,30 @@ const LOST = "Awaiting Confirmation";
 
 const READING = "Reading The Changes Again";
 
-const TITLES: ReadonlyMap<string, string> = new Map(Object.entries(ERROR_TITLES));
+const TITLES: ReadonlyMap<string, string> = new Map(
+  Object.entries({ ...ERROR_TITLES, workerNotFound: "Thread Not Found" }),
+);
+
+/** What a server and the Ship page call otherwise than this page does: a worker is a thread, and a button here reads again. */
+const HERE: ReadonlyMap<string, string> = new Map([
+  ["Worker", "Thread"],
+  ["Refresh Preflight", "Read Again"],
+]);
+
+/** `text` in the words of this page. What stands in backticks is a name, and stays. */
+const inOurWords = (text: string): string =>
+  splitLead(text)
+    .map((part) =>
+      part.code
+        ? `\`${part.text}\``
+        : part.text.replace(/\b(?:Worker|Refresh Preflight)\b/g, (one) => HERE.get(one) ?? one),
+    )
+    .join("");
+
+/** A sentence of the server, spelled, with its names as code. */
+function Lead({ text }: { readonly text: string }): React.ReactElement {
+  return <ShipLead text={inOurWords(text)} />;
+}
 
 const REMEDIES: ReadonlyMap<string, ShipRemedy> = new Map(
   (["fetchAndRebase", "reAuthenticate", "configureIdentity"] as const).map((one) => [one, one]),
@@ -178,7 +206,7 @@ function StepList({
             {command !== null && <code dir="ltr">{escapeForDisplay(command)}</code>}
             {detail !== null && !isAfter && (
               <span className="said">
-                {status === "error" ? <ShipLead text={detail} /> : detailOf(row, detail)}
+                {status === "error" ? <Lead text={detail} /> : detailOf(row, detail)}
               </span>
             )}
           </li>
@@ -248,7 +276,7 @@ function ownStand(
 function leftBy(
   own: ShipStand,
   stand: ShipStand,
-  preflight: ShipPreflight | null,
+  { preflight, mode }: Pick<Changes, "preflight" | "mode">,
   isEnding: boolean,
 ): ShipStand {
   // What is there now was not read since: what git answered holds.
@@ -257,38 +285,51 @@ function leftBy(
       return { kind: "shipped", ship: own.ship };
     if (own.kind !== "none" || preflight === null) return own;
   }
-  const logged = stand.kind === "awaiting" ? NONE : stillTrue(stand, preflight);
-  const mine = stillTrue(own, preflight);
+  const logged = stand.kind === "awaiting" ? NONE : stillTrue(stand, preflight, mode);
+  const mine = stillTrue(own, preflight, mode);
   if (logged.kind === "shipped" || mine.kind === "none") return logged;
   return mine;
 }
 
+/** A message as git tidies every one: no space at the end of a line, one blank line for several. */
+const tidied = (message: string): string =>
+  message
+    .replaceAll(/[^\S\n]+$/gm, "")
+    .replaceAll(/\n{3,}/g, "\n\n")
+    .trim();
+
 /**
- * The message of a commit where a hook of git added lines to it, as git kept it; else null. Swarm's own
- * trailers are named under the field, and are no surprise.
+ * The message of a commit as git kept it, where that is another than was sent, with the words over it;
+ * else null. Swarm's own trailers are named under the field, and are no surprise. Lines under all that
+ * was sent are a hook's: git adds none by itself. Of any other change nobody here knows who made it.
  */
-function keptMessage(kept: string | undefined, sent: string): string | null {
-  if (kept === undefined || kept.trimEnd() === sent.trimEnd()) return null;
-  if (!kept.startsWith(sent.trimEnd())) return kept;
-  const added = kept
-    .slice(sent.trimEnd().length)
+function keptMessage(
+  kept: string | undefined,
+  sent: string,
+): { readonly words: string; readonly message: string } | null {
+  if (kept === undefined) return null;
+  const [now, was] = [tidied(kept), tidied(sent)];
+  const isWhole = now.startsWith(was);
+  const added = (isWhole ? now.slice(was.length) : now)
     .replace(/^Swarm-Seq-Range: .*$/m, "")
     .replace(/^Co-Authored-By: .*$/im, "");
-  return added.trim() === "" ? null : kept;
+  if (isWhole && added.trim() === "") return null;
+  const words = isWhole ? "A Hook Of Git Added To Its Message. It Reads:" : "Git Kept It As:";
+  return { words, message: kept };
 }
 
 /** The last step of a ship whose end nobody has told, with its time where the log has it. */
 function lastWords({ step, at }: ShipRecord): string {
-  const [name, status, when] = step
-    ? [step.name, step.status, step.at]
-    : ["staging", "running", at];
+  const { name, status, at: when } = step ?? { name: "staging", status: "running", at };
   const words = new Map([
-    ["staging", ["Staging Began", "The Files Were Staged"]],
-    ["commit", ["The Commit Began", "The Commit Was Made"]],
-    ["push", ["The Push Began", "The Push Arrived"]],
+    ["staging", { running: "Staging Began", ok: "The Files Were Staged", error: "Staging Failed" }],
+    [
+      "commit",
+      { running: "The Commit Began", ok: "The Commit Was Made", error: "The Commit Was Refused" },
+    ],
+    ["push", { running: "The Push Began", ok: "The Push Arrived", error: "The Push Was Refused" }],
   ]).get(name);
-  const said =
-    words?.[status === "running" ? 0 : 1] ?? `Its Last Step Was ${escapeForDisplay(name)}`;
+  const said = words?.[status] ?? `Its Last Step Was ${escapeForDisplay(name)}`;
   return `${said} At ${clock(when)}.`;
 }
 
@@ -368,16 +409,20 @@ function Failure({
   error: { kind, message, remedy, output },
   thread,
   preflight,
+  aimed,
   onDraft,
   onRead,
 }: {
   readonly error: NonNullable<ShipRecord["error"]>;
   readonly thread: ThreadRow;
   readonly preflight: ShipPreflight | null;
+  /** Where `origin` led when it was pressed; null for a ship of which only the log tells. */
+  readonly aimed: string | null;
   readonly onDraft: () => void;
   readonly onRead: () => void;
 }): React.ReactElement {
   const known = REMEDIES.get(remedy ?? "");
+  const where = preflight?.remote ?? null;
   const way = known === undefined ? null : remedyInstructions(known, preflight);
   const ask = (): void => {
     const { drafts, setDraft } = useCompose.getState();
@@ -391,17 +436,24 @@ function Failure({
     <>
       <strong>{TITLES.get(kind ?? "") ?? ERROR_TITLES.unknown}</strong>
       <p className="ship-lead">
-        <ShipLead
+        <Lead
           text={
             message ??
             "The Ship Failed Without Saying Why \u2014 Read The Changes Again To See What Landed."
           }
         />
       </p>
+      {aimed !== null && where !== null && where !== aimed && (
+        <p className="ship-lead">
+          origin Leads To <code dir="ltr">{escapeForDisplay(where)}</code> Now.
+        </p>
+      )}
       {output !== null && <GitOutput output={output} />}
       {way !== null && (
         <>
-          <p>{way.hint}</p>
+          <p>
+            <Lead text={way.hint} />
+          </p>
           <code className="ship-command">{way.command}</code>
         </>
       )}
@@ -514,6 +566,8 @@ function unseenOf({ preflight, mode, list, open }: Changes): {
   const dark: { path: string; why: string }[] = [];
   if (preflight === null || list === null) return { gone, back, dark };
   const listed = new Map(list.files.map((file) => [file.path, file]));
+  const isBehindOne = (path: string): boolean =>
+    [...path.matchAll(/\//g)].some(({ index }) => listed.has(path.slice(0, index)));
   const before = new Set(list.files.map(({ previousPath }) => previousPath));
   const taken = new Set(gone);
   for (const path of commitPaths(preflight, mode)) {
@@ -532,6 +586,8 @@ function unseenOf({ preflight, mode, list, open }: Changes): {
       (one) => path === one.path || path.startsWith(`${one.path}/`),
     );
     if (lack !== undefined) dark.push({ path, why: lack.why });
+    // A folder is no file of git's: what the list calls by its name is a link.
+    else if (isBehindOne(path)) dark.push({ path, why: "Behind A Link" });
     else if (!list.truncated) back.push(path);
   }
   return { gone, back, dark };
@@ -551,6 +607,7 @@ function Waiting({
       <span className="ship-commit">
         <span dir="auto">{escapeForDisplay(subject)}</span>
         <code>{short(sha)}</code>
+        {count !== null && <span className="said">{files(count)}</span>}
         {hasMore && (
           <button
             type="button"
@@ -717,11 +774,13 @@ function Names({ changes }: { readonly changes: Changes }): React.ReactElement |
             "No Remote"
           ) : (
             <>
-              <span title={escapeForDisplay(remote)}>
-                {host === null ? "origin" : `origin, ${escapeForDisplay(host)}`}
-              </span>
+              <span>{host === null ? "origin" : `origin, ${escapeForDisplay(host)}`}</span>
               <code dir="ltr">{escapeForDisplay(branch)}</code>
               {upstream === null && <span className="said">New There</span>}
+              {/* `origin` can be made to lead elsewhere on the same host: the whole address tells. */}
+              <p>
+                <code dir="ltr">{escapeForDisplay(remote)}</code>
+              </p>
             </>
           )}
           {behind > 0 && (
@@ -924,7 +983,7 @@ function Door({
     <div ref={barRef} className="ship-bar">
       {isHeld && (
         <p id={whyId} className="ship-why">
-          <ShipLead text={hold} />
+          <Lead text={hold} />
         </p>
       )}
       {children}
@@ -968,36 +1027,78 @@ function Door({
 
 // ── The faces ──────────────────────────────────────
 
+/** The steps of each command, by the one that ends it. */
+const STEPS_OF: ReadonlyMap<string, readonly string[]> = new Map([
+  ["git_stage_commit", ["commit", "staging"]],
+  ["git_push", ["push"]],
+  ["ship_compare_url", ["compare"]],
+]);
+
+/**
+ * What is known of the command whose answer was lost, by what the log says of its steps. This window
+ * sends no further one after it, so where the commit's was lost no push was sent.
+ */
+function lostWords(cmd: string | null, said: ReadonlyMap<string, How>): string {
+  if (cmd === "ship_compare_url") return mayHave("compare", false);
+  if (cmd === "git_push") {
+    return said.get("push") === "ok"
+      ? "The Push Arrived, And Its Receipt Did Not Come Yet."
+      : mayHave("push", false);
+  }
+  const how = said.get("commit") ?? said.get("staging");
+  const words =
+    how === "error"
+      ? "The Commit Was Refused."
+      : said.get("commit") === "ok"
+        ? "The Commit Was Made."
+        : mayHave("commit", false);
+  return `${words} No Push Was Sent.`;
+}
+
 /** A ship whose end nobody has told. There is no button: a second push must not follow a lost answer. */
 function Awaiting({
   ship,
   rows,
-  sent,
+  own,
+  onStop,
 }: {
   /** As the log has it; null where only this window knows of it. */
   readonly ship: ShipRecord | null;
   readonly rows: readonly ShipProgressRow[];
-  /** What this window asked for. */
-  readonly sent: Sent | null;
+  /** What this window knows of it; null for a ship of another one. */
+  readonly own: OwnShip | null;
+  /** Waits no longer, and reads again. */
+  readonly onStop: () => void;
 }): React.ReactElement {
-  if (ship !== null)
-    return (
-      <>
-        <p className="said">{lastWords(ship)}</p>
-        <p className="ship-lead">{mayHave(ship.step?.name, ship.step?.status === "ok")}</p>
-      </>
-    );
-  const { step, status } = rows.findLast((row) => row.step !== LOST) ?? {};
-  const isHalf = step !== "push" && step !== "compare" && sent !== null && sent.deed !== "commit";
-  if (!isHalf) return <p className="ship-lead">{mayHave(step, status === "ok")}</p>;
-  // With the answer the rows may be lost too: how far it came is not known.
-  const holds = commitPaths(sent.preflight, sent.mode).length > 0;
+  const isUp = useLink(({ up }) => up);
+  const step = ship?.step ?? null;
+  // The log's own rows, then those that this view heard.
+  const said = new Map([
+    ...(step === null ? [] : [[step.name, step.status] as const]),
+    ...rows.map((row) => [row.step, row.status] as const),
+  ]);
+  const isLost = own?.how === "lost";
+  const isSilent = isLost && !STEPS_OF.get(own.cmd ?? "")?.some((one) => said.has(one));
   return (
-    <p className="ship-lead">
-      {holds
-        ? "The Commit And The Push Were Asked For And Nobody Has Said How They Ended. The Push May Have Arrived."
-        : mayHave("push", false)}
-    </p>
+    <>
+      {ship !== null && ship.seq > 0 && <p className="said">{lastWords(ship)}</p>}
+      {isLost ? (
+        <p className="ship-lead">{lostWords(own.cmd, said)}</p>
+      ) : (
+        own === null && <p className="ship-lead">{mayHave(step?.name, step?.status === "ok")}</p>
+      )}
+      {isSilent && isUp && (
+        <div className="acts">
+          <p className="said">
+            Nothing Was Heard Of It From The Server. If It Never Got There, Reading Again Shows
+            That.
+          </p>
+          <button type="button" className="button" onClick={onStop}>
+            Read Again
+          </button>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -1008,7 +1109,7 @@ function Shipped({
   children,
 }: {
   readonly ship: ShipRecord;
-  readonly kept: string | null;
+  readonly kept: ReturnType<typeof keptMessage>;
   /** What failed after the push. */
   readonly children: React.ReactNode;
 }): React.ReactElement {
@@ -1034,9 +1135,9 @@ function Shipped({
       </dl>
       {kept !== null && (
         <>
-          <p className="said">A Hook Of Git Added To Its Message. It Reads:</p>
+          <p className="said">{kept.words}</p>
           <pre className="ship-words">
-            <CodeText text={spellInvisibleInCode(kept)} />
+            <CodeText text={spellInvisibleInCode(kept.message)} />
           </pre>
         </>
       )}
@@ -1071,7 +1172,7 @@ function Unread({
     <div className="acts">
       {reason !== null && (
         <p className="said">
-          <ShipLead text={reason} />
+          <Lead text={reason} />
         </p>
       )}
       <button type="button" className="button" aria-busy={reading} onClick={onRead}>
@@ -1088,6 +1189,12 @@ const BUSY = {
 
 const UNREADABLE = "What Would Be Sent Could Not Be Read. Read It Again.";
 
+/** Why a log that does not say whether a ship runs holds the next one. */
+const LACKS = {
+  reading: "Reading Whether A Ship Still Runs",
+  failed: "The Log Could Not Be Read, So Nobody Knows Whether A Ship Still Runs.",
+};
+
 /** Why this deed has to wait; null when it need not. */
 function holdBy(
   deed: Deed,
@@ -1099,7 +1206,8 @@ function holdBy(
   const count = commitPaths(preflight, mode).length;
   const why = whyNot(preflight, mode, message, screen, count, deed !== "commit");
   if (why !== null) return why;
-  if (!preflight.headSha) return "This Branch Has No Commit To Stand On.";
+  const lack = whyNoHead(preflight);
+  if (lack !== null) return lack;
   return deed === "compare" && !preflight.hostSupportsCompare
     ? "Compare Links Require A GitHub Remote"
     : null;
@@ -1112,39 +1220,52 @@ const cutWords = (why: string | null | undefined): string =>
 function Ready({
   ship,
   changes,
+  lack,
   isEnding,
   hasRead,
   headRef,
+  onReadLog,
   onSend,
 }: {
   readonly ship: UseShipReturn;
   readonly changes: Changes;
+  readonly lack: Told["lack"];
   /** The last ship has ended, and what it left is still being read. */
   readonly isEnding: boolean;
   /** A notice above has its own way to read again. */
   readonly hasRead: boolean;
   readonly headRef: Head;
+  readonly onReadLog: () => void;
   readonly onSend: (sent: Sent) => void;
 }): React.ReactElement | null {
   const ref = useRef<HTMLDivElement>(null);
   useToHead(ref, headRef);
   const { preflight, mode, list, reading, read } = changes;
   if (preflight === null) return null;
+  if (list?.truncated === true) {
+    return (
+      <>
+        <p className="ship-lead">{cutWords(list.whyTruncated)}</p>
+        <ModeChoice changes={changes} />
+        <Names changes={changes} />
+      </>
+    );
+  }
   const candidates = commitPaths(preflight, mode).length;
   const screen = onScreen(changes);
-  const holdOf = (deed: Deed): string | null =>
-    isEnding ? READING : holdBy(deed, preflight, mode, ship.message, screen);
-  const sentBy = (deed: Deed): Sent => ({ deed, preflight, mode, message: ship.message });
   // The button and the entries of its menu: one way out, and the same questions at it.
-  const send = (deed: Deed): void => {
-    if (holdOf(deed) === null) onSend(sentBy(deed));
+  const holdOf = (deed: Deed): string | null => {
+    if (isEnding) return READING;
+    if (lack !== null) return LACKS[lack];
+    return holdBy(deed, preflight, mode, ship.message, screen);
   };
+  const sentBy = (deed: Deed): Sent => ({ deed, preflight, mode, message: ship.message });
   const entryOf = (deed: Deed): MenuEntry => {
     const why = holdOf(deed);
     return {
       label: wordsOf(deed, candidates, waiting(preflight)),
-      why: why === null ? undefined : plainLead(escapeForDisplay(why)),
-      run: () => send(deed),
+      why: why === null ? undefined : plainLead(escapeForDisplay(inOurWords(why))),
+      run: () => onSend(sentBy(deed)),
     };
   };
   const label = wordsOf("push", candidates, waiting(preflight));
@@ -1160,21 +1281,24 @@ function Ready({
       </p>
       <StepList steps={steps} />
       {preflight.hostSupportsCompare && <Summary ship={ship} />}
-      {list?.truncated === true ? (
-        <p className="ship-why">{cutWords(list.whyTruncated)}</p>
-      ) : (
-        <Door
-          key={`${preflight.seal}|${candidates}|${mode}|${ship.message.trim() === ""}|${label}`}
-          hold={holdOf("push")}
-          {...{ label, headRef }}
-          entries={candidates > 0 ? [entryOf("commit"), entryOf("compare")] : [entryOf("compare")]}
-          onSend={() => send("push")}
-        >
-          {hasFailed && !hasRead && (
-            <Unread reason={screen.error} {...{ reading }} onRead={() => void read()} />
-          )}
-        </Door>
-      )}
+      <Door
+        key={`${preflight.seal}|${candidates}|${mode}|${ship.message.trim() === ""}|${label}`}
+        hold={holdOf("push")}
+        {...{ label, headRef }}
+        entries={candidates > 0 ? [entryOf("commit"), entryOf("compare")] : [entryOf("compare")]}
+        onSend={() => onSend(sentBy("push"))}
+      >
+        {lack === "failed" && (
+          <div className="acts">
+            <button type="button" className="button" onClick={onReadLog}>
+              Read The Log Again
+            </button>
+          </div>
+        )}
+        {hasFailed && !hasRead && (
+          <Unread reason={screen.error} {...{ reading }} onRead={() => void read()} />
+        )}
+      </Door>
     </div>
   );
 }
@@ -1213,11 +1337,12 @@ function Nothing({ changes }: { readonly changes: Changes }): React.ReactElement
   );
 }
 
-/** The heading over what would be sent now. */
-function headingOf(preflight: ShipPreflight, { mode, list }: Changes): string {
+/** The heading over what would be sent now: what a moment or a word mends does not make it unready. */
+function headingOf(preflight: ShipPreflight, { mode, list }: Changes, lack: Told["lack"]): string {
   const [count, commits] = [commitPaths(preflight, mode).length, waiting(preflight)];
   if (count === 0 && commits === 0) return "Nothing To Ship";
-  if (preflight.blockers.length > 0 || list?.truncated === true) return "Not Ready To Ship";
+  if (list?.truncated === true || lack === "failed" || whyNever(preflight, mode) !== null)
+    return "Not Ready To Ship";
   if (count > 0) return "Ready To Ship";
   return `${pluralize("Commit", commits)} ${commits === 1 ? "Waits" : "Wait"}`;
 }
@@ -1232,19 +1357,25 @@ type Face =
 
 /** The first that fits. `left` is what the last ship left. */
 function faceOf(
-  { changes, stand, busy }: Pick<Told, "changes" | "stand" | "busy">,
+  { changes, stand, busy, lack }: Pick<Told, "changes" | "stand" | "busy" | "lack">,
   ship: UseShipReturn,
   sent: Sent | null,
   left: ShipStand,
+  own: OwnShip | undefined,
 ): Face {
-  const isLost = ship.progress.at(-1)?.step === LOST;
+  // What the log brings later stands behind that row.
+  const isLost = ship.progress.some(({ step }) => step === LOST);
   if (ship.state === "running" && sent !== null && !isLost) {
     const steps = stepsOf(sent);
     return { is: "running", head: doing(steps, ship.progress, sent), steps };
   }
   const logged = stand.kind === "awaiting" ? stand.ship : null;
   if (ship.state === "running" || (logged !== null && logged.id !== ship.shipId))
-    return { is: "awaiting", head: LOST, ship: logged };
+    return {
+      is: "awaiting",
+      head: own?.how === "runs" && own.id === logged?.id ? "Shipping" : LOST,
+      ship: logged,
+    };
   if (left.kind === "shipped") return { is: "shipped", head: "Shipped", ship: left.ship };
   const { preflight, preflightError, list, error, mode } = changes;
   if (list === null) return null;
@@ -1252,7 +1383,7 @@ function faceOf(
     return preflightError !== null && error === null
       ? { is: "unread", head: "Not Ready To Ship" }
       : null;
-  const head = headingOf(preflight, changes);
+  const head = headingOf(preflight, changes, lack);
   const isEmpty = head === "Nothing To Ship";
   if (isEmpty && left.kind === "none" && mode === "all" && list.files.length === 0) return null;
   if (busy !== null)
@@ -1265,6 +1396,9 @@ interface Told {
   readonly changes: Changes;
   /** How the newest ship of the thread stands by the log. */
   readonly stand: ShipStand;
+  /** Why the log cannot say that no ship runs; null when it can. */
+  readonly lack: "reading" | "failed" | null;
+  readonly onReadLog: () => void;
   /** What the thread is at, which no ship may cut into. */
   readonly busy: "turn" | "question" | null;
   /** To the message box, where words now wait. */
@@ -1274,16 +1408,19 @@ interface Told {
   readonly onShip: () => void;
 }
 
-/** What this window sent last, and the one way to send something. */
-function useSending(
-  ship: UseShipReturn,
-  busy: Told["busy"],
-): { readonly sent: Sent | null; readonly isEnding: boolean; readonly send: (next: Sent) => void } {
+/**
+ * What this window sent last, and the one way to send something. It asks nothing: only a button that is
+ * not held calls it, and `useShip` lets one ship of a thread run at a time.
+ */
+function useSending(ship: UseShipReturn): {
+  readonly sent: Sent | null;
+  readonly isEnding: boolean;
+  readonly send: (next: Sent) => void;
+} {
   const [sent, setSent] = useState<Sent | null>(null);
   /** From the press until all that the ship changed was read again. */
   const [isEnding, setEnding] = useState(false);
   const send = (next: Sent): void => {
-    if (busy !== null || ship.state === "running" || isEnding) return;
     const act = {
       commit: ship.commitOnly,
       push: ship.commitAndPush,
@@ -1304,19 +1441,23 @@ export function ShipFoot({
   thread,
   changes,
   stand,
+  lack,
+  onReadLog,
   busy,
   onDraft,
   toShip,
   onShip,
 }: Told): React.ReactElement | null {
   const ship = useShip(thread.id, { shown: changes });
-  const { sent, isEnding, send } = useSending(ship, busy);
+  const { sent, isEnding, send } = useSending(ship);
+  /** What this window knows of the ship it sent last, also from a view that is gone. */
+  const last = useOwnShips(({ ships }) => ships.get(thread.id));
   const headRef = useRef<HTMLHeadingElement>(null);
   const { preflight, read } = changes;
 
   const own = ownStand(ship, sent);
-  const left = leftBy(own, stand, preflight, isEnding || preflight === sent?.preflight);
-  const face = faceOf({ changes, stand, busy }, ship, sent, left);
+  const left = leftBy(own, stand, changes, isEnding || preflight === sent?.preflight);
+  const face = faceOf({ changes, stand, busy, lack }, ship, sent, left, last);
   const bring = useEffectEvent(() => {
     const head = headRef.current;
     const room = head?.parentElement;
@@ -1337,13 +1478,15 @@ export function ShipFoot({
   const notice =
     left.kind === "none" || !["busy", "ready", "nothing", "unread"].includes(face.is) ? null : left;
   const failure = left.kind !== "none" && left.ship.error;
+  const told = { thread, preflight, aimed: (isOwn && sent?.preflight.remote) || null, onDraft };
+  const isLast = face.is === "awaiting" && (face.ship === null || face.ship.id === last?.id);
   return (
     <Room thread={thread.id} state={notice === null ? face.head : noticeTitle(notice)}>
       {notice !== null && (
         <LeftOver
           stand={notice}
           fresh={isOwn ? (ship.error ?? ship.result) : null}
-          {...{ thread, preflight, headRef, onDraft }}
+          {...{ headRef, ...told }}
           onRead={again}
         />
       )}
@@ -1351,7 +1494,14 @@ export function ShipFoot({
         {face.head}
       </h3>
       {face.is === "running" && <StepList steps={face.steps} rows={ship.progress} />}
-      {face.is === "awaiting" && <Awaiting ship={face.ship} rows={ship.progress} sent={sent} />}
+      {face.is === "awaiting" && (
+        <Awaiting
+          ship={face.ship}
+          rows={ship.progress}
+          own={(isLast && last) || null}
+          onStop={() => stopAwaiting(thread.id)}
+        />
+      )}
       {face.is === "shipped" && (
         <Shipped
           ship={face.ship}
@@ -1359,8 +1509,14 @@ export function ShipFoot({
         >
           {failure && (
             <div className="ship-notice">
-              <Failure error={failure} {...{ thread, preflight, onDraft }} onRead={again} />
+              <Failure error={failure} {...told} onRead={again} />
             </div>
+          )}
+          {changes.mode === "staged" && (
+            <>
+              <p className="ship-lead">Only What Was Staged Went Out.</p>
+              <ModeChoice changes={changes} />
+            </>
           )}
         </Shipped>
       )}
@@ -1378,7 +1534,7 @@ export function ShipFoot({
       {face.is === "nothing" && <Nothing changes={changes} />}
       {face.is === "ready" && (
         <Ready
-          {...{ ship, changes, isEnding, headRef }}
+          {...{ ship, changes, lack, isEnding, headRef, onReadLog }}
           hasRead={notice !== null && notice.ship.error !== null}
           onSend={send}
         />

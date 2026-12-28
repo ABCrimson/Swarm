@@ -96,6 +96,8 @@ function Open({ in: One = Panel }: { readonly in?: typeof Panel }) {
     <One
       {...{ thread, tab, log, changes, wide, onClose }}
       stand={{ kind: "none" }}
+      lack={null}
+      onReadLog={() => {}}
       busy={null}
       onDraft={() => {}}
       toShip={false}

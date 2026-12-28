@@ -52,9 +52,10 @@ import {
   shipCompareUrl,
   shipContext,
 } from "#lib/tauri";
-import { commitPaths } from "#lib/thread/ship";
+import { commitPaths, type OwnShip } from "#lib/thread/ship";
 import { isOutcomeUnknown, rpcDeadlineMs } from "#lib/transport";
 import { useCompose } from "#store/compose";
+import { noteShip } from "#store/own-ships";
 import type {
   CommitOutcome,
   PushOutcome,
@@ -515,11 +516,19 @@ const inFlightWorkers = new Set<string>();
 
 /**
  * Workers whose running attempt lost a reply and waits for the daemon's
- * record. A subset of `inFlightWorkers`, kept so a second ship request
- * can say why it did nothing. Added when `reconcileUnconfirmed` starts,
- * removed with the guard.
+ * record, each with what ends that wait. A subset of `inFlightWorkers`, kept
+ * so a second ship request can say why it did nothing. Added when
+ * `reconcileUnconfirmed` starts, removed with the guard.
  */
-const awaitingConfirmation = new Set<string>();
+const awaitingConfirmation = new Map<string, () => void>();
+
+/**
+ * Ends the wait for a ship of `workerId` whose reply was lost, as its longest
+ * time would: for one of which the daemon, asked again, has nothing to tell.
+ */
+export function stopAwaiting(workerId: string): void {
+  awaitingConfirmation.get(workerId)?.();
+}
 
 /** The newest refetch per worker, so a superseded refetch's failure can stay silent. */
 const latestRefresh = new Map<string, symbol>();
@@ -708,13 +717,17 @@ async function runAction(
   inFlightWorkers.add(workerId);
 
   const shipId = crypto.randomUUID();
+  const own: OwnShip = { id: shipId, at: Date.now(), how: "runs", cmd: null };
+  noteShip(workerId, own);
   dispatch({ type: "actionStarted", shipId });
   const attempt: ShipAttempt = { recorder: recordShip(workerId, shipId, dispatch), known: {} };
 
   const { page } = draft;
   let prUrl: string | undefined;
   try {
-    const outcome = await carryOut(workerId, shipId, draft, dispatch, steps, attempt);
+    const outcome = await carryOut(workerId, shipId, draft, dispatch, steps, attempt, own);
+    // Of one that nobody confirmed only the log can still tell.
+    noteShip(workerId, outcome.kind === "interrupted" ? null : { ...own, how: "over" });
     if (outcome.kind === "settled") {
       dispatch({ type: "actionSettled", result: outcome.result });
       prUrl = outcome.result.prUrl;
@@ -797,15 +810,16 @@ async function carryOut(
   dispatch: ShipDispatch,
   steps: ShipSteps,
   attempt: ShipAttempt,
+  own: OwnShip,
 ): Promise<ShipOutcome> {
   try {
     return { kind: "settled", result: await steps(workerId, shipId, draft, attempt) };
   } catch (err) {
-    if (err instanceof ReceiptMissing) {
-      return reconcileUnconfirmed(workerId, err.cmd, dispatch, attempt, "replied");
-    }
-    if (!isOutcomeUnknown(err)) return { kind: "failed", error: toShipError(err) };
-    return reconcileUnconfirmed(workerId, err.cmd, dispatch, attempt, "lost");
+    const isReplied = err instanceof ReceiptMissing;
+    if (!isReplied && !isOutcomeUnknown(err)) return { kind: "failed", error: toShipError(err) };
+    noteShip(workerId, { ...own, how: "lost", cmd: err.cmd });
+    const how = isReplied ? "replied" : "lost";
+    return reconcileUnconfirmed(workerId, err.cmd, dispatch, attempt, how);
   }
 }
 
@@ -844,7 +858,7 @@ const RECEIPT_MISSING_NOTICE =
  *   idle and the panel reloads the preview;
  * - nothing at all means the call may still be running or the daemon
  *   restarted: same return to idle, and the user decides from the
- *   reloaded preview.
+ *   reloaded preview. `stopAwaiting` brings that about sooner.
  *
  * Both of the daemon's records are persistent events replayed to a
  * client that reconnects, which is how a reply lost with the socket is
@@ -859,7 +873,7 @@ async function reconcileUnconfirmed(
   { recorder, known }: ShipAttempt,
   how: "lost" | "replied",
 ): Promise<ShipOutcome> {
-  awaitingConfirmation.add(workerId);
+  awaitingConfirmation.set(workerId, recorder.giveUp);
   dispatch({
     type: "progressReported",
     row: {
@@ -1093,6 +1107,8 @@ interface ShipRecorder {
    * terminal row recorded, or `"timeout"` after `timeoutMs`.
    */
   readonly next: (timeoutMs: number, terminalOf?: string) => Promise<RecorderWake>;
+  /** Every wait ends as if its time were over, now and from now on. */
+  readonly giveUp: () => void;
   /** Drops the event subscriptions. */
   readonly dispose: () => void;
 }
@@ -1108,6 +1124,7 @@ function recordShip(workerId: string, shipId: string, dispatch: ShipDispatch): S
   let receipt: ShipReceipt | null = null;
   const stepStatus = new Map<string, ShipProgressRow["status"]>();
   const waiters = new Set<() => void>();
+  let hasGivenUp = false;
   const notify = (): void => {
     for (const waiter of [...waiters]) waiter();
   };
@@ -1141,6 +1158,7 @@ function recordShip(workerId: string, shipId: string, dispatch: ShipDispatch): S
   };
   const ready = (terminalOf: string | undefined): RecorderWake | null => {
     if (receipt !== null) return "receipt";
+    if (hasGivenUp) return "timeout";
     return terminalOf !== undefined && terminalRowSeen(terminalOf) ? "terminal" : null;
   };
 
@@ -1162,6 +1180,10 @@ function recordShip(workerId: string, shipId: string, dispatch: ShipDispatch): S
       const timer = setTimeout(() => finish("timeout"), timeoutMs);
       waiters.add(check);
       return promise;
+    },
+    giveUp: () => {
+      hasGivenUp = true;
+      notify();
     },
     dispose: () => {
       offProgress();

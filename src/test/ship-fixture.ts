@@ -126,7 +126,10 @@ const record = (over: Partial<ShipRecord>): ShipRecord => ({
   ...over,
 });
 
-export const awaiting = (name: string, status: "running" | "ok" = "running"): ShipStand => ({
+export const awaiting = (
+  name: string,
+  status: "running" | "ok" | "error" = "running",
+): ShipStand => ({
   kind: "awaiting",
   ship: record({ step: { name, status, at: AT } }),
 });

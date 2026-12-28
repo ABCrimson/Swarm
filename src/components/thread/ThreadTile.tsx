@@ -41,7 +41,7 @@ import { bringTo, holdLine, inSight } from "#lib/thread/hold";
 import { rowKey } from "#lib/thread/keys";
 import { pagesOf, type TurnPage } from "#lib/thread/pages";
 import { rowIn } from "#lib/thread/places";
-import { longestStep, type ShipStand, shipStand, shipWord } from "#lib/thread/ship";
+import { longestStep, type OwnShip, type ShipStand, shipStand, shipWord } from "#lib/thread/ship";
 import { type Boundary, marksOf, newIn, rowAt } from "#lib/thread/spine";
 import type { ThreadStatus } from "#lib/thread/status";
 import { eventWords, overIn } from "#lib/thread/step-words";
@@ -51,6 +51,7 @@ import { costLine } from "#lib/thread/words";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
 import { type ThreadQueue, useCompose } from "#store/compose";
 import { useLostAt } from "#store/link";
+import { useOwnShips } from "#store/own-ships";
 import { type PanelFrame, readingPlacesAtom } from "#store/places";
 import { type Selected, selectedEventAtom } from "#store/selection";
 import { useThreadFacts } from "#store/thread-facts";
@@ -538,15 +539,31 @@ function WhySaid({
 /** How often it is asked whether a ship may still be under way. */
 const STAND_MS = 5000;
 
+/**
+ * Why the log cannot say that no ship of the thread runs: it is being read, or a part of it that may
+ * tell of one could not be. Null when it can.
+ */
+function lackOf(
+  { recording, unread, loading, error, torn, closing, earlier }: ThreadTurns,
+  now: number,
+): "reading" | "failed" | null {
+  // Of a log that is not loaded from its beginning, what is here has to reach as far back as a step can take.
+  const isShort = earlier && recording !== null && now - recording.from < longestStep("push");
+  if (recording !== null && !unread && error === null && !torn && !isShort) return null;
+  return error === null && (loading || closing || recording === null) ? "reading" : "failed";
+}
+
 /** What the header says of the thread's changes; undefined until they were read, but for a ship on its way. */
 function headerOf(
-  { list, preflight }: Changes,
+  { list, preflight, mode }: Changes,
   stand: ShipStand,
   mayShip: boolean,
+  own: OwnShip | undefined,
 ): HeaderChanges | undefined {
-  const ship = shipWord(stand, preflight, mayShip);
+  const isCut = list?.truncated === true;
+  const ship = shipWord(stand, { preflight, mode, isCut, mayShip }, own);
   if (list === null) {
-    return ship === "awaiting"
+    return ship === "awaiting" || ship === "shipping"
       ? { added: null, removed: null, files: 0, partly: false, ship }
       : undefined;
   }
@@ -709,7 +726,9 @@ export function ThreadTile({
   const begun = known.turns.findLast(({ unstarted }) => unstarted === null);
   const turn = begun?.turn.outcome === "open" ? begun.id : null;
   const now = useNow(STAND_MS);
-  const stand = shipStand(recording?.ships.values() ?? [], id, now, longestStep);
+  const ownShip = useOwnShips(({ ships }) => ships.get(id));
+  const stand = shipStand(recording?.ships.values() ?? [], id, now, longestStep, ownShip);
+  const lack = lackOf(known, now);
   const changes = useChanges(thread, {
     turn,
     // The clock ends a ship of which nobody will say any more, and then all is read again.
@@ -798,7 +817,7 @@ export function ThreadTile({
         {...{ thread, rows, waiting, onBack, onAct }}
         panelOpen={panel.open}
         onPanel={() => onPanel({ ...panel, open: !panel.open })}
-        changes={headerOf(changes, stand, turn === null && !asks)}
+        changes={headerOf(changes, stand, turn === null && !asks && lack === null, ownShip)}
         changesOpen={panel.open && panel.tab === "changes"}
         onChanges={(ship) => {
           onPanel({ ...panel, open: true, tab: "changes" });
@@ -898,7 +917,8 @@ export function ThreadTile({
           {...{ thread, rows, recording, log, swarm, changes }}
           turns={log.turns}
           tab={panel.tab}
-          stand={stand}
+          {...{ stand, lack }}
+          onReadLog={known.retry}
           busy={asks ? "question" : turn === null ? null : "turn"}
           selected={own?.seq ?? null}
           wide={panel.wide === true}

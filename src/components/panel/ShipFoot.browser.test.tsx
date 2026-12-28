@@ -51,6 +51,8 @@ function show(over: Partial<Props> = {}, width = 420): void {
               thread={{ ...TIDES, id: `${ID}-${cases}` }}
               changes={at("s1")}
               stand={{ kind: "none" }}
+              lack={null}
+              onReadLog={() => {}}
               busy={null}
               onDraft={() => {}}
               toShip={false}

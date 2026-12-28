@@ -164,6 +164,7 @@ describe("ThreadHeader", () => {
 
   it.each([
     ["shipped", "Shipped"],
+    ["shipping", "Shipping"],
     ["awaiting", "Awaiting Confirmation"],
   ] as const)("says %s and offers nothing", (ship, words) => {
     header({ changes: { ...COUNTS, ship } });

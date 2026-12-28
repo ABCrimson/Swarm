@@ -416,6 +416,8 @@ export function Changes({
   wide,
   onStep,
   stand,
+  lack,
+  onReadLog,
   busy,
   onDraft,
   toShip,
@@ -435,6 +437,9 @@ export function Changes({
   readonly onStep: (seq: number) => void;
   /** How its newest ship stands. */
   readonly stand: ShipStand;
+  /** Why the log cannot say that no ship runs, null when it can; and the way to read it again. */
+  readonly lack: "reading" | "failed" | null;
+  readonly onReadLog: () => void;
   /** What it is at, which no ship may cut into. */
   readonly busy: "turn" | "question" | null;
   /** To its message box. */
@@ -465,7 +470,7 @@ export function Changes({
   // under what only the calls say.
   const foot = thread.worktreePath !== null && offered && (
     <Activity key={thread.id} mode={one === null ? "visible" : "hidden"}>
-      <ShipFoot {...{ thread, changes, stand, busy, onDraft, toShip, onShip }} />
+      <ShipFoot {...{ thread, changes, stand, lack, onReadLog, busy, onDraft, toShip, onShip }} />
     </Activity>
   );
   if (one !== null && view) {
@@ -526,7 +531,8 @@ export function Changes({
             <FileRow
               key={file.path}
               {...{ file, wide }}
-              isOut={staged !== null && !staged.has(file.path)}
+              // With nothing staged there is no commit that it could be missing from.
+              isOut={staged !== null && staged.size > 0 && !staged.has(file.path)}
               isSought={file.path === toFile}
               onSought={onFile}
               open={open.get(file.path) ?? null}

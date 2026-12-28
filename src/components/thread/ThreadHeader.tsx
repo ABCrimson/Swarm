@@ -6,6 +6,7 @@ import { escapeForDisplay } from "#lib/display-escape";
 import { titled } from "#lib/recorder/marks";
 import { providerName } from "#lib/recorder/words";
 import { rename } from "#lib/thread/actions";
+import type { shipWord } from "#lib/thread/ship";
 import type { ThreadRow } from "#lib/thread/threads";
 import { modelName } from "#lib/thread/words";
 
@@ -24,7 +25,7 @@ export interface HeaderChanges {
   readonly files: number;
   /** There are more files or lines than were counted. */
   readonly partly: boolean;
-  readonly ship: "offer" | "shipped" | "rejected" | "failed" | "awaiting" | "committed" | null;
+  readonly ship: ReturnType<typeof shipWord>;
 }
 
 /** `leads`: a button to the foot. What nobody can do anything about is a word. */
@@ -35,6 +36,7 @@ const SHIP: Readonly<
   shipped: { words: "Shipped", leads: false },
   rejected: { words: "Push Rejected", leads: true },
   failed: { words: "Not Shipped", leads: true },
+  shipping: { words: "Shipping", leads: false },
   awaiting: { words: "Awaiting Confirmation", leads: false },
   committed: { words: "Committed, Not Pushed", leads: true },
 };
