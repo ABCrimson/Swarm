@@ -953,6 +953,11 @@
     .new-thread {
       padding: 0 0 24px var(--axis);
 
+      /* The room of the line about the server, as under the head of a thread. */
+      > .back {
+        margin-block-end: 14px;
+      }
+
       /* As under the message box of an open thread. */
       > .composer::after {
         height: 44px;

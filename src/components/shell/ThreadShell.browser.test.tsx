@@ -228,6 +228,60 @@ it.each([320, 390, 760, 1440])(
   },
 );
 
+/** The box that is painted of a control: a phone's has a clear border around it. */
+const paintedBox = (part: Element) => {
+  const { top, bottom, left, right } = part.getBoundingClientRect();
+  const { backgroundClip, borderTopWidth, borderBottomWidth } = getComputedStyle(part);
+  const isClipped = backgroundClip === "padding-box";
+  return {
+    left,
+    right,
+    top: top + (isClipped ? Number.parseFloat(borderTopWidth) : 0),
+    bottom: bottom - (isClipped ? Number.parseFloat(borderBottomWidth) : 0),
+  };
+};
+
+it.each([360, 390])(
+  "says that the server is away on a phone in all three places, clear of what stands around it, at %i px",
+  async (width) => {
+    onTestFinished(() => useLink.setState(useLink.getInitialState()));
+    const closed = { open: false, tab: "why" } as const;
+    onTestFinished(() => store.set(frameAtom, (was) => ({ ...was, panel: closed })));
+    for (const [id, open, around] of [
+      [null, false, ".rail-head > button, .rail-list"],
+      [backfill.id, false, ".tile-head > :is(.quiet, .button), .scroller"],
+      [hebrew.id, true, ".panel .back, .panel [role=tab], .panel-body h3, .panel-body .said"],
+    ] as const) {
+      store.set(tilesAtom, {
+        open: [id === null ? { kind: "home" } : { kind: "thread", id }],
+        focus: 0,
+        sizes: [1],
+      });
+      store.set(frameAtom, (was) => ({ ...was, panel: { ...closed, open } }));
+      await show(width, null);
+      if (open) await expect.element(page.getByRole("tab", { name: "Why" })).toBeInTheDocument();
+      flushSync(() => useLink.setState({ link: { kind: "away", heardAt: 0, refused: false } }));
+      const line = host.querySelector<HTMLElement>(".server");
+      if (line === null) throw new Error("No line about the server");
+      const box = line.getBoundingClientRect();
+      const parts = [...host.querySelectorAll(around)].filter((part) => part.checkVisibility());
+      expect(parts.length).toBeGreaterThan(1);
+      for (const part of parts) {
+        const { left, right, top, bottom } = paintedBox(part);
+        const isBeside = right <= box.left || left >= box.right;
+        const what = part.outerHTML.slice(0, 60);
+        if (!isBeside) expect(bottom <= box.top || top >= box.bottom, what).toBe(true);
+      }
+      // Nothing is drawn over it, which only a line that takes the press can tell.
+      line.style.pointerEvents = "auto";
+      const words = line.querySelector("strong")?.getBoundingClientRect() ?? new DOMRect();
+      const over = document.elementFromPoint(words.left + 4, (words.top + words.bottom) / 2);
+      expect(over?.closest(".server")).toBe(line);
+      line.style.pointerEvents = "";
+    }
+  },
+);
+
 const panel = () => page.getByRole("complementary", { name: "Panel", exact: true });
 const rowOf = (id: string): HTMLElement => {
   const row = host.querySelector<HTMLElement>(`.rail [data-thread="${id}"]`);

@@ -296,6 +296,43 @@ it("leaves the way back to the threads over the spine, on a phone", async () => 
 
 const tab = page.getByRole("tab", { selected: true });
 
+/** Whether a control has a ground of its own, which none of the words at rest in a head has. */
+const isFilled = (part: Element): boolean => {
+  const { backgroundColor } = getComputedStyle(part);
+  return !/^(transparent|rgba\(0, 0, 0, 0\)|.*\/ 0\))$/.test(backgroundColor);
+};
+
+it("fills the selected tab and nothing else at the head of a thread", async () => {
+  await page.viewport(1440, 900);
+  const button = find(".tile-head > .button");
+  await userEvent.unhover(button);
+  const { color: closed } = getComputedStyle(button);
+  expect(isFilled(button)).toBe(false);
+  flushSync(() => button.click());
+  await expect.element(tab).toBeInTheDocument();
+  await frames(20);
+  expect(button).toHaveAttribute("aria-expanded", "true");
+  expect(isFilled(button)).toBe(false);
+  expect(getComputedStyle(button).color).not.toBe(closed);
+  expect([...document.querySelectorAll('[role="tab"]')].filter(isFilled)).toEqual([tab.element()]);
+});
+
+it.each([390, 1440])("keeps the ring of an entry clear of its words, at %i px", async (width) => {
+  await page.viewport(width, 844);
+  find("button.fold").click();
+  await frames(20);
+  find(".step .step-line").click();
+  await frames(3);
+  if (!panelIsOpen()) flushSync(() => find(".tile-head > .button").click());
+  await expect.element(tab).toBeInTheDocument();
+  const [entry] = document.querySelectorAll(".panel button.chain");
+  if (entry === undefined) throw new Error("Why has no entry");
+  const ring = entry.getBoundingClientRect();
+  const words = entry.querySelector(".chain-head")?.getBoundingClientRect() ?? new DOMRect();
+  expect(ring.right - words.right).toBeGreaterThanOrEqual(8);
+  expect(ring.left).toBeGreaterThanOrEqual(find(".panel-body").getBoundingClientRect().left);
+});
+
 it("takes the focus on a phone, whose thread it covers, and gives it back to the row", async () => {
   await page.viewport(390, 844);
   find("button.fold").click();

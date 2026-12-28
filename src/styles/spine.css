@@ -595,7 +595,15 @@
       margin-block-start: 24px;
       color: var(--color-fg-muted);
       line-height: 24px;
+      list-style: none;
+      text-decoration: underline;
+      text-decoration-color: var(--color-spine);
+      text-underline-offset: 3px;
       cursor: pointer;
+
+      &::-webkit-details-marker {
+        display: none;
+      }
     }
   }
 
@@ -614,14 +622,17 @@
   .chain {
     display: block;
     position: relative;
-    width: 100%;
-    padding: 8px 0 8px 16px;
+    /* The ring of the focus stands as far from the words at the sides as it does above them. */
+    width: calc(100% + 16px);
+    margin-inline: -8px;
+    padding: 8px 8px 8px 24px;
+    border-radius: 6px;
     text-align: start;
 
     &::before {
       position: absolute;
       inset-block-start: 17px;
-      inset-inline-start: 0;
+      inset-inline-start: 8px;
       width: 8px;
       height: 1px;
       background: var(--color-spine);
@@ -701,6 +712,10 @@
     font-size: 12px;
   }
 
+  .kin-list + .acts {
+    margin-block-start: 12px;
+  }
+
   .kin-list ul {
     margin-inline-start: 5px;
     padding-inline-start: 17px;
@@ -773,13 +788,23 @@
       display: none;
     }
 
+    /* 28 px drawn of the 44 to press, as of the other buttons. */
     .tab {
       height: 44px;
       padding-inline: 12px;
+      border: 0 solid transparent;
+      border-block-width: 8px;
+      border-radius: 6px / 14px;
+      background-clip: padding-box;
+
+      &:focus-visible {
+        outline-offset: -6px;
+      }
     }
 
+    /* The line about the server stands over its words (shell.css). */
     .panel-body {
-      padding-inline: 28px;
+      padding: 22px 28px 24px;
 
       summary {
         line-height: 44px;

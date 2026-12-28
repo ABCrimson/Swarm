@@ -88,7 +88,7 @@
   .server {
     position: absolute;
     z-index: 1;
-    inset-block-start: 35px;
+    inset-block-start: 33px;
     inset-inline-start: 12px;
     width: 276px;
     height: 14px;
@@ -1752,6 +1752,24 @@
       padding: 0 16px;
     }
 
+    /* In the head of a thread a word like those at the head of the list: open or closed it is no louder
+       than the title, and beside the panel only the selected tab is filled. */
+    .tile-head > & {
+      --tint: 0%;
+      padding-inline: 8px;
+      color: var(--color-fg-muted);
+      font-size: 12px;
+      font-weight: 400;
+
+      &:hover {
+        --tint: 6%;
+      }
+
+      &:is(:hover, [aria-expanded="true"]) {
+        color: var(--color-fg-bright);
+      }
+    }
+
     &.plain {
       --tint: 0%;
       color: var(--color-fg);
@@ -2021,14 +2039,39 @@
      shorthand on one of these would undo the clip and paint it. */
   @media (width < 760px) {
     .server {
-      inset-block-start: 36px;
+      inset-block-start: 48px;
       inset-inline: 20px 8px;
       width: auto;
 
       /* Under the title, beside the way back. */
       [data-depth="thread"] > & {
-        inset-block-start: 34px;
         inset-inline-start: 60px;
+      }
+
+      /* Under the tabs of the panel, which lies over the whole thread. */
+      [data-depth="thread"]:has(.tile > .panel) > & {
+        z-index: 12;
+        inset-inline-start: 28px;
+      }
+    }
+
+    /* What is to press, and under it the room of the line about the server. */
+    .rail-head,
+    .tile-head {
+      height: 62px;
+      padding-block-end: 14px;
+    }
+
+    /* A low or a narrow window gives that room to the question and the lines above it: there the line
+       about the server stands in the head of a thread, close under the title. */
+    @media (height < 600px) or (width < 360px) {
+      .tile-head {
+        height: 48px;
+        padding-block-end: 0;
+      }
+
+      .shell:has(.tile-head):not(:has(.tile > .panel)) > .server {
+        inset-block-start: 34px;
       }
     }
 
@@ -2044,7 +2087,6 @@
     }
 
     .rail-head {
-      height: 52px;
       padding-inline: 12px;
     }
 
@@ -2062,10 +2104,7 @@
     }
 
     .brand,
-    .rail-link {
-      height: 44px;
-    }
-
+    .rail-link,
     .quiet,
     .button,
     .button.tall {
@@ -2114,7 +2153,7 @@
     }
 
     .tile-head {
-      padding: 0 16px 0 28px;
+      padding-inline: 28px 16px;
 
       /* What is drawn of it ends where the padding begins. */
       > [aria-haspopup="menu"] {
