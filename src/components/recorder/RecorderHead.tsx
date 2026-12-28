@@ -30,36 +30,30 @@ export function RecorderTitle({
 /** How the strip is looked at: folded or open, how far stretched, as a strip or as a list. */
 export function RecorderTools({
   deck,
-  slim,
   list,
   onList,
 }: {
   readonly deck: Deck;
-  /** In a small window the list is the easier to read, and stands first. */
-  readonly slim: boolean;
   readonly list: boolean;
   readonly onList: (list: boolean) => void;
 }): React.ReactElement {
   const folded = useDeck(deck, Deck.folded);
-  const view = (
-    <fieldset className="rec-group">
-      <legend className="sr-only">View</legend>
-      {(slim ? [true, false] : [false, true]).map((on) => (
-        <button
-          key={String(on)}
-          type="button"
-          className="rec-btn"
-          aria-pressed={list === on}
-          onClick={() => onList(on)}
-        >
-          {on ? "List" : "Strip"}
-        </button>
-      ))}
-    </fieldset>
-  );
   return (
     <div className="rec-tools">
-      {slim && view}
+      <fieldset className="rec-group">
+        <legend className="sr-only">View</legend>
+        {[false, true].map((on) => (
+          <button
+            key={String(on)}
+            type="button"
+            className="rec-btn"
+            aria-pressed={list === on}
+            onClick={() => onList(on)}
+          >
+            {on ? "List" : "Strip"}
+          </button>
+        ))}
+      </fieldset>
       {!list && (
         <>
           <button
@@ -105,7 +99,6 @@ export function RecorderTools({
           </fieldset>
         </>
       )}
-      {!slim && view}
     </div>
   );
 }

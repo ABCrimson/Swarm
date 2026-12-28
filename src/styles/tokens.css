@@ -282,7 +282,7 @@
   --color-still: oklch(0.56 0.012 230);
   --color-still-soft: oklch(0.86 0.004 230);
   --color-thread: oklch(0.17 0.008 230);
-  --color-veil: oklch(0.3 0.01 230 / 0.3);
+  --color-veil: oklch(0.3 0.01 230 / 0.12);
   --shadow-lift:
     0 20px 44px -22px oklch(0.2 0.02 230 / 0.4), 0 1px 4px -1px oklch(0.2 0.02 230 / 0.14);
 }

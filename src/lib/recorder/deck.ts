@@ -157,7 +157,7 @@ export class Deck {
   readonly store: StoreApi<DeckState>;
   /** The stretch factor at which the whole strip is in view follows the window and the log. */
   #fitted = true;
-  /** What to open on, until the window's true width is known. */
+  /** What to open on at every width that the strip gets before the reader moves it. */
   #opening: Opening | null;
   /** Ends a fold's tween at once. */
   #finish: (() => void) | null = null;
@@ -197,6 +197,7 @@ export class Deck {
       said: "",
     }));
     this.#open(opening);
+    this.#opening = opening;
   }
 
   get #state(): DeckState {
@@ -257,6 +258,7 @@ export class Deck {
       ...(changed && before.walk === null && { lit: found && litBy(recording, found) }),
       ...(atNow && { head: { at: now, seq: null }, desk: { at: now, seq: null } }),
     });
+    const opening = this.#opening;
     const grewInFront = recording.from < before.recording.from;
     if (grewInFront) this.show(window[0], window[1]);
     else if (this.#fitted) this.showAll(false);
@@ -267,18 +269,20 @@ export class Deck {
       this.#place(next, following ? next.width : next.x(window[0]) + Math.min(0, offset));
       this.#chooseRows();
     }
+    this.#opening = opening;
   }
 
   resize(width: number): void {
     const { scale, offset, width: before } = this.#state;
     // A page that is hidden has no width.
-    if (width <= 0 || (width === before && this.#opening === null)) return;
+    if (width <= 0 || width === before) return;
     const middle = scale.at(offset + before / 2);
     this.store.setState({ width });
     const opening = this.#opening;
-    this.#opening = null;
-    if (opening !== null) this.#open(opening);
-    else if (this.#fitted) this.showAll(false);
+    if (opening !== null) {
+      this.#open(opening);
+      this.#opening = opening;
+    } else if (this.#fitted) this.showAll(false);
     else {
       this.#place(scale, scale.x(middle) - width / 2);
       this.#chooseRows();
@@ -294,6 +298,7 @@ export class Deck {
 
   /** Sets scale and offset, never past the strip's ends. */
   #place(scale: Scale, offset: number): void {
+    this.#opening = null;
     const { width } = this.#state;
     const all = scale.width + PAD_LEFT + PAD_RIGHT <= width + 1;
     const held = all
@@ -387,7 +392,8 @@ export class Deck {
     const fitted = fitScale(scale.tape, from, Math.max(to, from + 20_000), room);
     this.#fitted = fitted.ppm <= whole.ppm;
     const next = this.#fitted ? whole : fitted;
-    this.#place(next, (next.x(from) + next.x(to) - width) / 2);
+    // In the middle of the room between the strip's ends: the grip hangs over the right one.
+    this.#place(next, (next.x(from) + next.x(to) - width - PAD_LEFT + PAD_RIGHT) / 2);
     this.#chooseRows();
   }
 

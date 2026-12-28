@@ -48,6 +48,26 @@ describe("opening", () => {
     expect(scale.at(offset)).toBeGreaterThan(nightTime("06:00:00"));
     expect(scale.at(offset)).toBeLessThan(nightTime("06:20:00"));
   });
+
+  it("opens anew at every width until the reader moves the strip", () => {
+    const from = nightTime("06:20:00");
+    const opened = (...widths: readonly number[]) => {
+      deck = new Deck(input, { from });
+      for (const width of widths) {
+        deck.load(input);
+        deck.resize(width);
+      }
+      return { ppm: state().scale.ppm, offset: state().offset };
+    };
+    // The first width is of a page that has its gutter still.
+    expect(opened(173, 390)).toEqual(opened(390));
+    const reach = xOf(recording.to);
+    expect(reach).toBeCloseTo(390 - 40, 0);
+    deck.stretch(2, 100);
+    const { ppm } = state().scale;
+    deck.resize(500);
+    expect(state().scale.ppm).toBe(ppm);
+  });
 });
 
 describe("who asks in a chat", () => {

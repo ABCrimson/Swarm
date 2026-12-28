@@ -257,7 +257,6 @@ function Recorded({
   const tools = (
     <RecorderTools
       deck={deck}
-      slim={slim}
       list={list}
       onList={(on) => setListed(on ? { only: null, pages: 1 } : null)}
     />

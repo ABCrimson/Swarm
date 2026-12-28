@@ -437,8 +437,13 @@ describe("a narrow box", () => {
 describe("a page beside the threads", () => {
   const doors = { back: vi.fn(), openThread: vi.fn(), openStep: vi.fn(), newThread: vi.fn() };
   /** As the shell shows it, in the room that its list of threads leaves. */
-  async function beside(width: number, height: number, source: LogSource = logOf()) {
-    await page.viewport(width < 760 ? Math.max(500, width) : width + 264, height);
+  async function beside(
+    width: number,
+    height: number,
+    source: LogSource = logOf(),
+    across = width < 760 ? Math.max(500, width) : width + 264,
+  ) {
+    await page.viewport(across, height);
     host = document.createElement("div");
     host.style.cssText = `position:fixed;inset:0 auto auto 0;width:${width}px;height:${height}px`;
     document.body.append(host);
@@ -480,6 +485,67 @@ describe("a page beside the threads", () => {
     expect([fontSize, fontWeight]).toEqual(["13px", "600"]);
     const scroller = host?.querySelector(".rec-page");
     expect(scroller?.scrollHeight).toBe(scroller?.clientHeight);
+  });
+
+  // The room beside the list in windows of 1440, 1024, 899, 800 by 500 and 760 px.
+  it.each([
+    [1176, 900],
+    [760, 768],
+    [720, 700],
+    [635, 700],
+    [536, 500],
+    [496, 700],
+  ])(
+    "has its title where a thread has it, and its dates on the axis or beside it, at %i by %i",
+    async (width, height) => {
+      await beside(width, height, logOf(), width < 500 && height > 700 ? 500 : width + 264);
+      await expect.element(grip()).toBeVisible();
+      const title = page.getByRole("heading", { level: 1 }).element().getBoundingClientRect();
+      const top = host?.querySelector("main")?.getBoundingClientRect().top ?? 0;
+      // As `.tile-head` sets it: a line of 28 pixels in 48.
+      expect(title.top - top).toBe(10);
+      const dates = host?.querySelector(".page-head > p")?.getBoundingClientRect();
+      expect(dates?.left).toBe((dates?.top ?? 0) >= title.bottom ? title.left : title.right + 12);
+    },
+  );
+
+  it.each([
+    [1176, 900, 76],
+    [536, 500, 44],
+    [390, 780, 28],
+  ])(
+    "says that it holds nothing on the axis of every page, at %i by %i",
+    async (width, height, axis) => {
+      await beside(width, height, logOf([]), width < 500 ? 500 : width + 264);
+      await expect.element(page.getByText("Nothing Recorded Yet")).toBeVisible();
+      for (const words of ["h1", ".rec-blank h2", ".rec-blank p", ".rec-blank button"]) {
+        if (width >= 760 || words !== "h1") expect(left(words), words).toBe(axis);
+      }
+    },
+  );
+
+  it("shows its tools in one order at every width, from the axis on", async () => {
+    for (const [width, height, axis] of [
+      [1176, 900, null],
+      [536, 500, 44],
+      [390, 780, 28],
+    ] as const) {
+      await beside(width, height, logOf(), width < 500 && height > 700 ? 500 : width + 264);
+      await expect.element(grip()).toBeVisible();
+      const tools = [...(host?.querySelectorAll(".rec-tools button") ?? [])];
+      expect(tools.map((tool) => tool.getAttribute("aria-label") ?? tool.textContent)).toEqual([
+        "Strip",
+        "List",
+        "Fold Quiet",
+        "Squeeze The Strip",
+        "Show All",
+        "Stretch The Strip",
+      ]);
+      const plate = left(".rec-tools button");
+      if (axis !== null) expect(plate).toBe(axis);
+      root?.unmount();
+      host?.remove();
+    }
   });
 
   it("has a finger's target for all that is pressed in one column, and its title in view", async () => {

@@ -1457,8 +1457,8 @@
     justify-items: start;
     gap: 14px;
     height: 238px;
-    margin: 8px var(--end) 0 var(--axis);
-    padding: 0 40px;
+    margin-block-start: 8px;
+    padding: 0 var(--end) 0 var(--axis);
     border-top: 1px solid var(--color-strip-edge);
     background:
       repeating-linear-gradient(90deg, var(--color-void) 0 2px, transparent 2px 18px) 0 0 / 100% 5px
@@ -1540,8 +1540,25 @@
     }
 
     .view .rec[data-slim] .page-head > p {
-      margin-inline-start: calc(var(--axis) - 28px);
       padding-block-end: 0;
+
+      /* Under the way back they begin where the other words do. */
+      @media (width < 760px) {
+        margin-inline-start: calc(var(--axis) - 28px);
+      }
+    }
+
+    /* Beside the list the title stands where a thread's does, and the brief gives some of the room for it. */
+    @media (width >= 760px) {
+      .view .rec[data-slim] {
+        .page-head {
+          padding-block-start: 10px;
+        }
+
+        .rec-brief {
+          padding-block-start: 4px;
+        }
+      }
     }
   }
 
@@ -1835,14 +1852,6 @@
       td {
         white-space: normal;
       }
-    }
-  }
-
-  /* Nothing of the strip to scroll through: it is as wide as the page all the same. */
-  @container recorder (width < 640px) {
-    .rec-blank {
-      margin-inline: 0;
-      padding: 0 var(--end) 0 var(--axis);
     }
   }
 
