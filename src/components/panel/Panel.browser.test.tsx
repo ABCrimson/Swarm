@@ -557,6 +557,34 @@ it("cuts the front of a long folder first, and leaves the name and the counts", 
   expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth);
 });
 
+it("cuts the folder before the name, and never a part to nothing", async () => {
+  await openChanges();
+  for (const path of ["harmonics/nodal_factors.py", "docs/figures/gull-point.png"]) {
+    FILES.push(file(path));
+    await choose("Why");
+    await open(id);
+    await openChanges();
+    FILES.pop();
+    const way = find(".changed-list > :last-child .changed-path");
+    const parts = [...way.querySelectorAll<HTMLElement>(":scope > *")];
+    const name = parts.at(-1);
+    if (!name) throw new Error("No name");
+    const whole = parts.map((part) => part.scrollWidth);
+    way.style.flex = "none";
+    // Room for the name and four letters more.
+    way.style.width = `${name.scrollWidth + 30}px`;
+    await frames(1);
+    const words = document.createRange();
+    words.selectNodeContents(name);
+    expect(words.getBoundingClientRect().width).toBeLessThanOrEqual(
+      name.getBoundingClientRect().width + 0.001,
+    );
+    // A letter and the dots.
+    for (const [at, part] of parts.entries())
+      if (whole[at] !== 0) expect(part.clientWidth).toBeGreaterThanOrEqual(14);
+  }
+});
+
 it("scrolls the row of tabs where it is too narrow for them, and cuts no ring of the focus", async () => {
   await press("Panel");
   const list = find('.panel [role="tablist"]');

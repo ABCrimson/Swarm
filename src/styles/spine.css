@@ -964,20 +964,23 @@
 
     > * {
       flex: 0 1 auto;
-      min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
+
+      /* A letter and the dots: with less room there would be a letter that no dots follow. */
+      &:not(:empty) {
+        min-width: 2ch;
+      }
     }
 
-    /* The front of the folder gives way first. The folder the file is in is cut only where it is very long,
-       and the name last. */
+    /* The front of the folder gives way first, then the folder the file is in, and the name last. The
+       steps between them are so wide that what the next one gives rounds to nothing. */
     > :first-child {
-      flex-shrink: 1000000;
+      flex-shrink: 1000000000;
     }
 
     > :nth-child(2) {
-      flex-shrink: 0;
-      max-width: 40%;
+      flex-shrink: 10000;
     }
 
     > :last-child {
