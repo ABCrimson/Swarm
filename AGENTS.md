@@ -242,7 +242,6 @@ pnpm test:browser       # Vitest browser project: *.browser.test.tsx in Chromium
 pnpm build              # also: pnpm build:web
 pnpm check:compiler     # also: NAPI_RS_FORCE_WASI=true pnpm check:compiler
 pnpm check:raw-oklch    # the raw-OKLCH Biome plugins still fail their fixtures; no stale exception
-pnpm check:mark         # when src/assets/mark.svg, scripts/make-mark.ts or a file they draw changes; not in CI (docs/contributing.md, The Mark)
 pnpm check:first-screen # gzipped bytes before the first paint, desktop and web, against their ceilings; builds both in memory
 pnpm exec knip --treat-config-hints-as-errors   # dead code / unused deps (knip.jsonc)
 pnpm test:e2e --shuffle --project=chromium --project=web --project=webkit --project=web-webkit   # Playwright in Chromium and WebKit; firefox is opt-in
