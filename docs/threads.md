@@ -559,8 +559,9 @@ which lists what it ran and how that ended; and Family, which tells who started 
   (`lackOf`, `whyNot`): else it names what is missing, beside a button that brings it. What the log cannot say yet this window knows of its own
   ships alone (`own-ships.ts`): that the last one runs, that an answer to it was lost, and which of all of them are over.
   A ship of another window whose commit or push failed has no receipt either, and the failed step is its end; one that
-  stopped before its push is over once another ship brought that commit to `origin`. The header and the foot read the
-  same functions, so neither offers what the other holds.
+  stopped before its push is over once another ship brought that commit to `origin`. Whatever is awaited, whoever sent
+  it, is awaited until a time that the foot names. The header and the foot read the same functions, so neither offers
+  what the other holds.
 - **"Shipped" is said only while git can prove it** (`stillTrue`): the pushed commit is the newest, no commit waits, no
   file stands there otherwise than in it, and the reading that says so began after the last turn (`isCurrent`). It is so
   by either mode and after a reload. Whoever leaves the window may go to an editor, and what a thread does while the

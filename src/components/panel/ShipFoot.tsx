@@ -1136,6 +1136,7 @@ function Awaiting({
   ]);
   const isLost = own?.how === "lost";
   const isSilent = isLost && !STEPS_OF.get(own.cmd ?? "")?.some((one) => said.has(one));
+  const until = own === null ? ship && overBy(ship) : own.until;
   return (
     <>
       {ship !== null && ship.seq > 0 && <p className="said">{lastWords(ship)}</p>}
@@ -1144,9 +1145,9 @@ function Awaiting({
       ) : (
         own === null && <p className="ship-lead">{mayHave(step?.name, step?.status === "ok")}</p>
       )}
-      {ship !== null && own === null && (
+      {until != null && (
         <p className="said">
-          {`If Nobody Says It Until ${clock(overBy(ship))}, What Stands Here Can Be Shipped.`}
+          {`If Nobody Says It Until ${clock(until)}, What Stands Here Can Be Shipped.`}
         </p>
       )}
       {isSilent && isUp && (

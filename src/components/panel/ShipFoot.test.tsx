@@ -460,6 +460,24 @@ describe("an answer that was lost", () => {
     noShip();
   });
 
+  it("to a push that runs is waited for until a time, after which it can be shipped again", async () => {
+    const pressed = new Date(2026, 11, 28, 11, 22).getTime();
+    vi.useFakeTimers({ toFake: ["Date"], now: pressed });
+    vi.mocked(gitPush).mockImplementation(async (workerId, shipId) => {
+      emit("ship_progress", { shipId, workerId, step: "push", status: "running", detail: null });
+      throw new RpcConnectionLostError("git_push");
+    });
+    foot();
+    await press();
+    expect(heading()).toHaveTextContent("Awaiting Confirmation");
+    expect(screen.getByText(/^The Push Was Sent And Nobody Has Said/)).toBeInTheDocument();
+    // As long as the push may take, and what a receipt has after it.
+    expect(
+      screen.getByText("If Nobody Says It Until 11:34, What Stands Here Can Be Shipped."),
+    ).toBeInTheDocument();
+    noShip();
+  });
+
   it("leaves a way out where nobody heard of the ship", async () => {
     const read = vi.fn(async () => {});
     await loseCommit({ changes: { ...at("s1"), read } });

@@ -817,7 +817,8 @@ async function carryOut(
   } catch (err) {
     const isReplied = err instanceof ReceiptMissing;
     if (!isReplied && !isOutcomeUnknown(err)) return { kind: "failed", error: toShipError(err) };
-    noteShip(workerId, { ...own, how: "lost", cmd: err.cmd });
+    const until = Date.now() + rpcDeadlineMs(err.cmd) + SHIP_SETTLED_TIMEOUT_MS;
+    noteShip(workerId, { ...own, how: "lost", cmd: err.cmd, until });
     const how = isReplied ? "replied" : "lost";
     return reconcileUnconfirmed(workerId, err.cmd, dispatch, attempt, how);
   }

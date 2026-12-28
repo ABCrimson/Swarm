@@ -45,6 +45,8 @@ export interface OwnShip {
   readonly how: "runs" | "lost" | "over";
   /** The command whose answer was lost. */
   readonly cmd: string | null;
+  /** Until when this window waits for the log to tell it. */
+  readonly until?: number;
 }
 
 export type ShipStand =
