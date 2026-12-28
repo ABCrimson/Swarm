@@ -582,8 +582,11 @@ session reach its `Arc<dyn AgentSession>` through the
 - **Where Codex asks about every command nothing reaches an allowed one unasked** (`codex/tier.rs` names the sources and
   what stays). Under `untrusted` the private `config.toml` turns `unified_exec_tty` off: no command gets a terminal that
   the model could type into after its Allow. A Codex that does not know the key would ignore it without a word, so one
-  older than 0.154.0, or one that does not say its version, gets no session, and the probe says so before a start. The choice hangs on the approval policy that is sent and not on the tier or
-  the folder. In every tier `thread/start` leaves `cwd` out, because Codex trusts the project of a folder that is named
+  older than 0.154.0, or one that does not say its version, gets no session, and the probe says so before a start.
+  The choice hangs on the approval policy that is sent and not on the tier or the folder. Under `on-request` commands
+  keep their terminals, and the text for one that was let out of the sandbox is asked about, because the private
+  `config.toml` turns `write_stdin_approval` on: Codex before 0.158.0 has it off and says nothing.
+  In every tier `thread/start` leaves `cwd` out, because Codex trusts the project of a folder that is named
   there and loads its `.codex/` (`rules/` that let commands run unasked, hooks, MCP servers, settings above the private
   ones); the child runs in the folder, and the session is refused if the thread answers with another one. On Windows
   Codex has no sandbox, because the private `config.toml` names none, so the questions are all there is.

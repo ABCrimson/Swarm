@@ -321,8 +321,8 @@ impl AskForApproval {
     }
 
     /// Whether Codex may start a command in a terminal. What the model types into
-    /// one that runs is not asked about, so a policy that asks about every command
-    /// gives none (`super::tier::policy`).
+    /// one that runs with the session's permissions is not asked about, so a policy
+    /// that asks about every command gives none (`super::tier::policy`).
     pub(super) fn gives_terminals(self) -> bool {
         self == Self::OnRequest
     }

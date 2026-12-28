@@ -118,14 +118,21 @@ pub(super) fn child_env(home: &Path) -> anyhow::Result<HashMap<String, String>> 
 ///   `rules/` (`/etc/codex`, `%ProgramData%\OpenAI\Codex`) and managed settings
 ///   (`config/src/loader/mod.rs`). They hold for every Codex there, and a managed
 ///   setting outranks the private configuration.
+/// - What the organisation of the signed-in account set, which Codex fetches with the
+///   copied login (the `cloud-config` crate, in 0.154.0 as in 0.181.0-alpha.32). Its
+///   configuration ranks below the private one and can add to it, an MCP server for
+///   example; its requirements are managed settings
+///   (`config/src/cloud_config_bundle.rs`).
 /// - On Windows an allowed command can write anywhere, whatever the tier. Codex runs
 ///   a command in a sandbox there only if its configuration names one
 ///   (`core/src/config/windows_sandbox_config.rs`), and the private one names none.
 /// - Under `on-request` commands keep their terminals, and what is typed into one is
 ///   not asked about. On Linux and macOS it happens in the sandbox, unless the command
-///   was allowed to leave it, and then the text is asked about too. On Windows
-///   there is none, so there Codex asks about each command that no rule allows and
-///   about each patch (`render_decision_for_unmatched_command_for_platform` in
+///   was allowed to leave it, and then the text is asked about too: the private
+///   configuration turns `write_stdin_approval` on, which Codex does by itself only
+///   from 0.158.0 (`super::home`). On Windows there is none, so there Codex asks about
+///   each command that no rule allows and about each patch
+///   (`render_decision_for_unmatched_command_for_platform` in
 ///   `core/src/exec_policy.rs`), and not about what is typed later.
 ///
 /// `[windows] sandbox = "unelevated"` is a sandbox that needs no administrator

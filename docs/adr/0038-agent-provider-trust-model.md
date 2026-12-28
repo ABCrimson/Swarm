@@ -163,8 +163,8 @@ Every Codex child runs with `CODEX_HOME` at `<data dir>/codex-home/<worker id>`
 at every spawn, with no `[mcp_servers]` table, no plugins and no `[projects]` trust entries, and a
 `[features]` table that turns off eight features: `apps` (the built-in `codex_apps` connectors),
 `remote_plugin`, `computer_use`, `browser_use`, `browser_use_external`, `browser_use_full_cdp_access`,
-`in_app_browser` and `skill_mcp_dependency_install`. Under the approval policy `untrusted` a ninth line turns
-`unified_exec_tty` off (amendment of 2026-12-27). codex-cli 0.168.0-alpha.1, 0.172.0,
+`in_app_browser` and `skill_mcp_dependency_install`. It turns `write_stdin_approval` on, and under the approval
+policy `untrusted` `unified_exec_tty` off (amendment of 2026-12-27). codex-cli 0.168.0-alpha.1, 0.172.0,
 0.174.0-alpha.15, 0.180.0 and 0.181.0-alpha.18 list the eight as `stable`, enabled by default. When the operator is signed in
 through a file, the home also holds a copy of the operator's `auth.json` (copied when missing or
 older than the source, kept when newer). Codex keeps its own state
@@ -245,18 +245,22 @@ ways led past that question, read in the sources of 0.180.0 and 0.181.0-alpha.18
   `config.toml` turns `unified_exec_tty` off wherever `untrusted` is sent, in every folder and on every platform. A
   program that needs a terminal cannot be used there. The model is not offered one, is told so if it asks, and
   a long-running command goes on without. Under `on-request` (WriteEnabled) commands keep their terminals.
+  Codex asks there about text for a command that was let out of the sandbox, but has that question
+  (`write_stdin_approval`) off by default before 0.158.0, so the private `config.toml` turns it on in every tier.
 - **The repository.** `thread/start` with a `cwd` trusted the project as soon as its sandbox could write there, and
   loaded its `.codex/`: `rules/` that let commands run unasked and outside the sandbox, hooks, MCP servers, and settings
   that outrank the private ones. SWARM leaves `cwd` out in every tier, starts the server in the folder, and refuses a
   session whose thread reports another one. Marking the project `untrusted` was rejected: Codex then does not read its
   `AGENTS.md` either.
 
-A Codex that does not know `unified_exec_tty` ignores it in silence. The key came with 0.154.0-alpha.4, so SWARM drives
-Codex 0.154.0 and newer: the first stable release whose sources refuse a terminal and close every other input. The
-version is the one that the running server states in its answer to `initialize`, because `codex --version` can find another
-program. An older server, and one whose version cannot be read, gets no session, before it hears of a thread. The probe
-starts a server of its own for this (in a private home with no login, with Codex's plugins off so that it downloads
-nothing), so the page that starts a thread says so before Start.
+A Codex that does not know `unified_exec_tty` ignores it in silence. The key came with 0.154.0-alpha.4, so SWARM
+drives Codex 0.154.0 and newer: the first stable release whose sources refuse a terminal and close every other
+input. Every stable release from there to 0.180.0 knows each key that the private `config.toml` names, and a
+setting that SWARM relies on is written there and not left to the default of the release that runs. The version
+is the one that the running server states in its answer to `initialize`, because `codex --version` can find
+another program. An older server, and one whose version cannot be read, gets no session, before it hears of a
+thread. The probe starts a server of its own for this (in a private home with no login, with Codex's plugins off
+so that it downloads nothing), so the page that starts a thread says so before Start.
 
 Codex's Windows sandbox that needs no administrator (`[windows] sandbox = "unelevated"`) stays off until it is
 proven on real machines. What that takes, and what stays open, is in `crates/swarm-core/src/agent/codex/tier.rs`.

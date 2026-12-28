@@ -24,6 +24,8 @@ use super::protocol::{
 };
 use super::reader::{handle_line, permission_id};
 use super::state::ApprovalKind;
+#[cfg(windows)]
+use super::tier::verify_folder;
 use super::tier::{NO_CWD_EXE_LOOKUP_ENV, child_env, policy, verify_effective_policy};
 use super::*;
 use crate::agent::adapter::{AgentTurnStatus, CancelGranularity, TrustTier};
@@ -882,6 +884,11 @@ async fn handshake_is_initialize_then_initialized_then_thread_start_with_the_tie
             params["approvalPolicy"] == "untrusted",
             "{tier:?}: {config}"
         );
+        assert_eq!(
+            says(&config, "write_stdin_approval"),
+            Some(true),
+            "off by default before 0.158.0, {tier:?}: {config}"
+        );
         assert!(
             params.get("sandboxPolicy").is_none(),
             "the ignored legacy key must not be sent"
@@ -1030,23 +1037,55 @@ async fn a_looser_applied_sandbox_refuses_the_session() {
     assert_eq!(h.record().last(), Some(&json!({ "fake": "stdin-eof" })));
 }
 
-/// The request names no folder, so the one Codex answers with is compared.
+/// The request names no folder, so the one Codex answers with is compared, and one
+/// that cannot be is not taken for the session's.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_thread_that_works_in_another_folder_refuses_the_session() {
-    let h = Harness::new("works_elsewhere.script");
-    let error = h
-        .adapter
-        .spawn(h.spec(None, None, None))
-        .await
-        .err()
-        .expect("spawn must fail");
-    let AppError::PermissionDenied(message) = error else {
-        panic!("expected AppError::PermissionDenied, got {error:?}");
-    };
-    assert!(message.contains("Codex Works In "), "{message}");
-    h.flush().await;
-    assert!(h.events().is_empty());
-    assert_eq!(h.record().last(), Some(&json!({ "fake": "stdin-eof" })));
+async fn a_thread_that_is_not_known_to_work_in_the_folder_refuses_the_session() {
+    for (script, unknown) in [
+        ("works_elsewhere.script", false),
+        ("works_nowhere.script", true),
+    ] {
+        let h = Harness::new(script);
+        let error = h
+            .adapter
+            .spawn(h.spec(None, None, None))
+            .await
+            .err()
+            .expect("spawn must fail");
+        let AppError::PermissionDenied(message) = error else {
+            panic!("expected AppError::PermissionDenied, got {error:?}");
+        };
+        assert!(message.contains("Codex Works In "), "{message}");
+        assert_eq!(
+            message.contains("They Could Not Be Compared"),
+            unknown,
+            "{message}"
+        );
+        assert!(!message.contains("Drive Letter"), "{message}");
+        h.flush().await;
+        assert!(h.events().is_empty());
+        assert_eq!(h.record().last(), Some(&json!({ "fake": "stdin-eof" })));
+    }
+}
+
+/// `cmd.exe` cannot stand in a network folder, so the refusal says what to do. The
+/// folder here is a device that does not exist, which no network is asked about.
+#[cfg(windows)]
+#[tokio::test]
+async fn the_refusal_of_a_network_folder_says_to_give_it_a_drive_letter() {
+    let folder = WorkFolder::worktree(r"\\.\swarm-no-such-device\repo".to_owned());
+    let opened = serde_json::from_value::<ThreadOpened>(json!({
+        "thread": { "id": THREAD },
+        "cwd": r"C:\Windows",
+        "model": "gpt-6-astra",
+        "approvalPolicy": "untrusted",
+        "sandbox": { "type": "readOnly" },
+    }))
+    .expect("a thread");
+    let error = verify_folder(&opened, &folder).await.expect_err("refused");
+    assert_matches!(&error, AppError::PermissionDenied(message)
+        if message.contains(r"Codex Works In C:\Windows And Not In \\.\swarm-no-such-device\repo")
+            && message.contains("Give The Folder A Drive Letter"), "{error}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1646,13 +1685,22 @@ fn config_of(codex_home: &Path) -> String {
     std::fs::read_to_string(codex_home.join("config.toml")).expect("read config.toml")
 }
 
-/// Whether the `[features]` table of `config`, its last one, turns `feature` off.
-fn turns_off(config: &str, feature: &str) -> bool {
+/// What the `[features]` table of `config`, its last one, says of `feature`: `None`
+/// leaves it to Codex, whose default is another one in another release.
+fn says(config: &str, feature: &str) -> Option<bool> {
     let (_, features) = config.split_once("\n[features]\n").expect("a table");
     assert!(!features.contains('['), "{config}");
-    features
+    let mut said = features
         .lines()
-        .any(|line| line == format!("{feature} = false"))
+        .filter_map(|line| line.strip_prefix(feature)?.strip_prefix(" = "))
+        .map(|value| value.parse().expect("on or off"));
+    let first = said.next();
+    assert_eq!(said.next(), None, "{feature} is said twice: {config}");
+    first
+}
+
+fn turns_off(config: &str, feature: &str) -> bool {
+    says(config, feature) == Some(false)
 }
 
 #[test]
