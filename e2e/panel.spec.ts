@@ -23,7 +23,8 @@ test.describe("The record beside a thread", () => {
     await slider.focus();
     await page.keyboard.press("Home");
     await expect(slider).toHaveAttribute("aria-valuenow", "1");
-    await expect(slider).toHaveAttribute("aria-valuetext", /^\d\d:\d\d:\d\d, \S/);
+    // Shortly after midnight the first event is of the day before, and says so.
+    await expect(slider).toHaveAttribute("aria-valuetext", /^(\w+ \d+, )?\d\d:\d\d:\d\d, \S/);
     await page.keyboard.press("End");
     const last = await slider.getAttribute("aria-valuemax");
     await expect(slider).toHaveAttribute("aria-valuenow", last ?? "");
