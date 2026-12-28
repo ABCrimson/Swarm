@@ -32,7 +32,7 @@
 
 use std::fs;
 use std::io::{self, ErrorKind};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
 use dashmap::DashMap;
@@ -68,10 +68,11 @@ pub enum Astray {
         "Something Else Stands Where Swarm Made This Worktree, So Swarm Runs No Git There — Put The Folder Itself Back At That Path, Then Refresh."
     )]
     NotAFolder,
-    /// The repository that a person chose is not at its path. Only the changed files
+    /// No repository is at the path that a person chose: it was moved, or the path was a
+    /// linked worktree of theirs that is gone. Only the changed files
     /// could tell where it is now, and nobody goes where those say.
     #[error(
-        "The Repository That This Worktree Was Made From Is No Longer At Its Path, So Swarm Runs No Git In The Worktree — Move The Repository Back, Or Put A Link To It There, Then Refresh."
+        "No Repository Is At The Path That This Worktree Was Made From, So Swarm Runs No Git In The Worktree — Move The Repository Back, Or Put A Link To It There, Then Refresh."
     )]
     RepositoryGone,
 }
@@ -111,10 +112,15 @@ pub fn remember(repo_root: &Path, worktree: &Path) {
 }
 
 /// The worktree of Swarm's in which `folder` is, or that it is.
+///
+/// `folder` is looked at as it is given first: where a link stands now in place of
+/// the worktree, the real path has another name.
 fn made_around(folder: &Path) -> Option<Made> {
-    let real = folder.canonicalize();
-    let real = real.as_deref().unwrap_or(folder);
-    real.ancestors().find_map(|at| {
+    let climbs = folder.components().any(|part| part == Component::ParentDir);
+    let given = (!climbs).then_some(folder);
+    let real = folder.canonicalize().ok();
+    let ways = given.into_iter().chain(real.as_deref());
+    ways.flat_map(Path::ancestors).find_map(|at| {
         let made = MADE.get(&made_as(at)?)?;
         let is_there = made.worktree == at || made.worktree.canonicalize().is_ok_and(|it| it == at);
         is_there.then(|| made.clone())
@@ -1053,6 +1059,23 @@ mod tests {
         }
         // The other one does not depend on it, nor on whether it is there.
         assert_eq!(astray(&first, &second).unwrap(), None);
+        let out_of_it = first.join("../repo");
+        assert!(
+            made_around(&out_of_it).is_none(),
+            "a path that leads out of it"
+        );
+        // A link in its place leads to a folder that has another name.
+        let moved = repo.base().join("moved");
+        fs::rename(&first, &moved).unwrap();
+        link_dir(theirs.root(), &first);
+        for folder in [&first, &first.join("a")] {
+            let said = AppError::ThreadRead(Astray::NotAFolder.to_string()).to_string();
+            assert_eq!(begin_from(folder).unwrap_err().to_string(), said);
+        }
+        fs::remove_dir(&first)
+            .or_else(|_| fs::remove_file(&first))
+            .unwrap();
+        fs::rename(&moved, &first).unwrap();
         fs::remove_dir_all(&first).unwrap();
         SHARED_DIRS.remove(repo.root());
         assert_eq!(astray(&first, &second).unwrap(), None);

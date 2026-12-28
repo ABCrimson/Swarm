@@ -2803,7 +2803,7 @@ fn test_a_repository_that_was_moved_away_is_named_by_the_refusal() {
         assert_eq!((error.kind, error.output), (ShipErrorKind::Unknown, None));
         assert_eq!(
             error.message,
-            "The Repository That This Worktree Was Made From Is No Longer At Its Path, So Swarm Runs No Git In The Worktree — Move The Repository Back, Or Put A Link To It There, Then Refresh."
+            "No Repository Is At The Path That This Worktree Was Made From, So Swarm Runs No Git In The Worktree — Move The Repository Back, Or Put A Link To It There, Then Refresh."
         );
     }
     link_dir(&new, repo.root());
@@ -2820,6 +2820,8 @@ fn test_no_program_of_a_repository_in_a_submodules_folder_runs() {
     write_file(&worktree, ".gitmodules", modules);
     git_in(&worktree, &["add", ".gitmodules"]);
     git_in(&worktree, &["commit", "-qm", "modules"]);
+    let same_size = std::fs::read_to_string(lib.join("README.md")).unwrap();
+    let same_size = same_size.to_uppercase();
     let theirs = TempRepo::new("ship-sub-theirs");
     let marker = arm(&theirs, &lib);
     write_file(&lib, ".gitattributes", "* filter=evil\n");
@@ -2829,6 +2831,17 @@ fn test_no_program_of_a_repository_in_a_submodules_folder_runs() {
     let ran = || std::fs::remove_file(&marker).is_ok();
     git_in(&worktree, &["status"]);
     assert!(ran(), "what is to be avoided");
+
+    // Of a file with the size that it had, only the filter can say whether it changed.
+    write_file(&lib, "README.md", &same_size);
+    write_file(&worktree, "README.md", "changed\n");
+    git_in(&worktree, &["diff", "HEAD", "--numstat"]);
+    assert!(ran(), "what is to be avoided");
+    let (_, request) = sealed(&registry, id, StagingMode::All);
+    assert!(!ran(), "preflight");
+    let outcome = commit(&registry, id, &request).unwrap();
+    assert!(!ran(), "commit");
+    assert_eq!(committed_paths(&worktree, &outcome.sha), ["README.md"]);
 
     // What is not committed in there is no change of this worktree.
     let nothing = preflight(&registry, id, StagingMode::All).unwrap();
@@ -2876,6 +2889,14 @@ fn test_a_submodule_that_git_is_told_to_ignore_is_not_shipped() {
     let outcome = commit(&registry, id, &request).unwrap();
     assert_eq!(outcome.as_shown, Some(true));
     assert_eq!(committed_paths(&worktree, &outcome.sha), [".gitmodules"]);
+
+    // The word for all submodules holds where none is said for the one.
+    git_in(&worktree, &["config", "--unset", "submodule.a.lib.ignore"]);
+    assert_eq!(unstaged(), ["lib"]);
+    git_in(&worktree, &["config", "diff.ignoreSubmodules", "all"]);
+    assert_eq!(unstaged().len(), 0);
+    git_in(&worktree, &["config", "submodule.a.lib.ignore", "none"]);
+    assert_eq!(unstaged(), ["lib"]);
 }
 
 /// A git that trusts every directory goes to the share, finds nobody, and says

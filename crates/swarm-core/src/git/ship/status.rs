@@ -10,7 +10,7 @@
 //! only on Unix) is decoded lossily and then matches no file, so
 //! staging it fails rather than staging something else.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::ops::AddAssign;
@@ -339,7 +339,7 @@ impl StatusEntry {
 /// and an agent can put any repository into that folder, with a clean filter that is
 /// a program. A commit takes no more of a submodule than the commit that is checked
 /// out in it. The option overrules `ignore` in `.gitmodules`, which an agent can
-/// write too, and which overrules `diff.ignoreSubmodules`.
+/// write too, and `diff.ignoreSubmodules`: [`is_ignored_submodule`] asks for both.
 pub(super) const NOT_INTO_SUBMODULES: &str = "--ignore-submodules=dirty";
 
 /// Branch state and changed paths from one `git status --porcelain=v2
@@ -410,9 +410,9 @@ impl StatusSnapshot {
         if !self.entries.iter().any(is_changed) {
             return Ok(());
         }
-        let ignored = ignored_submodules(worktree)?;
+        let is_ignored = is_ignored_submodule(worktree)?;
         for entry in &mut self.entries {
-            if is_changed(entry) && ignored.contains(&entry.path) {
+            if is_changed(entry) && is_ignored(&entry.path) {
                 entry.worktree = b'.';
             }
         }
@@ -613,12 +613,14 @@ impl StatusSnapshot {
     }
 }
 
-/// The paths of the submodules with `ignore = all`, which the configuration says
-/// before `.gitmodules` does.
-fn ignored_submodules(worktree: &Path) -> Result<HashSet<String>, AppError> {
+/// Whether git is told to leave the submodule at a path out of what is changed. The
+/// configuration says it for one (`submodule.<name>.ignore`) before `.gitmodules`
+/// does, and `diff.ignoreSubmodules` says it for those of which neither says a thing.
+fn is_ignored_submodule(worktree: &Path) -> Result<impl Fn(&str) -> bool, AppError> {
     let told = |args: &[&str], stdin: &[u8]| -> Result<Vec<(String, String)>, AppError> {
         let ask = [&["config"], args, &["-z", "--get-regexp"]].concat();
-        let ask = [&ask[..], &[r"^submodule\..*\.(path|ignore)$"]].concat();
+        let keys = r"^(submodule\..*\.(path|ignore)|diff\.ignoresubmodules)$";
+        let ask = [&ask[..], &[keys]].concat();
         let output = cli::run_with_stdin(&reads(worktree, &ask), stdin, READ_TIMEOUT)?;
         let records = output.stdout.split(|&byte| byte == 0);
         let said = records.filter_map(|record| {
@@ -633,17 +635,20 @@ fn ignored_submodules(worktree: &Path) -> Result<HashSet<String>, AppError> {
     let modules = modules.ok().flatten().unwrap_or_default();
     let modules = told(&["--file", "-"], &modules)?;
     let config = told(&[], b"")?;
-    let is_ignored = |name: &str| {
-        let key = format!("{name}.ignore");
-        let mut said = config.iter().rev().chain(modules.iter().rev());
-        said.find(|(said, _)| *said == key)
-            .is_some_and(|(_, how)| how == "all")
+    let last = |said: &[(String, String)], key: &str| {
+        let mut said = said.iter().rev();
+        said.find_map(|(said, how)| (said == key).then(|| how == "all"))
     };
-    let paths = modules.iter().filter_map(|(key, path)| {
-        let name = key.strip_suffix(".path")?;
-        is_ignored(name).then(|| path.clone())
-    });
-    Ok(paths.collect())
+    let of_all = last(&config, "diff.ignoresubmodules").unwrap_or(false);
+    let of_one: HashMap<String, bool> = modules
+        .iter()
+        .filter_map(|(key, path)| {
+            let key = format!("{}.ignore", key.strip_suffix(".path")?);
+            let how = last(&config, &key).or_else(|| last(&modules, &key))?;
+            Some((path.clone(), how))
+        })
+        .collect();
+    Ok(move |path: &str| of_one.get(path).copied().unwrap_or(of_all))
 }
 
 fn decode(bytes: &[u8]) -> String {

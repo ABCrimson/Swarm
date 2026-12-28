@@ -416,8 +416,8 @@ the mechanics ([ADR-0009](adr/0009-ship-chain-structural-guarantees.md)). The lo
 - **Ship starts no git in a submodule but to read its `HEAD`.** An agent can put any repository into that
   folder, and `git status` there would run the programs that it names. Every comparison has
   `--ignore-submodules=dirty` (`NOT_INTO_SUBMODULES`), so a submodule counts as changed when another commit is
-  checked out in it, which is all that a commit takes, and never for its files. `ignore = all`, which that option
-  overrules, is asked for apart.
+  checked out in it, which is all that a commit takes, and never for its files. `submodule.<name>.ignore = all`
+  and `diff.ignoreSubmodules = all`, which that option overrules, are asked for apart.
 - **Deny list:** a credential-shaped name (the case-insensitive heuristic `name_deny_reason` in
   `git/ship/deny.rs`; the exact list is in api.md under `SkippedFile`); `secret` anywhere in the path but as the beginning of an ordinary word (`secretary`); a file over 5 MiB, measured on the bytes the commit would contain (the index blob in `staged` mode, via `git ls-files --stage` and `git cat-file --batch-check`; the working-tree file `all` mode is about to stage; the index blob again in the final check before `git commit`; the guard holds for what Swarm stages, before hooks run, because a pre-commit hook runs inside `git commit` and can stage a file it never measured); an untracked nested git repository, which `git add` would commit as a gitlink with no `.gitmodules`; an untracked `.claude/settings.json`; on Windows a name that opens another file, whose short name it is (`ENV~1`). Denied paths
   are returned as `skipped[]` with a Title Case reason and never committed. A deletion is not
