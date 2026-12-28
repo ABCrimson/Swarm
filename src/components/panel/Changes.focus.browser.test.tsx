@@ -352,6 +352,61 @@ describe("after a press", () => {
     });
   }
 
+  const NAMES = Array.from({ length: 24 }, (_, at) => `f${at + 1}.py`);
+  const scroller = () => page.getByRole("tabpanel").element();
+  const rowOf = (name: string) => page.getByRole("button", { name: new RegExp(`^${name}`) });
+  /** Whether a part of the tab is in the sight of its reader. */
+  const isSeen = (one: Element): boolean => {
+    const [part, view] = [one, scroller()].map((each) => each.getBoundingClientRect());
+    if (part === undefined || view === undefined) return false;
+    return part.top >= view.top && part.bottom <= view.bottom;
+  };
+  /** The agent takes this file back. */
+  const takes = async (name: string): Promise<void> => {
+    show({ changes: { list: listOf(...NAMES.filter((one) => one !== name)) } });
+    await settle();
+  };
+
+  it("moves nobody who has gone on by the wheel since", async () => {
+    show({ changes: { list: listOf(...NAMES) } });
+    await userEvent.click(rowOf("f1.py"));
+    const view = scroller();
+    view.scrollTop = view.scrollHeight;
+    await settle();
+    await takes("f1.py");
+    expect(focused()).toEqual(IN_PANEL);
+    expect(view.scrollTop).toBeGreaterThan(0);
+    expect(view.scrollTop + view.clientHeight).toBeGreaterThan(view.scrollHeight - 2);
+  });
+
+  it("brings the heading to who had the lost control before the eyes", async () => {
+    show({ changes: { list: listOf(...NAMES) } });
+    const row = rowOf("f20.py").element();
+    if (row instanceof HTMLElement) row.focus();
+    await settle();
+    expect(scroller().scrollTop).toBeGreaterThan(0);
+    await takes("f20.py");
+    expect(focused()).toBe("Whole Thread");
+    expect(isSeen(document.activeElement ?? document.body)).toBe(true);
+  });
+
+  it("brings the heading to who presses by a key what stands out of sight", async () => {
+    show({ changes: { list: listOf(...NAMES) } });
+    await armed();
+    main.element().focus();
+    // WebKit scrolls to what was focused a moment later.
+    await new Promise((done) => setTimeout(done, 300));
+    scroller().scrollTop = 0;
+    await settle();
+    // Whatever moves answers nothing for a while.
+    await armed();
+    expect(isSeen(main.element())).toBe(false);
+    await userEvent.keyboard("{Enter}");
+    await settle();
+    expect(focused()).toBe("Staging 1 File");
+    expect(isSeen(document.activeElement ?? document.body)).toBe(true);
+  });
+
   it("goes from an entry of the menu to what the ship does", async () => {
     show();
     await armed();

@@ -238,3 +238,44 @@ describe("a control that is taken away with the focus on it", () => {
     expect(lost).toEqual([]);
   });
 });
+
+describe("the guard of the tab", () => {
+  const row = () => {
+    const [one] = stopsIn(document.body).filter((each) => each.matches(".changed"));
+    if (one === undefined) throw new Error("No file");
+    return one;
+  };
+  const taken = async (rerender: ReturnType<typeof render>["rerender"]): Promise<void> => {
+    rerender(drawn(faceOf("a turn that runs")));
+    rerender(drawn(faceOf("other files")));
+    await Promise.resolve();
+  };
+
+  it("takes nothing from who went to the list of threads, whatever goes in the tab after that", async () => {
+    const { rerender, getByRole } = render(drawn(faceOf("ready to ship")));
+    row().focus();
+    const thread = getByRole("button", { name: "A Thread" });
+    thread.focus();
+    await taken(rerender);
+    expect(thread).toHaveFocus();
+  });
+
+  it("goes on in a window that somebody left, where no focus that is given is told of", async () => {
+    const { rerender } = render(drawn(faceOf("a push that was refused")));
+    row().focus();
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    window.addEventListener("focusin", (event) => event.stopImmediatePropagation(), {
+      capture: true,
+      signal,
+    });
+    // The file goes, and then the heading that had the focus after it.
+    rerender(drawn({ ...faceOf("other files"), stand: rejected(null) }));
+    await Promise.resolve();
+    expect(nameOf(document.activeElement)).toBe('h3 "Whole Thread"');
+    rerender(drawn(faceOf("a list that was never read")));
+    await Promise.resolve();
+    expect(nameOf(document.activeElement)).toBe('button "Changes"');
+    listeners.abort();
+  });
+});
