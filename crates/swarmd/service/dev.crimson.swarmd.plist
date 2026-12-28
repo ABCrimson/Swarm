@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  SWARM Orchestrator headless daemon: launchd LaunchAgent (macOS).
+  Swarm headless daemon: launchd LaunchAgent (macOS).
 
   A LaunchAgent (per user, ~/Library/LaunchAgents), not a LaunchDaemon:
   swarmd runs as you and touches your home, app data and repositories.

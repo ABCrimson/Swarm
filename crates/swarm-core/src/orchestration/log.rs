@@ -431,7 +431,7 @@ impl EventLog {
         if version > SCHEMA_VERSION {
             return Err(AppError::EventLog(format!(
                 "Event Log Schema v{version} Is Newer Than This Build Supports \
-                 (v{SCHEMA_VERSION}); Update SWARM Orchestrator."
+                 (v{SCHEMA_VERSION}); Update Swarm."
             )));
         }
         if version < 1 {

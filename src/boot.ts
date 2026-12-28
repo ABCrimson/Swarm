@@ -36,7 +36,7 @@ function showBootFailure(err: unknown): void {
   const root = document.getElementById("root");
   if (!root) return;
   const title = document.createElement("h1");
-  title.textContent = "SWARM Could Not Start";
+  title.textContent = "Swarm Could Not Start";
   const detail = document.createElement("p");
   detail.textContent = escapeForDisplay(errorMessage(err));
   const reload = document.createElement("button");

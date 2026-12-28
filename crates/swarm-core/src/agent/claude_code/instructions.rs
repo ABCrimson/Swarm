@@ -1,11 +1,11 @@
 //! The repository's own instructions for Standard and WriteEnabled
-//! workers: `<cwd>/AGENTS.md` and `<cwd>/CLAUDE.md`, read by SWARM and
+//! workers: `<cwd>/AGENTS.md` and `<cwd>/CLAUDE.md`, read by Swarm and
 //! sent to the CLI as the `initialize` request's `appendSystemPrompt`
 //! (ADR-0038, amendment of 2026-12-01).
 //!
 //! Sessions load no settings source (`--setting-sources ""`), so the CLI
 //! itself loads neither file (nor `.claude/rules` or `.claude/skills`,
-//! which stay unloaded). SWARM reads exactly the two names in the spawn's
+//! which stay unloaded). Swarm reads exactly the two names in the spawn's
 //! working directory, the worker's worktree root when it is isolated: no
 //! walk up the tree, and `@path` import lines pass through as text, so
 //! nothing else is ever opened. Restricted workers and the probe get
@@ -96,7 +96,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The first line of every append.
 pub(super) const PREAMBLE: &str = "The sections below hold this repository's own instruction \
-files (AGENTS.md, CLAUDE.md), read by SWARM from the session's working directory when the \
+files (AGENTS.md, CLAUDE.md), read by Swarm from the session's working directory when the \
 session started. Lines that start with @ are shown as written; no import is followed.\n";
 
 /// The size of one file's text before any cut.
@@ -389,7 +389,7 @@ fn push_section(sections: &mut String, file: &Included, text: &str) {
     }
     if file.cut() {
         sections.push_str(&format!(
-            "[SWARM cut {} here: kept {} of {} bytes.]\n",
+            "[Swarm cut {} here: kept {} of {} bytes.]\n",
             file.name,
             file.kept,
             original_text(file.original)

@@ -1893,7 +1893,7 @@ mod tests {
         assert_eq!(
             t.lines(),
             [
-                "Added .claude/settings.json +? -? (SWARM Configuration File)".to_owned(),
+                "Added .claude/settings.json +? -? (Swarm Configuration File)".to_owned(),
                 format!("Modified .env +? -? {why}"),
                 "Added big.bin +? -? (Larger Than 5 MB)".to_owned(),
                 format!("Added deploy.key +? -? {why}"),

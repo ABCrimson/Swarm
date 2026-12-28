@@ -5,7 +5,7 @@
 
 ## Context
 
-SWARM drives several coding-agent CLIs (Claude Code, Codex; OpenCode and Gemini are reserved) whose
+Swarm drives several coding-agent CLIs (Claude Code, Codex; OpenCode and Gemini are reserved) whose
 protocols differ: one-way NDJSON, bidirectional JSON-RPC, HTTP with server-sent events. The rest of
 the system (scheduler, event log, UI) should not care which one a worker runs.
 
@@ -41,8 +41,8 @@ if the provider never sent a receipt (status error, no cost or usage invented).
 A capability must be backed by an observed behaviour. A new provider difference becomes a new field on
 this plain data type, not a new trait method.
 
-**Session state has three owners, no mirroring.** The provider CLI owns the conversation; SWARM stores
-only an opaque `SessionKey` and the cwd. SWARM's ordered log owns history (normalised events). The
+**Session state has three owners, no mirroring.** The provider CLI owns the conversation; Swarm stores
+only an opaque `SessionKey` and the cwd. Swarm's ordered log owns history (normalised events). The
 `AgentSessionRegistry` owns the live process handle, ephemeral and rebuildable from the log plus a
 resume.
 

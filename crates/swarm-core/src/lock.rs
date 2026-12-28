@@ -28,9 +28,9 @@
 //! - `daemon.lock.json` — informational only (pid, which shell, bind
 //!   address if any, start time), overwritten after every successful
 //!   acquire. A losing contender reads it (best-effort — a missing or
-//!   unreadable info file yields "SWARM Is Already Running (Holder
+//!   unreadable info file yields "Swarm Is Already Running (Holder
 //!   Details Unavailable)" rather than a made-up pid or failing to
-//!   report at all) to build the "SWARM Is Already Running" message. Its
+//!   report at all) to build the "Swarm Is Already Running" message. Its
 //!   content can go stale between a crash and the next successful
 //!   acquire; that is expected and harmless, since it is never consulted
 //!   to decide whether the lock is held — only to describe who holds it.
@@ -70,7 +70,7 @@ pub enum LockError {
     AlreadyRunning(Option<LockInfo>),
     /// Any other I/O failure acquiring the lock (permission denied on
     /// the data dir, disk full, etc.) — distinct from contention.
-    #[error("Failed To Acquire The SWARM Instance Lock At {}: {source}", path.display())]
+    #[error("Failed To Acquire The Swarm Instance Lock At {}: {source}", path.display())]
     Io {
         /// The data directory or lock file the failing call touched.
         path: PathBuf,
@@ -80,20 +80,20 @@ pub enum LockError {
     },
 }
 
-/// "SWARM Is Already Running (<shell>, Pid <pid>)", plus where to
+/// "Swarm Is Already Running (<shell>, Pid <pid>)", plus where to
 /// connect when the holder is a daemon. Naming the shell tells the reader
 /// what to do next: close a desktop window or stop a daemon. Without a
 /// readable info file it says "Holder Details Unavailable" instead.
 fn already_running_message(info: Option<&LockInfo>) -> String {
     let Some(info) = info else {
-        return "SWARM Is Already Running (Holder Details Unavailable)".to_string();
+        return "Swarm Is Already Running (Holder Details Unavailable)".to_string();
     };
     let connect = info
         .bind
         .as_ref()
         .map_or_default(|bind| format!(" — Connect At {bind}"));
     format!(
-        "SWARM Is Already Running ({}, Pid {}){connect}",
+        "Swarm Is Already Running ({}, Pid {}){connect}",
         shell_display_name(&info.shell),
         info.pid
     )
@@ -106,7 +106,7 @@ fn already_running_message(info: Option<&LockInfo>) -> String {
 /// an empty or garbled string.
 fn shell_display_name(shell: &str) -> &str {
     match shell {
-        "swarm-desktop" => "SWARM Desktop",
+        "swarm-desktop" => "Swarm Desktop",
         other => other,
     }
 }
@@ -352,7 +352,7 @@ mod tests {
             started_at: 0,
         };
         let msg = LockError::AlreadyRunning(Some(info)).to_string();
-        assert!(msg.contains("SWARM Is Already Running"));
+        assert!(msg.contains("Swarm Is Already Running"));
         assert!(msg.contains("4242"));
         assert!(msg.contains("http://127.0.0.1:8787"));
     }
@@ -378,7 +378,7 @@ mod tests {
             started_at: 0,
         }))
         .to_string();
-        assert!(desktop_msg.contains("SWARM Desktop"));
+        assert!(desktop_msg.contains("Swarm Desktop"));
     }
 
     /// Holds the OS lock, sets the info file to `info` (`None`: no file
@@ -400,13 +400,13 @@ mod tests {
     #[test]
     fn test_missing_info_file_reports_unavailable_details_not_a_placeholder_pid() {
         let msg = contender_message(None);
-        assert_eq!(msg, "SWARM Is Already Running (Holder Details Unavailable)");
+        assert_eq!(msg, "Swarm Is Already Running (Holder Details Unavailable)");
     }
 
     #[test]
     fn test_unparseable_info_file_reports_unavailable_details_not_a_placeholder_pid() {
         let msg = contender_message(Some("{ not json"));
-        assert_eq!(msg, "SWARM Is Already Running (Holder Details Unavailable)");
+        assert_eq!(msg, "Swarm Is Already Running (Holder Details Unavailable)");
         assert!(!msg.contains("Pid 0"));
     }
 

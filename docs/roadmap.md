@@ -1,6 +1,6 @@
 # Roadmap
 
-> The next ten major releases of SWARM Orchestrator and the minor releases between them, as planned on 2026-10-13 and amended by the owner's decisions since.
+> The next ten major releases of Swarm and the minor releases between them, as planned on 2026-10-13 and amended by the owner's decisions since.
 
 ---
 

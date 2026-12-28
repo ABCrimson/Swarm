@@ -17,7 +17,7 @@ import {
  * Top bar: a button that opens the command palette and shows its shortcut,
  * a button that appears while workers wait for the user's approval and opens
  * the first of them on its chat, and the live worker count. The product name
- * is there for screen readers only; the visible SWARM wordmark lives in the
+ * is there for screen readers only; the visible Swarm wordmark lives in the
  * sidebar.
  *
  * The window keeps its native title bar (`decorations: true` in
@@ -45,7 +45,7 @@ export function TopBar(): React.ReactElement {
 
   return (
     <header className="glass-panel flex h-12 items-center justify-between gap-4 border-border border-b px-6">
-      <span className="sr-only">SWARM Orchestrator</span>
+      <span className="sr-only">Swarm</span>
       <button
         type="button"
         aria-haspopup="dialog"

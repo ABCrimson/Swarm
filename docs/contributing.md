@@ -1,6 +1,6 @@
 # Contributing
 
-> Development setup, code standards, and contribution guidelines for SWARM Orchestrator.
+> Development setup, code standards, and contribution guidelines for Swarm.
 
 The house rules (exact pins, pnpm only, no manual memoization, `parking_lot`, and the traps that waste an afternoon) live in [`AGENTS.md`](../AGENTS.md) and apply to every contributor, human or agent. This page covers setup, standards and process.
 

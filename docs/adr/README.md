@@ -1,6 +1,6 @@
 # Architecture decision records
 
-One file per decision that shaped SWARM Orchestrator. Numbers are not chronological: 0001 to 0032
+One file per decision that shaped Swarm. Numbers are not chronological: 0001 to 0032
 were extracted together and loosely grouped by area, and each later record takes the next free
 number. The **Date** line, not the number, says when a decision landed.
 [`../architecture.md`](../architecture.md) describes how the system works **now**; these records say

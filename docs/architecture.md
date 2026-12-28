@@ -1,6 +1,6 @@
 # Architecture
 
-> The current-state reference for SWARM Orchestrator: how the system is put together **at this
+> The current-state reference for Swarm: how the system is put together **at this
 > commit**. Why it is shaped this way, and what each part replaced, is in the decision records under
 > [`docs/adr/`](adr/README.md); links below point at them. Wire contracts (command arguments, event
 > payloads, `swarmd` frames) are in [api.md](api.md), the operator guide for the daemon is in
@@ -42,7 +42,7 @@
 
 ## System overview
 
-SWARM Orchestrator supervises many coding agents at once. A **worker** is a shell on a real
+Swarm supervises many coding agents at once. A **worker** is a shell on a real
 pseudo-terminal, optionally given its own git worktree, optionally driving a provider agent (Claude
 Code or Codex) over a structured protocol. Everything that happens is an **event** on one ordered
 stream backed by a SQLite log, which the UI renders, a PR body cites, and a headless daemon replays to
@@ -372,7 +372,7 @@ the mechanics ([ADR-0009](adr/0009-ship-chain-structural-guarantees.md)). The lo
   **B3**; `setMode` refetches). The base branch is `origin/HEAD`, else `init.defaultBranch`, else
   `main`, never the primary checkout's current branch.
 - **Deny list:** a credential-shaped name (the case-insensitive heuristic `name_deny_reason` in
-  `git/ship/deny.rs`; the exact list is in api.md under `SkippedFile`); `secret` anywhere in the path; a file over 5 MiB, measured on the bytes the commit would contain (the index blob in `staged` mode, via `git ls-files --stage` and `git cat-file --batch-check`; the working-tree file `all` mode is about to stage; the index blob again in the final check before `git commit`; the guard holds for what SWARM stages, before hooks run, because a pre-commit hook runs inside `git commit` and can stage a file it never measured); an untracked nested git repository, which `git add` would commit as a gitlink with no `.gitmodules`; an untracked `.claude/settings.json`. Denied paths
+  `git/ship/deny.rs`; the exact list is in api.md under `SkippedFile`); `secret` anywhere in the path; a file over 5 MiB, measured on the bytes the commit would contain (the index blob in `staged` mode, via `git ls-files --stage` and `git cat-file --batch-check`; the working-tree file `all` mode is about to stage; the index blob again in the final check before `git commit`; the guard holds for what Swarm stages, before hooks run, because a pre-commit hook runs inside `git commit` and can stage a file it never measured); an untracked nested git repository, which `git add` would commit as a gitlink with no `.gitmodules`; an untracked `.claude/settings.json`. Denied paths
   are returned as `skipped[]` with a Title Case reason and never committed. A deletion is never
   denied, so a ship can remove a tracked secret.
 - **Trailers:** `Swarm-Seq-Range: <from>..<to>` (omitted when unknown or degenerate) and the configured
@@ -611,7 +611,7 @@ session reach its `Arc<dyn AgentSession>` through the
   every further one under that id until their calls have completed; the rows say `by: "provider"` with the reason in
   `note`. Codex also announces only one of two commands that share an id. The adapter writes the other one's
   `agent_tool_call` from its question or its completion, so that each result has its call.
-- **Session state has three owners:** the provider CLI owns the conversation (SWARM keeps an opaque
+- **Session state has three owners:** the provider CLI owns the conversation (Swarm keeps an opaque
   `SessionKey` and the cwd), the event log owns normalised history, the registry owns the live process.
 - **Piped substrate** (`worker/proc.rs`, [ADR-0014](adr/0014-piped-stdio-for-json-providers.md)):
   `Stdio::piped()`, a bounded `mpsc(4096)`, `NdjsonFramer` with a 10 MiB line cap (`LineTooLong`), the last
@@ -732,7 +732,7 @@ with a `StoreError` object.
 - `lifecycle.rs`: the app's `swarm-lifecycle` plugin. Its `on_cleanup_before_exit` hook, which every exit path reaches (including `restart` on the main thread, which skips `RunEvent::Exit`), first saves each webview store file with an unsaved change, then runs `Runtime::shutdown` once (2.5 s for agent sessions and at most 1 s to end in the log what they left open, then the event drain, which waits for the writer's backlog) on a scoped helper thread through the Tokio handle captured at registration, so it is safe when `exit` runs it on a Tokio worker; then it drops the release-log guard so the teardown's own lines are flushed. See [ADR-0033](adr/0033-cleanup-hook-teardown-and-command-acl.md).
 - `quit_guard.rs`: while the worker registry is not empty, closing `main`, a user's exit
   (`RunEvent::ExitRequested` with no code) and, on macOS, Cmd+Q / the app menu's Quit are held and a native
-  dialog asks "Quit SWARM Orchestrator?" ("N Workers Will Be Stopped"). Every registered worker holds the
+  dialog asks "Quit Swarm?" ("N Workers Will Be Stopped"). Every registered worker holds the
   quit; the message counts those whose shell has not exited (idle shells included, so it never says agents are
   running) and names exited workers only when no other is left. "Quit" closes `main`, so no window freezes on
   screen while the cleanup hook blocks the main thread; `exit(0)` is the fallback with no window. "Keep

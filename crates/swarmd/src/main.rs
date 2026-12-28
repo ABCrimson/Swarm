@@ -1,4 +1,4 @@
-//! `swarmd`, the headless SWARM Orchestrator daemon.
+//! `swarmd`, the headless Swarm daemon.
 //!
 //! Runs the same [`swarm_core::runtime::Runtime`] as the desktop app
 //! (worker registry, sessions, ordered event log, agent scheduler) with no
@@ -237,7 +237,7 @@ fn resolve_data_dir(data_dir: Option<PathBuf>) -> Result<PathBuf, Fatal> {
         Some(dir) => Ok(dir),
         None => cli::default_data_dir().map_err(|error| {
             fatal(format!(
-                "Failed To Resolve The SWARM Data Directory: {error}"
+                "Failed To Resolve The Swarm Data Directory: {error}"
             ))
         }),
     }
@@ -287,13 +287,13 @@ fn prepare(args: &ServeArgs) -> Result<Startup, Fatal> {
 
     create_private_dir(&data_dir).map_err(|error| {
         fatal(format!(
-            "Failed To Create The SWARM Data Directory ({}): {error}",
+            "Failed To Create The Swarm Data Directory ({}): {error}",
             data_dir.display()
         ))
     })?;
     if let Err(error) = restrict_dir(&data_dir) {
         let message = format!(
-            "Could Not Restrict The SWARM Data Directory ({}) To Its Owner: {error}",
+            "Could Not Restrict The Swarm Data Directory ({}) To Its Owner: {error}",
             data_dir.display()
         );
         if !loopback {
@@ -386,14 +386,14 @@ async fn serve(
     // the engine's broadcast fanout instead (see `swarmd::ws`).
     let runtime = tokio::task::spawn_blocking(move || Runtime::start(config, |_| {}))
         .await
-        .map_err(|error| fatal(format!("Failed To Start The SWARM Runtime: {error}")))?
+        .map_err(|error| fatal(format!("Failed To Start The Swarm Runtime: {error}")))?
         .map_err(|error| match error {
             RuntimeStartError::Lock(error @ LockError::AlreadyRunning(_)) => Fatal {
                 message: error.to_string(),
                 status: EXIT_LOCKED,
             },
             RuntimeStartError::Lock(error) => fatal(error.to_string()),
-            error => fatal(format!("Failed To Start The SWARM Runtime: {error}")),
+            error => fatal(format!("Failed To Start The Swarm Runtime: {error}")),
         })?;
 
     let exposure = ExposurePolicy::new(args.allow_plaintext_lan);
@@ -568,7 +568,7 @@ fn announce(
 ) {
     if io::stdout().is_terminal() {
         println!(
-            "SWARM Daemon Listening On {}",
+            "Swarm Daemon Listening On {}",
             cli::connect_url(local_addr, token)
         );
     } else {
@@ -581,7 +581,7 @@ fn announce(
             let _ = write!(command, " --data-dir \"{}\"", dir.display());
         }
         println!(
-            "SWARM Daemon Listening On {} (Run `{command}` For The Connect URL)",
+            "Swarm Daemon Listening On {} (Run `{command}` For The Connect URL)",
             cli::base_url(local_addr)
         );
     }
@@ -671,7 +671,7 @@ async fn stop_runtime(state: &AppState, runtime: Runtime) {
 
     ctx.sink.emit(SwarmEvent::SystemLog(SystemLogPayload {
         level: "info".to_owned(),
-        message: "SWARM Daemon Stopped.".to_owned(),
+        message: "Swarm Daemon Stopped.".to_owned(),
         target: "swarmd".to_owned(),
         timestamp: swarm_core::clock::unix_millis(),
     }));

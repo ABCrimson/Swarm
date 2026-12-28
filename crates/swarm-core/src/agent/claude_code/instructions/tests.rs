@@ -328,7 +328,7 @@ fn a_file_exactly_at_the_cap_is_kept_whole() {
         loaded.files,
         [included("AGENTS.md", CAP_BYTES, Original::Exact(CAP_BYTES))]
     );
-    assert!(!append(&loaded).contains("[SWARM"), "no truncation marker");
+    assert!(!append(&loaded).contains("[Swarm"), "no truncation marker");
 }
 
 #[test]
@@ -347,7 +347,7 @@ fn one_byte_over_the_cap_is_cut_with_a_marker_naming_both_counts() {
     assert_eq!(
         section(&loaded, "AGENTS.md"),
         format!(
-            "{}\n[SWARM cut AGENTS.md here: kept {CAP_BYTES} of {} bytes.]\n",
+            "{}\n[Swarm cut AGENTS.md here: kept {CAP_BYTES} of {} bytes.]\n",
             "a".repeat(CAP_BYTES),
             CAP_BYTES + 1
         )
@@ -391,7 +391,7 @@ fn a_file_past_the_read_limit_reports_more_than_the_limit() {
         )]
     );
     assert!(append(&loaded).contains(&format!(
-        "[SWARM cut AGENTS.md here: kept {CAP_BYTES} of more than {READ_LIMIT_BYTES} bytes.]"
+        "[Swarm cut AGENTS.md here: kept {CAP_BYTES} of more than {READ_LIMIT_BYTES} bytes.]"
     )));
 }
 
@@ -546,7 +546,7 @@ async fn the_spawn_logs_counts_and_a_digest_never_the_text() {
     assert!(logs.contains("appended_bytes=311"), "{logs}");
     // The preamble plus this one section, hashed independently (Node's
     // `crypto.createHash("sha256")`).
-    let digest = "2c4cbd6b64d15090fee73a6b62624ecd7df340402401d50a723a3d0f21d0b642";
+    let digest = "3f08209f79d6e0dfc9c7f29b6a62f661305814d1b06da53537ee9136b79e608c";
     assert_eq!(sha256_hex(append(&counted).as_bytes()), digest);
     assert!(logs.contains(&format!("sha256={digest}")), "{logs}");
 }
@@ -595,7 +595,7 @@ fn entry(provider: &str) -> Value {
     entry
 }
 
-/// What SWARM appends for this repository equals the committed budget,
+/// What Swarm appends for this repository equals the committed budget,
 /// count for count: any change, a growth above all, fails until
 /// `instruction-budget.json` changes in the same diff.
 #[test]
@@ -629,7 +629,7 @@ fn the_claude_code_append_for_this_repository_matches_the_committed_budget() {
     );
 }
 
-/// SWARM appends nothing to Codex, which loads `AGENTS.md` itself; the
+/// Swarm appends nothing to Codex, which loads `AGENTS.md` itself; the
 /// entry records this repository's `AGENTS.md` as Codex reads it, raw
 /// bytes as checked out (`.gitattributes` keeps it LF on every OS).
 #[test]

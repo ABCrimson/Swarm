@@ -133,7 +133,7 @@ export function CommandPalette(): React.ReactElement {
       key={String(open)}
       open={open}
       onOpenChange={setOpen}
-      label="SWARM Command Palette"
+      label="Swarm Command Palette"
       description="Type A Command Or Search, Then Press Enter To Run It"
       frecency={{ enabled: true, namespace: "swarm-palette", storage: frecencyStorage }}
       className="swarm-cmdk"

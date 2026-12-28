@@ -43,7 +43,7 @@ use crate::MAIN_WINDOW;
 use crate::message_box::{Buttons, MessageBox};
 
 /// The dialog's title.
-const TITLE: &str = "Quit SWARM Orchestrator?";
+const TITLE: &str = "Quit Swarm?";
 
 /// Menu id of the guarded Quit item in the macOS app menu.
 const QUIT_ITEM: &str = "swarm-quit";

@@ -673,7 +673,7 @@ mod tests {
         );
         assert!(
             worktree.join("scratch.txt").exists(),
-            "SWARM never force-removes"
+            "Swarm never force-removes"
         );
         assert!(ctx.agent_session_registry.get(&id).is_err());
     }

@@ -886,7 +886,7 @@ pub struct AgentPermissionRequestPayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub denial_subclass: Option<String>,
     /// The provider's human-readable denial message, verbatim, for a
-    /// denial report (SWARM's own `Not Supported By The SWARM Host`
+    /// denial report (SWARM's own `Not Supported By The Swarm Host`
     /// when SWARM refused the ask), or the dialog text of a pending
     /// request. Omitted from the wire when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
