@@ -1,30 +1,39 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/hero-dark.svg" />
-    <img src=".github/readme/hero-light.svg" alt="SWARM Orchestrator" width="1200" />
+    <img src=".github/readme/hero-light.svg" alt="Swarm" width="1200" />
   </picture>
 </p>
 
-<p align="center"><b>Many coding agents. One ordered event stream.</b></p>
+<p align="center">Swarm runs Claude Code and Codex agents side by side, and keeps one record of what they do.</p>
 
 <p align="center">
-  <a href="https://github.com/ABCrimson/Swarm/actions/workflows/ci.yml"><img alt="CI status on main" src="https://img.shields.io/github/actions/workflow/status/ABCrimson/Swarm/ci.yml?branch=main&label=CI&style=flat-square&labelColor=1c2033" /></a>
-  <a href="https://github.com/ABCrimson/Swarm/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/ABCrimson/Swarm?label=release&color=c99a2e&style=flat-square&labelColor=1c2033" /></a>
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/ABCrimson/Swarm?color=c99a2e&style=flat-square&labelColor=1c2033" /></a>
-  <a href="https://abcrimson.github.io/Swarm/"><img alt="Docs site" src="https://img.shields.io/badge/docs-abcrimson.github.io%2FSwarm-c99a2e?style=flat-square&labelColor=1c2033" /></a>
+  <a href="https://github.com/ABCrimson/Swarm/actions/workflows/ci.yml"><img alt="CI status on main" src="https://img.shields.io/github/actions/workflow/status/ABCrimson/Swarm/ci.yml?branch=main&label=CI&style=flat-square&labelColor=1f2426" /></a>
+  <a href="https://github.com/ABCrimson/Swarm/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/ABCrimson/Swarm?label=release&color=61696d&style=flat-square&labelColor=1f2426" /></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/ABCrimson/Swarm?color=61696d&style=flat-square&labelColor=1f2426" /></a>
+  <a href="https://abcrimson.github.io/Swarm/"><img alt="Docs site" src="https://img.shields.io/badge/docs-abcrimson.github.io%2FSwarm-61696d?style=flat-square&labelColor=1f2426" /></a>
   <br />
-  <a href="rust-toolchain.toml"><img alt="Rust toolchain pinned in rust-toolchain.toml" src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FABCrimson%2FSwarm%2Fmain%2Frust-toolchain.toml&query=%24.toolchain.channel&label=Rust&color=7f6bd6&style=flat-square&labelColor=1c2033" /></a>
-  <a href="package.json"><img alt="Node.js pinned in package.json devEngines" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FABCrimson%2FSwarm%2Fmain%2Fpackage.json&query=%24.devEngines.runtime.version&label=Node&color=7f6bd6&style=flat-square&labelColor=1c2033" /></a>
-  <a href="package.json"><img alt="Package manager pinned in package.json" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FABCrimson%2FSwarm%2Fmain%2Fpackage.json&query=%24.packageManager&label=package%20manager&color=7f6bd6&style=flat-square&labelColor=1c2033" /></a>
-  <a href="Cargo.toml"><img alt="Tauri, exact pin in Cargo.toml (the badge shows the = operator)" src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FABCrimson%2FSwarm%2Fmain%2FCargo.toml&query=%24.workspace.dependencies.tauri.version&label=Tauri&color=7f6bd6&style=flat-square&labelColor=1c2033" /></a>
+  <a href="rust-toolchain.toml"><img alt="Rust toolchain pinned in rust-toolchain.toml" src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FABCrimson%2FSwarm%2Fmain%2Frust-toolchain.toml&query=%24.toolchain.channel&label=Rust&color=61696d&style=flat-square&labelColor=1f2426" /></a>
+  <a href="package.json"><img alt="Node.js pinned in package.json devEngines" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FABCrimson%2FSwarm%2Fmain%2Fpackage.json&query=%24.devEngines.runtime.version&label=Node&color=61696d&style=flat-square&labelColor=1f2426" /></a>
+  <a href="package.json"><img alt="Package manager pinned in package.json" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FABCrimson%2FSwarm%2Fmain%2Fpackage.json&query=%24.packageManager&label=package%20manager&color=61696d&style=flat-square&labelColor=1f2426" /></a>
+  <a href="Cargo.toml"><img alt="Tauri, exact pin in Cargo.toml (the badge shows the = operator)" src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FABCrimson%2FSwarm%2Fmain%2FCargo.toml&query=%24.workspace.dependencies.tauri.version&label=Tauri&color=61696d&style=flat-square&labelColor=1f2426" /></a>
 </p>
 
 > [!IMPORTANT]
 > **Latest release: [v0.14.1](https://github.com/ABCrimson/Swarm/releases/tag/v0.14.1) (2026-12-01)**, a security-hardening and dependency release on the Tauri 3 (alpha) stack. Its breaking changes are listed under `[0.14.1]` in [CHANGELOG.md](CHANGELOG.md). This page describes `main`; `[Unreleased]` in the changelog lists what has landed since.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/img/hero-dark.webp" />
+    <img src="site/img/hero-light.webp" alt="Threads in Swarm. At the left the list of threads: Search Index and Backfill Old Segments ask for permission, with Deny and Allow Once under them, and others are at work or finished. At the right the thread Offline Tide Tables: the steps its agent took, then Working 5 min, a second message that is Queued, and the message box." width="1108" />
+  </picture>
+</p>
+
+The picture shows [Threads](docs/threads.md), the view being built on `main`. No release has it yet, and the app does not open with it: [run it from source](#install-and-run), then press Threads in the sidebar. The work in it is invented; it is the log that Swarm's own tests run on.
+
 ## What It Is
 
-SWARM Orchestrator supervises many coding agents at once. Each worker is a shell on its own pseudo-terminal, optionally in its own git worktree and driving Claude Code or Codex over a structured protocol. Everything that happens is an event on one ordered stream backed by a SQLite log, which the UI renders, a pull request body cites, and a headless daemon replays to remote clients. It is a Tauri 3 (alpha) desktop app with a React 19 frontend, and the same Rust core also runs headless as `swarmd`.
+Swarm supervises many coding agents at once. Each worker is a shell on its own pseudo-terminal, optionally in its own git worktree and driving Claude Code or Codex over a structured protocol. Everything that happens is an event on one ordered stream backed by a SQLite log, which the UI renders, a pull request body cites, and a headless daemon replays to remote clients. It is a Tauri 3 (alpha) desktop app with a React 19 frontend, and the same Rust core also runs headless as `swarmd`.
 
 ## What Main Does Today
 
@@ -71,6 +80,7 @@ The code on `main` as of this commit.
 
 Also on `main`:
 
+- **Threads.** Each worker is one thread: what you asked, the steps it took, its open question with Deny and Allow Once, and the message box, beside a list where whoever needs you stands first ([Threads](docs/threads.md)).
 - **Claude Code sessions trust no repo configuration.** A Claude Code session loads no settings file (`--setting-sources ""`), and both provider CLIs are found only on absolute `PATH` entries ([ADR-0038](docs/adr/0038-agent-provider-trust-model.md)).
 - **A kill stops the provider session first**, then the worker's shell and worktree ([ADR-0040](docs/adr/0040-kill-stops-the-session-first.md)).
 - **A Recorder page over the event log.** It draws what every worker did as one strip of time and shows the swarm as it was at any moment of it, read-only ([The Flight Recorder](docs/recorder.md)).
@@ -109,7 +119,7 @@ flowchart TB
     RT --> GIT
 ```
 
-One Rust core, two shells. `swarm-desktop` forwards Tauri IPC calls to the core; `swarmd` serves the same 41 registry commands and the event stream over an authenticated WebSocket (the desktop app has 49: eight native commands, `NATIVE_ONLY`, need the webview or the OS), and the frontend reaches it with the `pnpm build:web` bundle. CI checks that `cargo tree -p swarm-core` and `cargo tree -p swarmd` contain no `tauri` crate. Full reference: [docs/architecture.md](docs/architecture.md).
+One Rust core, two shells. `swarm-desktop` forwards Tauri IPC calls to the core; `swarmd` serves the same registry and the event stream over an authenticated WebSocket, and the frontend reaches it with the `pnpm build:web` bundle. CI checks that `cargo tree -p swarm-core` and `cargo tree -p swarmd` contain no `tauri` crate. The registry holds 41 commands; a client of the daemon can call all but `read_file` and `write_file`, and the desktop app adds eight that need the webview or the OS (`NATIVE_ONLY`). Full reference: [docs/architecture.md](docs/architecture.md).
 
 ## Providers and Trust Tiers
 
@@ -123,7 +133,7 @@ Each worker's tier maps onto the provider's own permission settings ([ADR-0015](
 
 No tier maps to Claude Code's `bypassPermissions`, and the Codex types have no `never` or `danger-full-access` variants, so those values cannot be put on the wire.
 
-Per [ADR-0038](docs/adr/0038-agent-provider-trust-model.md), a Claude Code session loads no repo settings (`--setting-sources ""`). SWARM reads only the `permissions.deny` string entries from `<cwd>/.claude/settings.json` and appends them, in file order and up to 8 KiB of JSON, to the tier's deny list (at the first entry that does not fit, that entry and all later ones are dropped): a repo can narrow a session and nothing else. Standard and Write-Enabled sessions also receive `<cwd>/AGENTS.md` and `<cwd>/CLAUDE.md` as a system-prompt append, each cut at 32 KiB; Restricted sessions receive neither. The Bash deny patterns are a convenience fence, not the gate; the gate is the permission mode plus the human.
+Per [ADR-0038](docs/adr/0038-agent-provider-trust-model.md), a Claude Code session loads no repo settings (`--setting-sources ""`). Swarm reads only the `permissions.deny` string entries from `<cwd>/.claude/settings.json` and appends them, in file order and up to 8 KiB of JSON, to the tier's deny list (at the first entry that does not fit, that entry and all later ones are dropped): a repo can narrow a session and nothing else. Standard and Write-Enabled sessions also receive `<cwd>/AGENTS.md` and `<cwd>/CLAUDE.md` as a system-prompt append, each cut at 32 KiB; Restricted sessions receive neither. The Bash deny patterns are a convenience fence, not the gate; the gate is the permission mode plus the human.
 
 ## The Event Log Guarantee
 
@@ -146,7 +156,7 @@ Prerequisites, from `package.json`, `rust-toolchain.toml`, [docs/contributing.md
 Desktop app, from a clone:
 
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 pnpm tauri:dev      # builds the Rust core and launches the desktop app
 ```
 
@@ -163,7 +173,7 @@ target/release/swarmd --serve-ui dist-web
 > [!WARNING]
 > The token is the only authentication and the WebSocket is plain `ws://`. Do not put `--bind 0.0.0.0:PORT` on the open internet; reach a remote daemon through an SSH tunnel or a reverse proxy that terminates TLS ([daemon guide](docs/daemon.md#reaching-the-daemon-off-box)).
 
-Released binaries (desktop installers and `swarmd`) are attached to the [v0.14.1 release](https://github.com/ABCrimson/Swarm/releases/tag/v0.14.1).
+Released binaries (desktop installers and `swarmd`) are attached to the [v0.14.1 release](https://github.com/ABCrimson/Swarm/releases/tag/v0.14.1). The installers are still named SWARM Orchestrator, and they are not signed for Windows or notarized by Apple.
 
 ## Roadmap At A Glance
 
@@ -185,7 +195,7 @@ Also published at <https://abcrimson.github.io/Swarm/>.
 | [API Reference](docs/api.md) | The command, event and wire-protocol contract of the backend: 49 commands, one ordered event stream, two transports. |
 | [Architecture](docs/architecture.md) | The current-state reference: how the system is put together at this commit. |
 | [Contributing](docs/contributing.md) | Development setup, code standards, and contribution guidelines. |
-| [The `swarmd` Daemon](docs/daemon.md) | Running SWARM Orchestrator headless, as a per-user background program reachable over an authenticated WebSocket. |
+| [The `swarmd` Daemon](docs/daemon.md) | Running Swarm headless, as a per-user background program reachable over an authenticated WebSocket. |
 | [End-to-End Testing](docs/e2e.md) | Playwright coverage for the frontend shell, its hard boundary, and the documented (not yet built) path past it. |
 | [The Flight Recorder](docs/recorder.md) | What the Recorder page can and cannot know from the event log, and the traps in drawing and measuring it. |
 | [Performance Architecture](docs/performance.md) | Performance targets, budgets, and implementation details. |
