@@ -649,7 +649,6 @@ export class WsTransport implements Transport {
     }, DEFAULT_RPC_DEADLINE_MS);
 
     ws.addEventListener("open", () => {
-      this.arrived.flush();
       const lastSeq = getLastSeq();
       helloSeq = lastSeq;
       helloToken = readToken();

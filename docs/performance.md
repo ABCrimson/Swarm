@@ -57,9 +57,21 @@ A thread whose open turn holds 2,000 steps and gets 45 to 50 more a second, each
 | Slowed 4 times | The same with ten other threads working | 242 ms | 83 / 267 ms | 264 ms |
 | Slowed 4 times | No panel / Family | 115 / 128 ms | 17 / 100 and 50 / 167 ms | not pressed |
 
-Claude Code measures as Codex does (190 ms slowed). The slowed rows move with what else the machine does: with all of it taken the worst task was 327 ms. One press costs 72 to 192 ms on the slowed processor also where nothing streams and 40 steps are loaded, for the render of the row and of Why, one layout and one paint, so 100 ms is not reached there.
+Claude Code measures as Codex does (190 ms slowed). How long after its event a step stands in the page, at worst in 20 to 30 s of that stream with Why and the fold open (2026-12-28, same machine):
 
-What keeps it so, and what tests hold by counting: events reach the page once a frame (`frame-queue.test.ts`), an event is a new row and no other (`turns.test.ts`, `agent-sessions.test.ts`), only rows in sight are laid out and measured, once a frame (`places.test.ts`, `Spine.browser.test.tsx`), and no style rule looks through a whole tile ([What Was Recorded](threads.md#what-was-recorded)).
+| Processor | Codex | Claude Code |
+|-----------|-------|-------------|
+| As it is | 20 ms | 27 ms |
+| Slowed 4 times | 0.3 s | 0.2 to 0.8 s |
+| Slowed 4 times, ten other threads working | 0.3 s | 0.7 s |
+| Slowed 4 times, all of the processor taken by other work | 1.2 s | 4.6 s, and growing |
+| Slowed 7 times | not measured | 4 to 5.3 s, and growing |
+
+In the last two rows the main thread is full and the page falls behind for as long as the agent goes on that fast; tasks, frames and presses stay as they are, because the events wait. Two things stand in the way. Each render walks over the whole turn (`pairTurns`, `loggedItems`, `receiptOf`, `paged`, `FoldedSteps`), which takes about as long for one new step as for ten. And a frame gives the events a part of its time only: a quarter and 50 ms at most, or half and 100 ms at most while the oldest of them has waited for more than 250 ms (`frame-queue.ts`). With a quarter alone the page was 5.9 to 9.1 s behind on the processor slowed 7 times.
+
+The slowed rows move with what else the machine does: with all of it taken the worst task was 327 ms. One press costs 72 to 192 ms on the slowed processor also where nothing streams and 40 steps are loaded, for the render of the row and of Why, one layout and one paint, so 100 ms is not reached there.
+
+What keeps it so, and what tests hold by counting: events reach the page once a frame (`frame-queue.test.ts`), an event is a new row and no other (`turns.test.ts`, `agent-sessions.test.ts`), only the pages of steps near the window are laid out, and only rows in sight are measured, once a frame (`Spine.browser.test.tsx`, `places.test.ts`), and no style rule looks through a whole tile ([What Was Recorded](threads.md#what-was-recorded)).
 
 The command above measures this again too, without a daemon: events come through the stand-in for Tauri's IPC, and `SWARM_MEASURE=4` in place of `1` slows the processor four times.
 

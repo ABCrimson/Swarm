@@ -992,7 +992,8 @@ in `src/lib/event-payloads.ts`; `onEvent("*", …)` receives every raw envelope;
 Both transports hand `swarm://events` on through a `FrameQueue` (`src/lib/frame-queue.ts`): an event that
 comes alone goes on at once, and those of a burst go on together, once a frame. Each is a task of its own on the
 wire, and a store change outside a batch is a render of its own, so without the queue the page falls behind as
-soon as a render takes longer than the next event takes to come. Order holds: an answer to a command, a control
+soon as a render takes longer than the next event takes to come. A pass takes a part of the frame, and a larger one
+while what waits is late. Order holds: an answer to a command, a control
 frame and the end of the socket are told after every event that came before them, and a hidden page holds
 nothing back.
 

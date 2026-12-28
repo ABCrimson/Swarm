@@ -62,14 +62,33 @@ describe("FrameQueue", () => {
 
   it("hands on more in a frame that came late, so that the rest does not grow", () => {
     const { queue, got } = queueOf(2);
-    for (let item = 0; item < 40; item++) queue.push(item);
+    for (let item = 0; item < 100; item++) queue.push(item);
     clock = 100;
     vi.advanceTimersToNextFrame();
     // A quarter of 100 ms, where 8 ms would be 4 of them.
     expect(got).toHaveLength(1 + 13);
-    clock = 5000;
+    clock = 1000;
+    for (let item = 0; item < 100; item++) queue.push(item);
+    // What came first has waited for a second now: half of the time, and 100 ms at most.
     vi.advanceTimersToNextFrame();
-    expect(got).toHaveLength(14 + 25);
+    expect(got).toHaveLength(14 + 50);
+  });
+
+  it("takes half of the time for what is more than a quarter of a second late, until that is told", () => {
+    const { queue, got } = queueOf(2);
+    for (let item = 0; item < 60; item++) queue.push(item);
+    const passAt = (at: number): number => {
+      const before = got.length;
+      clock = at;
+      vi.advanceTimersToNextFrame();
+      return got.length - before;
+    };
+    expect(passAt(120)).toBe(15);
+    expect(passAt(240)).toBe(15);
+    expect(passAt(300)).toBe(15);
+    for (let item = 0; item < 60; item++) queue.push(item);
+    expect(passAt(400)).toBe(14 + 11);
+    expect(passAt(540)).toBe(18);
   });
 
   it("keeps nothing back on a hidden page, nor in a window that gets no frame", () => {

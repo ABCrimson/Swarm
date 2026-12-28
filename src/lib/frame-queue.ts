@@ -3,6 +3,10 @@ const BUDGET_MS = 8;
 /** Where frames take long more comes for each: a pass may take this part of the time since the last one, or the rest would grow. */
 const SHARE = 1 / 4;
 const MOST_MS = 50;
+/** What has waited this long is behind what the agent does, and catching up goes before the frames. */
+const LATE_MS = 250;
+const LATE_SHARE = 1 / 2;
+const LATE_MOST_MS = 100;
 /** A window that is covered or minimized may get no frame, though it does not say that it is hidden. */
 const NO_FRAME_MS = 250;
 
@@ -14,7 +18,7 @@ const NO_FRAME_MS = 250;
  */
 export class FrameQueue<T extends NonNullable<unknown>> {
   readonly #deliver: (item: T) => void;
-  readonly #waiting: T[] = [];
+  readonly #waiting: { readonly item: T; readonly at: number }[] = [];
   #frame: number | null = null;
   #timer: ReturnType<typeof setTimeout> | undefined;
   /** When the last pass began. */
@@ -25,7 +29,7 @@ export class FrameQueue<T extends NonNullable<unknown>> {
   }
 
   push(item: T): void {
-    this.#waiting.push(item);
+    this.#waiting.push({ item, at: performance.now() });
     // Nobody sees a hidden page, and it has no frames.
     if (document.visibilityState === "hidden") this.flush();
     else if (this.#frame === null) {
@@ -42,9 +46,9 @@ export class FrameQueue<T extends NonNullable<unknown>> {
 
   #handOn(until: number): void {
     do {
-      const item = this.#waiting.shift();
-      if (item === undefined) return;
-      this.#deliver(item);
+      const next = this.#waiting.shift();
+      if (next === undefined) return;
+      this.#deliver(next.item);
     } while (performance.now() < until);
   }
 
@@ -57,11 +61,13 @@ export class FrameQueue<T extends NonNullable<unknown>> {
     if (this.#frame !== null) cancelAnimationFrame(this.#frame);
     clearTimeout(this.#timer);
     this.#frame = null;
-    if (this.#waiting.length === 0) return;
+    const [oldest] = this.#waiting;
+    if (oldest === undefined) return;
     this.#ask();
     const now = performance.now();
-    const share = (now - this.#passed) * SHARE;
+    const isLate = now - oldest.at > LATE_MS;
+    const share = (now - this.#passed) * (isLate ? LATE_SHARE : SHARE);
     this.#passed = now;
-    this.#handOn(now + Math.min(MOST_MS, Math.max(BUDGET_MS, share)));
+    this.#handOn(now + Math.min(isLate ? LATE_MOST_MS : MOST_MS, Math.max(BUDGET_MS, share)));
   };
 }

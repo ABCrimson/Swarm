@@ -521,6 +521,30 @@ describe("wsTransport", () => {
       expect(received).toStrictEqual([1, 2, 3, 4, 5, 6]);
     });
 
+    it("tells all that came before it gives up a silent socket, however far the page is behind", async () => {
+      vi.useFakeTimers();
+      let clock = 0;
+      vi.spyOn(performance, "now").mockImplementation(() => clock);
+      const told: (number | string)[] = [];
+      const listening = transport.listen<{ seq: number }>(EVENT_CHANNEL, ({ seq }) => {
+        told.push(seq);
+        clock += 1000;
+      });
+      const socket = openAndReady(0);
+      await listening;
+      // A real socket fires `close` only after the closing handshake; this one stalls.
+      socket.close = () => socket.simulateClosing();
+      void transport.invoke("list_workers").catch(() => told.push("lost"));
+      await vi.waitFor(() => expect(lastRpc(socket).cmd).toBe("list_workers"));
+      const all = Array.from({ length: 5000 }, (_, index) => index + 1);
+      for (const seq of all) socket.simulateServerFrame(event(seq));
+      while (socket.readyState === FakeWebSocket.OPEN) {
+        expect(told.length).toBeLessThan(all.length);
+        await vi.advanceTimersByTimeAsync(250);
+      }
+      expect(told).toStrictEqual([...all, "lost"]);
+    });
+
     it("never delivers a control frame or a malformed frame to an event listener", async () => {
       const received: unknown[] = [];
       const listening = transport.listen("swarm://events", (e) => received.push(e));
