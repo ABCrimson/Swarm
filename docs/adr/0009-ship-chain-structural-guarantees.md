@@ -1,7 +1,7 @@
 # ADR-0009: The ship chain's guarantees are structural, not conventional
 
 - **Status:** Accepted
-- **Date:** 2026-08-14 (hardened 2026-09-23 and 2026-12-27)
+- **Date:** 2026-08-14 (hardened 2026-09-23, 2026-12-27 and 2026-12-28)
 
 ## Context
 
@@ -31,6 +31,10 @@ hold because the code cannot express the unsafe thing:
   `blockers`. `stage_and_commit` and `push` do not trust that anyone read `canShip`: each runs
   `guard_not_primary_checkout` before touching anything, so a stale preflight or a caller that skips
   preflight can never mutate the repo's primary checkout.
+- **No git runs in a worktree that left its repository.** The agent can write the worktree's `.git`, and git
+  obeys the hooks, filters and configuration of the repository it names. Preflight, commit, push and the compare
+  page reach the worktree only through `worktree_that_belongs`, which reads the files that tie it to the
+  repository it was made from (`git/belongs.rs`) and refuses when they do not.
 - **A deny list is enforced, not narrated.** A credential-shaped name (a case-insensitive heuristic over
   key, keystore and credential-file names, listed in the API reference under `SkippedFile`, or
   `secret` anywhere in the path, but not as the beginning of an ordinary word such as `secretary`), a file over 5 MiB, an untracked nested git repository (`git add`
@@ -72,7 +76,7 @@ hold because the code cannot express the unsafe thing:
   degenerate range; a co-author containing a newline is dropped, not sanitised.
 - **Ownership split.** Worktree creation, naming and removal belong to the worktree feature. Ship owns
   commit and push and is the only writer of `last_shipped_seq` and `last_shipped_commit`, set only
-  after a successful push. The two meet at one accessor, `worktree_info_for_worker`.
+  after a successful push. The two meet at one accessor, `worktree_info_for_worker`, which `worktree_that_belongs` asks.
 
 ## Consequences
 

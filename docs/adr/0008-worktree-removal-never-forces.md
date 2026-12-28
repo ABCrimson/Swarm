@@ -20,6 +20,9 @@ for a permission error partway through a delete, when git may already have remov
   refusal ("contains modified or untracked files"). Every other non-zero exit (still locked, a
   permission error, a missing path, an unrecognised message) is an error that the caller reports as
   `disposition: "failed"`. Unlock failing is `failed` directly and removal is not attempted.
+- Git is not asked at all in a worktree that no longer belongs to its repository (`git/belongs.rs`): it would
+  obey the repository that the changed `.git` names. The outcome is `preserved_astray`; the worktree, its lock
+  and its branch stay for a person to look at.
 - After a `removed` disposition, and only then, the branch is compared with the `base_commit`
   recorded at spawn. Unchanged: `git branch -d` (never `-D`) deletes it so `swarm/*` branches do not
   pile up. Diverged: it stays. This is logged, not an event, and a failure at either step never fails
