@@ -3174,7 +3174,11 @@ fn test_a_text_that_git_calls_unchanged_is_not_committed_unseen() {
             write_file(wt, "README.md", "unseen!\n");
             git_in(wt, &["add", "README.md"]);
         }),
-        ("the same size and time", |_| {}),
+        // On Linux git also looks at the time of the last change of the inode, which
+        // nobody can set, and sees the file when a second begins in between.
+        ("the same size and time", |wt| {
+            git_in(wt, &["config", "core.trustctime", "false"]);
+        }),
     ];
     let hour_ago = std::time::SystemTime::now() - Duration::from_hours(1);
     let set_time = |wt: &Path| {
@@ -3471,6 +3475,82 @@ fn test_a_seal_covers_what_the_index_alone_has() {
     }
 }
 
+/// A sparse checkout that ends is no change of the index or of the disk, and it makes
+/// a deletion of a file that has no mark.
+#[test]
+fn test_a_seal_covers_that_a_file_is_left_out() {
+    for mode in [StagingMode::All, StagingMode::Staged] {
+        let (_repo, worktree, registry, id) = sparse_fixture("sparse-ends");
+        git_in(&worktree, &["sparse-checkout", "set", "in"]);
+        git_in(&worktree, &["cherry-pick", "-n", "other"]);
+        git_in(
+            &worktree,
+            &["update-index", "--no-skip-worktree", "out/b.txt"],
+        );
+        let (_, request) = sealed(&registry, id, mode);
+        let end = ["config", "--worktree", "core.sparseCheckout", "false"];
+        git_in(&worktree, &end);
+        let refused = commit(&registry, id, &request).unwrap_err();
+        assert_eq!(refused.kind, ShipErrorKind::Changed, "{mode:?}");
+    }
+}
+
+/// A hook stands for an agent that stages something else for a file that only the
+/// index has, after the last look at it. Neither the disk nor the seal says so.
+#[test]
+fn test_what_is_staged_meanwhile_for_a_file_that_is_left_out_stops_the_commit() {
+    for change in [
+        "--cacheinfo 100644,$(git rev-parse HEAD:in/a.txt),out/b.txt",
+        "--cacheinfo 100755,$(git rev-parse :out/b.txt),out/b.txt",
+        "--force-remove out/b.txt",
+    ] {
+        let (repo, worktree, registry, id) = sparse_fixture("sparse-meanwhile");
+        git_in(&worktree, &["sparse-checkout", "set", "in"]);
+        git_in(&worktree, &["cherry-pick", "-n", "other"]);
+        write_file(&worktree, "in/a.txt", "of the agent\n");
+        let (_, request) = sealed(&registry, id, StagingMode::All);
+        install_hook(
+            &repo,
+            "post-index-change",
+            &format!(
+                "#!/bin/sh\n[ -e ../done ] && exit\n[ \"$(git show :in/a.txt)\" = 'of the agent' ] || exit\necho > ../done\ngit update-index {change}\n"
+            ),
+        );
+        let refused = commit(&registry, id, &request).unwrap_err();
+        assert!(repo.base().join("done").exists(), "the control: {change}");
+        assert_eq!(refused.kind, ShipErrorKind::Changed, "{change}");
+    }
+}
+
+/// Git takes a new file for the new name of one that is gone, also of one that is
+/// only left out. That one is no deletion.
+#[test]
+fn test_a_new_file_is_not_the_new_name_of_one_that_is_left_out() {
+    let (_repo, worktree, registry, id) = fixture("sparse-renamed", "swarm/sparse-renamed");
+    let text = "a line of some length\n".repeat(9);
+    write_file(&worktree, "in/a.txt", "a\n");
+    write_file(&worktree, "out/x.txt", &text);
+    git_in(&worktree, &["add", "-A"]);
+    git_in(&worktree, &["commit", "-qm", "two"]);
+    git_in(&worktree, &["sparse-checkout", "set", "in"]);
+    git_in(
+        &worktree,
+        &["update-index", "--no-skip-worktree", "out/x.txt"],
+    );
+    write_file(&worktree, "in/y.txt", &text);
+    git_in(&worktree, &["add", "-N", "in/y.txt"]);
+    let said = git_in(&worktree, &["status", "--porcelain=v2"]).stdout_trimmed();
+    assert!(said.contains("in/y.txt\tout/x.txt"), "the control: {said}");
+    let head = repo::head_sha(&worktree).unwrap();
+    let page = shown_by_the_page(&worktree, &head);
+    let paths: Vec<&str> = page.iter().map(|(path, _)| path.as_str()).collect();
+    assert_eq!(paths, ["in/y.txt"]);
+    let (_, request) = sealed(&registry, id, StagingMode::All);
+    let outcome = commit(&registry, id, &request).unwrap();
+    assert_eq!(outcome.as_shown, Some(true));
+    assert_eq!(committed_paths(&worktree, &outcome.sha), ["in/y.txt"]);
+}
+
 /// `git add` of a file takes what is below its name out of the index. Of what the
 /// page does not call deleted nothing is.
 #[test]
@@ -3676,6 +3756,11 @@ fn test_preflight_knows_one_place_by_two_addresses() {
         2,
         "also the one that `origin/main` has"
     );
+    // With two addresses nothing is pushed, so there is no other place.
+    let add = ["config", "--add", "remote.origin.pushurl", ssh];
+    git_in(&worktree, &add);
+    let shown = preflight(&registry, id, StagingMode::All).unwrap();
+    assert_eq!(waiting(&shown), [("feat: work", vec![])]);
 }
 
 /// The refs of `origin` tell of the place that is fetched from. When that is
@@ -3835,6 +3920,47 @@ fn test_a_merge_of_another_branch_is_told_by_its_number() {
     assert_eq!(shown.unpushed_elsewhere.withheld, []);
 }
 
+/// Whoever works in the clone writes the name of a ref and the subject of a commit.
+/// A ref can lead to a tag, and one that stands for another says nothing new.
+#[test]
+fn test_what_is_told_of_another_branch_holds_no_token_and_no_name_twice() {
+    let (repo, worktree, _bare, registry, id) = push_fixture("seal-names", "swarm/seal-names");
+    repo.git(&["checkout", "-q", "-b", "develop"]);
+    let token = "ghp_abcdefghijklmnopqrstuvwxyz0123";
+    write_file(repo.root(), ".env", "KEY=1\n");
+    repo.git(&["add", "-f", ".env"]);
+    repo.git(&["commit", "-qm", &format!("holds {token}")]);
+    repo.git(&["tag", "-a", "-m", "a tag", "tagged"]);
+    repo.git(&["push", "-q", "origin", "develop"]);
+    let set = |name: &str, to: &str| {
+        let name = format!("refs/remotes/origin/{name}");
+        repo.git(&["update-ref", &name, to]);
+    };
+    set("tagged", "refs/tags/tagged");
+    set(token, "develop");
+    let latest = "refs/remotes/origin/latest";
+    repo.git(&["symbolic-ref", latest, "refs/remotes/origin/develop"]);
+    let kind = repo.git(&["cat-file", "-t", "refs/remotes/origin/tagged"]);
+    assert_eq!(kind.stdout_trimmed(), "tag", "the control");
+    git_in(&worktree, &["merge", "-q", "-m", "take", "origin/develop"]);
+
+    let shown = preflight(&registry, id, StagingMode::All).unwrap();
+    let mut names = told(&shown);
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            ("origin/[REDACTED]", 1),
+            ("origin/develop", 1),
+            ("origin/tagged", 1)
+        ]
+    );
+    let [bad] = &shown.unpushed_elsewhere.withheld[..] else {
+        panic!("{:?}", shown.unpushed_elsewhere)
+    };
+    assert_eq!(bad.subject, "holds [REDACTED]");
+}
+
 /// The look has an end, and says when it came before the last commit.
 #[test]
 fn test_more_commits_of_another_branch_than_are_looked_through_are_told() {
@@ -3967,6 +4093,15 @@ fn test_preflight_fetches_nothing_to_look_into_a_commit() {
         .collect();
     assert_eq!(told[0], ("known", Some(1)));
     assert_eq!(told.last(), Some(&("feat: work", None)));
+
+    // Nor to look into those that another branch has.
+    git_in(&cwt, &["update-ref", "refs/remotes/origin/x", "HEAD^"]);
+    let shown = preflight(&registry, id, StagingMode::All).unwrap();
+    assert!(!mark.exists(), "`origin` was asked");
+    assert_eq!(waiting(&shown), [("known", vec![])]);
+    let there = shown.unpushed_elsewhere;
+    assert_eq!(there.branches[0].branch, "origin/x");
+    assert!(!there.all_read, "{there:?}");
 }
 
 /// Git tells a hook of each change of the index, so one stands for an agent that
@@ -4026,12 +4161,19 @@ fn test_a_refusal_leaves_the_index_as_it_was() {
             .map(|args| git_in(&worktree, args).stdout_trimmed())
         };
         let before = state();
+        let git_dir = repo::locate(&worktree).unwrap().git_dir;
+        let time = || {
+            let index = std::fs::metadata(git_dir.join("index")).unwrap();
+            index.modified().unwrap()
+        };
+        let written = time();
         install_hook(&repo, "pre-commit", "#!/bin/sh\necho no >&2\nexit 1\n");
         let refused = commit(&registry, id, &request).unwrap_err();
         assert_eq!(refused.kind, ShipErrorKind::HookFailed);
         assert_eq!(refused.output.as_deref(), Some("no"));
+        // Git opens a file that is not older than the index, whatever its size says.
+        assert_eq!(time(), written, "{mode:?}");
         assert_eq!(state(), before, "{mode:?}");
-        let git_dir = repo::locate(&worktree).unwrap().git_dir;
         assert!(!git_dir.join("index.lock").exists());
 
         // The seal is still good, and what follows is a commit like any other.
@@ -4040,6 +4182,105 @@ fn test_a_refusal_leaves_the_index_as_it_was() {
         assert_eq!(outcome.as_shown, Some(true));
         assert_eq!(skipped_paths(&outcome.skipped), [".env"]);
     }
+}
+
+/// `git add -N` of an empty file is an entry like that of `git add`, but for a mark
+/// that `git ls-files` does not tell. The one is staged and the other is not.
+#[test]
+fn test_a_refusal_leaves_a_file_announced_that_was_not_staged() {
+    let (repo, worktree, registry, id) = fixture("seal-announced", "swarm/seal-announced");
+    write_file(&worktree, "new.txt", "");
+    git_in(&worktree, &["add", "-N", "new.txt"]);
+    let state = || {
+        [&["status", "--porcelain"][..], &["ls-files", "--stage"]]
+            .map(|args| String::from_utf8_lossy_owned(git_in(&worktree, args).stdout))
+    };
+    let before = state();
+    assert_eq!(before[0], " A new.txt\n", "the control");
+    let (_, request) = sealed(&registry, id, StagingMode::All);
+    install_hook(&repo, "pre-commit", "#!/bin/sh\nexit 1\n");
+    let refused = commit(&registry, id, &request).unwrap_err();
+    assert_eq!(refused.kind, ShipErrorKind::HookFailed);
+    assert_eq!(state(), before);
+}
+
+/// A commit that had nothing to stage has nothing to take back, so the index is left
+/// as somebody else has it by then, with the marks that no listing tells.
+#[test]
+fn test_a_refusal_leaves_an_index_alone_that_the_commit_did_not_change() {
+    let (repo, worktree, registry, id) = fixture("seal-alone", "swarm/seal-alone");
+    write_file(&worktree, "README.md", "staged\n");
+    git_in(&worktree, &["add", "README.md"]);
+    let (_, request) = sealed(&registry, id, StagingMode::Staged);
+    let announce = "#!/bin/sh\n: > new.txt\ngit add -N new.txt\nexit 1\n";
+    install_hook(&repo, "pre-commit", announce);
+    let refused = commit(&registry, id, &request).unwrap_err();
+    assert_eq!(refused.kind, ShipErrorKind::HookFailed);
+    let said = String::from_utf8_lossy_owned(git_in(&worktree, &["status", "--porcelain"]).stdout);
+    assert_eq!(said, "M  README.md\n A new.txt\n");
+}
+
+/// Git can store a file larger than it is on disk, and only what is staged can be
+/// measured. The refusal takes it back, so it is not staged, and there is a way on.
+#[test]
+fn test_a_file_that_git_stores_larger_than_the_limit_is_told_so() {
+    let (_repo, worktree, registry, id) = fixture("seal-stored", "swarm/seal-stored");
+    let attributes = "*.csv working-tree-encoding=UTF-16LE\n";
+    write_file(&worktree, ".gitattributes", attributes);
+    write_file(&worktree, "README.md", "changed\n");
+    // Two bytes on the disk and three in git.
+    let text = "\u{4e2d}".repeat(2_200_000);
+    let text: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    std::fs::write(worktree.join("big.csv"), text).unwrap();
+    let staged = || git_in(&worktree, &["diff", "--cached", "--name-only"]).stdout_trimmed();
+    let (_, mut request) = sealed(&registry, id, StagingMode::All);
+    for _ in 0..2 {
+        let refused = commit(&registry, id, &request).unwrap_err();
+        assert_eq!(refused.kind, ShipErrorKind::Unknown);
+        assert_eq!(
+            refused.message,
+            "1 File Is Larger Than 5 MB As Git Stores It, So Nothing Was Committed — Move The File Listed Below Out Of The Worktree, Or Commit It By Hand, Then Read The Changes Again."
+        );
+        assert_eq!(refused.output.as_deref(), Some("big.csv"));
+        assert_eq!(staged(), "");
+    }
+
+    // For an older client it stays staged, as the message says then.
+    request.expected_seal = None;
+    let refused = commit(&registry, id, &request).unwrap_err();
+    assert!(
+        refused
+            .message
+            .starts_with("1 Skipped File Is Still Staged")
+    );
+    assert!(staged().contains("big.csv"));
+    git_in(&worktree, &["reset", "-q"]);
+
+    std::fs::rename(worktree.join("big.csv"), worktree.join("../big.csv")).unwrap();
+    let (_, request) = sealed(&registry, id, StagingMode::All);
+    let outcome = commit(&registry, id, &request).unwrap();
+    assert_eq!(outcome.as_shown, Some(true));
+}
+
+/// The removal of a credential was shown, and then somebody stages the file again.
+#[test]
+fn test_a_credential_that_is_staged_meanwhile_stops_the_commit() {
+    let (repo, worktree, registry, id) = fixture("seal-key-back", "swarm/seal-key-back");
+    track(&worktree, &[(".env", "KEY=1\n")]);
+    git_in(&worktree, &["rm", "-q", "--cached", ".env"]);
+    write_file(&worktree, ".env", "KEY=2\n");
+    write_file(&worktree, "new.txt", "new\n");
+    let (shown, request) = sealed(&registry, id, StagingMode::All);
+    assert_eq!(skipped_paths(&shown.skipped), [".env"]);
+    install_hook(
+        &repo,
+        "post-index-change",
+        "#!/bin/sh\n[ -e ../done ] && exit\ngit ls-files --error-unmatch new.txt || exit\necho > ../done\ngit add -f .env\n",
+    );
+    let refused = commit(&registry, id, &request).unwrap_err();
+    assert_eq!(refused.kind, ShipErrorKind::Changed, "{refused:?}");
+    let staged = git_in(&worktree, &["diff", "--cached", "--name-only"]);
+    assert_eq!(staged.stdout_trimmed(), ".env", "what the other staged");
 }
 
 /// An older client gives no seal, and what was staged for it stays, as it did.

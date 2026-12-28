@@ -22,7 +22,7 @@ const OVERSIZED: &str = "Larger Than 5 MB";
 
 /// The reason a path over [`MAX_STAGED_FILE_BYTES`] is skipped with:
 /// [`OVERSIZED`] as Ship says it.
-const OVERSIZED_REASON: &str = "Skipped — Larger Than 5 MB";
+pub(super) const OVERSIZED_REASON: &str = "Skipped — Larger Than 5 MB";
 
 /// The reason a path is skipped with that only opens another file: see
 /// [`opens_another_file`].

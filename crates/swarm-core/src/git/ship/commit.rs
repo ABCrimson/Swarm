@@ -1,7 +1,7 @@
 //! [`stage_and_commit`]: deny-list enforcement, staging, and the commit
 //! itself, with SWARM's trailers.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -449,8 +449,9 @@ fn stage_failure(output: &GitOutput) -> ShipError {
 }
 
 /// The refusal when denied `paths` (never empty) are still in the index
-/// right before the commit: the paths are the output as written, one per
-/// line, capped at [`crate::redact::MAX_OUTPUT_BYTES`].
+/// right before the commit, and stay there because the caller gave no seal: the
+/// paths are the output as written, one per line, capped at
+/// [`crate::redact::MAX_OUTPUT_BYTES`].
 fn still_staged(paths: &[&str]) -> ShipError {
     let lead = match paths.len() {
         1 => "1 Skipped File Is Still Staged, So Nothing Was Committed — Unstage The File Listed Below, Then Refresh Preflight.".to_owned(),
@@ -458,8 +459,25 @@ fn still_staged(paths: &[&str]) -> ShipError {
             "{count} Skipped Files Are Still Staged, So Nothing Was Committed — Unstage The Files Listed Below, Then Refresh Preflight."
         ),
     };
-    let listed = crate::redact::truncate(&paths.join("\n"), crate::redact::MAX_OUTPUT_BYTES);
-    ShipError::new(ShipErrorKind::Unknown, lead).with_output(Some(listed))
+    ShipError::new(ShipErrorKind::Unknown, lead).with_output(Some(listed(paths)))
+}
+
+/// The refusal when `paths` (never empty) are over the size limit as git stores them
+/// and not on the disk, as with a filter or another encoding, so that it shows only
+/// when they are staged. [`Undo`] takes that back, so there is nothing to unstage.
+/// To ignore such a file is no way on when git has it already.
+fn stored_too_large(paths: &[&str]) -> ShipError {
+    let lead = match paths.len() {
+        1 => "1 File Is Larger Than 5 MB As Git Stores It, So Nothing Was Committed — Move The File Listed Below Out Of The Worktree, Or Commit It By Hand, Then Read The Changes Again.".to_owned(),
+        count => format!(
+            "{count} Files Are Larger Than 5 MB As Git Stores Them, So Nothing Was Committed — Move The Files Listed Below Out Of The Worktree, Or Commit Them By Hand, Then Read The Changes Again."
+        ),
+    };
+    ShipError::new(ShipErrorKind::Unknown, lead).with_output(Some(listed(paths)))
+}
+
+fn listed(paths: &[&str]) -> String {
+    crate::redact::truncate(&paths.join("\n"), crate::redact::MAX_OUTPUT_BYTES)
 }
 
 /// Stages (per `request.mode`) and commits, with SWARM's trailers (see
@@ -541,7 +559,7 @@ pub fn stage_and_commit(
 }
 
 /// [`stage_and_commit`] in the worktree of `info`. `undo` is there from before the
-/// first change to the index, when the caller gave a seal.
+/// first change to the index, when the caller gave a seal and there is one to make.
 fn commit_in(
     info: &ShipWorktreeInfo,
     repo_locks: &RepoLocks,
@@ -635,8 +653,11 @@ fn commit_in(
 
     if let Some(seal) = &seal {
         let touched = [&denied_staged, &to_remove, &to_add].into_iter().flatten();
-        let touched = touched.map(|&path| path.to_owned()).collect();
-        *undo = Some(Undo::keep(wt, seal.head(), touched)?);
+        let touched: BTreeSet<String> = touched.map(|&path| path.to_owned()).collect();
+        // Otherwise whatever changes in the index is somebody else's.
+        if !touched.is_empty() {
+            *undo = Some(Undo::keep(wt, seal.head(), touched)?);
+        }
     }
     if !denied_staged.is_empty() {
         let output = mutate(
@@ -717,7 +738,13 @@ fn commit_in(
     )?;
     if !still_denied.is_empty() {
         let paths: Vec<&str> = still_denied.iter().map(|file| file.path.as_str()).collect();
-        return Err(still_staged(&paths));
+        let is_size = |file: &SkippedFile| file.reason == deny::OVERSIZED_REASON;
+        return Err(match &seal {
+            None => still_staged(&paths),
+            Some(_) if still_denied.iter().all(is_size) => stored_too_large(&paths),
+            // No name on the list was sealed, so somebody staged it meanwhile.
+            Some(_) => changed(),
+        });
     }
 
     on_staged(skipped.len());

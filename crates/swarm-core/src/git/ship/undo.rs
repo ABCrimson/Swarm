@@ -6,9 +6,11 @@
 //! the first change and puts it back.
 //!
 //! Somebody else can have staged a file in between. That stays: the copy gets every
-//! entry that is another one now at a path that the commit did not touch. What
-//! stays too are the objects, which `git gc` takes away when it finds that nothing
-//! names them, and what a hook has done to files.
+//! entry that is another one now at a path that the commit did not touch, but not
+//! its marks, which git takes from no list: a file that was only announced
+//! meanwhile (`git add -N`) is staged as an empty one then. What stays too are the
+//! objects, which `git gc` takes away when it finds that nothing names them, and
+//! what a hook has done to files.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -102,11 +104,9 @@ impl Undo {
         } else {
             Entries::new()
         };
-        let now = self.entries(&[])?;
-        if before == now {
-            return Ok(());
-        }
-        let of_others = self.of_others(&before, &now);
+        // The copy goes back also when the two are alike: a listing does not tell a
+        // file that `git add -N` announced from an empty one that is staged.
+        let of_others = self.of_others(&before, &self.entries(&[])?);
         if !of_others.is_empty() {
             let args = [
                 &OWN_INDEX[..],
@@ -119,9 +119,12 @@ impl Undo {
             }
         }
         if self.had_index || !of_others.is_empty() {
-            lock.replace_with(&kept)
-        } else {
-            Ok(fs::remove_file(&self.index)?)
+            return lock.replace_with(&kept);
+        }
+        match fs::remove_file(&self.index) {
+            // Nothing was staged after all.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            removed => removed.map_err(Into::into),
         }
     }
 
@@ -268,6 +271,26 @@ mod tests {
         }
         for path in ["d.txt", "e/f/h", "e/x", "e-", "a", "i"] {
             assert!(!undo.is_touched(path.as_bytes()), "{path}");
+        }
+    }
+
+    /// A worktree without an index has none after a refusal, whether or not the commit
+    /// came to make one.
+    #[test]
+    fn test_an_index_that_was_not_there_is_gone_again() {
+        let repo = TempRepo::new("undo-none");
+        let head = repo::head_sha(repo.root()).unwrap();
+        fs::write(repo.root().join("new.txt"), "new").unwrap();
+        let index = repo.root().join(".git/index");
+        fs::remove_file(&index).unwrap();
+        let undo = Undo::keep(repo.root(), &head, touched(&["new.txt"])).unwrap();
+        for is_staged in [false, true] {
+            if is_staged {
+                git_in(repo.root(), &["add", "new.txt"]);
+            }
+            assert_eq!(index.exists(), is_staged, "the control");
+            undo.put_back().unwrap();
+            assert!(!index.exists());
         }
     }
 

@@ -378,3 +378,38 @@ fn look_through(look: &mut Look<'_>, commits: &[&str]) -> Result<Vec<WithheldEls
         })
         .collect())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::git::test_support::TempRepo;
+
+    /// Both what git could not answer and a commit that its answer leaves out are told.
+    #[test]
+    fn test_a_look_that_did_not_come_to_its_end_is_not_whole() {
+        let repo = TempRepo::new("elsewhere-look");
+        let look = || Look {
+            worktree: repo.root(),
+            until: Instant::now() + SCAN_TIMEOUT,
+            whole: true,
+        };
+        let head = lines(&look().ask(&["rev-parse", "HEAD"], None).unwrap());
+        let nowhere = "1".repeat(40);
+        let mut whole = look();
+        assert_eq!(look_through(&mut whole, &[&head[0]]).unwrap(), []);
+        assert!(whole.whole);
+
+        let mut refused = look();
+        refused.ask(&["rev-list", &nowhere, "--"], None).unwrap();
+        assert!(!refused.whole);
+
+        // Git passes over what is no commit here, and that is no failure of its own.
+        let mut passed_over = look();
+        let asked = format!("{nowhere}\n");
+        let files = &seal::FILES_OF_COMMITS;
+        passed_over.ask(files, Some(asked.as_bytes())).unwrap();
+        assert!(passed_over.whole, "the control");
+        look_through(&mut passed_over, &[&nowhere]).unwrap();
+        assert!(!passed_over.whole);
+    }
+}
