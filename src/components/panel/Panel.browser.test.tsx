@@ -555,6 +555,23 @@ it("keeps the head of an open file over its lines, and brings its row back when 
   expect(isFree(find(ROW))).toBe(true);
 });
 
+it("has rows of 44 px for a finger", async () => {
+  await page.viewport(390, 844);
+  await openChanges();
+  find(ROW).click();
+  await expect.element(page.getByRole("button", { name: /^Edited 2 Times/ })).toBeVisible();
+  await choose("Files");
+  await page.getByRole("button", { name: /^fit\.py In harmonics/ }).click();
+  await frames(2);
+  const drawn = [...tile().querySelectorAll(".changed, .changed-edits > button, .touched-way")];
+  const seen = drawn.filter((one) => one.checkVisibility());
+  expect(seen.length).toBeGreaterThan(5);
+  for (const one of seen) expect(one.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+  await choose("Changes");
+  expect(box(ROW).height).toBe(44);
+  expect(box(".file-diff ~ .changed-edits, .changed-edits > button").height).toBe(44);
+});
+
 it("cuts the front of a long folder first, and leaves the name and the counts", async () => {
   await openChanges();
   const long = `${"packages/".repeat(12)}tides/fit.py`;

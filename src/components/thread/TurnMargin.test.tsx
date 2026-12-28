@@ -48,6 +48,12 @@ describe("TurnMargin", () => {
     expect(fit?.dataset).toMatchObject({ opens: "changes", path: "harmonics/fit.py" });
   });
 
+  it("spells the name of the last edit", () => {
+    draw(edit("a/\u202eyp.exe", "a\n", "b\n"));
+    expect(screen.getByRole("button", { name: /^Last Edit \\u202Eyp\.exe/ })).toBeVisible();
+    expect(document.body.textContent).not.toContain("\u202e");
+  });
+
   it("one count that is not known makes the file's count Not Counted, not smaller", () => {
     draw(
       edit("a.py", "a\n", "b\n"),
@@ -55,6 +61,7 @@ describe("TurnMargin", () => {
       edit("a.py", "a\n", "b\n"),
     );
     expect(files()).toEqual(["a.pyNot Counted"]);
+    expect(screen.getByRole("button", { name: "a.py, Not Counted" })).toBeVisible();
   });
 
   it("shows five lines from the first that changed, and leads to the rest", async () => {

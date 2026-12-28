@@ -10,7 +10,7 @@ import { ThreadTile } from "#components/thread/ThreadTile";
 import { usePanel } from "#hooks/usePanel";
 import type { FeedState } from "#lib/recorder/feed";
 import { gitShipPreflight, shipContext } from "#lib/tauri";
-import { type WorkerChanges, workerChanges } from "#lib/thread/changes";
+import { type WorkerChanges, workerChanges, workerFileDiff } from "#lib/thread/changes";
 import { bringTo } from "#lib/thread/hold";
 import { longestStep, type ShipRecord } from "#lib/thread/ship";
 import { NO_FACTS, type ThreadRow, threadsOf } from "#lib/thread/threads";
@@ -54,6 +54,7 @@ vi.mock(import("#lib/tauri"), async (original) => ({
 vi.mock(import("#lib/thread/changes"), async (original) => ({
   ...(await original()),
   workerChanges: vi.fn<typeof workerChanges>(),
+  workerFileDiff: vi.fn<typeof workerFileDiff>(),
 }));
 
 const rows = threadsOf({
@@ -138,6 +139,9 @@ beforeEach(() => {
   vi.mocked(shipContext).mockImplementation(async (worker) => makeContext(worker));
   vi.mocked(gitShipPreflight).mockReturnValue(new Promise(() => {}));
   vi.mocked(workerChanges).mockReturnValue(new Promise(() => {}));
+  vi.mocked(workerFileDiff)
+    .mockReset()
+    .mockReturnValue(new Promise(() => {}));
   useAgentSessionStore.setState({ transcripts: new Map() });
   useOwnShips.setState({ ships: new Map() });
   useThreadFacts.setState({ status: "ready", facts: new Map() });
@@ -682,6 +686,78 @@ describe("how far the thread is on its way out", () => {
     await user.click(button("nodal.py In harmonics, 5 Added") ?? document.body);
     expect(await inChanges(/^nodal\.py/)).toHaveAttribute("aria-expanded", "true");
     sought.mockRestore();
+  });
+
+  it("a file beside a turn is found under its new name", async () => {
+    const [fit, nodal, test] = TURN.files;
+    if (!(fit && nodal && test)) throw new Error("No files");
+    const renamed = { ...nodal, path: "harmonics/year.py", previousPath: nodal.path };
+    git([], { ...TURN, files: [fit, renamed, test] });
+    show(here);
+    await screen.findByRole("button", { name: /^Changes: 3 Files/ });
+    await userEvent.setup().click(button("nodal.py In harmonics, 5 Added") ?? document.body);
+    expect(await inChanges(/^year\.py/)).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("asks for no line of a file that is withheld", async () => {
+    const user = userEvent.setup();
+    const why = { withheld: "Looks Like A Credential" };
+    const files = TURN.files.map((one) => (/nodal/.test(one.path) ? { ...one, ...why } : one));
+    git([], { ...TURN, files });
+    show(here);
+    await screen.findByRole("button", { name: /^Changes: 3 Files/ });
+    await user.click(button("nodal.py In harmonics, 5 Added") ?? document.body);
+    await inChanges(/^fit\.py/);
+    expect(vi.mocked(workerFileDiff)).not.toHaveBeenCalled();
+    await user.click(await inChanges(/^fit\.py/));
+    expect(vi.mocked(workerFileDiff)).toHaveBeenCalledOnce();
+  });
+
+  it("reads again for a write of its own while Changes is in sight, and for no other", async () => {
+    git(["fit.py"], TURN);
+    working();
+    const { state } = feed;
+    if (state?.recording == null) throw new Error("No log");
+    const log = state.recording;
+    let { files } = log;
+    const shown = show(here);
+    /** `worker` writes, and the page has long enough to read. Says how often it read. */
+    const reads = async (worker: string): Promise<number> => {
+      const last = files.at(-1);
+      if (last === undefined) throw new Error("No write");
+      files = [...files, { ...last, worker, seq: last.seq + 1000 }];
+      feed.state = { ...state, recording: { ...log, files } };
+      vi.mocked(workerChanges).mockClear();
+      again(shown, { ...here });
+      await act(() => vi.advanceTimersByTimeAsync(12_000));
+      return vi.mocked(workerChanges).mock.calls.length;
+    };
+    await screen.findByRole("button", { name: /^Changes: 3 Files/ });
+    expect(await reads(here.id)).toBe(0);
+    await userEvent.setup().click(button(/^Changes: 3 Files/) ?? document.body);
+    await act(() => vi.advanceTimersByTimeAsync(12_000));
+    expect(await reads(asks.id)).toBe(0);
+    expect(await reads(here.id)).toBe(1);
+  });
+
+  it("forgets where a press led once its thread was left", async () => {
+    git(["fit.py"]);
+    held.back = true;
+    try {
+      const shown = show(here);
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Ship" }));
+      again(shown, { ...here, id: asks.id });
+      again(shown, { ...here });
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      held.back = false;
+      again(shown, { ...here });
+      const foot = await screen.findByRole("region", { name: "Ship" });
+      await act(() => vi.advanceTimersByTimeAsync(200));
+      expect(foot.contains(document.activeElement)).toBe(false);
+    } finally {
+      held.back = false;
+    }
   });
 
   it("a file in which git finds nothing any more leads to the step that wrote it", async () => {

@@ -8,7 +8,7 @@ import "@fontsource/ibm-plex-mono/400.css";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { page } from "vitest/browser";
+import { cdp, page, server } from "vitest/browser";
 import { FileDiff } from "#components/panel/FileDiff";
 import type { ChangedFile } from "#lib/thread/changes";
 
@@ -187,6 +187,25 @@ it("told apart when colour is forced", async () => {
   expect(getComputedStyle(find('[data-kind="same"]')).backgroundImage).toBe("none");
   expect(getComputedStyle(find("ins"), "::before").content).toContain("+");
   expect(getComputedStyle(find("del"), "::before").content).toContain("\u2212");
+});
+
+// Playwright's WebKit cannot be asked for forced colours.
+it.skipIf(server.browser !== "chromium")("keeps its signs where fills are dropped", async () => {
+  await cdp().send("Emulation.setEmulatedMedia", {
+    features: [{ name: "forced-colors", value: "active" }],
+  });
+  try {
+    await draw(PATCH);
+    for (const kind of ["add", "del"]) {
+      const { backgroundImage } = getComputedStyle(find(`[data-kind="${kind}"]`));
+      expect(backgroundImage).toContain("gradient");
+    }
+    const { textDecorationLine, backgroundColor } = getComputedStyle(find(".diff-word"));
+    expect(textDecorationLine).toBe("underline");
+    expect(backgroundColor).toBe("rgba(0, 0, 0, 0)");
+  } finally {
+    await cdp().send("Emulation.setEmulatedMedia", { features: [] });
+  }
 });
 
 /** The longest time between two frames while `patch` is drawn to its end. */

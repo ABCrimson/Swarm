@@ -431,6 +431,26 @@ describe("a file", () => {
     expect(document.body.innerHTML).not.toContain("\u202e");
   });
 
+  it("is spelled with why it is withheld, and where it is not compared", () => {
+    const files = [file("a.py", { withheld: "Looks Like \u202eA Key" })];
+    const notCompared = [{ path: "sub/\u202eyp", why: "A Submodule" }];
+    draw({ list: listOf(files, { notCompared }) });
+    expect(shown()).toContain("Looks Like \\u202EA Key");
+    expect(shown()).toContain("sub/\\u202Eyp");
+    expect(document.body.innerHTML).not.toContain("\u202e");
+  });
+
+  it("is in sight when it closes, wherever its lines were read", async () => {
+    render(<Live files={FILES} />);
+    const button = screen.getByRole("button", { name: /^fit\.py/ });
+    const sought = vi.spyOn(Element.prototype, "scrollIntoView");
+    await userEvent.setup().click(button);
+    expect(sought).not.toHaveBeenCalled();
+    await userEvent.setup().click(button);
+    expect(sought.mock.contexts).toEqual([button]);
+    sought.mockRestore();
+  });
+
   it("says how often it was edited, and leads to the last of those steps", async () => {
     const list = listOf([file("fit.py")]);
     const recording = recordingOf(

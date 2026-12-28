@@ -458,7 +458,7 @@ export function Changes({
   const [oneOf, setOneOf] = useState<string | null>(null);
   // Both are of the whole thread, and so is what another thread begins with.
   if (oneOf !== null && (oneOf !== thread.id || toShip || toFile !== null)) setOneOf(null);
-  const one = oneOf === thread.id ? turn : null;
+  const one = oneOf === null ? null : turn;
   const view = turn !== null && (
     <View isOne={one !== null} onOne={(isOne) => setOneOf(isOne ? thread.id : null)} />
   );

@@ -279,6 +279,18 @@ it("at 1440 px a low turn shows whole files only, and more of them when it is hi
   expect([...host.querySelectorAll(".turn-last figure")].filter(isDrawn)).toHaveLength(1);
 });
 
+it("names beside a turn the first files, as many as have room, and none half", () => {
+  drawAlone(wroteMore(11), 1440, true);
+  const edits = host.querySelector<HTMLElement>(".turn-edits");
+  if (edits === null) throw new Error("No files");
+  for (let room = 0; room <= 240; room += 12) {
+    edits.style.flex = `0 0 ${room}px`;
+    const drawn = [...edits.querySelectorAll(".turn-file")].map(isDrawn);
+    const count = Math.min(9, Math.floor(room / 24));
+    expect(drawn, `${room} px`).toEqual(drawn.map((_, at) => at < count));
+  }
+});
+
 it("draws five rows of the last edit, however long its lines are, and all of its way on", async () => {
   const long = Array.from({ length: 9 }, (_, at) => `${"word ".repeat(60)}${at}\n`).join("");
   const turn = wroteMore(1);

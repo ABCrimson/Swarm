@@ -166,6 +166,23 @@ describe("Panel", () => {
     expect(screen.getByText("Reading The Log")).toBeVisible();
   });
 
+  it("leads from a touched file to its lines, and nowhere without a worktree", async () => {
+    const user = userEvent.setup();
+    const write = { seq: 1, at: 0, worker: "a", path: "fit.py", file: "/r/w/fit.py", distinct: 1 };
+    const recording = { ...foldLog([], 0), files: [write] };
+    for (const worktreePath of ["/r/w", null]) {
+      const of = { ...thread, worktreePath };
+      const { unmount } = render(
+        <Open in={(props) => <Panel {...props} {...{ recording }} thread={of} />} />,
+      );
+      await user.click(screen.getByRole("tab", { name: "Files" }));
+      expect(await screen.findByRole("button", { name: /^fit\.py/ })).toBeVisible();
+      const way = screen.queryByRole("button", { name: "Changes Of fit.py" });
+      expect(way === null).toBe(worktreePath === null);
+      unmount();
+    }
+  });
+
   it("draws a tab once it was visited, and keeps it", async () => {
     const user = userEvent.setup();
     const { container } = render(<Open />);

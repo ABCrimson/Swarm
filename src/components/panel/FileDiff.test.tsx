@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { DiffLines, FileDiff } from "#components/panel/FileDiff";
 import { diffTexts, parsePatch } from "#lib/patch";
@@ -87,6 +88,32 @@ describe("DiffLines", () => {
   });
 });
 
+describe("a long patch", () => {
+  const drawn = (lines: readonly string[]) => {
+    const patch = `@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}\n`).join("")}`;
+    return <DiffLines hunks={parsePatch(patch)} wide={false} cut={null} />;
+  };
+
+  it("keeps the room of the lines that are not drawn yet", () => {
+    const first = renderToString(drawn(Array.from({ length: 1000 }, () => "a")));
+    expect(first.match(/class="diff-line"/g)).toHaveLength(400);
+    expect(first).toContain('style="block-size:12000px"');
+  });
+
+  it("begins a page after so many letters, also where they are few lines", () => {
+    render(drawn(Array.from({ length: 10 }, () => "a".repeat(5000))));
+    expect(document.querySelectorAll(".diff-page")).toHaveLength(2);
+  });
+
+  it("lays out a line that turns round in smaller pieces", () => {
+    render(drawn(["a".repeat(1500), "\u05d0b".repeat(750)]));
+    const pieces = [...document.querySelectorAll(".diff-line")].map(
+      (line) => line.querySelectorAll(".diff-piece").length,
+    );
+    expect(pieces).toEqual([0, 3]);
+  });
+});
+
 describe("FileDiff", () => {
   it.each([
     [
@@ -112,6 +139,13 @@ describe("FileDiff", () => {
       { binary: true, insertions: null, deletions: null },
       "Binary files a/x and b/x differ\n",
       "Binary, Not Shown",
+    ],
+    ["binary, by the patch alone", {}, "Binary files a/x and b/x differ\n", "Binary, Not Shown"],
+    [
+      "renamed from a name that turns the words round",
+      { status: "renamed", previousPath: "a/\u202eyp.exe" } as const,
+      "rename from x\n",
+      "Renamed From a/\\u202Eyp.exe",
     ],
     ["executable", {}, "old mode 100644\nnew mode 100755\n", "Made Executable"],
     ["not executable", {}, "old mode 100755\nnew mode 100644\n", "No Longer Executable"],
@@ -170,7 +204,7 @@ describe("FileDiff", () => {
   it("says so when it was cut before its first line, and calls that no empty file", () => {
     const { rerender } = draw(
       "diff --git a/x b/x\nnew file mode 100644\n",
-      { status: "added" },
+      { status: "added", insertions: 0, deletions: 0 },
       true,
     );
     expect(
@@ -178,7 +212,9 @@ describe("FileDiff", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText("New, And Empty")).toBeNull();
     const patch = "similarity index 90%\nrename from a/old.py\n";
-    rerender(<FileDiff file={file({ status: "renamed" })} {...{ patch }} truncated wide={false} />);
+    const renamed = file({ status: "renamed", previousPath: "a/old.py" });
+    rerender(<FileDiff file={renamed} {...{ patch }} truncated wide={false} />);
+    expect(screen.getByText("Renamed From a/old.py")).toBeInTheDocument();
     expect(screen.queryByText("Its Text Is The Same")).toBeNull();
   });
 

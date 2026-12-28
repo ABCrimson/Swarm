@@ -134,6 +134,13 @@ it("a path is shown relative to the worktree, and one outside of it whole", () =
   expect(rows()).toEqual(["src/a.pyEdited Once, Read Once", "D:\\else\\b.pyRead Once"]);
 });
 
+it("spells a name that would turn the words round, and one of Windows by its last part", () => {
+  draw([wrote(4, "a/\u202eyp.exe"), { ...wrote(2, "b.py"), path: "D:\\else\\b.py" }]);
+  expect(rows()).toEqual(["a/\\u202Eyp.exeEdited Once", "D:\\else\\b.pyEdited Once"]);
+  expect(screen.getByRole("button", { name: "b.py In D:\\else, Edited Once" })).toBeVisible();
+  expect(document.body.innerHTML).not.toContain("\u202e");
+});
+
 it("a path called constructor is a file", () => {
   draw([wrote(1, "constructor"), wrote(2, "__proto__")]);
   expect(rows()).toEqual(["__proto__Edited Once", "constructorEdited Once"]);

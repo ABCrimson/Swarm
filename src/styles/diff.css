@@ -222,7 +222,7 @@
       color: CanvasText;
     }
 
-    .diff-word {
+    .diff-line > :is(ins, del) > .diff-word {
       background: none;
       text-decoration: underline;
     }

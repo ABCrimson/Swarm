@@ -178,6 +178,17 @@ it("keeps the end of a long command, and all of it for one who hears it", () => 
   expect(document.querySelector(".ran-line > :last-child")?.textContent).toMatch(/table\.json$/);
 });
 
+it.each([0, 1])("cuts a long command within no letter, %i before its end", (more) => {
+  const long = `${"\u{1F30A}".repeat(60)}${"x".repeat(more)}`;
+  commands([ran(long)]);
+  const parts = [...document.querySelectorAll(".ran-line > *")].map(
+    ({ textContent }) => textContent,
+  );
+  expect(parts).toHaveLength(2);
+  for (const part of parts) expect(part.isWellFormed()).toBe(true);
+  expect(parts.join("")).toBe(long);
+});
+
 it("opens what came back, and lists no reading that is no command", async () => {
   const user = userEvent.setup();
   const other = ran("x");
