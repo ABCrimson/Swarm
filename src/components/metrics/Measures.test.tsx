@@ -47,6 +47,8 @@ describe("Measures", () => {
     const moment = screen.getByRole("slider", { name: "Moment" });
     expect(moment).toBeDisabled();
     expect(moment).toHaveAttribute("aria-valuetext", "Not Measured Yet");
+    // It begins no further on than the traces end, where it would widen the page.
+    expect(moment.style.getPropertyValue("--moment-from")).toBe("1");
   });
 
   it("does not call a machine well that it has not heard from", () => {

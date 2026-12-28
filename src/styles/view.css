@@ -336,8 +336,9 @@
       padding-block-end: 14px;
       padding-inline-start: 28px;
 
+      /* No margin: the line is as wide as the head, and would stand past its end by it. */
       > p {
-        margin-inline-start: calc(var(--axis) - 28px);
+        padding-inline-start: calc(var(--axis) - 28px);
       }
     }
 

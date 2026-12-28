@@ -262,7 +262,7 @@ export function Measures({
   const shown = held?.samples ?? samples;
   const index = held?.index ?? null;
   /** The step of the oldest sample: the slider goes no further back. */
-  const first = TRACE.width + 1 - shown.length;
+  const first = Math.min(TRACE.width, TRACE.width + 1 - shown.length);
 
   const read = (step: number, kept: boolean): void => {
     const next =
@@ -311,7 +311,7 @@ export function Measures({
             className="moment-slider"
             style={{ "--moment-from": first / TRACE.width }}
             disabled={shown.length === 0}
-            min={Math.min(first, TRACE.width)}
+            min={first}
             max={TRACE.width}
             value={index === null ? TRACE.width : first + index}
             aria-valuetext={valueText}

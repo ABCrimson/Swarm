@@ -1541,11 +1541,6 @@
 
     .view .rec[data-slim] .page-head > p {
       padding-block-end: 0;
-
-      /* Under the way back they begin where the other words do. */
-      @media (width < 760px) {
-        margin-inline-start: calc(var(--axis) - 28px);
-      }
     }
 
     /* Beside the list the title stands where a thread's does, and the brief gives some of the room for it. */
