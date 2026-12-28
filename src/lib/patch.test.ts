@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { diffTexts, type PatchHunk, parsePatch, patchFacts } from "#lib/patch";
+import { within } from "#test/quick";
 
 const rows = (hunks: readonly PatchHunk[]) =>
   hunks.map(({ lines }) => lines.map((one) => [one.kind, one.old, one.new, one.text]));
@@ -257,11 +258,11 @@ const HOSTILE: ReadonlyMap<string, string> = new Map([
 ]);
 
 describe("a hostile patch", () => {
-  it.each([...HOSTILE])("%s is read in one walk", { timeout: 2_000 }, (_, patch) => {
-    const began = performance.now();
-    parsePatch(patch);
-    patchFacts(patch);
-    expect(performance.now() - began).toBeLessThan(500);
+  it.each([...HOSTILE])("%s is read in one walk", (_, patch) => {
+    within(500, () => {
+      parsePatch(patch);
+      patchFacts(patch);
+    });
   });
 
   // The most that the server sends: 1 MiB, or 20,000 lines, cut behind a line.
@@ -282,29 +283,24 @@ describe("a hostile patch", () => {
     ["pairs of two hundred words", full(`-${"a b ".repeat(50)}\n+${"b a ".repeat(50)}\n`)],
     ["one line on each side", full(`-${"a ".repeat(PATCH / 4)}\n+${"b ".repeat(PATCH / 5)}\n`)],
     ["a hunk in every second line", full("@@ -1 +1 @@\n-a b\n")],
-  ])("%s, cut at the limit of the read, are lines in one walk", { timeout: 3_000 }, (_, patch) => {
-    const began = performance.now();
-    const lines = parsePatch(patch).flatMap((hunk) => hunk.lines);
-    patchFacts(patch);
-    expect(performance.now() - began).toBeLessThan(500);
+  ])("%s, cut at the limit of the read, are lines in one walk", (_, patch) => {
+    const hunks = within(500, () => {
+      patchFacts(patch);
+      return parsePatch(patch);
+    });
+    const lines = hunks.flatMap((hunk) => hunk.lines);
     const drawn = patch.split("\n").filter((row) => /^[-+]/.test(row));
     expect(lines).toHaveLength(drawn.length);
   });
 
-  it("long lines that differ in their last letter alone are compared once", {
-    timeout: 2_000,
-  }, () => {
+  it("long lines that differ in their last letter alone are compared once", () => {
     const rows = (end: string) =>
       Array.from({ length: 990 }, (_, at) => `${"x".repeat(1000)}${at}${end}\n`).join("");
     const [before, after] = [rows("a"), rows("b")];
-    const began = performance.now();
-    diffTexts(before, after);
-    expect(performance.now() - began).toBeLessThan(500);
+    within(500, () => diffTexts(before, after));
   });
 
-  it("two texts that never agree are compared in bounded steps", { timeout: 2_000 }, () => {
-    const began = performance.now();
-    diffTexts("a\n".repeat(LETTERS / 2), "b\na\n".repeat(LETTERS / 4));
-    expect(performance.now() - began).toBeLessThan(500);
+  it("two texts that never agree are compared in bounded steps", () => {
+    within(500, () => diffTexts("a\n".repeat(LETTERS / 2), "b\na\n".repeat(LETTERS / 4)));
   });
 });
