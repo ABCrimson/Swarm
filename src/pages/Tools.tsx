@@ -100,8 +100,7 @@ export function Tools(): React.ReactElement {
       {/* Where no tool can be written, nothing in it takes the focus: the keys scroll the page itself. */}
       <section
         className="page-body"
-        aria-label="All Tools"
-        tabIndex={hasCapability("localStores") ? undefined : 0}
+        {...(hasCapability("localStores") ? {} : { "aria-label": "All Tools", tabIndex: 0 })}
       >
         {view.mode === "build" ? (
           <ToolBuilder

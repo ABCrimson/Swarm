@@ -39,6 +39,11 @@ describe("Tools page of the browser build", () => {
 });
 
 describe("Tools page focus management", () => {
+  it("names no box around the lists where it is no stop of the Tab key", () => {
+    render(<Tools />);
+    expect(screen.queryByRole("region", { name: "All Tools" })).not.toBeInTheDocument();
+  });
+
   it("says whose tools these are, and has no way to a second draft while one is written", async () => {
     const user = userEvent.setup();
     render(<Tools />);
