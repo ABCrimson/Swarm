@@ -42,6 +42,7 @@ Swarm supervises many coding agents at once. Each worker is a shell on its own p
 The code on `main` as of this commit.
 
 - **Threads.** Each worker is one thread: what you asked, the steps it took, its open question with Deny and Allow Once, and the message box, beside a list where whoever needs you stands first ([Threads](docs/threads.md)).
+- **Seven pages beside the threads.** Swarm, the graph of who started whom, Recorder, Diagnostics, Sessions, Tools, Workspace and Settings, in a dark and a light theme.
 - **One Tauri-free core, two shells.** A Tauri 3 (alpha) desktop app and the headless `swarmd` daemon ([guide](docs/daemon.md)) both embed the same `swarm-core` library ([ADR-0001](docs/adr/0001-tauri-free-core-two-shells.md)).
 - **Two providers behind one trait pair.** Claude Code over its stream-json control protocol ([ADR-0016](docs/adr/0016-claude-code-control-protocol.md)) and Codex over `codex app-server` ([ADR-0017](docs/adr/0017-codex-app-server-protocol.md)) both implement `AgentAdapter` and `AgentSession` ([ADR-0013](docs/adr/0013-provider-adapter-trait-pair.md)).
 - **Trust tiers that fail closed.** Three tiers, `restricted`, `standard` and `write_enabled`; absent means `standard`, and any other token is refused ([the tier table](#providers-and-trust-tiers), [ADR-0015](docs/adr/0015-trust-tiers-closed-vocabulary.md)).

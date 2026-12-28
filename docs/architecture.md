@@ -1069,7 +1069,7 @@ Three tiers ([ADR-0027](adr/0027-three-tier-frontend-state.md)), and beside them
 | --- | --- | --- |
 | Domain (Zustand 5, immer, `subscribeWithSelector`) | `src/store/` | `workers`, `sessions`, `agent-sessions`, `worker-agents`, `provenance`, `system`, `ai` (webview queue and accounting), `message-history`, `custom-tools`, `logs` |
 | Ephemeral UI (Jotai) | `store/ui.ts` | selection, current page, panels, `causalityInspectorAtom`, `reducedMotionAtom` (starts from the OS setting and follows it), perf overlay |
-| Persisted preferences (Jotai `atomWithSettings`) | `store/ui.ts` and `store/places.ts` over `store/persisted.ts` | theme, pane sizes, app settings, keybindings, selected model, which frame is open, open threads and how their list is drawn; `swarm-settings.json`, or the browser's own storage outside the desktop shell, validated per key |
+| Persisted preferences (Jotai `atomWithSettings`) | `store/ui.ts`, `store/color-theme.ts` and `store/places.ts` over `store/persisted.ts` | theme, pane sizes, app settings, keybindings, selected model, which frame is open, open threads and how their list is drawn; `swarm-settings.json`, or the browser's own storage outside the desktop shell, validated per key |
 | The threads' own (Zustand 5) | `src/store/`, loaded with the threads | `thread-facts` (title, pin, settled, snoozed, seen: the server's `thread_facts`, read when the threads open or the window is shown again, and written act by act), `answers` (one answer for each request, whichever surface gives it), `starts` (threads that are being started), `heard-turns`, `notices` |
 | What is typed (Zustand 5) | `store/compose.ts` over `lib/page-store.ts` | the draft of each message box and the queue of each thread: the browser's own storage in both builds, never the server; one window sends a queue, the one that it names |
 
@@ -1088,7 +1088,8 @@ In the threads a page is a place (`Place` in `src/store/places.ts`), like a thre
 stands beside the list, is kept with the rest of what is open, and Back leads out of it. `FullView` renders
 the seven of them (`swarm`, `recorder`, `diagnostics`, `sessions`, `tools`, `workspace`, `settings`), each a
 lazy chunk, in an `<Activity>` once visited, and behind an error boundary of its own.
-A page asks `useViewDoors` for the ways out; it gets null in the classic view, which has its own.
+A page asks `useViewDoors` for the ways out; it gets null in the classic view, which has its own. Diagnostics
+is made of the two parts that the classic view shows on Metrics and on Logs (`Measures`, `LogViewer`).
 
 The classic view keeps its `PageHost` until it is taken away, so a page that was visited in both is mounted
 twice, one of them hidden. An id in a page must therefore come from `useId`, and what both copies are to share
@@ -1127,6 +1128,9 @@ whose endpoint is gone without deleting them.
   `events_since` with `limit: 1`) up to 50 hops, and says "Cause Event Not Available (Ephemeral Or
   Pruned)" instead of presenting a cold trail as a root. The graph's Delete and zoom shortcuts are off
   while it is open.
+- `src/lib/graph-ways.ts` gives every line a way of its own: a place at both its cards, a turn in the gap between
+  two ranks, and a lane beside the cards it passes. That holds for ranks as ELK sets them; among cards that a
+  person has moved into a gap a line may pass under one.
 - On the Swarm page the lines have two sources. The provenance store knows what this window heard. A thread
   whose start it did not hear gets a line from the log's own record of who started it (`parent` of its row,
   `recordedStarts` in `WorkerGraph.tsx`), with `lastSeq` 0: no event that the window holds stands
@@ -1176,8 +1180,8 @@ whose endpoint is gone without deleting them.
 
 `ParticleBackground` (via `useWebGPU`) renders only when WebGPU exists, `particlesEnabled` is on and
 reduced motion is off; otherwise it draws the plain background colour. `lib/webgpu.ts` initialises the
-device with reason-specific failures and recovers a lost device. Why it cannot start is one line on the
-Logs page and one toast in the classic view, which leaves with the canvas: the threads have no such
+device with reason-specific failures and recovers a lost device. Why it cannot start is one line in the
+log and one toast in the classic view, which leaves with the canvas: the threads have no such
 background, so opening them takes the toast away. `lib/particles.ts` is a WGSL compute
 shader (workgroup size 64; PCG respawn, damping, one gravity well per running worker, parameters from
 live metrics) feeding an instanced additive billboard render; `lib/postprocess.ts` runs bloom
@@ -1206,8 +1210,8 @@ See [SECURITY.md](../SECURITY.md) for the reporting policy.
 True at this commit and deliberately not hidden:
 
 - Nothing counts provider requests, so `system_metrics` reports no request rate.
-- The provenance graph is session-scoped (never hydrated from the log; the Recorder is the view that reads
-  history) and a relayout overwrites manual
+- The provenance store is session-scoped: it is never hydrated from the log. The Swarm page adds who started
+  whom from the log and nothing else of it; the Recorder is the view that reads history. A relayout overwrites manual
   node drags.
 - Killing a worker signals only its shell; a detached process can keep a worktree busy
   (`disposition: "failed"`). Only the configured default repo is pruned at startup.

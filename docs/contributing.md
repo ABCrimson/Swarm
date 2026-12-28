@@ -147,11 +147,11 @@ import { Button } from "@/components/ui/Button";
 - Jotai atoms for UI state; settings that persist use `atomWithSettings` (`#store/persisted`)
 - Dates and durations go through `#lib/time` (Temporal plus `Intl`); `src/boot.ts` installs the Temporal polyfill where the webview has none
 
-**Color system:** OKLCH only. Never use `rgb()`, `hsl()`, `hex`, or named colors. Raw `oklch(…)` values belong in `src/styles/tokens.css`; components take a token as a utility (`bg-surface-1`), with the `/N` alpha modifier (`bg-plasma/15`), as `var(--color-…)` or through relative color syntax.
+**Color system:** OKLCH only. Never use `rgb()`, `hsl()`, `hex`, or named colors. Raw `oklch(…)` values belong in `src/styles/tokens.css`; components take a token as a utility (`bg-surface-1`), with the `/N` alpha modifier (`bg-amber/15`), as `var(--color-…)` or through relative color syntax.
 
 ```css
 /* Correct */
-color: var(--color-plasma);
+color: var(--color-fg-bright);
 background: oklch(from var(--color-surface-1) l c h / 0.8);
 
 /* Incorrect */
@@ -465,7 +465,7 @@ Tests are **colocated**: `X.test.ts(x)` sits next to the `X.ts(x)` it covers, an
 | `src/components/**/*.test.{ts,tsx}` | UI primitives, the graph and causality surfaces, layout, logs, the lines of Diagnostics, sessions, and the agent/ship surfaces |
 | `src/hooks/*.test.tsx` | `useWorker`, `useElkLayout`, `useTerminal`, `useWebGPU`, `useSettingsBridge`, `useShip`, and the event-stream hooks |
 | `src/lib/*.test.{ts,tsx}` | `anthropic`, `context-menu`, `event-bus`, `export`, `keybindings`, `lineage`, `models`, `settings-sync`, `time`, the `tools*` suites, `transport` (the `wsTransport` client), `webgpu`, `worker-spawn`, ... |
-| `src/pages/*.test.tsx` | The pages with their own control surface (`Sessions`, `Settings`, `Tools`, `Workers`) |
+| `src/pages/*.test.tsx` | The pages with their own control surface (`Diagnostics`, `Recorder`, `Sessions`, `Settings`, `Swarm`, `Tools`, `Workers`) |
 | `src/store/*.test.ts` | The Zustand stores and persisted settings |
 
 Tauri IPC is mocked globally in `src/test/setup.ts`: `vi.mock` stubs `@tauri-apps/api/core` (`invoke`, `isTauri`) and `@tauri-apps/api/event` (`listen`), plus the `dialog`, `fs` and `opener` plugins, `#lib/lazy-store` (its three handles as empty stores; `src/lib/lazy-store.test.ts` tests the real module) and `sonner`, each with only the members production code imports (for `fs`: `readDir`, `readTextFile`, `stat`, `writeTextFile`); a test that needs another member mocks it itself. Individual tests override the default rejected/no-op behavior with `vi.mocked(invoke).mockResolvedValueOnce(...)` as needed. `src/test/top-layer-shim.ts` fills the jsdom gaps (dialogs, popovers, `ResizeObserver`, `scrollIntoView`); the suites that need it import it.

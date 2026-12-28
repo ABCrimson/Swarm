@@ -212,7 +212,7 @@ After those drags and a garbage collection the JavaScript heap holds 13 MB with 
 50,000 (Chromium).
 
 - **WebKit's long frames are paint, not script.** Layout takes about 1 ms a frame. When text changes, WebKit
-  without a GPU also redoes the `backdrop-filter` of the app shell's `glass-panel` surfaces. Nine plain lines
+  without a GPU also redoes the `backdrop-filter` of the classic view's `glass-panel` surfaces. Nine plain lines
   of changing text in the same shell, with the Recorder removed, had a p99 of 59 to 152 ms on the busy machine,
   and 36 to 49 ms without the filter; the Recorder without the filter had 52 to 98 ms, the rest being its own
   text. How much of this a WKWebView or WebKitGTK window with a GPU shows is not measured.
