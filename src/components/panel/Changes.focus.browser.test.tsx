@@ -51,7 +51,8 @@ let state: Over;
 function Rail(): React.ReactElement {
   const ref = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
-    if (document.activeElement === document.body) ref.current?.focus();
+    // As the rail does: WebKit scrolls to what has the focus by then, also to who took it from here since.
+    if (document.activeElement === document.body) ref.current?.focus({ preventScroll: true });
   });
   return (
     <nav className="rail">
@@ -373,6 +374,8 @@ describe("after a press", () => {
     show({ changes: { list: listOf(...NAMES) } });
     const row = rowOf("f1.py").element();
     await userEvent.click(row);
+    // A press by the mouse gives a button no focus in WebKit.
+    if (row instanceof HTMLElement) row.focus();
     await revealed();
     const view = scroller();
     view.scrollTop = view.scrollHeight;
