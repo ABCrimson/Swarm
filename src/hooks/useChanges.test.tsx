@@ -4,6 +4,7 @@ import { useChanges } from "#hooks/useChanges";
 import { ShipCommandError } from "#lib/tauri";
 import type { ChangedFile, WorkerChanges } from "#lib/thread/changes";
 import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
+import { useLink } from "#store/link";
 import type { ShipPreflight, StagingMode } from "#store/types";
 
 const waiting = new Map<string, PromiseWithResolvers<never>[]>();
@@ -135,7 +136,12 @@ const read = async (seal: string, paths: readonly string[], over: Partial<Live> 
   return hook;
 };
 
+const leave = () => act(async () => void window.dispatchEvent(new Event("blur")));
+const comeBack = () => act(async () => void window.dispatchEvent(new Event("focus")));
+const link = (up: boolean) => act(async () => useLink.setState({ up }));
+
 beforeEach(() => {
+  useLink.setState({ up: true });
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   waiting.clear();
   order.length = 0;
@@ -264,6 +270,54 @@ describe("is current", () => {
     expect(result.current.isCurrent).toBe(true);
     be({ begun: "t1" });
     expect(result.current.isCurrent).toBe(false);
+    expect(order).toEqual(["preflight"]);
+    await answer("preflight", sealed("s2"));
+    expect(result.current.isCurrent).toBe(true);
+  });
+
+  it.each([
+    ["the window is left", leave, comeBack],
+    ["the server is away", () => link(false), () => link(true)],
+  ])("not from when %s, until what is read after it is there", async (_, go, back) => {
+    const { result } = await read("s1", []);
+    act(() => void result.current.read());
+    expect(result.current.isCurrent).toBe(true);
+    await go();
+    expect(result.current.isCurrent).toBe(false);
+    // It was asked before, and may say what stood there before.
+    await answer("preflight", sealed("s2"));
+    await answer("changes", listOf());
+    expect(result.current.isCurrent).toBe(false);
+    act(() => void result.current.read());
+    await answer("preflight", sealed("s3"));
+    await answer("changes", listOf());
+    expect(result.current.isCurrent).toBe(false);
+    order.length = 0;
+    // However soon that is.
+    await back();
+    expect(order).toEqual(["preflight"]);
+    expect(result.current.isCurrent).toBe(false);
+    await answer("preflight", sealed("s4"));
+    expect(result.current.isCurrent).toBe(true);
+  });
+
+  it("not by what was asked before the window was left and came after it was back", async () => {
+    const { result } = await read("s1", []);
+    act(() => void result.current.read());
+    await leave();
+    await comeBack();
+    await answer("preflight", sealed("s2"));
+    expect(result.current.isCurrent).toBe(false);
+    await answer("changes", listOf());
+    await answer("preflight", sealed("s3"));
+    expect(result.current.isCurrent).toBe(true);
+  });
+
+  it("not in a window that nobody has come to yet", async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    const { result } = await read("s1", []);
+    expect(result.current.isCurrent).toBe(false);
+    await comeBack();
     expect(order).toEqual(["preflight"]);
     await answer("preflight", sealed("s2"));
     expect(result.current.isCurrent).toBe(true);
@@ -486,21 +540,15 @@ it("reads nothing by itself while the tab is away or no turn runs", async () => 
   expect(order).toEqual([]);
 });
 
-it("reads again for a window that comes back, when the last reading is older than 10 s", async () => {
+it("reads nothing for a window that was not left, nor for a thread that is not shown any more", async () => {
   const { unmount } = await read("s1", []);
-  const focus = () => act(async () => window.dispatchEvent(new Event("focus")));
-  await pass(9000);
-  await focus();
-  expect(order).toEqual([]);
-  await pass(1100);
-  await focus();
-  expect(order).toEqual(["preflight"]);
-  await answer("preflight", sealed("s2"));
-  await answer("changes", listOf());
-  unmount();
   await pass(60_000);
-  await focus();
-  expect(order).toHaveLength(2);
+  await comeBack();
+  expect(order).toEqual([]);
+  unmount();
+  await leave();
+  await comeBack();
+  expect(order).toEqual([]);
 });
 
 it("does not read a thread without a worktree twice", async () => {
@@ -515,7 +563,8 @@ it("does not read a thread without a worktree twice", async () => {
   ]);
   be({ turn: null, ship: "failed x", wrote: 4 });
   await pass(60_000);
-  await act(async () => window.dispatchEvent(new Event("focus")));
+  await leave();
+  await comeBack();
   expect(order).toEqual(["changes"]);
   // Its worktree may only be known later.
   be({}, thread());

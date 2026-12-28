@@ -1252,6 +1252,18 @@ const BUSY = {
   question: "It Can Be Shipped Once You Have Answered",
 };
 
+/** Why nothing is read while the window or the server is away. */
+function Unwatched(): React.ReactElement {
+  const isUp = useLink(({ up }) => up);
+  return (
+    <p className="ship-lead">
+      {isUp
+        ? "What Stands There Now Is Read Once You Come Back To This Window."
+        : "What Stands There Now Is Read Once The Server Is Back."}
+    </p>
+  );
+}
+
 const UNREADABLE = "What Would Be Sent Could Not Be Read. Read It Again.";
 
 /** Why a log that does not say whether a ship runs holds the next one, and the button that leads on. */
@@ -1430,7 +1442,10 @@ type Face =
   | { readonly is: "running"; readonly head: string; readonly steps: readonly Step[] }
   | { readonly is: "awaiting"; readonly head: string; readonly ship: ShipRecord | null }
   | { readonly is: "shipped"; readonly head: string; readonly ship: ShipRecord }
-  | { readonly is: "busy" | "reading" | "unread" | "nothing" | "ready"; readonly head: string }
+  | {
+      readonly is: "busy" | "reading" | "unread" | "unwatched" | "nothing" | "ready";
+      readonly head: string;
+    }
   | null;
 
 /** The first that fits. `left` is what the last ship left. */
@@ -1470,6 +1485,7 @@ function faceOf(
   if (left.kind === "out" && (isUnread || (hasNone && !changes.isCurrent))) {
     if (changes.reading) return { is: "reading", head };
     if (isUnread || preflightError !== null) return { is: "unread", head };
+    return { is: "unwatched", head };
   }
   return { is: hasNone ? "nothing" : "ready", head: headingOf(preflight, changes, lack) };
 }
@@ -1607,6 +1623,7 @@ export function ShipFoot({
       {face.is === "shipped" && <Shipped ship={face.ship} {...{ kept, ...told }} />}
       {face.is === "busy" && <p className="ship-lead">{BUSY[busy ?? "turn"]}</p>}
       {face.is === "reading" && <p className="ship-lead">{READING}</p>}
+      {face.is === "unwatched" && <Unwatched />}
       {face.is === "unread" && (
         <>
           <p className="ship-lead">{UNREADABLE}</p>

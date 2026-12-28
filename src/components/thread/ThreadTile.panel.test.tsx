@@ -484,7 +484,8 @@ describe("how far the thread is on its way out", () => {
     expect(await banner().findByText("Shipped")).toBeVisible();
     expect(button("Ship")).toBeNull();
     git(["fit.py"]);
-    await act(() => vi.advanceTimersByTimeAsync(11_000));
+    act(() => void window.dispatchEvent(new Event("blur")));
+    expect(banner().queryByText("Shipped")).toBeNull();
     act(() => void window.dispatchEvent(new Event("focus")));
     expect(await screen.findByRole("button", { name: "Ship" })).toBeVisible();
     expect(banner().queryByText("Shipped")).toBeNull();

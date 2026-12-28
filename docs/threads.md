@@ -563,7 +563,10 @@ which lists what it ran and how that ended; and Family, which tells who started 
   same functions, so neither offers what the other holds.
 - **"Shipped" is said only while git can prove it** (`stillTrue`): the pushed commit is the newest, no commit waits, no
   file stands there otherwise than in it, and the reading that says so began after the last turn (`isCurrent`). It is so
-  by either mode and after a reload. A file that is left out of every commit counts as well, because no seal covers it
+  by either mode and after a reload. Whoever leaves the window may go to an editor, and what a thread does while the
+  server is away is not heard: either ends the word at once, and all is read again when both are back (`useWatch`). What
+  another program writes while the window stays in front is told by nothing, and is read with the next turn, the next
+  ship or the next return. A file that is left out of every commit counts as well, because no seal covers it
   and nobody can say whether it changed since the ship. While more stands there, or while that cannot be told, the commit,
   its branch and its page stay readable under "What Went Out", until the next press or the next commit.
 - **`anchor(--dock top, 100%)` errs to the small side on purpose.** WebKit lays the panel out without the anchor first.

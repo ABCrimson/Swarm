@@ -25,6 +25,7 @@ import { toShipError } from "#lib/ship-error";
 import { gitShipPreflight } from "#lib/tauri";
 import { type WorkerChanges, workerChanges, workerFileDiff } from "#lib/thread/changes";
 import type { ThreadRow } from "#lib/thread/threads";
+import { useLink } from "#store/link";
 import type { ShipError, ShipPreflight, StagingMode } from "#store/types";
 
 /** One open file: its patch, and the seal under which its reading began. */
@@ -42,8 +43,9 @@ export interface Changes {
   readonly preflight: ShipPreflight | null;
   readonly preflightError: ShipError | null;
   /**
-   * Whether `preflight` says what stands there now, as far as anybody here can tell: its reading began
-   * after the last turn, none has begun since, and it did not fail.
+   * Whether `preflight` says what stands there now, as far as anybody here can tell: its reading did not
+   * fail and began after the last turn, and since then none has begun, nobody left the window, and the
+   * server was there. Whoever goes to an editor changes files that nothing tells of.
    */
   readonly isCurrent: boolean;
   readonly mode: StagingMode;
@@ -64,8 +66,6 @@ const NO_WORKTREE = "This Thread Has No Worktree Of Its Own, So There Is Nothing
 /** How long nobody must have written before what a running turn changed is read, and how often at most. */
 const SETTLED_MS = 2000;
 const OFTEN_MS = 5000;
-/** How old a reading is that a window which comes back takes again. */
-const OLD_MS = 10_000;
 
 type State = Pick<
   Changes,
@@ -82,8 +82,8 @@ type State = Pick<
   readonly thread: string;
   /** What the list was read for ({@link purposeOf}). */
   readonly purpose: string | null;
-  /** The turn after which the preflight was read; null when one ran, or before it was read. */
-  readonly after: { readonly turn: string | null } | null;
+  /** The turn after which the preflight was read, and in which watch; null when a turn ran, outside of a watch, or before it was read. */
+  readonly after: { readonly turn: string | null; readonly watch: number } | null;
   /** The newest reading, and the newest question for each open file: an older answer is dropped. */
   readonly newest: number;
   readonly asked: ReadonlyMap<string, number>;
@@ -224,6 +224,7 @@ interface Now {
   readonly ship: string;
   readonly turn: string | null;
   readonly begun: string | null;
+  readonly watch: number | null;
   readonly wrote: number | null;
   readonly open: ReadonlyMap<string, OpenFile>;
   /** Whether the thread has a worktree of its own, from which something may be shipped. */
@@ -239,11 +240,10 @@ interface Reader {
   /** Another thread is shown now: nobody sees what this one would still ask for. */
   isLeft: boolean;
   /** What the last reading was asked for; null before the first one. */
-  asked: (Pick<Now, "hasPlace" | "turn" | "begun"> & { readonly purpose: string }) | null;
+  asked: (Pick<Now, "hasPlace" | "turn" | "begun" | "watch"> & { readonly purpose: string }) | null;
   running: Promise<void> | null;
   again: boolean;
   began: number;
-  ended: number;
   /** The newest write that the last reading may have seen, and when the first one after it was heard. */
   wrote: number | null;
   since: number | null;
@@ -321,7 +321,7 @@ async function askPatch(
 
 async function readOnce(reader: Reader, inTurn: Queue): Promise<void> {
   const { thread, tell } = reader;
-  const { mode, ship, turn, begun, wrote, hasPlace } = reader.now;
+  const { mode, ship, turn, begun, watch, wrote, hasPlace } = reader.now;
   const ticket = nextTicket();
   reader.began = performance.now();
   reader.wrote = wrote;
@@ -334,7 +334,7 @@ async function readOnce(reader: Reader, inTurn: Queue): Promise<void> {
     const preflight = "value" in answer ? answer.value : null;
     const error = "thrown" in answer ? toShipError(answer.thrown) : null;
     seal = preflight?.seal ?? null;
-    const after = turn === null ? { turn: begun } : null;
+    const after = turn === null && watch !== null ? { turn: begun, watch } : null;
     tell({ do: "preflight", ticket, mode, after, preflight, error });
   }
   const answer = await outcomeOf(workerChanges(thread));
@@ -346,7 +346,6 @@ async function readOnce(reader: Reader, inTurn: Queue): Promise<void> {
     const open = list === null ? [] : [...stillOpen(reader.now.open, list).keys()];
     await Promise.all(open.map((path) => readPatch(reader, path, seal, inTurn)));
   }
-  reader.ended = performance.now();
   tell({ do: "end", ticket });
 }
 
@@ -376,7 +375,6 @@ function readerOf(thread: string, now: Now, send: (said: Said) => void): Reader 
     running: null,
     again: false,
     began: Number.NEGATIVE_INFINITY,
-    ended: Number.NEGATIVE_INFINITY,
     wrote: null,
     since: null,
   };
@@ -384,10 +382,30 @@ function readerOf(thread: string, now: Now, send: (said: Said) => void): Reader 
 }
 
 /**
+ * The number of the watch that this window keeps, which ends when somebody leaves it and when the
+ * server goes, and is another one when both are there again. Null in between.
+ */
+function useWatch(): number | null {
+  const [isHere, setHere] = useState(() => document.hasFocus());
+  useEffect(() => {
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    window.addEventListener("focus", () => setHere(true), { signal });
+    window.addEventListener("blur", () => setHere(false), { signal });
+    return () => listeners.abort();
+  }, []);
+  const isUp = useLink(({ up }) => up);
+  const isKept = isHere && isUp;
+  const [last, setLast] = useState({ number: 0, isKept });
+  if (last.isKept !== isKept) setLast({ number: last.number + 1, isKept });
+  return isKept ? last.number : null;
+}
+
+/**
  * What `thread` changed. It is read when the thread opens, when a turn of it
  * ends, when a ship stands otherwise than before, when the mode changes, when
- * the window comes back after a while, and, while a turn runs and the tab is on
- * screen, shortly after a step wrote.
+ * somebody comes back to the window or the server does, and, while a turn runs
+ * and the tab is on screen, shortly after a step wrote.
  */
 export function useChanges(
   thread: ThreadRow,
@@ -413,10 +431,11 @@ export function useChanges(
   const { preflight, preflightError } = state;
   const hasPlace = thread.worktreePath !== null;
   const canAsk = kind !== "chat";
+  const watch = useWatch();
 
   const readerRef = useRef<Reader | null>(null);
   useLayoutEffect(() => {
-    const now: Now = { mode, ship, turn, begun, wrote, open, hasPlace };
+    const now: Now = { mode, ship, turn, begun, watch, wrote, open, hasPlace };
     const reader = readerRef.current;
     if (reader?.thread === id) {
       reader.now = now;
@@ -431,7 +450,7 @@ export function useChanges(
     const reader = readerRef.current;
     if (reader === null) return;
     const { asked } = reader;
-    const now = { hasPlace, turn, begun, purpose: purposeOf(mode, ship) };
+    const now = { hasPlace, turn, begun, watch, purpose: purposeOf(mode, ship) };
     reader.asked = now;
     if (asked === null || asked.hasPlace !== hasPlace) {
       void readAgain(reader, inTurn);
@@ -440,13 +459,14 @@ export function useChanges(
     // A short one may be over before anybody here heard that it began.
     const isUnseen = turn === null && asked.begun !== null && asked.begun !== begun;
     const hasEnded = asked.turn !== null && asked.turn !== turn;
-    const isOther = hasPlace && (asked.purpose !== now.purpose || hasEnded || isUnseen);
-    if (isOther) void readAgain(reader, inTurn);
+    const isBack = watch !== null && asked.watch !== watch;
+    const isOther = asked.purpose !== now.purpose || hasEnded || isUnseen || isBack;
+    if (hasPlace && isOther) void readAgain(reader, inTurn);
   });
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs again whenever one of these is another
   useEffect(() => {
     if (canAsk) look();
-  }, [canAsk, id, hasPlace, turn, begun, ship, mode]);
+  }, [canAsk, id, hasPlace, turn, begun, ship, mode, watch]);
 
   useEffect(() => {
     const reader = readerRef.current;
@@ -461,23 +481,13 @@ export function useChanges(
     return () => clearTimeout(timer);
   }, [id, hasPlace, turn, wrote, seen, inTurn]);
 
-  useEffect(() => {
-    if (!hasPlace) return;
-    const comeBack = (): void => {
-      const reader = readerRef.current;
-      if (reader === null || performance.now() - reader.ended < OLD_MS) return;
-      void readAgain(reader, inTurn);
-    };
-    window.addEventListener("focus", comeBack);
-    return () => window.removeEventListener("focus", comeBack);
-  }, [hasPlace, inTurn]);
-
   return {
     list,
     seal: purpose === purposeOf(mode, ship) ? seal : null,
     preflight,
     preflightError,
-    isCurrent: turn === null && after?.turn === begun && preflightError === null,
+    isCurrent:
+      turn === null && after?.turn === begun && after.watch === watch && preflightError === null,
     mode,
     setMode: (next) => send({ of: id, action: { do: "mode", mode: next } }),
     open,

@@ -1403,6 +1403,19 @@ describe("Shipped", () => {
         isOut();
         expect(screen.getByText("Reading The Changes Again")).toBeInTheDocument();
         expect(document.body).not.toHaveTextContent("Nothing Changed");
+        // The window was left, or the server is away: neither lasts, and nothing is said to be read.
+        rerender(props({ stand, changes }));
+        isOut();
+        expect(
+          screen.getByText("What Stands There Now Is Read Once You Come Back To This Window."),
+        ).toBeInTheDocument();
+        act(() => useLink.setState({ up: false }));
+        isOut();
+        expect(
+          screen.getByText("What Stands There Now Is Read Once The Server Is Back."),
+        ).toBeInTheDocument();
+        expect(document.body).not.toHaveTextContent(/Reading|Nothing Changed/);
+        act(() => useLink.setState({ up: true }));
         const read = vi.fn<() => Promise<void>>();
         rerender(props({ stand, changes: { ...changes, read, preflightError: HOOK_FAILED } }));
         isOut();
