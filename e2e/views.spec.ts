@@ -251,13 +251,21 @@ test("a view's title stands where a thread's stands", async ({ page }) => {
       const { fontSize, fontWeight } = getComputedStyle(h1);
       return { x: h1.getBoundingClientRect().x, fontSize, fontWeight };
     });
-  for (const width of [1024, 1440, 1920]) {
+  // Each is opened once, and only the window changes: seven pages at three widths by the palette are
+  // more than one case has time for on a small machine.
+  const at = async (width: number, inside: string) => {
     await page.setViewportSize({ width, height: 900 });
-    await shell.open("Search Index");
-    const thread = await title("[data-tile]");
-    for (const name of VIEWS) {
-      await shell.view(name);
-      expect(await title(VIEW), `${name} at ${width}`).toEqual(thread);
+    return title(inside);
+  };
+  const widths = [1024, 1440, 1920];
+  await shell.open("Search Index");
+  const thread = new Map<number, Awaited<ReturnType<typeof title>>>();
+  for (const width of widths) thread.set(width, await at(width, "[data-tile]"));
+  for (const name of VIEWS) {
+    await shell.view(name);
+    for (const width of widths) {
+      const wanted = thread.get(width);
+      await expect.poll(() => at(width, VIEW), `${name} at ${width}`).toEqual(wanted);
     }
   }
 });
