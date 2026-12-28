@@ -3678,6 +3678,50 @@ fn test_preflight_knows_one_place_by_two_addresses() {
     );
 }
 
+/// The refs of `origin` tell of the place that is fetched from. When that is
+/// another one than the push goes to, or nobody can say so, they hide nothing.
+#[test]
+fn test_a_fetch_from_another_place_hides_no_commit() {
+    for (fetch, push_to, is_one) in [
+        (
+            "https://git.corp:8443/o/r.git",
+            "https://git.corp:9443/o/r.git",
+            false,
+        ),
+        (
+            "http://localhost:3000/o/r",
+            "http://localhost:4000/o/r",
+            false,
+        ),
+        ("alice@server:git/app", "bob@server:git/app", false),
+        ("server:git/app", "ssh://server/git/app", false),
+        ("", "https://example.com/o/public", false),
+        (
+            "https://git.corp/o/r.git",
+            "https://git.corp:443/o/r.git",
+            true,
+        ),
+    ] {
+        let (_repo, worktree, _bare, registry, id) = push_fixture("seal-urls", "swarm/seal-urls");
+        commit_a_key_and_clean_up(&worktree);
+        git_in(&worktree, &["push", "-q", "origin", "HEAD"]);
+        if fetch.is_empty() {
+            git_in(&worktree, &["config", "--unset", "remote.origin.url"]);
+        } else {
+            git_in(&worktree, &["config", "remote.origin.url", fetch]);
+        }
+        git_in(&worktree, &["config", "remote.origin.pushurl", push_to]);
+        let shown = preflight(&registry, id, StagingMode::All).unwrap();
+        let has_key = |(_, withheld): &(&str, Vec<&str>)| withheld == &[".env"];
+        assert_eq!(
+            waiting(&shown).iter().any(has_key),
+            !is_one,
+            "{fetch} {push_to}"
+        );
+        assert_eq!(waiting(&shown).is_empty(), is_one, "{fetch} {push_to}");
+    }
+}
+
 /// A ref of `origin` for another branch can be out of date, and anybody can write
 /// one. So it does not take a commit of the thread off the list.
 #[test]

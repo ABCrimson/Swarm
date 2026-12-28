@@ -21,6 +21,9 @@
 //! compare URL is [`looks_like_github_host`]'s call, which the ship
 //! chain (`ship::preflight` and `ship::compare_url`) makes before
 //! building one with [`compare_url`].
+//!
+//! [`same_repository`] reads addresses by itself and more strictly: a port, a user
+//! or a part of the path that [`parse`] drops can be the difference of two places.
 
 use std::sync::LazyLock;
 
@@ -68,15 +71,176 @@ fn repo_name(raw: &str) -> &str {
     raw.trim_end_matches('/').trim_suffix(".git")
 }
 
-/// Whether two URLs are the same repository, also when one is for `https` and
-/// the other for `ssh`. What is not certain is no.
+/// An address, taken apart as git and the program that it starts for it do.
+#[derive(Debug, PartialEq, Eq)]
+struct Address<'a> {
+    form: Form,
+    /// Who logs in over ssh. The one of an https address picks no other repository.
+    user: Option<&'a str>,
+    host: String,
+    /// None is the default one of the scheme.
+    port: Option<u16>,
+    /// The whole path, with its leading `/` if it has one.
+    path: &'a str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Form {
+    Http,
+    Https,
+    /// `ssh://[user@]host[:port]/path`
+    Ssh,
+    /// `[user@]host:path`
+    Scp,
+}
+
+impl<'a> Address<'a> {
+    /// None for a local path, another scheme, and whatever two programs could read
+    /// in two ways.
+    fn read(url: &'a str) -> Option<Self> {
+        let is_plain = |byte: u8| byte.is_ascii_graphic() && !b"%?#[]\\\"'<>^`{|}".contains(&byte);
+        if !url.bytes().all(is_plain) {
+            return None;
+        }
+        let (form, authority, path) = if let Some((scheme, rest)) = url.split_once("://") {
+            let form = match scheme {
+                "http" => Form::Http,
+                "https" => Form::Https,
+                "ssh" => Form::Ssh,
+                _ => return None,
+            };
+            let (authority, path) = rest.split_at(rest.find('/')?);
+            (form, authority, path)
+        } else {
+            let (authority, path) = url.split_once(':')?;
+            (Form::Scp, authority, path)
+        };
+        let (user, host) = match authority.split_once('@') {
+            Some((user, host)) => (Some(user), host),
+            None => (None, authority),
+        };
+        let (host, port) = match host.split_once(':') {
+            Some((host, port)) => (host, Some(port.parse::<u16>().ok()?)),
+            None => (host, None),
+        };
+        let is_http = matches!(form, Form::Http | Form::Https);
+        let is_name = |byte: u8| byte.is_ascii_alphanumeric() || b".-_".contains(&byte);
+        // One letter before a colon is a drive on Windows.
+        if host.len() < 2 || !host.bytes().all(is_name) || path.is_empty() {
+            return None;
+        }
+        // A password has no place in an address for ssh.
+        if !is_http && user.is_some_and(|user| user.is_empty() || user.contains(':')) {
+            return None;
+        }
+        let default = match form {
+            Form::Http => 80,
+            Form::Https => 443,
+            Form::Ssh | Form::Scp => 22,
+        };
+        Some(Self {
+            form,
+            user: user.filter(|_| !is_http),
+            host: if is_http {
+                host.to_ascii_lowercase()
+            } else {
+                host.to_owned()
+            },
+            port: port.filter(|&port| port != default),
+            // Git asks `<path>/info/refs` over http, with one `/` between them, and
+            // takes the `/` before a `~` away over ssh.
+            path: if is_http {
+                path.trim_suffix('/')
+            } else if path.starts_with("/~") {
+                &path[1..]
+            } else {
+                path
+            },
+        })
+    }
+
+    /// The service that this is a published address of, and the repository there.
+    fn on_a_service(&self) -> Option<(&'static str, &'a str)> {
+        let service = SERVICES
+            .iter()
+            .find(|service| self.host.eq_ignore_ascii_case(service.host))?;
+        let repository = match (self.form, self.user) {
+            (Form::Https, _) => self.path.strip_prefix('/')?,
+            (Form::Scp, Some("git")) => self.path,
+            _ => return None,
+        };
+        let repository = repository.trim_suffix(".git");
+        let parts = repository.split('/');
+        let is_whole = parts.clone().all(|part| !matches!(part, "" | "." | ".."));
+        let parts = parts.count();
+        (self.port.is_none() && is_whole && (parts == 2 || (parts > 2 && service.has_subgroups)))
+            .then_some((service.host, repository))
+    }
+}
+
+/// A hosting service that gives each repository two addresses,
+/// `https://<host>/<owner>/<name>.git` and `git@<host>:<owner>/<name>.git`, and takes
+/// both also without `.git`.
+struct Service {
+    host: &'static str,
+    /// Whether groups can stand in groups: `<group>/<subgroup>/<name>`.
+    has_subgroups: bool,
+}
+
+/// The services whose two addresses are one repository, by what they publish. Of
+/// another host nobody knows that both lead to the same place.
+///
+/// - <https://docs.github.com/en/get-started/git-basics/about-remote-repositories>
+/// - <https://docs.gitlab.com/topics/git/clone/>
+/// - <https://support.atlassian.com/bitbucket-cloud/docs/clone-a-git-repository/>
+/// - <https://docs.codeberg.org/git/clone-commit-via-cli/>
+const SERVICES: [Service; 4] = [
+    Service {
+        host: "github.com",
+        has_subgroups: false,
+    },
+    Service {
+        host: "gitlab.com",
+        has_subgroups: true,
+    },
+    Service {
+        host: "bitbucket.org",
+        has_subgroups: false,
+    },
+    Service {
+        host: "codeberg.org",
+        has_subgroups: false,
+    },
+];
+
+/// Whether two addresses are certainly one repository: they are alike in scheme,
+/// user of ssh, host, port and whole path, after what git itself makes no
+/// difference of, or they are the two addresses that one of [`SERVICES`] publishes
+/// for it. Whatever cannot be read is no: that costs a longer list of commits,
+/// where a wrong yes would hide one.
 #[must_use = "comparing has no side effects"]
 pub fn same_repository(one: &str, other: &str) -> bool {
-    one == other
-        || parse(one).zip(parse(other)).is_some_and(|(one, other)| {
-            one.host.eq_ignore_ascii_case(&other.host)
-                && (one.owner, one.repo) == (other.owner, other.repo)
-        })
+    if one == other {
+        return true;
+    }
+    let Some((one, other)) = Address::read(one).zip(Address::read(other)) else {
+        return false;
+    };
+    let is_one_service = one
+        .on_a_service()
+        .zip(other.on_a_service())
+        .is_some_and(|(one, other)| one == other);
+    // `ssh://h/p` and `h:/p` are both what ssh is asked for.
+    let scheme = |form| if form == Form::Scp { Form::Ssh } else { form };
+    is_one_service
+        || (scheme(one.form), one.user, &one.host, one.port, one.path)
+            == (
+                scheme(other.form),
+                other.user,
+                &other.host,
+                other.port,
+                other.path,
+            )
 }
 
 /// Parses a `git remote get-url` value into its host/owner/repo parts.
@@ -282,6 +446,91 @@ pub fn compare_url(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_two_addresses_are_one_repository_only_when_that_is_certain() {
+        for (one, other) in [
+            ("https://github.com/o/r", "https://github.com/o/r"),
+            ("../r", "../r"),
+            // What git makes no difference of.
+            ("https://git.corp/o/r.git", "https://git.corp:443/o/r.git/"),
+            ("http://git.corp/r", "http://GIT.corp:80/r"),
+            ("https://me:secret@git.corp/r", "https://git.corp/r"),
+            ("ssh://git@git.corp/srv/r", "ssh://git@git.corp:22/srv/r"),
+            ("ssh://git@git.corp/srv/r", "git@git.corp:/srv/r"),
+            ("ssh://git.corp/~me/r", "git.corp:~me/r"),
+            // What a service publishes.
+            ("https://github.com/o/r", "git@github.com:o/r.git"),
+            ("https://token@GitHub.com/o/r.git/", "git@github.com:o/r"),
+            ("https://github.com/o/r", "https://github.com/o/r.git"),
+            ("https://gitlab.com/g/s/r.git", "git@gitlab.com:g/s/r.git"),
+            ("https://bitbucket.org/o/r.git", "git@bitbucket.org:o/r.git"),
+            ("https://codeberg.org/o/r.git", "git@codeberg.org:o/r.git"),
+        ] {
+            assert!(same_repository(one, other), "{one} {other}");
+            assert!(same_repository(other, one), "{other} {one}");
+        }
+        for (one, other) in [
+            // The port, the user, the kind of path, the scheme, the host.
+            (
+                "https://git.corp:8443/o/r.git",
+                "https://git.corp:9443/o/r.git",
+            ),
+            ("http://localhost:3000/o/r", "http://localhost:4000/o/r"),
+            ("ssh://git.corp:22/o/r", "ssh://git.corp:2222/o/r"),
+            ("alice@server:git/app", "bob@server:git/app"),
+            ("server:git/app", "git@server:git/app"),
+            ("server:git/app", "ssh://server/git/app"),
+            ("server:git/app", "server:/git/app"),
+            ("http://git.corp/o/r", "https://git.corp/o/r"),
+            ("http://git.corp:443/o/r", "https://git.corp/o/r"),
+            ("https://git.corp/o/r", "https://git.corp./o/r"),
+            // The whole path.
+            ("https://git.corp/o/r", "https://git.corp/o/r.git"),
+            ("https://git.corp/o/r", "https://git.corp/O/r"),
+            ("https://git.corp/r", "https://git.corp/a/r"),
+            ("https://github.com/o/r", "https://github.com/fork/r"),
+            ("https://github.com/o/r", "https://github.com/o/r//"),
+            ("https://github.com/o/r", "git@github.com:x/o/r"),
+            // No service that is named here, or none of its published addresses.
+            ("https://git.corp/o/r.git", "git@git.corp:o/r.git"),
+            (
+                "https://github.com.git.corp/o/r",
+                "git@github.com.git.corp:o/r",
+            ),
+            ("https://github.com:8443/o/r", "git@github.com:o/r"),
+            ("http://github.com/o/r", "git@github.com:o/r"),
+            ("https://github.com/o/r", "me@github.com:o/r"),
+            ("https://github.com/o/r", "github.com:o/r"),
+            ("https://github.com/o/r", "ssh://git@github.com:2222/o/r"),
+            ("https://github.com/o/r", "git@gitlab.com:o/r"),
+            // What cannot be read for certain.
+            ("", "https://example.com/o/r"),
+            ("origin", "https://example.com/o/r"),
+            (
+                "https://github.com/o/r",
+                "https://evil.example?@github.com/o/r",
+            ),
+            (
+                "https://github.com/o/r",
+                "https://a@evil.example@github.com/o/r",
+            ),
+            ("https://github.com/o/r", "https://github.com/o/%72"),
+            ("https://github.com/o/r", "https://github.com:x/o/r"),
+            ("https://github.com/o/r", "https://github.com:/o/r"),
+            ("https://github.com/o/r", "https://github.com/o/r?a"),
+            (
+                "ssh://git@github.com/o/r",
+                "git@evil.example@github.com:/o/r",
+            ),
+            ("ssh://[::1]/r", "[::1]:/r"),
+            ("c:/o/r", "ssh://c/o/r"),
+            ("git://git.corp/r", "git://git.corp:9418/r"),
+        ] {
+            assert!(!same_repository(one, other), "{one} {other}");
+            assert!(!same_repository(other, one), "{other} {one}");
+        }
+    }
 
     #[test]
     fn test_parse_https_with_dot_git() {

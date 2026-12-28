@@ -230,12 +230,18 @@ pub fn preflight(
         Some(oid) => {
             // The refs of `origin` tell of the place that is fetched from.
             let fetched = git(wt, &["remote", "get-url", "origin"], READ_TIMEOUT)?;
-            let has = match (push_url, single_value(&fetched)) {
-                (Some(push), Some(fetch)) if !remote::same_repository(push, &fetch) => Has::Unknown,
-                _ => Has::Origin {
+            let is_one_place = push_url
+                .zip(single_value(&fetched))
+                .is_some_and(|(push, fetch)| remote::same_repository(push, &fetch));
+            // Without one address to push to nothing goes anywhere, and a page that
+            // says so needs no list of all that the repository has.
+            let has = if is_one_place || push_url.is_none() {
+                Has::Origin {
                     base_commit: &info.base_commit,
                     branches: [&branch, &base_branch],
-                },
+                }
+            } else {
+                Has::Unknown
             };
             seal::unpushed(wt, oid, &has)?
         }
