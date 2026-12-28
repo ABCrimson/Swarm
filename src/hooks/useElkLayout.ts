@@ -27,8 +27,9 @@ interface ElkLayoutReturn {
   readonly runLayout: () => void;
 }
 
-const NODE_WIDTH = 220;
-const NODE_HEIGHT = 100;
+/** The box that every node is laid out in, whatever it holds. */
+export const NODE_WIDTH = 220;
+export const NODE_HEIGHT = 100;
 
 const DEFAULT_LAYOUT_OPTIONS: Record<string, string> = {
   "elk.algorithm": "layered",

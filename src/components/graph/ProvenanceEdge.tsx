@@ -2,75 +2,74 @@ import type { Edge, EdgeProps } from "@xyflow/react";
 import { BaseEdge, EdgeLabelRenderer, getBezierPath } from "@xyflow/react";
 import type { ProvenanceEdgeKind } from "#store/provenance";
 
-/** Every kind `ProvenanceEdge` can render — the four measured kinds plus `"manual"`, the user-drawn annotation kind kept visually distinct from measured facts (see `WorkerGraph`'s `onConnect`). */
+/** Every kind `ProvenanceEdge` can render — the four measured kinds plus `"manual"`, a person's own note, kept apart from measured facts (see `WorkerGraph`'s `onConnect`). */
 export type GraphEdgeKind = ProvenanceEdgeKind | "manual";
+
+/** Where a line stands while one thread is chosen: on the way that led to it, or behind that. */
+export type Standing = "line" | "back";
 
 /** Data payload every `ProvenanceEdge` instance reads from xyflow's `edge.data`. */
 interface ProvenanceEdgeData extends Record<string, unknown> {
   readonly kind: GraphEdgeKind;
-  /** Repeat-occurrence count for a measured edge (collapsed same-kind A->B occurrences); absent for a manual edge. */
+  /** Repeat-occurrence count for a measured edge (collapsed same-kind A->B occurrences); absent for a note. */
   readonly count?: number;
-  /** Seq of the most recent event that produced this measured edge — the CausalityPanel walk's starting point. Absent for a manual edge (nothing was measured). */
+  /** Seq of the most recent event behind this measured edge; 0 for a start that only the log knows, absent for a note. */
   readonly lastSeq?: number;
+  /** Absent while no thread is chosen. */
+  readonly standing?: Standing | undefined;
 }
 
 /** The graph's one edge type. */
 export type ProvenanceFlowEdge = Edge<ProvenanceEdgeData, "provenance">;
 
-/** Stroke colour and dash pattern per kind — the single table the legend's swatches also draw from. */
+/**
+ * Ink and dash per kind, for the lines and the legend. A kind is told by the
+ * rhythm of its dash: long and short, long, short, long and two short.
+ */
 export const KIND_STYLE: Readonly<
   Record<GraphEdgeKind, { readonly stroke: string; readonly dash?: string }>
 > = {
-  spawn: { stroke: "oklch(from var(--color-plasma) l c h / 0.8)" },
-  kill: { stroke: "oklch(from var(--color-rose) l c h / 0.8)", dash: "3 3" },
-  command: { stroke: "oklch(0.75 0.19 145 / 0.8)", dash: "7 3" },
-  message: { stroke: "oklch(0.80 0.15 85 / 0.8)", dash: "1.5 3" },
-  manual: { stroke: "oklch(0.72 0.02 220 / 0.8)", dash: "8 4" },
+  spawn: { stroke: "var(--color-fg)" },
+  kill: { stroke: "var(--color-rose)", dash: "6 4 2 4" },
+  command: { stroke: "var(--color-fg)", dash: "10 4" },
+  message: { stroke: "var(--color-fg)", dash: "2 4" },
+  manual: { stroke: "var(--color-fg-muted)", dash: "10 3 2 3 2 3" },
 };
 
-/** Title Case display name per kind (legend rows, edge accessible names). */
+/** What a line says, from the thread that it leaves to the one that it leads to (legend rows, accessible names). */
 export const KIND_LABEL: Readonly<Record<GraphEdgeKind, string>> = {
-  spawn: "Spawn",
-  kill: "Kill",
-  command: "Command",
-  message: "Message",
-  manual: "Manual",
+  spawn: "Started",
+  kill: "Stopped",
+  command: "Sent A Command",
+  message: "Sent A Message",
+  manual: "Note",
 };
 
-const SELECTED_STROKE = "oklch(0.85 0.20 205)";
-const BASE_STROKE_WIDTH = 2;
-const MAX_STROKE_WIDTH = 6;
-
-/**
- * Maps a repeat count to a stroke width — 2px at count 1, ramping by
- * log2 so a heavily-repeated edge reads as visibly "thicker" without
- * growing unboundedly thick for a chatty pair of workers.
- */
-function strokeWidthForCount(count: number): number {
-  if (count <= 1) return BASE_STROKE_WIDTH;
-  return Math.min(BASE_STROKE_WIDTH + Math.log2(count) * 1.4, MAX_STROKE_WIDTH);
+/** The ink of a line and of its arrow. */
+export function strokeOf(kind: GraphEdgeKind, standing: Standing | undefined): string {
+  if (standing === "line") return "var(--color-fg-bright)";
+  return standing === "back" ? "var(--color-border-control)" : KIND_STYLE[kind].stroke;
 }
 
+const THINNEST = 1.5;
+const THICKEST = 4;
+/** On the way to the chosen thread. */
+const CHOSEN = 2.5;
+
+/** 1.5 px for what happened once, and thicker by the logarithm of the count, up to 4 px. */
+const widthOf = (count: number): number =>
+  Math.min(THINNEST + Math.log2(Math.max(count, 1)) * 0.8, THICKEST);
+
 /**
- * Edge renderer for the Workers topology graph, parameterized by kind.
+ * One line of the graph. Four kinds are measured from the event log and never
+ * made up; the fifth, `manual`, is a person's own note. What happened more
+ * than once between two threads is one line with its count.
  *
- * Four kinds (`spawn`, `kill`, `command`, `message`) render MEASURED
- * causal edges derived from stamped `swarm://events` envelopes (see
- * `#store/provenance`) — never fabricated. A fifth kind, `manual`, is the
- * user's own hand-drawn annotation (via `onConnect`); it renders in a
- * desaturated style so annotations can never be mistaken for measured
- * facts. Repeated same-kind occurrences between the same two workers
- * collapse into one edge with a `×N` label and a thickness ramp (see
- * {@link strokeWidthForCount}).
- *
- * Motion is cheap and opt-in: a measured edge pulses (dash flow + glow)
- * for a few cycles when it appears and on each new occurrence — the path
- * is keyed on `lastSeq`, restarting the CSS animation — then rests, and
- * only a selected edge keeps its glow. The animation lives in `graph.css`
- * under `prefers-reduced-motion: no-preference`.
+ * A measured line is drawn from its start to its end when it appears and when
+ * it happens again (the path is keyed on `lastSeq`), then rests; `graph.css`
+ * has that under `prefers-reduced-motion: no-preference`.
  */
 export function ProvenanceEdge({
-  id,
   sourceX,
   sourceY,
   targetX,
@@ -83,6 +82,7 @@ export function ProvenanceEdge({
   data,
 }: EdgeProps<ProvenanceFlowEdge>): React.ReactElement {
   const kind = data?.kind ?? "manual";
+  const standing = data?.standing;
   const [edgePath, labelX, labelY] = getBezierPath({
     sourceX,
     sourceY,
@@ -91,25 +91,24 @@ export function ProvenanceEdge({
     sourcePosition,
     targetPosition,
   });
-  const kindStyle = KIND_STYLE[kind];
   const count = data?.count ?? 1;
-  const stroke = selected ? SELECTED_STROKE : kindStyle.stroke;
+  const isStrong = selected === true || standing === "line";
+  const width = widthOf(count);
 
   return (
     <>
       <BaseEdge
         key={data?.lastSeq}
-        id={id}
         path={edgePath}
         {...(markerEnd !== undefined && { markerEnd })}
         className="provenance-edge__path"
         data-measured={kind !== "manual"}
-        data-selected={selected === true}
+        data-standing={standing}
         style={{
           ...style,
-          "--edge-stroke": stroke,
-          "--edge-width": `${strokeWidthForCount(count)}px`,
-          "--edge-dash": kindStyle.dash,
+          "--edge-stroke": strokeOf(kind, isStrong ? "line" : standing),
+          "--edge-width": `${isStrong ? Math.max(CHOSEN, width) : width}px`,
+          "--edge-dash": KIND_STYLE[kind].dash,
         }}
       />
       {count > 1 && (
@@ -117,11 +116,7 @@ export function ProvenanceEdge({
           <div
             aria-hidden="true"
             className="provenance-edge__count"
-            style={{
-              "--label-x": `${labelX}px`,
-              "--label-y": `${labelY}px`,
-              "--edge-stroke": kindStyle.stroke,
-            }}
+            style={{ "--label-x": `${labelX}px`, "--label-y": `${labelY}px` }}
           >
             ×{count}
           </div>

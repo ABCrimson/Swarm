@@ -321,36 +321,8 @@ predicate known_raw_oklch($color) {
       $color <: r"(?s)0_0_0/0\.5\).*"
     },
     and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]graph[/\x5C]GraphLegend\.tsx",
-      $color <: r"(?s)0\.12_0\.03_220/0\.85\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]graph[/\x5C]GraphLegend\.tsx",
-      $color <: r"(?s)0\.65_0\.04_220\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]graph[/\x5C]ProvenanceEdge\.tsx",
-      $color <: r"(?s)0\.72 0\.02 220 / 0\.8\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]graph[/\x5C]ProvenanceEdge\.tsx",
-      $color <: r"(?s)0\.75 0\.19 145 / 0\.8\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]graph[/\x5C]ProvenanceEdge\.tsx",
-      $color <: r"(?s)0\.80 0\.15 85 / 0\.8\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]graph[/\x5C]ProvenanceEdge\.tsx",
-      $color <: r"(?s)0\.85 0\.20 205\).*"
-    },
-    and {
       $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]graph[/\x5C]WorkerDetail\.tsx",
       $color <: r"(?s)0\.72_0\.04_220\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]graph[/\x5C]WorkerGraph\.tsx",
-      $color <: r"(?s)0\.12_0\.03_220/0\.75\).*"
     },
     and {
       $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]ship[/\x5C]ShipPanel\.tsx",

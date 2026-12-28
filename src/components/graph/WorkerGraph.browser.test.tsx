@@ -24,28 +24,34 @@
 // stubs it.
 
 import "#test/browser-styles";
+import "#styles/shell.css";
+import "#styles/rail.css";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { WorkerGraph } from "#components/graph/WorkerGraph";
+import { KIND_STYLE } from "#components/graph/ProvenanceEdge";
+import { type GraphThreads, WorkerGraph } from "#components/graph/WorkerGraph";
 import { ensureTemporal } from "#lib/polyfills";
 import { useProvenanceStore } from "#store/provenance";
+import { useThreadFacts } from "#store/thread-facts";
 import { useWorkerStore } from "#store/workers";
+import { ratio, token } from "#test/contrast";
 import { MockElkWorker } from "#test/elk-worker-fake";
+import { threadRow } from "#test/thread-row";
 
 vi.mock(import("#lib/tauri"), { spy: true });
 
 let root: Root | undefined;
 let host: HTMLElement | undefined;
 
-function mount(): void {
+function mount(element: React.ReactElement = <WorkerGraph />): void {
   host = document.createElement("div");
   host.style.cssText = "position: fixed; inset: 0; inline-size: 900px; block-size: 600px";
   document.body.append(host);
   root = createRoot(host);
   const mounted = root;
-  flushSync(() => mounted.render(<WorkerGraph />));
+  flushSync(() => mounted.render(element));
 }
 
 beforeAll(ensureTemporal);
@@ -70,6 +76,7 @@ afterEach(() => {
     useWorkerStore.getState().removeWorker(id);
   }
   useProvenanceStore.getState().reset();
+  useThreadFacts.setState({ facts: new Map() });
   vi.unstubAllGlobals();
   vi.resetAllMocks();
 });
@@ -108,6 +115,24 @@ function viewport(): DOMMatrixReadOnly {
   if (element === null) throw new Error("No Viewport");
   return new DOMMatrixReadOnly(getComputedStyle(element).transform);
 }
+
+/**
+ * The scale once the layout has landed, the graph has been fitted and 20
+ * drawn frames (at 60 Hz longer than the 300 ms pan/zoom animation) have
+ * left it alone. It counts frames, not time: WebKit on a runner without a
+ * GPU can take 100 ms and more for each one.
+ */
+const settled = async (): Promise<number> => {
+  const status = () => document.querySelector(".worker-graph [role=status]")?.textContent;
+  await expect.poll(status).toBe("");
+  await expect.poll(() => viewport().isIdentity).toBe(false);
+  let last = Number.NaN;
+  for (let now = viewport().a; now !== last; now = viewport().a) {
+    last = now;
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
+  }
+  return last;
+};
 
 describe("WorkerGraph viewport (real browser)", () => {
   it("fits the graph again when the last worker left and a new one arrives", async () => {
@@ -164,24 +189,6 @@ describe("WorkerGraph fit and overlays (real browser)", () => {
         node.bottom > pane.bottom ||
         overlays.some((overlay) => overlap(node, overlay)),
     );
-  };
-
-  /**
-   * The scale once the layout has landed, the graph has been fitted and 20
-   * drawn frames (at 60 Hz longer than the 300 ms pan/zoom animation) have
-   * left it alone. It counts frames, not time: WebKit on a runner without a
-   * GPU can take 100 ms and more for each one.
-   */
-  const settled = async (): Promise<number> => {
-    const status = () => document.querySelector(".worker-graph [role=status]")?.textContent;
-    await expect.poll(status).toBe("");
-    await expect.poll(() => viewport().isIdentity).toBe(false);
-    let last = Number.NaN;
-    for (let now = viewport().a; now !== last; now = viewport().a) {
-      last = now;
-      for (let i = 0; i < 20; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
-    }
-    return last;
   };
 
   beforeEach(() => {
@@ -267,7 +274,7 @@ describe("WorkerGraph fit and overlays (real browser)", () => {
     document.querySelector<HTMLElement>('.react-flow__node[data-id="w-d"]')?.focus();
     await userEvent.keyboard("{Enter}");
     const legend = page.getByRole("note", { name: "Edge Legend" });
-    for (const row of ["Spawn", "Command", "Message", "Manual"]) {
+    for (const row of ["Started", "Sent A Command", "Sent A Message", "Note"]) {
       await expect.element(legend.getByText(row, { exact: true })).toBeVisible();
     }
 
@@ -296,18 +303,7 @@ describe("WorkerGraph fit and overlays (real browser)", () => {
 });
 
 describe("WorkerGraph state colours (real browser)", () => {
-  /** What the engine computes `color` to, to compare with a computed style whatever its serialization. */
-  const computed = (color: string): string => {
-    const probe = document.createElement("div");
-    probe.style.color = color;
-    document.body.append(probe);
-    const value = getComputedStyle(probe).color;
-    probe.remove();
-    return value;
-  };
-
   it("draws the border and the minimap block in the state's colour, whatever the spawn index", async () => {
-    // Worker 5's own hue is red (25): only its handles may show it while it runs.
     const spawned = ["idle", "paused", "error", "running", "running"] as const;
     for (const [i, state] of spawned.entries()) {
       useWorkerStore.getState().addWorker({
@@ -323,19 +319,21 @@ describe("WorkerGraph state colours (real browser)", () => {
     await expect.poll(() => document.querySelectorAll(".react-flow__minimap-node")).toHaveLength(6);
     const blocks = document.querySelectorAll(".react-flow__minimap-node");
 
-    for (const [index, token] of [
-      [1, "--color-border-3"],
-      [2, "--color-amber"],
-      [3, "--color-rose"],
-      [5, "--color-plasma"],
+    for (const [index, name] of [
+      [1, "border-control"],
+      [2, "amber"],
+      [3, "rose"],
+      [5, "fg-bright"],
     ] as const) {
       const node = document.querySelector(`.react-flow__node[data-id="w-${index}"] .worker-node`);
       const block = blocks[index];
       if (!(node && block)) throw new Error(`No Node ${index}`);
-      expect(getComputedStyle(node).borderTopColor).toBe(
-        computed(`oklch(from var(${token}) l c h / 0.5)`),
-      );
-      expect(getComputedStyle(block).fill).toBe(computed(`var(${token})`));
+      expect(getComputedStyle(node).borderTopColor).toBe(token(name));
+      expect(getComputedStyle(block).stroke).toBe(token(name));
+      // The one that failed is an outline: it is told from the one that waits without its hue.
+      const { fill } = getComputedStyle(block);
+      if (name === "rose") expect(ratio(fill, [token("void")])).toBe(1);
+      else expect(fill).toBe(token(name));
     }
   });
 });
@@ -390,4 +388,265 @@ describe("WorkerGraph node context menu (real browser)", () => {
       await expect.element(menu()).not.toBeInTheDocument();
     });
   }
+});
+
+describe("WorkerGraph beside the threads", () => {
+  const started = (from: string, to: string, seq: number) =>
+    useProvenanceStore.getState().ingestEvent({
+      ts: 0,
+      seq,
+      type: "worker_spawned",
+      originWorker: from,
+      payload: { workerId: to },
+    });
+  afterEach(() => useWorkerStore.setState({ listed: false }));
+  beforeEach(() => {
+    useWorkerStore.setState({ listed: true });
+    useWorkerStore.getState().addWorker({
+      id: "w-b",
+      name: "Beta",
+      state: "running",
+      startedAt: new Date().toISOString(),
+    });
+    started("w-a", "w-b", 41);
+  });
+
+  const drawn = (over: Partial<GraphThreads> = {}): GraphThreads => ({
+    status: "ready",
+    error: null,
+    retry: vi.fn(),
+    whole: true,
+    rows: new Map([
+      ["w-a", threadRow("w-a", "Dock")],
+      ["w-b", threadRow("w-b", "Harbor")],
+    ]),
+    onAct: vi.fn(),
+    onOpen: vi.fn(),
+    onStep: vi.fn(),
+    ...over,
+  });
+
+  it("opens a thread from its node, and the started thread at the event of a line", async () => {
+    const threads = drawn();
+    mount(<WorkerGraph threads={threads} />);
+    const node = await nodeA();
+    // A node takes no focus before xyflow has measured it.
+    await settled();
+    node.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(threads.onOpen).toHaveBeenCalledExactlyOnceWith("w-a");
+    const line = document.querySelector<SVGGElement>(".react-flow__edge");
+    line?.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(threads.onStep).toHaveBeenCalledExactlyOnceWith("w-b", 41);
+  });
+
+  it("draws who started whom after a reload, when only the log still knows it", async () => {
+    useProvenanceStore.getState().reset();
+    const threads = drawn({
+      rows: new Map([
+        ["w-a", threadRow("w-a", "Dock")],
+        ["w-b", threadRow("w-b", "Harbor", { parent: "w-a" })],
+      ]),
+    });
+    mount(<WorkerGraph threads={threads} />);
+    await nodeA();
+    const lines = () => document.querySelectorAll<SVGGElement>(".react-flow__edge");
+    await expect.poll(() => lines().length).toBe(1);
+    lines()[0]?.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(threads.onOpen).toHaveBeenCalledExactlyOnceWith("w-b");
+    expect(threads.onStep).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ status: "loading", whole: false }, "Links Are Not Known Until The Log Is Read"],
+    [{ status: "ready", whole: false }, "No Links In What Was Read"],
+    [
+      { status: "ready", whole: true },
+      "No Links Recorded. A Line Is Drawn Only Where The Log Names A Cause",
+    ],
+  ] as const)("says of links that are not there only what was read: %j", async (read, words) => {
+    useProvenanceStore.getState().reset();
+    mount(<WorkerGraph threads={drawn(read)} />);
+    await nodeA();
+    await expect.element(page.getByText(words)).toBeVisible();
+  });
+
+  it("does not call nothing what it was not told yet", async () => {
+    for (const id of ["w-a", "w-b"]) useWorkerStore.getState().removeWorker(id);
+    useWorkerStore.setState({ listed: false });
+    mount(<WorkerGraph threads={drawn({ rows: new Map() })} />);
+    await expect.element(page.getByText("What Runs Is Not Known Yet")).toBeVisible();
+    expect(document.body.textContent).not.toContain("No Threads Are Running");
+  });
+
+  it("changes a title in its node, from the menu", async () => {
+    mount(<WorkerGraph threads={drawn()} />);
+    const node = await nodeA();
+    await settled();
+    node.focus();
+    const { x, y } = node.getBoundingClientRect();
+    requestMenu(node, { x: x + 4, y: y + 4 }, 0);
+    await userEvent.click(page.getByRole("menuitem", { name: "Rename" }));
+    await userEvent.fill(page.getByRole("textbox", { name: "Title" }), "Pier");
+    await userEvent.keyboard("{Enter}");
+    expect(useThreadFacts.getState().facts.get("w-a")?.title).toBe("Pier");
+    await expect.poll(() => document.activeElement).toBe(node);
+  });
+
+  it("names the one that started a thread where that one is gone", async () => {
+    useWorkerStore.getState().removeWorker("w-b");
+    const rows = new Map([
+      ["w-a", threadRow("w-a", "Dock", { parent: "w-gone" })],
+      ["w-gone", threadRow("w-gone", "Harbor", { open: false })],
+    ]);
+    mount(<WorkerGraph threads={drawn({ rows })} />);
+    expect((await nodeA()).textContent).toContain("Started By Harbor, Which Ended");
+  });
+
+  it("never fits a word under 11 px", async () => {
+    for (let i = 0; i < 24; i++) {
+      useWorkerStore.getState().addWorker({
+        id: `w-${i}`,
+        name: `Worker ${i}`,
+        state: "running",
+        startedAt: new Date().toISOString(),
+      });
+    }
+    mount(<WorkerGraph threads={drawn()} />);
+    const node = await nodeA();
+    await settled();
+    const zoom = viewport().a;
+    expect(zoom).toBeGreaterThanOrEqual(0.92);
+    for (const word of node.querySelectorAll("*")) {
+      const size = Number.parseFloat(getComputedStyle(word).fontSize) * zoom;
+      expect(size, word.outerHTML).toBeGreaterThanOrEqual(11);
+    }
+  });
+
+  it("keeps every line apart from the ground in both themes, and its kind without a colour", async () => {
+    mount(<WorkerGraph threads={drawn()} />);
+    await nodeA();
+    await settled();
+    for (const theme of ["dark", "light"]) {
+      document.documentElement.setAttribute("data-theme", theme);
+      const path = document.querySelector(".provenance-edge__path");
+      if (path === null) throw new Error("No Line");
+      expect(ratio(getComputedStyle(path).stroke, [token("void")])).toBeGreaterThanOrEqual(3);
+    }
+    document.documentElement.removeAttribute("data-theme");
+    const dashes = Object.values(KIND_STYLE).map(({ dash }) => dash);
+    // Long, short, long and short, long and two short: no two have the same number of strokes and
+    // nearly the same length, which "3 3" and "1.5 3" had.
+    expect(dashes).toEqual([undefined, "6 4 2 4", "10 4", "2 4", "10 3 2 3 2 3"]);
+  });
+
+  it("shows the way that led to the thread with the focus, and an arrow key leads on", async () => {
+    useWorkerStore.getState().addWorker({
+      id: "w-c",
+      name: "Gamma",
+      state: "running",
+      startedAt: new Date().toISOString(),
+    });
+    started("w-b", "w-c", 42);
+    useProvenanceStore.getState().ingestEvent({
+      ts: 0,
+      seq: 43,
+      type: "bus_message",
+      originWorker: "w-a",
+      payload: { toWorker: "w-c" },
+    });
+    mount(<WorkerGraph threads={drawn()} />);
+    const node = await nodeA();
+    await settled();
+    const at = (id: string) => document.querySelector(`.react-flow__node[data-id="${id}"]`);
+    const standing = () =>
+      [...document.querySelectorAll(".provenance-edge__path")].map((path) =>
+        path.getAttribute("data-standing"),
+      );
+    expect(standing()).toEqual([null, null, null]);
+    node.focus();
+    // Nobody started the first one: no line to it, and none steps back.
+    expect(standing()).toEqual([null, null, null]);
+    await userEvent.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(at("w-b"));
+    await userEvent.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(at("w-c"));
+    await expect.poll(standing).toEqual(["line", "line", "back"]);
+    const widths = [...document.querySelectorAll(".provenance-edge__path")].map(
+      (path) => getComputedStyle(path).strokeWidth,
+    );
+    expect(widths).toEqual(["2.5px", "2.5px", "1.5px"]);
+  });
+
+  it("begins at the thread that waits, where not all of them have room", async () => {
+    const rows = new Map(drawn().rows);
+    for (let i = 0; i < 24; i++) {
+      const id = `w-${i}`;
+      useWorkerStore.getState().addWorker({
+        id,
+        name: `Worker ${i}`,
+        state: "running",
+        startedAt: new Date().toISOString(),
+      });
+      const status = { kind: "stopped", since: 0, by: null } as const;
+      rows.set(id, threadRow(id, `Thread ${i}`, i === 12 ? { status } : {}));
+    }
+    mount(<WorkerGraph threads={drawn({ rows })} />);
+    await nodeA();
+    await settled();
+    const pane = document.querySelector(".react-flow")?.getBoundingClientRect();
+    const first = document.querySelector('[data-id="w-12"]')?.getBoundingClientRect();
+    if (!(pane && first)) throw new Error("No Node");
+    expect(first.left).toBeGreaterThan(pane.left);
+    expect(first.right).toBeLessThan(pane.right);
+    expect(first.top).toBeGreaterThan(pane.top);
+    expect(first.bottom).toBeLessThan(pane.bottom);
+    expect(document.querySelector(".react-flow__minimap")).not.toBeNull();
+  });
+
+  it("says of a thread that only the log knows that it is not read yet", async () => {
+    const rows = new Map([
+      ["w-a", threadRow("w-a", "Dock", { lastSeq: 0, status: { kind: "new", since: 0 } })],
+      ["w-b", threadRow("w-b", "Harbor", { unheard: true })],
+    ]);
+    mount(<WorkerGraph threads={drawn({ status: "loading", whole: false, rows })} />);
+    expect((await nodeA()).getAttribute("aria-label")).toBe("Dock, Not Read Yet");
+    const other = document.querySelector('.react-flow__node[data-id="w-b"]');
+    expect(other?.getAttribute("aria-label")).toBe("Harbor, Not Read");
+    expect(document.querySelector(".react-flow__node .mark")).toBeNull();
+  });
+
+  it("looks at the thread that waits once the log is read and its lines moved the nodes", async () => {
+    // The real ELK layout: the fake one does not move a node for a line.
+    vi.unstubAllGlobals();
+    useProvenanceStore.getState().reset();
+    const ids = ["w-a", "w-b", "w-c", "w-d", "w-e", "w-f", "w-g"];
+    for (const id of ids.slice(2)) {
+      useWorkerStore
+        .getState()
+        .addWorker({ id, name: id, state: "running", startedAt: new Date().toISOString() });
+    }
+    const rowsWith = (isRead: boolean) =>
+      new Map(
+        ids.map((id, i) => {
+          const waits = { status: { kind: "stopped", since: 0, by: null } } as const;
+          const parent = ids[i - 1] ?? null;
+          return [id, threadRow(id, id, isRead ? { parent, ...(id === "w-g" && waits) } : {})];
+        }),
+      );
+    const loading = drawn({ status: "loading", whole: false, rows: rowsWith(false) });
+    mount(<WorkerGraph threads={loading} />);
+    await nodeA();
+    await settled();
+    root?.render(<WorkerGraph threads={drawn({ rows: rowsWith(true) })} />);
+    await expect.poll(() => document.querySelectorAll(".react-flow__edge").length).toBe(6);
+    await settled();
+    const pane = document.querySelector(".react-flow")?.getBoundingClientRect();
+    const last = document.querySelector('[data-id="w-g"]')?.getBoundingClientRect();
+    if (!(pane && last)) throw new Error("No Node");
+    expect(last.top).toBeGreaterThan(pane.top);
+    expect(last.bottom).toBeLessThan(pane.bottom);
+  });
 });

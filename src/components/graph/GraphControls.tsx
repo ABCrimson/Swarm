@@ -18,17 +18,26 @@ export function showsMiniMap(width: number): boolean {
 }
 
 /**
- * The room a fit leaves around the nodes in a pane of `width` px, so that no
- * node ends up under an overlay: the edge legend above (`top` px, from
- * `legendClearance`), the button column on the right, and the minimap (or,
- * without it, the "No Measured Causality Yet" hint) below.
+ * The room (px) a fit leaves around the nodes, so that no node ends up under
+ * an overlay: the edge legend above (`top`, from `legendClearance`), the
+ * button column on the right, and the minimap (or, without it, the sentence
+ * about links that are not there) below.
  */
+export const roomAround = (top: number, hasMiniMap: boolean) => ({
+  top,
+  right: 72,
+  bottom: hasMiniMap ? 136 : 56,
+  left: 24,
+});
+
+/** The same in a pane of `width` px as xyflow's fit takes it. */
 export function fitViewPadding(width: number, top: number) {
+  const { right, bottom, left } = roomAround(top, showsMiniMap(width));
   return {
     top: `${top}px`,
-    right: "72px",
-    bottom: showsMiniMap(width) ? "136px" : "56px",
-    left: "24px",
+    right: `${right}px`,
+    bottom: `${bottom}px`,
+    left: `${left}px`,
   } satisfies FitViewOptions["padding"];
 }
 
@@ -39,6 +48,8 @@ interface GraphControlsProps {
   readonly onUserMove: () => void;
   /** The user asked for a fit, which hands the view back to automatic refits. */
   readonly onFitView: () => void;
+  /** Fits the view in place of xyflow's own fit, which makes the nodes as small as it takes. */
+  readonly onFit?: ((duration: number) => void) | undefined;
   readonly onResetLayout: () => void;
   /** Present while a manual edge is selected. */
   readonly onDeleteEdge?: (() => void) | undefined;
@@ -73,7 +84,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 /**
- * Floating toolbar for the Workers topology graph: zoom, fit view, reset
+ * Floating toolbar for the graph: zoom, fit view, reset
  * layout, delete the selected annotation edge, and export/import of the
  * layout and annotations as a workflow file.
  *
@@ -88,6 +99,7 @@ export function GraphControls({
   fitTop,
   onUserMove,
   onFitView,
+  onFit,
   onResetLayout,
   onDeleteEdge,
   getWorkflow,
@@ -109,7 +121,9 @@ export function GraphControls({
   };
   const handleFitView = (): void => {
     onFitView();
-    void fitView({ duration: reducedMotion ? 0 : 300, padding: fitViewPadding(width, fitTop) });
+    const duration = reducedMotion ? 0 : 300;
+    if (onFit !== undefined) onFit(duration);
+    else void fitView({ duration, padding: fitViewPadding(width, fitTop) });
   };
 
   const handleExport = async (): Promise<void> => {
@@ -173,7 +187,7 @@ export function GraphControls({
       role="toolbar"
       aria-label="Graph Controls"
       aria-orientation="vertical"
-      className="absolute right-4 bottom-4 z-10 flex flex-col gap-1"
+      className="graph-controls"
     >
       {onDeleteEdge && (
         <ControlButton onClick={onDeleteEdge} label="Delete Selected Edge">

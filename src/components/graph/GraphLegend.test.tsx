@@ -24,21 +24,23 @@ describe("GraphLegend — gating", () => {
   it("renders exactly one row per present kind, in fixed order, Title Case", () => {
     renderLegend(new Set(["command", "spawn"]));
 
-    const rows = within(legend()).getAllByText(/^(Spawn|Kill|Command|Message|Manual)$/);
-    expect(rows.map((row) => row.textContent)).toEqual(["Spawn", "Command"]);
+    const rows = within(legend()).getAllByText(
+      /^(Started|Stopped|Sent A Command|Sent A Message|Note)$/,
+    );
+    expect(rows.map((row) => row.textContent)).toEqual(["Started", "Sent A Command"]);
   });
 
   it("gates the manual row separately from measured kinds", () => {
     renderLegend(new Set(["manual"]));
 
-    expect(within(legend()).getByText("Manual")).toBeInTheDocument();
-    expect(within(legend()).queryByText("Spawn")).not.toBeInTheDocument();
+    expect(within(legend()).getByText("Note")).toBeInTheDocument();
+    expect(within(legend()).queryByText("Started")).not.toBeInTheDocument();
   });
 
   it("renders every row when every kind is present", () => {
     renderLegend(new Set(["spawn", "kill", "command", "message", "manual"]));
 
-    for (const label of ["Spawn", "Kill", "Command", "Message", "Manual"]) {
+    for (const label of ["Started", "Stopped", "Sent A Command", "Sent A Message", "Note"]) {
       expect(within(legend()).getByText(label)).toBeInTheDocument();
     }
   });
@@ -51,33 +53,45 @@ describe("GraphLegend — gating", () => {
     expect(line).toHaveAttribute("stroke-dasharray", KIND_STYLE.kill.dash);
   });
 
+  it("says beside the threads since when messages and commands are known, and only there", () => {
+    const words = "Messages And Commands Since This Window Opened";
+    const { rerender } = renderLegend(new Set(["spawn"]));
+    expect(screen.queryByText(words)).not.toBeInTheDocument();
+    rerender(
+      <ReactFlowProvider>
+        <GraphLegend presentKinds={new Set(["spawn"])} besideThreads />
+      </ReactFlowProvider>,
+    );
+    expect(legend().lastElementChild).toHaveTextContent(words);
+  });
+
   // ── Visual separation of measured facts from user annotations ──────
-  // Same row/style for "Manual" next to "Spawn" would only ASSERT the
+  // Same row/style for "Note" next to "Started" would only ASSERT the
   // never-merge claim in prose while looking, on screen, like one more
   // measured kind — these pin down that the separation is visible, not
   // just documented.
 
-  it('shows an "Annotation" group header above the Manual row when manual edges are present', () => {
+  it('shows an "Annotation" group header above the Note row when manual edges are present', () => {
     renderLegend(new Set(["manual"]));
 
     expect(within(legend()).getByText("Annotation")).toBeInTheDocument();
   });
 
-  it("draws a separator between measured rows and the Manual row when both are present", () => {
+  it("draws a separator between measured rows and the Note row when both are present", () => {
     renderLegend(new Set(["spawn", "manual"]));
 
     expect(within(legend()).getByRole("separator")).toBeInTheDocument();
     expect(within(legend()).getByText("Annotation")).toBeInTheDocument();
   });
 
-  it("omits the separator when only measured kinds are present (no Manual row to separate from)", () => {
+  it("omits the separator when only measured kinds are present (no Note row to separate from)", () => {
     renderLegend(new Set(["spawn", "command"]));
 
     expect(within(legend()).queryByRole("separator")).not.toBeInTheDocument();
     expect(within(legend()).queryByText("Annotation")).not.toBeInTheDocument();
   });
 
-  it("omits the separator when only the Manual row is present (nothing above it to separate from)", () => {
+  it("omits the separator when only the Note row is present (nothing above it to separate from)", () => {
     renderLegend(new Set(["manual"]));
 
     expect(within(legend()).queryByRole("separator")).not.toBeInTheDocument();

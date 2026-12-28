@@ -26,7 +26,9 @@ import { Activity, Profiler } from "react";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fitViewPadding } from "#components/graph/GraphControls";
+import type { ProvenanceFlowEdge } from "#components/graph/ProvenanceEdge";
 import {
+  lineTo,
   reduceNodeUi,
   toFlowEdges,
   WorkerGraph,
@@ -41,6 +43,7 @@ import type { Worker } from "#store/types";
 import { detailPanelOpenAtom, selectedWorkerIdAtom } from "#store/ui";
 import { useWorkerStore } from "#store/workers";
 import { MockElkWorker as MockWorker } from "#test/elk-worker-fake";
+import { threadRow } from "#test/thread-row";
 
 // The worker lifecycle IPC the context menu must reach (via useWorker).
 const ipc = vi.hoisted(() => ({
@@ -104,6 +107,7 @@ function resetStores(): void {
     for (const [id] of useWorkerStore.getState().workers) {
       useWorkerStore.getState().removeWorker(id);
     }
+    useWorkerStore.setState({ listed: false });
     useProvenanceStore.getState().reset();
     getDefaultStore().set(selectedWorkerIdAtom, null);
   });
@@ -162,7 +166,7 @@ describe("WorkerGraph — measured edges", () => {
 
     // The legend must be entirely absent too -- a row for a kind with
     // zero edges would describe a line style nothing on screen uses.
-    for (const label of ["Spawn", "Kill", "Command", "Message", "Manual"]) {
+    for (const label of ["Started", "Stopped", "Sent A Command", "Sent A Message", "Note"]) {
       expect(screen.queryByText(label)).not.toBeInTheDocument();
     }
   });
@@ -200,11 +204,11 @@ describe("WorkerGraph — measured edges", () => {
     await waitForLayoutSettled();
 
     // Exactly these two kinds render (the legend gates on presence).
-    expect(screen.getByText("Spawn")).toBeInTheDocument();
-    expect(screen.getByText("Command")).toBeInTheDocument();
-    expect(screen.queryByText("Kill")).not.toBeInTheDocument();
-    expect(screen.queryByText("Message")).not.toBeInTheDocument();
-    expect(screen.queryByText("Manual")).not.toBeInTheDocument();
+    expect(screen.getByText("Started")).toBeInTheDocument();
+    expect(screen.getByText("Sent A Command")).toBeInTheDocument();
+    expect(screen.queryByText("Stopped")).not.toBeInTheDocument();
+    expect(screen.queryByText("Sent A Message")).not.toBeInTheDocument();
+    expect(screen.queryByText("Note")).not.toBeInTheDocument();
     expect(screen.queryByText("No Measured Causality Yet")).not.toBeInTheDocument();
 
     // The edges WorkerGraph computed reach ELK as its layout input: exactly
@@ -244,7 +248,7 @@ describe("WorkerGraph — measured edges", () => {
 
     // The departed worker's edge draws no legend row (nothing visible
     // renders it)...
-    expect(screen.queryByText("Spawn")).not.toBeInTheDocument();
+    expect(screen.queryByText("Started")).not.toBeInTheDocument();
     expect(screen.getByText("No Measured Causality Yet")).toBeInTheDocument();
     // ...but the record itself is never deleted from the store, only
     // filtered out of what's shown -- still findable via the inspector.
@@ -487,9 +491,20 @@ describe("WorkerGraph — interactions", () => {
   it("leads to a worker by the way it was given, and opens no panel of its own", async () => {
     const user = userEvent.setup();
     const onOpen = vi.fn();
+    const threads = {
+      status: "ready" as const,
+      error: null,
+      retry: vi.fn(),
+      whole: true,
+      rows: new Map([["w-a", threadRow("w-a", "Dock")]]),
+      onAct: vi.fn(),
+      onOpen,
+      onStep: vi.fn(),
+    };
+    useWorkerStore.setState({ listed: true });
     useWorkerStore.getState().addWorker(createWorker({ id: "w-a", name: "Alpha" }));
     getDefaultStore().set(detailPanelOpenAtom, false);
-    render(<WorkerGraph onOpen={onOpen} />);
+    render(<WorkerGraph threads={threads} />);
     await waitForLayoutSettled();
     nodeFor("w-a").focus();
     await user.keyboard("{Enter}");
@@ -526,7 +541,7 @@ describe("WorkerGraph — interactions", () => {
     nodeFor("w-b").focus();
     await user.keyboard("{Enter}");
 
-    expect(await screen.findByText("Manual")).toBeInTheDocument();
+    expect(await screen.findByText("Note")).toBeInTheDocument();
     expect(screen.queryByText(/Linking From/)).not.toBeInTheDocument();
     // Connecting selected nothing: Enter drew the edge instead of opening w-b.
     expect(getDefaultStore().get(selectedWorkerIdAtom)).not.toBe("w-b");
@@ -545,7 +560,7 @@ describe("WorkerGraph — interactions", () => {
     await user.keyboard("l");
     nodeFor("w-b").focus();
     await user.keyboard("{Enter}");
-    expect(await screen.findByText("Manual")).toBeInTheDocument();
+    expect(await screen.findByText("Note")).toBeInTheDocument();
     const instance = flow.current;
     const manual = instance?.getEdges().find((edge) => edge.id.startsWith("manual-"));
     if (!(instance && manual)) throw new Error("No Manual Edge In The Flow Store");
@@ -555,7 +570,7 @@ describe("WorkerGraph — interactions", () => {
     );
 
     expect(deletedEdges.map((edge) => edge.id)).toEqual([manual.id]);
-    await waitFor(() => expect(screen.queryByText("Manual")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText("Note")).not.toBeInTheDocument());
     expect(instance.getEdges().filter((edge) => edge.id.startsWith("manual-"))).toHaveLength(0);
     expect(nodeFor("w-a")).toBeInTheDocument();
     expect(nodeFor("w-b")).toBeInTheDocument();
@@ -573,12 +588,12 @@ describe("WorkerGraph — interactions", () => {
     await user.keyboard("l");
     nodeFor("w-b").focus();
     await user.keyboard("{Enter}");
-    expect(await screen.findByText("Manual")).toBeInTheDocument();
+    expect(await screen.findByText("Note")).toBeInTheDocument();
 
     act(() => useWorkerStore.getState().removeWorker("w-b"));
     await waitForLayoutSettled();
 
-    expect(screen.queryByText("Manual")).not.toBeInTheDocument();
+    expect(screen.queryByText("Note")).not.toBeInTheDocument();
     expect(screen.getByText("No Measured Causality Yet")).toBeInTheDocument();
     // The export holds no edge to a node missing from the file.
     await user.click(screen.getByRole("button", { name: "Export Workflow" }));
@@ -617,7 +632,7 @@ describe("WorkerGraph — interactions", () => {
     nodeFor("w-b").focus();
     await user.keyboard("{Enter}");
 
-    expect(screen.queryByText("Manual")).not.toBeInTheDocument();
+    expect(screen.queryByText("Note")).not.toBeInTheDocument();
     expect(getDefaultStore().get(selectedWorkerIdAtom)).toBe("w-b");
   });
 
@@ -637,7 +652,7 @@ describe("WorkerGraph — interactions", () => {
     nodeFor("w-b").focus();
     await user.keyboard("{Enter}");
 
-    expect(screen.queryByText("Manual")).not.toBeInTheDocument();
+    expect(screen.queryByText("Note")).not.toBeInTheDocument();
     expect(getDefaultStore().get(selectedWorkerIdAtom)).toBe("w-b");
     expect(getDefaultStore().get(detailPanelOpenAtom)).toBe(true);
     outside.remove();
@@ -777,7 +792,7 @@ describe("WorkerGraph — interactions", () => {
     expect(screen.queryByText("w-gone")).not.toBeInTheDocument();
     // The imported annotation renders as the manual kind, in its own legend group.
     expect(screen.getByText("Annotation")).toBeInTheDocument();
-    expect(screen.getByText("Manual")).toBeInTheDocument();
+    expect(screen.getByText("Note")).toBeInTheDocument();
   });
 
   it("counts only the annotations an import really added: a repeated id once, a second import none", async () => {
@@ -824,9 +839,24 @@ describe("toFlowEdges", () => {
       id: "prov-w-a-w-b-spawn",
       deletable: false,
       markerEnd: { type: MarkerType.ArrowClosed },
-      ariaLabel: "Spawn: Alpha To Beta (×3)",
+      ariaLabel: "Started: Alpha To Beta (×3)",
       data: { kind: "spawn", count: 3, lastSeq: 9 },
     });
+  });
+});
+
+describe("lineTo", () => {
+  const edge = (from: string, to: string, kind: "spawn" | "message" = "spawn") =>
+    toFlowEdges([{ from, to, kind, count: 1, lastSeq: 1, lastTs: 0 }], {})[0] as ProvenanceFlowEdge;
+  const edges = [edge("a", "b"), edge("b", "c"), edge("a", "d"), edge("d", "c", "message")];
+
+  it("goes up by who started whom, and by nothing else", () => {
+    expect([...lineTo(edges, "c")]).toEqual(["prov-b-c-spawn", "prov-a-b-spawn"]);
+    expect(lineTo(edges, "a").size).toBe(0);
+  });
+
+  it("ends in a log that names two threads as each other's cause", () => {
+    expect(lineTo([edge("a", "b"), edge("b", "a")], "a").size).toBe(2);
   });
 });
 
