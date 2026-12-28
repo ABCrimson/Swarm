@@ -48,7 +48,9 @@ hold because the code cannot express the unsafe thing:
   before it stages anything and again when everything is staged, and says of the finished commit whether it is
   what was shown (`asShown`), because a hook runs last. A page shows files and a commit takes the index, so
   what would be committed is compared with the files themselves: `git status` calls a file unchanged by a mark,
-  or by its size and time. The seal is an optional comparison and never an input, so an older client
+  or by its size and time. Of a file that a sparse checkout leaves out, or that is marked "skip worktree" and not on
+  the disk, both take the entry of the index; any other file that is not there is a deletion. A refusal
+  names a way on that loses no text. The seal is an optional comparison and never an input, so an older client
   works as it did.
 - **Push resolves its own facts.** `git_push` takes no sha to send. `expectedBranch` and `expectedSha` are
   compared with the branch checked out now and its tip, and only refuse. It uses the branch checked out now
@@ -83,6 +85,10 @@ hold because the code cannot express the unsafe thing:
   branch itself or for the base branch is believed, because nobody is asked.
 - A process that stages a file between the final check and `git commit` is not stopped. With a seal it is told
   afterwards: `asShown` is `false`, so that a page shows the commit before it pushes it.
+- The preflight asks the repository itself, before anybody presses a button. So git starts the programs there that
+  the repository names for reading a file: the clean filter of one that may have changed, also in a submodule. A
+  file system monitor (`core.fsmonitor`) is not asked, because it could call a file unchanged, and nothing is fetched. After the button git starts what
+  it starts by hand: hooks, filters, a monitor, a program that signs, and on a push one that knows a password.
 - The seal covers the attributes of the files, so one that gets a filter or another encoding between the look
   and the button is refused. It does not cover what a filter does that a file already had, of which a page
   shows nothing, nor the line ends that `core.autocrlf` and `core.eol` ask for.

@@ -163,11 +163,22 @@ pub fn worktree_info_for_worker(
 
 /// Argv for a question to the repository: `args` in `worktree`, with every
 /// object as it is. Git otherwise shows what `git replace` names in place of an
-/// object, while a push sends the object itself and a commit stands on it.
+/// object, while a push sends the object itself and a commit stands on it. And
+/// no file system monitor is asked, a program that the repository names and that
+/// says which files did not change.
 fn reads(worktree: &Path, args: &[&str]) -> Vec<String> {
     args_in(
         worktree,
-        &[&["-c", "core.useReplaceRefs=false"], args].concat(),
+        &[
+            &[
+                "-c",
+                "core.useReplaceRefs=false",
+                "-c",
+                "core.fsmonitor=false",
+            ],
+            args,
+        ]
+        .concat(),
     )
 }
 

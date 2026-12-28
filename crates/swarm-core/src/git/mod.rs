@@ -44,6 +44,7 @@ pub mod remote;
 pub mod repo;
 mod sealed;
 pub mod ship;
+mod sparse;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub mod worktree;

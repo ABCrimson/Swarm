@@ -13,18 +13,20 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io;
+use std::ops::AddAssign;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
 use super::seal::late;
-use super::{ShipError, ShipErrorKind, git};
+use super::{ShipError, ShipErrorKind, git, reads};
 use crate::error::AppError;
-use crate::git::cli::{self, Bounds, Env, SCAN_TIMEOUT, args_in};
+use crate::git::cli::{self, Bounds, Env, READ_TIMEOUT, SCAN_TIMEOUT};
 use crate::git::inside::{Known, Way, below, in_time, open_regular, read_at_most};
 use crate::git::repo;
 use crate::git::sealed::may_list_others;
+use crate::git::sparse;
 
 /// The largest `.git` file that git reads.
 const MAX_GIT_FILE: u64 = 1024 * 1024;
@@ -87,7 +89,7 @@ fn stays_here(root: &Path, folder: &[u8], known: &mut Known) -> Result<(), ShipE
     Err(ShipError::new(
         ShipErrorKind::Unknown,
         format!(
-            "The Repository In `{}` Leads Git To Another Machine, `{elsewhere}` — Take Its `.git` Away, Then Refresh Preflight.",
+            "The Repository In `{}` Leads Git To Another Machine, `{elsewhere}` — Move Its `.git` Out Of The Worktree, Then Refresh Preflight.",
             String::from_utf8_lossy(folder)
         ),
     ))
@@ -114,7 +116,7 @@ fn folders_with_a_repository(
     let env = [("GIT_COMMON_DIR", common_dir.into_os_string())];
     let list = |args: &[&str]| -> Result<Folders, AppError> {
         let ran = cli::run_bounded(
-            &args_in(worktree, args),
+            &reads(worktree, args),
             &Bounds {
                 env: Env::Also(&env),
                 stdin: None,
@@ -325,6 +327,9 @@ pub(super) struct StatusSnapshot {
     pub ahead_behind: Option<(u32, u32)>,
     /// Every changed, untracked or unmerged path.
     pub entries: Vec<StatusEntry>,
+    /// What git calls deleted from the disk and a sparse checkout leaves out: it is
+    /// what the index has for it, and `entries` say nothing of its absence.
+    pub left_out: HashSet<String>,
 }
 
 /// A snapshot's paths split the way `git status` shows them.
@@ -359,7 +364,49 @@ impl StatusSnapshot {
                 output.stderr.trim()
             )));
         }
-        Ok(Self::parse(&output.stdout))
+        let mut snapshot = Self::parse(&output.stdout);
+        snapshot.take_back_what_is_left_out(worktree)?;
+        Ok(snapshot)
+    }
+
+    /// Takes the deletions back that a sparse checkout made: see [`sparse`].
+    fn take_back_what_is_left_out(&mut self, worktree: &Path) -> Result<(), AppError> {
+        let gone = self.entries.iter().filter_map(|entry| {
+            let path = match entry.worktree {
+                _ if entry.unmerged => None,
+                b'D' => Some(&entry.path),
+                b'R' => entry.orig_path.as_ref(),
+                _ => None,
+            };
+            path.filter(|path| sparse::is_absent(&worktree.join(path)))
+        });
+        let gone: Vec<String> = gone.cloned().collect();
+        let left_out = sparse::left_out(
+            worktree,
+            gone.iter().map(|path| path.as_bytes()),
+            READ_TIMEOUT,
+        )?;
+        let is_left_out = |path: &str| left_out.contains(path.as_bytes());
+        for entry in &mut self.entries {
+            match entry.worktree {
+                _ if entry.unmerged => {}
+                b'D' if is_left_out(&entry.path) => entry.worktree = b'.',
+                // The file at its new path is new then.
+                b'R' if entry.orig_path.as_deref().is_some_and(is_left_out) => {
+                    entry.worktree = b'A';
+                    entry.orig_path = None;
+                }
+                _ => {}
+            }
+        }
+        self.entries
+            .retain(|entry| (entry.index, entry.worktree) != (b'.', b'.'));
+        self.left_out = gone
+            .iter()
+            .filter(|path| is_left_out(path))
+            .cloned()
+            .collect();
+        Ok(())
     }
 
     /// Parses `--porcelain=v2 --branch -z` output. Unknown record kinds
@@ -540,6 +587,14 @@ impl DiffStat {
         self.files_changed = self.files_changed.saturating_add(1);
         self.insertions = self.insertions.saturating_add(insertions);
         self.deletions = self.deletions.saturating_add(deletions);
+    }
+}
+
+impl AddAssign for DiffStat {
+    fn add_assign(&mut self, other: Self) {
+        self.files_changed = self.files_changed.saturating_add(other.files_changed);
+        self.insertions = self.insertions.saturating_add(other.insertions);
+        self.deletions = self.deletions.saturating_add(other.deletions);
     }
 }
 

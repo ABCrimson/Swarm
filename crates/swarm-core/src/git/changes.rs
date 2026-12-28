@@ -84,9 +84,9 @@ pub struct WorkerChanges {
     pub head_commit: Option<String>,
     /// By path. Empty means that git finds nothing that differs. Ignored files are
     /// not looked at. As for `git status`, a file whose size and times are those in
-    /// the index counts as unchanged. One that the index marks "skip worktree" and
-    /// that is not on the disk, as in a sparse checkout, is what the index has for
-    /// it. `not_compared` names what git was kept from looking at.
+    /// the index counts as unchanged. One that is not on the disk because the index
+    /// marks it "skip worktree", or a sparse checkout leaves it out, is what the
+    /// index has for it. `not_compared` names what git was kept from looking at.
     pub files: Vec<ChangedFile>,
     /// What may differ and was not looked at, by path. A folder stands for what the
     /// index has below it. One that `files` lists
@@ -3167,6 +3167,22 @@ mod tests {
         assert_eq!(body(&t.patch("out/called.txt")), ["+text"]);
         assert_eq!(body(&t.patch("out/gone.txt")), ["-gone"]);
         assert_eq!(t.refusal("out/same.txt"), UNCHANGED);
+
+        // Without the mark git calls them deleted, and the patterns do not.
+        let shown = t.lines();
+        git_in(
+            &t.wt,
+            &[
+                "update-index",
+                "--no-skip-worktree",
+                "out/f.txt",
+                "out/same.txt",
+            ],
+        );
+        let status = git_in(&t.wt, &["status", "--porcelain"]).stdout_trimmed();
+        assert!(status.contains("D out/same.txt"), "the control: {status}");
+        assert_eq!(t.lines(), shown);
+        assert_eq!(body(&t.patch("out/f.txt")), [" 1", "-2", "+two", " 3"]);
 
         // What the index has need not be on this machine, as in a partial clone.
         lose(&t, "HEAD:out/new.txt");

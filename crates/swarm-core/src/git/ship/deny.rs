@@ -12,6 +12,7 @@ use super::{git, reads};
 use crate::error::AppError;
 use crate::git::cli::{self, SCAN_TIMEOUT};
 use crate::git::inside::{Known, Way, below};
+use crate::git::sparse;
 
 /// Files larger than this (5 MiB) are never committed.
 pub(in crate::git) const MAX_STAGED_FILE_BYTES: u64 = 5 * 1024 * 1024;
@@ -37,7 +38,8 @@ pub(super) enum SizeBasis {
     Index,
     /// The working-tree file. "Stage everything" mode screens its
     /// candidates before `git add` runs, and `git add` is about to
-    /// replace each index entry with exactly this file. The index is
+    /// replace each index entry with exactly this file. Of one that a sparse
+    /// checkout leaves out it is the index blob, which stays. The index is
     /// measured again after staging ([`SizeBasis::Index`]), which is
     /// the check that guards the commit itself.
     WorkingCopy,
@@ -355,23 +357,23 @@ pub(super) fn partition(
         }
     }
 
-    let index_sizes = match basis {
-        SizeBasis::Index => {
-            let wanted: HashSet<&str> = unmeasured.iter().map(String::as_str).collect();
-            index_blob_sizes(worktree, &wanted)?
-        }
-        SizeBasis::WorkingCopy => HashMap::new(),
-    };
+    // What is not on the disk and is no deletion is committed as the index has it.
+    let wanted = unmeasured.iter().map(String::as_str);
+    let wanted = wanted.filter(|path| match basis {
+        SizeBasis::Index => true,
+        SizeBasis::WorkingCopy => sparse::is_absent(&worktree.join(path)),
+    });
+    let index_sizes = index_blob_sizes(worktree, &wanted.collect())?;
     for path in unmeasured {
-        let size = match basis {
-            SizeBasis::Index => index_sizes.get(&path).copied(),
+        let size = index_sizes.get(&path).copied().or_else(|| match basis {
+            SizeBasis::Index => None,
             // `symlink_metadata`: a symlink is committed as its link text,
             // so it is measured as a link, never as its target.
             SizeBasis::WorkingCopy => fs::symlink_metadata(worktree.join(&path))
                 .ok()
                 .filter(fs::Metadata::is_file)
                 .map(|meta| meta.len()),
-        };
+        });
         if size.is_some_and(|size| size > MAX_STAGED_FILE_BYTES) {
             skipped.push(SkippedFile {
                 path,

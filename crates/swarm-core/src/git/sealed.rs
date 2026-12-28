@@ -128,9 +128,9 @@
 //! - A file that has the size and the times that the index has for it is as the
 //!   index has it: git opens it only when it is as new as the index, or when its
 //!   time has not come yet ([`copy_aged`]).
-//! - A file or a submodule that the index marks "skip worktree" and that is not
-//!   on the disk is what the index has for it, and is not gone, as in every sparse
-//!   checkout.
+//! - A file or a submodule that is not on the disk is what the index has for it,
+//!   and is not gone, when the index marks it "skip worktree" or the patterns of a
+//!   sparse checkout leave it out ([`sparse`]).
 //! - A symbolic link in the worktree can lead to a directory of another machine.
 //!   Windows lets not everybody make one. Git goes through it for the repository
 //!   of a folder that it does not know, when the `.git` there is one or names a
@@ -172,6 +172,7 @@ use super::index_file::{
 };
 use super::inside::{self, Blocked, Found, Known, Way, open_regular, read_at_most};
 use super::repo::{self, Location};
+use super::sparse;
 use crate::error::AppError;
 
 /// What a person reads when the folder of a thread is no worktree any more.
@@ -627,6 +628,20 @@ impl Sealed {
             return Err(refused("update-index", &refreshed.output));
         }
         let listed = self.set_marks()?;
+        let differing = refreshed.output.stdout.split(|&byte| byte == b'\n');
+        let differing: Vec<&[u8]> = differing
+            .filter_map(|line| {
+                REFRESH_SAYS
+                    .iter()
+                    .find_map(|says| line.strip_suffix(*says))
+            })
+            .chain(listed.with_line_feed.iter().map(Vec::as_slice))
+            .collect();
+        let submodules = listed.submodules.iter();
+        let submodules = submodules
+            .filter(|(_, side)| !side.is_skipped)
+            .map(|(path, _)| path.as_slice());
+        let left_out = self.mark_left_out(differing.iter().copied().chain(submodules))?;
 
         let mut known = Known::of(self.root.clone(), self.until);
         let mut gone = Vec::new();
@@ -643,7 +658,12 @@ impl Sealed {
                 Err(Blocked::Name | Blocked::Io(_)) => false,
                 Err(Blocked::Late) => return Err(late("update-index".to_owned())),
                 // A sparse checkout leaves it out.
-                Ok(Found::Gone) if sides.iter().all(|(_, side)| side.is_skipped) => continue,
+                Ok(Found::Gone)
+                    if left_out.contains(path.as_slice())
+                        || sides.iter().all(|(_, side)| side.is_skipped) =>
+                {
+                    continue;
+                }
                 found @ (Ok(Found::File { .. } | Found::Link { .. } | Found::Gone)
                 | Err(Blocked::BehindLink { .. } | Blocked::NotAFile)) => {
                     if matches!(found, Ok(Found::File { .. } | Found::Link { .. })) {
@@ -657,14 +677,6 @@ impl Sealed {
             let path = String::from_utf8_lossy(path).into_owned();
             self.submodules.push(Submodule { path, is_empty });
         }
-        let differing = refreshed.output.stdout.split(|&byte| byte == b'\n');
-        let differing = differing
-            .filter_map(|line| {
-                REFRESH_SAYS
-                    .iter()
-                    .find_map(|says| line.strip_suffix(*says))
-            })
-            .chain(listed.with_line_feed.iter().map(Vec::as_slice));
         let mut folders = Folders::of(&self.toplevel, self.root.clone(), self.until);
         for path in differing {
             self.in_time()?;
@@ -683,6 +695,31 @@ impl Sealed {
             .flat_map(|path| path.iter().copied().chain([0]))
             .collect();
         self.take_out(&paths)
+    }
+
+    /// Marks those of `paths` "skip worktree" that are not on the disk because the
+    /// patterns of a sparse checkout leave them out, and returns them: see
+    /// [`sparse`]. Git compares what the index has for them then.
+    fn mark_left_out<'a>(
+        &self,
+        paths: impl Iterator<Item = &'a [u8]>,
+    ) -> Result<HashSet<&'a [u8]>, AppError> {
+        let absent = paths.filter(|path| sparse::is_absent(&inside::below(&self.root, path)));
+        let left_out = sparse::left_out(&self.toplevel, absent, self.time_left())?;
+        if left_out.is_empty() {
+            return Ok(left_out);
+        }
+        let marked: Vec<u8> = left_out
+            .iter()
+            .flat_map(|path| path.iter().copied().chain([0]))
+            .collect();
+        let mark = ["update-index", "--no-split-index", "--skip-worktree"];
+        let mark = [&mark[..], &["-z", "--stdin"]].concat();
+        let ran = self.run(&mark, Some(&marked), MAX_SILENCE)?;
+        if ran.cut || !ran.output.success() {
+            return Err(unfinished("update-index", &ran));
+        }
+        Ok(left_out)
     }
 
     /// Looks at every file of the copied index, also at one that is marked "assume

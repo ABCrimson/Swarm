@@ -2693,7 +2693,7 @@ fn test_a_repository_behind_the_name_of_a_device_stops_the_ship() {
         assert_eq!(
             error.message,
             format!(
-                "The Repository In `lib` Leads Git To Another Machine, `{named}` — Take Its `.git` Away, Then Refresh Preflight."
+                "The Repository In `lib` Leads Git To Another Machine, `{named}` — Move Its `.git` Out Of The Worktree, Then Refresh Preflight."
             )
         );
     }
@@ -2746,7 +2746,7 @@ fn test_a_repository_that_leads_to_another_machine_stops_the_ship() {
             assert_eq!(
                 error.message,
                 format!(
-                    "The Repository In `{folder}` Leads Git To Another Machine, `localhost` — Take Its `.git` Away, Then Refresh Preflight."
+                    "The Repository In `{folder}` Leads Git To Another Machine, `localhost` — Move Its `.git` Out Of The Worktree, Then Refresh Preflight."
                 ),
                 "{nth}"
             );
@@ -2927,7 +2927,7 @@ fn test_a_file_behind_a_link_is_not_committed() {
     assert_eq!(refused.kind, ShipErrorKind::Unknown);
     assert_eq!(
         refused.message,
-        "`d/a.txt` Could Not Be Read As A File Of This Worktree, So Nothing Was Committed — Make It Readable Or Take It Away, Then Read The Changes Again."
+        "`d/a.txt` Could Not Be Read As A File Of This Worktree, So Nothing Was Committed — Make It Readable Or Move It Out Of The Worktree, Then Read The Changes Again."
     );
     let staged = git_in(&worktree, &["diff", "--cached", "--name-only"]);
     assert!(staged.stdout.is_empty(), "nothing was staged");
@@ -3192,7 +3192,9 @@ fn test_a_text_that_git_calls_unchanged_is_not_committed_unseen() {
             git_in(&worktree, &["add", "README.md"]);
             hide(&worktree);
             write_file(&worktree, "README.md", "harmless");
-            set_time(&worktree);
+            if nth == 3 {
+                set_time(&worktree);
+            }
             let (shown, request) = sealed(&registry, id, mode);
             assert_eq!(shown.staged, ["README.md"], "{name}");
             assert!(shown.unstaged.is_empty(), "{name}: git sees nothing");
@@ -3200,25 +3202,365 @@ fn test_a_text_that_git_calls_unchanged_is_not_committed_unseen() {
 
             let refused = commit(&registry, id, &request).unwrap_err();
             assert_eq!(refused.kind, ShipErrorKind::Unknown, "{name} {mode:?}");
-            assert_eq!(
-                refused.message,
-                "`README.md` Is Another Text On Disk Than Git Has Staged, So Nothing Was Committed — Run `git update-index --force-remove` On It And Stage It Again, Then Read The Changes Again."
+            let mark = ["assume-unchanged", "skip-worktree", "assume-unchanged"].get(nth);
+            let why = mark.map_or_else(
+                || "`README.md` Is Another On Disk Than It Is Staged, And Git Does Not See It, So Nothing Was Committed — Save The File Once More, Then Read The Changes Again.".to_owned(),
+                |mark| format!("Git Is Told Not To Look At `README.md`, Which Is Another On Disk Than It Is Staged, So Nothing Was Committed — Run `git update-index --no-{mark}` On It, Then Read The Changes Again."),
             );
+            assert_eq!(refused.message, why);
             assert_eq!(repo::head_sha(&worktree).unwrap(), head, "{name}");
 
-            if nth > 0 {
-                continue;
+            // The way on that it names. Neither text is lost by it.
+            match mark {
+                Some(mark) => drop(git_in(
+                    &worktree,
+                    &["update-index", &format!("--no-{mark}"), "README.md"],
+                )),
+                None => write_file(&worktree, "README.md", "harmless"),
             }
-            // The way on that it names.
-            git_in(&worktree, &["update-index", "--force-remove", "README.md"]);
-            git_in(&worktree, &["add", "README.md"]);
-            let (_, request) = sealed(&registry, id, mode);
+            let staged = git_in(&worktree, &["show", ":README.md"]).stdout_trimmed();
+            assert_eq!(staged, "unseen!", "{name}");
+            let (shown, request) = sealed(&registry, id, mode);
+            assert_eq!(shown.unstaged, ["README.md"], "{name}: git sees it");
+            if mode == StagingMode::Staged {
+                let refused = commit(&registry, id, &request).unwrap_err();
+                assert_eq!(
+                    refused.message,
+                    "`README.md` Changed On Disk After It Was Staged, And The Page Shows It As It Is There, So Nothing Was Committed — Ship Everything, Or Commit What Is Staged By Hand With `git commit`."
+                );
+            }
+            let (_, request) = sealed(&registry, id, StagingMode::All);
             let outcome = commit(&registry, id, &request).unwrap();
             assert_eq!(outcome.as_shown, Some(true), "{name}");
             let text = git_in(&worktree, &["show", "HEAD:README.md"]).stdout_trimmed();
             assert_eq!(text, "harmless", "{name}");
         }
     }
+}
+
+/// What the page shows of the files of a thread, by path: the lines of each patch.
+fn shown_by_the_page(worktree: &Path, base: &str) -> Vec<(String, String)> {
+    let shown = crate::git::changes::changes(worktree, base).unwrap();
+    let files = shown.files.into_iter().map(|file| {
+        let path = Path::new(&file.path);
+        let lines = file.withheld.unwrap_or_else(|| {
+            let patch = crate::git::changes::file_diff(worktree, base, path).unwrap();
+            let body = patch
+                .patch
+                .lines()
+                .skip_while(|line| !line.starts_with("@@"));
+            body.skip(1).collect::<Vec<_>>().join("|")
+        });
+        (file.path, lines)
+    });
+    files.collect()
+}
+
+/// A thread in a sparse checkout of `in`, whose branch has a file, a credential and
+/// a submodule outside of it, and `other`, a branch that changes all of them.
+fn sparse_fixture(tag: &str) -> (TempRepo, std::path::PathBuf, WorkerRegistry, WorkerId) {
+    let branch = format!("swarm/{tag}");
+    let (repo, worktree, _, _) = fixture(tag, &branch);
+    let link = |worktree: &Path, commit: &str| {
+        let entry = format!("160000,{commit},out/lib");
+        git_in(worktree, &["update-index", "--add", "--cacheinfo", &entry]);
+    };
+    let first = repo::head_sha(&worktree).unwrap();
+    write_file(&worktree, "in/a.txt", "a\n");
+    write_file(&worktree, "out/b.txt", "b\n");
+    write_file(&worktree, "out/.env", "KEY=1\n");
+    git_in(&worktree, &["add", "-f", "in", "out/b.txt", "out/.env"]);
+    link(&worktree, &first);
+    git_in(&worktree, &["commit", "-qm", "two"]);
+    let second = repo::head_sha(&worktree).unwrap();
+    git_in(&worktree, &["checkout", "-qb", "other"]);
+    write_file(&worktree, "in/a.txt", "theirs\n");
+    write_file(&worktree, "out/b.txt", "b of theirs\n");
+    write_file(&worktree, "out/.env", "KEY=2\n");
+    write_file(&worktree, "out/new.txt", "new\n");
+    git_in(
+        &worktree,
+        &["add", "-f", "in", "out/b.txt", "out/.env", "out/new.txt"],
+    );
+    link(&worktree, &second);
+    git_in(&worktree, &["commit", "-qm", "theirs"]);
+    git_in(&worktree, &["checkout", "-q", &branch]);
+    let registry = WorkerRegistry::new();
+    let id = register_at(&registry, &repo, &worktree, &branch, &second);
+    (repo, worktree, registry, id)
+}
+
+/// A sparse checkout leaves a file out of the worktree, and `cherry-pick -n`,
+/// `revert -n` and a merge stage another text for it. The page shows that text, and
+/// a commit has it, whether the entry has its mark or lost it.
+#[test]
+fn test_what_a_sparse_checkout_leaves_out_is_committed_as_the_index_has_it() {
+    let cases = [
+        ("--cone", true),
+        ("--cone", false),
+        ("--no-cone", true),
+        ("--sparse-index", true),
+    ];
+    for (nth, (cone, is_marked)) in cases.into_iter().enumerate() {
+        for mode in [StagingMode::All, StagingMode::Staged] {
+            let name = format!("{cone} {is_marked} {mode:?}");
+            let (_repo, worktree, registry, id) = sparse_fixture(&format!("sparse-{nth}"));
+            git_in(&worktree, &["sparse-checkout", "set", cone, "in"]);
+            git_in(&worktree, &["cherry-pick", "-n", "other"]);
+            if !is_marked {
+                let all = ["out/b.txt", "out/new.txt", "out/lib", "out/.env"];
+                git_in(
+                    &worktree,
+                    &[&["update-index", "--no-skip-worktree"], &all[..]].concat(),
+                );
+                let said = git_in(&worktree, &["status", "--porcelain"]).stdout_trimmed();
+                assert!(said.contains("MD out/b.txt"), "the control: {said}");
+            }
+            assert!(!worktree.join("out").exists(), "the control");
+
+            let base = repo::head_sha(&worktree).unwrap();
+            let page = shown_by_the_page(&worktree, &base);
+            let page: Vec<_> = page
+                .iter()
+                .map(|(path, say)| (path.as_str(), say.as_str()))
+                .collect();
+            let credential = "Looks Like A Credential";
+            let submodule = "A Submodule, With A History Of Its Own";
+            assert_eq!(
+                page,
+                [
+                    ("in/a.txt", "-a|+theirs"),
+                    ("out/.env", credential),
+                    ("out/b.txt", "-b|+b of theirs"),
+                    ("out/lib", submodule),
+                    ("out/new.txt", "+new"),
+                ],
+                "{name}"
+            );
+            let (shown, request) = sealed(&registry, id, mode);
+            assert!(shown.unstaged.is_empty(), "{name}: {:?}", shown.unstaged);
+            assert_eq!(skipped_paths(&shown.skipped), ["out/.env"], "{name}");
+            let outcome = commit(&registry, id, &request);
+            let outcome = outcome.unwrap_or_else(|error| panic!("{name}: {error:?}"));
+            assert_eq!(outcome.as_shown, Some(true), "{name}");
+            assert_eq!(
+                committed_paths(&worktree, &outcome.sha),
+                ["in/a.txt", "out/b.txt", "out/lib", "out/new.txt"],
+                "{name}"
+            );
+            assert_eq!(
+                outcome.files_changed, shown.diff_stat.files_changed,
+                "{name}"
+            );
+            assert_eq!(outcome.insertions, shown.diff_stat.insertions, "{name}");
+            for (path, text) in [
+                ("out/b.txt", "b of theirs"),
+                ("out/new.txt", "new"),
+                ("out/.env", "KEY=1"),
+            ] {
+                let said = git_in(&worktree, &["show", &format!("HEAD:{path}")]);
+                assert_eq!(said.stdout_trimmed(), text, "{name}");
+            }
+
+            // The credential was unstaged, which takes the mark away, and it is not
+            // a deletion for that: neither for the page nor for the next commit.
+            assert!(
+                shown_by_the_page(&worktree, &outcome.sha).is_empty(),
+                "{name}"
+            );
+            let (shown, _) = sealed(&registry, id, StagingMode::All);
+            assert!(
+                shown.unstaged.is_empty() && shown.staged.is_empty(),
+                "{name}"
+            );
+        }
+    }
+}
+
+/// A file that stands outside of a sparse checkout is on the disk, so that is what
+/// counts. One whose patterns are gone again is a deletion.
+#[test]
+fn test_what_stands_outside_of_a_sparse_checkout_is_committed_from_the_disk() {
+    let (_repo, worktree, registry, id) = sparse_fixture("sparse-disk");
+    git_in(&worktree, &["sparse-checkout", "set", "in"]);
+    write_file(&worktree, "out/b.txt", "on the disk\n");
+    write_file(&worktree, "out/more.txt", "more\n");
+    let (shown, request) = sealed(&registry, id, StagingMode::All);
+    assert_eq!(shown.unstaged, ["out/b.txt"]);
+    assert_eq!(shown.untracked, ["out/more.txt"]);
+    let outcome = commit(&registry, id, &request).unwrap();
+    assert_eq!(outcome.as_shown, Some(true));
+    assert_eq!(
+        committed_paths(&worktree, &outcome.sha),
+        ["out/b.txt", "out/more.txt"]
+    );
+
+    git_in(
+        &worktree,
+        &["config", "--worktree", "core.sparseCheckout", "false"],
+    );
+    std::fs::remove_file(worktree.join("out/b.txt")).unwrap();
+    git_in(
+        &worktree,
+        &["update-index", "--no-skip-worktree", "out/lib", "out/.env"],
+    );
+    let (shown, request) = sealed(&registry, id, StagingMode::All);
+    assert_eq!(shown.unstaged, ["out/.env", "out/b.txt", "out/lib"]);
+    let page = shown_by_the_page(&worktree, &outcome.sha);
+    assert_eq!(page[1], ("out/b.txt".to_owned(), "-on the disk".to_owned()));
+    let outcome = commit(&registry, id, &request).unwrap();
+    assert_eq!(outcome.as_shown, Some(true));
+    assert_eq!(
+        committed_paths(&worktree, &outcome.sha),
+        ["out/.env", "out/b.txt", "out/lib"]
+    );
+}
+
+/// The entry of the index stands for a file that is not on the disk, so another
+/// entry, or no mark any more, is something else than what was shown.
+#[test]
+fn test_a_seal_covers_what_the_index_alone_has() {
+    type Change = fn(&Path);
+    let changes: [(&str, Change); 4] = [
+        ("another text", |wt| {
+            git_in(
+                wt,
+                &[
+                    "update-index",
+                    "--cacheinfo",
+                    &format!("100644,{},out/b.txt", entry(wt, "in/a.txt")),
+                ],
+            );
+            git_in(wt, &["update-index", "--skip-worktree", "out/b.txt"]);
+        }),
+        ("another mode", |wt| {
+            git_in(
+                wt,
+                &[
+                    "update-index",
+                    "--cacheinfo",
+                    &format!("100755,{},out/b.txt", entry(wt, "out/b.txt")),
+                ],
+            );
+            git_in(wt, &["update-index", "--skip-worktree", "out/b.txt"]);
+        }),
+        ("on the disk again", |wt| {
+            write_file(wt, "out/b.txt", "b of theirs\n")
+        }),
+        ("no sparse checkout any more, and no mark", |wt| {
+            git_in(
+                wt,
+                &["config", "--worktree", "core.sparseCheckout", "false"],
+            );
+            git_in(wt, &["update-index", "--no-skip-worktree", "out/b.txt"]);
+        }),
+    ];
+    fn entry(worktree: &Path, path: &str) -> String {
+        git_in(worktree, &["rev-parse", &format!(":{path}")]).stdout_trimmed()
+    }
+    for (nth, (name, change)) in changes.into_iter().enumerate() {
+        for mode in [StagingMode::All, StagingMode::Staged] {
+            let (_repo, worktree, registry, id) = sparse_fixture(&format!("sparse-seal-{nth}"));
+            git_in(&worktree, &["sparse-checkout", "set", "in"]);
+            git_in(&worktree, &["cherry-pick", "-n", "other"]);
+            let (_, request) = sealed(&registry, id, mode);
+            change(&worktree);
+            let refused = commit(&registry, id, &request).unwrap_err();
+            assert_eq!(refused.kind, ShipErrorKind::Changed, "{name} {mode:?}");
+        }
+    }
+}
+
+/// `git add` of a file takes what is below its name out of the index. Of what the
+/// page does not call deleted nothing is.
+#[test]
+fn test_a_file_in_the_place_of_a_folder_that_is_left_out_stops_the_commit() {
+    for is_picked in [true, false] {
+        let (_repo, worktree, registry, id) = sparse_fixture("sparse-place");
+        git_in(&worktree, &["sparse-checkout", "set", "in"]);
+        if is_picked {
+            git_in(&worktree, &["cherry-pick", "-n", "other"]);
+        }
+        write_file(&worktree, "out", "a file\n");
+        let (_, request) = sealed(&registry, id, StagingMode::All);
+        let refused = commit(&registry, id, &request).unwrap_err();
+        assert_eq!(refused.kind, ShipErrorKind::Unknown);
+        assert_eq!(
+            refused.message,
+            "`out/.env` Is Left Out Of This Checkout, And A File Stands Where Its Folder Would Be, So Nothing Was Committed — Move That File To Another Name, Then Read The Changes Again."
+        );
+        std::fs::rename(worktree.join("out"), worktree.join("out.txt")).unwrap();
+        let (_, request) = sealed(&registry, id, StagingMode::All);
+        let outcome = commit(&registry, id, &request).unwrap();
+        assert_eq!(outcome.as_shown, Some(true));
+        assert!(committed_paths(&worktree, &outcome.sha).contains(&"out.txt".to_owned()));
+    }
+}
+
+/// The size limit is for what is committed, which nobody can measure on the disk
+/// here.
+#[test]
+fn test_a_large_file_that_is_left_out_is_skipped() {
+    let (_repo, worktree, registry, id) = sparse_fixture("sparse-large");
+    let large = "x\n".repeat(3 * 1024 * 1024);
+    write_file(&worktree, "out/b.txt", &large);
+    git_in(&worktree, &["add", "out/b.txt"]);
+    std::fs::remove_file(worktree.join("out/b.txt")).unwrap();
+    git_in(&worktree, &["update-index", "--skip-worktree", "out/b.txt"]);
+    write_file(&worktree, "in/a.txt", "beside it\n");
+    let (shown, request) = sealed(&registry, id, StagingMode::All);
+    assert_eq!(skipped_paths(&shown.skipped), ["out/b.txt"]);
+    let outcome = commit(&registry, id, &request).unwrap();
+    assert_eq!(outcome.as_shown, Some(true));
+    assert_eq!(committed_paths(&worktree, &outcome.sha), ["in/a.txt"]);
+}
+
+/// A file that is gone for another reason than these is a deletion, also when git
+/// is told not to look at it, and what is staged for it is not committed unseen.
+#[test]
+fn test_a_file_that_is_gone_unseen_is_not_committed_as_it_is_staged() {
+    for mode in [StagingMode::All, StagingMode::Staged] {
+        let (_repo, worktree, registry, id) = fixture("seal-gone-unseen", "swarm/gone-unseen");
+        write_file(&worktree, "README.md", "staged\n");
+        git_in(&worktree, &["add", "README.md"]);
+        git_in(
+            &worktree,
+            &["update-index", "--assume-unchanged", "README.md"],
+        );
+        std::fs::remove_file(worktree.join("README.md")).unwrap();
+        let (_, request) = sealed(&registry, id, mode);
+        let refused = commit(&registry, id, &request).unwrap_err();
+        assert!(
+            refused
+                .message
+                .contains("`git update-index --no-assume-unchanged`"),
+            "{refused:?}"
+        );
+        git_in(
+            &worktree,
+            &["update-index", "--no-assume-unchanged", "README.md"],
+        );
+        let (shown, request) = sealed(&registry, id, StagingMode::All);
+        assert_eq!(shown.unstaged, ["README.md"]);
+        let outcome = commit(&registry, id, &request).unwrap();
+        assert_eq!(outcome.as_shown, Some(true));
+        assert_eq!(git_in(&worktree, &["ls-tree", "HEAD"]).stdout_trimmed(), "");
+    }
+}
+
+/// The repository names a program that tells git which files changed. Nobody has
+/// pressed a button yet, and it could say that none did.
+#[test]
+fn test_preflight_asks_no_file_system_monitor() {
+    let (repo, worktree, registry, id) = fixture("seal-monitor", "swarm/seal-monitor");
+    let mark = repo.base().join("asked");
+    let says = format!("echo x >> '{}'; echo", mark.display());
+    let says = says.replace('\\', "/");
+    git_in(&worktree, &["config", "core.fsmonitor", &says]);
+    write_file(&worktree, "README.md", "changed\n");
+    let (shown, _) = sealed(&registry, id, StagingMode::All);
+    assert_eq!(shown.unstaged, ["README.md"]);
+    assert!(!mark.exists());
 }
 
 /// `git add` of a path takes all that is below it, so the removal of a file is

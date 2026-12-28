@@ -337,14 +337,22 @@ fn preview_diff_stat(
     // `--` ends the revisions: without it a file named `HEAD` at the
     // worktree root makes `HEAD` ambiguous and git exits 128.
     args.push("--");
-    let mut stat = if counted.is_empty() {
-        DiffStat::default()
-    } else {
-        status::numstat(worktree, &args, |path| counted.contains(path)).unwrap_or_else(|err| {
+    let count = |args: &[&str], counted: &HashSet<&str>| {
+        if counted.is_empty() {
+            return DiffStat::default();
+        }
+        status::numstat(worktree, args, |path| counted.contains(path)).unwrap_or_else(|err| {
             tracing::warn!(error = %err, "ship: preflight could not read the tracked diff stat");
             DiffStat::default()
         })
     };
+    // `diff HEAD` takes these for deleted.
+    let from_index = counted
+        .extract_if(|path| snapshot.left_out.contains(*path))
+        .collect();
+    let mut stat = count(&args, &counted);
+    args[1] = "--cached";
+    stat += count(&args, &from_index);
     for path in from_disk {
         status::add_untracked(&mut stat, worktree, path);
     }

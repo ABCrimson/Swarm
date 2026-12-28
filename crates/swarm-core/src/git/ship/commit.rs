@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::deny::{self, SizeBasis, SkippedFile};
 use super::error::output_text;
-use super::seal::{self, Seal};
+use super::seal::{self, Seal, Unlike};
 use super::status::{self, DiffStat, NUMSTAT_ARGS, StatusSnapshot};
 use super::{
     RepoLocks, ShipError, ShipErrorKind, ShipRemedy, current_branch, git,
@@ -138,13 +138,22 @@ pub(super) fn size_basis(mode: StagingMode) -> SizeBasis {
 
 /// Argv for `git add --pathspec-from-file=- --pathspec-file-nul` — the
 /// explicit, deny-filtered path list arrives on stdin (see
-/// `literal_pathspecs`); never `-A`/`--all`.
-fn add_args(worktree: &Path) -> Vec<String> {
-    args_in(
+/// `literal_pathspecs`); never `-A`/`--all`. With `sparse` also what a sparse
+/// checkout leaves out: a file that is on the disk all the same is shown and sent.
+fn add_args(worktree: &Path, sparse: bool) -> Vec<String> {
+    let mut args = args_in(
         worktree,
         &["add", "--pathspec-from-file=-", "--pathspec-file-nul"],
-    )
+    );
+    if sparse {
+        args.push("--sparse".to_owned());
+    }
+    args
 }
+
+/// What `git add` says when it does not take a file for being outside of a sparse
+/// checkout. A git that says so knows `--sparse`; one before 2.34 does neither.
+const OUTSIDE_THE_CHECKOUT: &str = "outside of your sparse-checkout definition";
 
 /// Argv for `git update-index --force-remove` over a stdin path list: takes
 /// files that are gone out of the index. `git add` is not told that a file is
@@ -315,18 +324,42 @@ fn unread(path: &str) -> ShipError {
     ShipError::new(
         ShipErrorKind::Unknown,
         format!(
-            "`{path}` Could Not Be Read As A File Of This Worktree, So Nothing Was Committed — Make It Readable Or Take It Away, Then Read The Changes Again."
+            "`{path}` Could Not Be Read As A File Of This Worktree, So Nothing Was Committed — Make It Readable Or Move It Out Of The Worktree, Then Read The Changes Again."
         ),
     )
 }
 
-/// The refusal when the index has another text for `path` than the file, and git
-/// does not know it. The seal still holds, so to read again changes nothing.
-fn unlike(path: &str) -> ShipError {
+/// The refusal when what is staged for `path` is not what stands on the disk, where
+/// the page shows it. The seal still holds, so to read again changes nothing. The
+/// way on is one that loses neither text.
+fn unlike(worktree: &Path, after: &StatusSnapshot, path: &str) -> Result<ShipError, AppError> {
+    let is_seen = after
+        .entries
+        .iter()
+        .any(|entry| entry.path == path && entry.worktree != b'.');
+    let lead = if is_seen {
+        format!(
+            "`{path}` Changed On Disk After It Was Staged, And The Page Shows It As It Is There, So Nothing Was Committed — Ship Everything, Or Commit What Is Staged By Hand With `git commit`."
+        )
+    } else if let Some(mark) = seal::mark(worktree, path)? {
+        format!(
+            "Git Is Told Not To Look At `{path}`, Which Is Another On Disk Than It Is Staged, So Nothing Was Committed — Run `git update-index --no-{mark}` On It, Then Read The Changes Again."
+        )
+    } else {
+        format!(
+            "`{path}` Is Another On Disk Than It Is Staged, And Git Does Not See It, So Nothing Was Committed — Save The File Once More, Then Read The Changes Again."
+        )
+    };
+    Ok(ShipError::new(ShipErrorKind::Unknown, lead))
+}
+
+/// The refusal when to stage a file would take `path` out of the index, which is
+/// rightly not on the disk and which the page does not call deleted.
+fn displaced(path: &str) -> ShipError {
     ShipError::new(
         ShipErrorKind::Unknown,
         format!(
-            "`{path}` Is Another Text On Disk Than Git Has Staged, So Nothing Was Committed — Run `git update-index --force-remove` On It And Stage It Again, Then Read The Changes Again."
+            "`{path}` Is Left Out Of This Checkout, And A File Stands Where Its Folder Would Be, So Nothing Was Committed — Move That File To Another Name, Then Read The Changes Again."
         ),
     )
 }
@@ -453,7 +486,7 @@ fn still_staged(paths: &[&str]) -> ShipError {
 ///    [`ShipErrorKind::NothingToCommit`], and a denied path still in the
 ///    index aborts the commit. With `expected_seal` the index is written as a
 ///    tree before it, what the seal covers is compared once more, and then the
-///    tree with the files (`seal::unlike_the_disk`).
+///    tree with what was shown (`seal::unlike_what_was_shown`).
 /// 6. `git commit`, hooks and all. With `expected_seal` the commit is then
 ///    compared with that tree: [`CommitOutcome::as_shown`].
 ///
@@ -536,6 +569,11 @@ pub fn stage_and_commit(
                 return Err(changed());
             }
             if request.mode == StagingMode::All
+                && let Some(path) = seal.displaced()
+            {
+                return Err(displaced(path));
+            }
+            if request.mode == StagingMode::All
                 && let Some(path) = seal
                     .unread()
                     .find(|path| pending.contains(path) && !deletions.contains(path))
@@ -600,13 +638,15 @@ pub fn stage_and_commit(
             }
         }
         if !to_add.is_empty() {
-            let output = mutate(
-                repo_locks,
-                repo_root,
-                &add_args(wt),
-                Some(&literal_pathspecs(to_add)),
-                MUTATE_TIMEOUT,
-            )?;
+            let paths = literal_pathspecs(to_add);
+            let add = |sparse| {
+                let args = add_args(wt, sparse);
+                mutate(repo_locks, repo_root, &args, Some(&paths), MUTATE_TIMEOUT)
+            };
+            let mut output = add(false)?;
+            if !output.success() && output.raw_stderr().contains(OUTSIDE_THE_CHECKOUT) {
+                output = add(true)?;
+            }
             if !output.success() {
                 return Err(stage_failure(&output));
             }
@@ -626,8 +666,10 @@ pub fn stage_and_commit(
         {
             return Err(changed());
         }
-        if let Some(path) = seal::unlike_the_disk(wt, tree, &paths)? {
-            return Err(unlike(&path));
+        match seal::unlike_what_was_shown(wt, seal, tree, &paths)? {
+            Some(Unlike::Index) => return Err(changed()),
+            Some(Unlike::Disk(path)) => return Err(unlike(wt, &after, &path)?),
+            None => {}
         }
     }
     let staged_now = after.classify().staged;
@@ -734,11 +776,17 @@ mod tests {
     #[test]
     fn test_add_args_never_stage_everything() {
         let wt = Path::new("/tmp/wt");
-        let args = add_args(wt);
+        let args = add_args(wt, true);
         assert!(!args.iter().any(|a| a == "-A" || a == "--all" || a == "."));
+        assert_eq!(add_args(wt, false), args[..args.len() - 1]);
         assert_eq!(
             args[4..],
-            ["add", "--pathspec-from-file=-", "--pathspec-file-nul"]
+            [
+                "add",
+                "--pathspec-from-file=-",
+                "--pathspec-file-nul",
+                "--sparse"
+            ]
         );
     }
 

@@ -12,7 +12,9 @@
 //! filter keeps in another form, so what such a filter does is not sealed.
 //!
 //! A commit takes the index, and that it has the text of the disk is only what
-//! `git status` believes. [`unlike_the_disk`] looks.
+//! `git status` believes. [`unlike_what_was_shown`] looks. A file that is rightly
+//! not on the disk, because the index marks it "skip worktree" or a sparse checkout
+//! leaves it out, is shown as the index has it, and that entry is what counts.
 //!
 //! [`unpushed`] is the other half: the commits that a push would send, also those
 //! that the agent made.
@@ -38,6 +40,7 @@ use crate::git::index_file::hexadecimal;
 use crate::git::inside::{Blocked, Found, Known};
 use crate::git::repo;
 use crate::git::sealed::{PrivateDir, no_fetch};
+use crate::git::sparse;
 
 /// See the module doc.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +51,12 @@ pub(super) struct Seal {
     mode: StagingMode,
     index: String,
     disk: Disk,
+    /// Of the sealed files that are rightly not on the disk, what the index has:
+    /// `<mode> <object>`.
+    from_index: BTreeMap<String, String>,
+    /// A file that is rightly not on the disk and that a sealed one would push out
+    /// of the index, because it stands where a folder above it would be.
+    displaced: Option<String>,
 }
 
 /// What stands in the worktree at the sealed paths.
@@ -56,6 +65,8 @@ struct Disk {
     digest: String,
     /// The paths that nobody could look at.
     unread: Vec<String>,
+    /// The paths at which nothing stands.
+    gone: Vec<String>,
 }
 
 impl fmt::Display for Seal {
@@ -142,12 +153,16 @@ impl Seal {
         mode: StagingMode,
         paths: &BTreeSet<&str>,
     ) -> Result<Self, ShipError> {
+        let disk = disk_part(worktree, paths)?;
+        let index = index_part(worktree, snapshot, paths, &disk.gone)?;
         Ok(Self {
             head: snapshot.oid.clone().unwrap_or_default(),
             branch: snapshot.head.clone(),
             mode,
-            index: index_part(worktree, snapshot, paths)?,
-            disk: disk_part(worktree, paths)?,
+            index: index.digest,
+            disk,
+            from_index: index.from_index,
+            displaced: index.displaced,
         })
     }
 
@@ -162,6 +177,11 @@ impl Seal {
         self.disk.unread.iter().map(String::as_str)
     }
 
+    /// See the field.
+    pub(super) fn displaced(&self) -> Option<&str> {
+        self.displaced.as_deref()
+    }
+
     /// Whether the head, the branch and the files on disk are still the sealed
     /// ones once everything is staged; in "staged" mode the index too, which "all"
     /// mode has changed itself (see [`strange`]).
@@ -171,10 +191,12 @@ impl Seal {
         now: &StatusSnapshot,
         paths: &BTreeSet<&str>,
     ) -> Result<bool, ShipError> {
+        let disk = disk_part(worktree, paths)?;
         Ok(now.oid.as_deref().unwrap_or_default() == self.head
             && now.head == self.branch
-            && (self.mode == StagingMode::All || index_part(worktree, now, paths)? == self.index)
-            && disk_part(worktree, paths)? == self.disk)
+            && disk == self.disk
+            && (self.mode == StagingMode::All
+                || index_part(worktree, now, paths, &disk.gone)?.digest == self.index))
     }
 }
 
@@ -196,8 +218,18 @@ const OWN_INDEX: [&str; 6] = [
     "core.fsmonitor=false",
 ];
 
-/// The first of `paths` that `tree` has with another content, mode or kind than
-/// the disk. An index says of a file that it did not change when it has a mark,
+/// What `tree` has otherwise than it was shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Unlike {
+    /// The index has another entry now for a file that it alone has.
+    Index,
+    /// This file differs from the disk, or is not there.
+    Disk(String),
+}
+
+/// The first of `paths` that `tree` has otherwise than it was shown: with another
+/// content, mode or kind than the disk, or, when `seal` took it from the index,
+/// than that entry. An index says of a file that it did not change when it has a mark,
 /// "assume unchanged" or "skip worktree", or the size and the time that the index
 /// remembers. So git compares the disk with an index that is made of `tree` and
 /// remembers nothing. It converts each file as `git add` does.
@@ -205,11 +237,12 @@ const OWN_INDEX: [&str; 6] = [
 /// # Errors
 ///
 /// What git failed with.
-pub(super) fn unlike_the_disk(
+pub(super) fn unlike_what_was_shown(
     worktree: &Path,
+    seal: &Seal,
     tree: &str,
     paths: &BTreeSet<&str>,
-) -> Result<Option<String>, AppError> {
+) -> Result<Option<Unlike>, AppError> {
     let listed = git(
         worktree,
         &["ls-tree", "-r", "-z", "--full-tree", tree],
@@ -220,14 +253,27 @@ pub(super) fn unlike_the_disk(
     }
     let is_sealed = |path: &[u8]| paths.contains(String::from_utf8_lossy(path).as_ref());
     let mut entries = Vec::new();
+    let mut from_index = 0;
     for record in listed.stdout.split_inclusive(|&byte| byte == 0) {
         // `<mode> <type> <object>\t<path>`. Git looks for the attributes that are
         // gone from the disk in the index.
-        let path = record.split(|&byte| byte == b'\t').nth(1);
-        let path = path.unwrap_or_default().trim_suffix(b"\0");
+        let (meta, path) = record.split_once(|&byte| byte == b'\t').unwrap_or_default();
+        let path = path.trim_suffix(b"\0");
+        if let Some(entry) = seal.from_index.get(String::from_utf8_lossy(path).as_ref()) {
+            let meta = String::from_utf8_lossy(meta);
+            let mut meta = meta.split(' ');
+            let has = meta.next().zip(meta.nth(1));
+            if has != entry.split_once(' ') {
+                return Ok(Some(Unlike::Index));
+            }
+            from_index += 1;
+        }
         if is_sealed(path) || path == b".gitattributes" || path.ends_with(b"/.gitattributes") {
             entries.extend_from_slice(record);
         }
+    }
+    if from_index != seal.from_index.len() {
+        return Ok(Some(Unlike::Index));
     }
 
     let private = PrivateDir::create(&std::path::absolute(std::env::temp_dir())?)?;
@@ -262,19 +308,62 @@ pub(super) fn unlike_the_disk(
         return Err(failed("diff", &compared));
     }
     let mut differing = compared.stdout.split(|&byte| byte == 0);
-    let first = differing.find(|path| !path.is_empty() && is_sealed(path));
-    Ok(first.map(|path| String::from_utf8_lossy(path).into_owned()))
+    let is_from_disk = |path: &[u8]| {
+        let path = String::from_utf8_lossy(path);
+        paths.contains(path.as_ref()) && !seal.from_index.contains_key(path.as_ref())
+    };
+    let first = differing.find(|path| !path.is_empty() && is_from_disk(path));
+    Ok(first.map(|path| Unlike::Disk(String::from_utf8_lossy(path).into_owned())))
+}
+
+/// The mark that keeps git from looking at `path` on the disk, if its entry in the
+/// index has one, as `git update-index` spells it.
+pub(super) fn mark(worktree: &Path, path: &str) -> Result<Option<&'static str>, AppError> {
+    let listed = git(
+        worktree,
+        &[
+            "ls-files",
+            "-v",
+            "-z",
+            "--",
+            &format!(":(top,literal){path}"),
+        ],
+        SCAN_TIMEOUT,
+    )?;
+    if !listed.success() {
+        return Err(failed("ls-files", &listed));
+    }
+    Ok(match listed.stdout.first() {
+        Some(tag) if tag.eq_ignore_ascii_case(&SKIPPED) => Some("skip-worktree"),
+        Some(tag) if tag.is_ascii_lowercase() => Some("assume-unchanged"),
+        _ => None,
+    })
 }
 
 fn failed(command: &str, output: &GitOutput) -> AppError {
     AppError::Git(format!("git {command} failed: {}", output.stderr.trim()))
 }
 
+/// How `git ls-files -v` tags an entry that is marked "skip worktree"; in lower
+/// case when it is marked "assume unchanged" too.
+const SKIPPED: u8 = b'S';
+
+/// What the index says of the sealed files.
+struct IndexPart {
+    digest: String,
+    /// As [`Seal::from_index`].
+    from_index: BTreeMap<String, String>,
+    /// As [`Seal::displaced`].
+    displaced: Option<String>,
+}
+
+/// `gone_from_disk`: those of `paths` that are not on the disk.
 fn index_part(
     worktree: &Path,
     snapshot: &StatusSnapshot,
     paths: &BTreeSet<&str>,
-) -> Result<String, AppError> {
+    gone_from_disk: &[String],
+) -> Result<IndexPart, AppError> {
     let mut hash = Sha256::new();
     field(
         &mut hash,
@@ -285,18 +374,50 @@ fn index_part(
     }
     // No path is empty, so this ends the list.
     field(&mut hash, b"");
-    let listed = git(worktree, &["ls-files", "--stage", "-z"], SCAN_TIMEOUT)?;
+    let listed = git(worktree, &["ls-files", "-v", "--stage", "-z"], SCAN_TIMEOUT)?;
     if !listed.success() {
         return Err(failed("ls-files", &listed));
     }
+    let gone_from_disk: HashSet<&str> = gone_from_disk.iter().map(String::as_str).collect();
+    let mut from_index = BTreeMap::new();
+    let mut displaced = None;
     for record in listed.stdout.split(|&byte| byte == 0) {
-        // `<mode> <object> <stage>\t<path>`
-        let Some(tab) = record.iter().position(|&byte| byte == b'\t') else {
+        // `<tag> <mode> <object> <stage>\t<path>`
+        let Some((meta, path)) = record.split_once(|&byte| byte == b'\t') else {
             continue;
         };
-        if paths.contains(String::from_utf8_lossy(&record[tab + 1..]).as_ref()) {
-            field(&mut hash, record);
+        let path = String::from_utf8_lossy(path);
+        let is_left_out = meta
+            .first()
+            .is_some_and(|tag| tag.eq_ignore_ascii_case(&SKIPPED))
+            || snapshot.left_out.contains(path.as_ref());
+        if is_left_out
+            && displaced.is_none()
+            && path
+                .match_indices('/')
+                .any(|(at, _)| stands_there(worktree, paths, &path[..at]))
+        {
+            displaced = Some(path.clone().into_owned());
         }
+        if !paths.contains(path.as_ref()) {
+            continue;
+        }
+        field(&mut hash, record);
+        if is_left_out && gone_from_disk.contains(path.as_ref()) {
+            let meta = String::from_utf8_lossy(meta);
+            let entry = meta
+                .split_once(' ')
+                .and_then(|(_, entry)| entry.rsplit_once(' '));
+            from_index.insert(
+                path.into_owned(),
+                entry.map_or_default(|(entry, _)| entry.to_owned()),
+            );
+        }
+    }
+    // Also what has no mark: a sparse checkout can leave it out no longer.
+    field(&mut hash, b"");
+    for path in from_index.keys() {
+        field(&mut hash, path.as_bytes());
     }
     let asked: Vec<&str> = paths.iter().flat_map(|&path| [path, "\0"]).collect();
     let attributes = run_with_stdin(
@@ -308,7 +429,16 @@ fn index_part(
         return Err(failed("check-attr", &attributes));
     }
     field(&mut hash, &attributes.stdout);
-    Ok(hexadecimal(&hash.finalize()))
+    Ok(IndexPart {
+        digest: hexadecimal(&hash.finalize()),
+        from_index,
+        displaced,
+    })
+}
+
+/// Whether `path` is one of `paths` and on the disk.
+fn stands_there(worktree: &Path, paths: &BTreeSet<&str>, path: &str) -> bool {
+    paths.contains(path) && !sparse::is_absent(&worktree.join(path))
 }
 
 /// What stands at each path, without following a link ([`Known::find_bytes`]).
@@ -319,12 +449,18 @@ fn index_part(
 fn disk_part(worktree: &Path, paths: &BTreeSet<&str>) -> Result<Disk, ShipError> {
     let mut hash = Sha256::new();
     let mut unread = Vec::new();
+    let mut gone = Vec::new();
     let root = worktree.canonicalize().map_err(AppError::from)?;
     let mut known = Known::of(root, Instant::now() + SCAN_TIMEOUT);
     for &path in paths {
         field(&mut hash, path.as_bytes());
         let stands = match known.find_bytes(path.as_bytes()) {
-            Ok(found) => content(worktree, path, found),
+            Ok(found) => {
+                if matches!(found, Found::Gone) {
+                    gone.push(path.to_owned());
+                }
+                content(worktree, path, found)
+            }
             Err(Blocked::Late) => return Err(late()),
             Err(_) => None,
         };
@@ -336,6 +472,7 @@ fn disk_part(worktree: &Path, paths: &BTreeSet<&str>) -> Result<Disk, ShipError>
     Ok(Disk {
         digest: hexadecimal(&hash.finalize()),
         unread,
+        gone,
     })
 }
 
