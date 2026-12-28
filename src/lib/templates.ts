@@ -76,9 +76,9 @@ export const BUILT_IN_TEMPLATES: readonly SessionTemplate[] = [
   },
   {
     id: "00000000-0000-0000-0000-000000000003",
-    name: "Supervisor + Workers",
+    name: "Supervisor And Threads",
     description:
-      "Spawns A Supervisor Agent (Opus) And Two Worker Agents (Sonnet), Each Prompted For Its Role. Agents Run Independently — You Hand Work Between Them.",
+      "Spawns A Supervisor (Opus) And Two Threads (Sonnet), Each Prompted For Its Role. They Run Independently — You Hand Work Between Them.",
     workerConfigs: [
       {
         name: "Supervisor",
@@ -88,14 +88,14 @@ export const BUILT_IN_TEMPLATES: readonly SessionTemplate[] = [
           "You are a supervisor agent. Coordinate and delegate tasks to worker agents. Synthesize their outputs into cohesive results.",
       },
       {
-        name: "Worker 1",
+        name: "Thread 1",
         role: "worker",
         model: "sonnet",
         systemPrompt:
           "You are a worker agent. Execute tasks assigned by the supervisor efficiently and accurately.",
       },
       {
-        name: "Worker 2",
+        name: "Thread 2",
         role: "worker",
         model: "sonnet",
         systemPrompt:

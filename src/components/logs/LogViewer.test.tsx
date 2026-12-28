@@ -375,7 +375,9 @@ describe("LogViewer", () => {
     expect(logRegion()).toHaveFocus();
 
     act(() => useLogStore.setState(({ entries }) => ({ entries: entries.slice(-1) })));
-    expect(screen.getByRole("button", { name: "Clear 1 Entry" })).toBeEnabled();
+    const clear = screen.getByRole("button", { name: "Clear 1 Entry" });
+    expect(clear).toBeEnabled();
+    expect(clear).toHaveAttribute("data-variant", "secondary");
   });
 
   it("tells a warning from an error by a word", () => {

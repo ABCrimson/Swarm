@@ -233,7 +233,7 @@ export function ToolBuilder({
           <textarea
             id={`${idPrefix}-script`}
             className="swarm-input tool-script"
-            placeholder="// JavaScript That Runs In A Sandboxed Worker; `input` Holds The Arguments"
+            placeholder="// JavaScript That Runs In A Sandbox; `input` Holds The Arguments"
             value={script}
             onChange={(e) => setScript(e.target.value)}
             spellCheck={false}

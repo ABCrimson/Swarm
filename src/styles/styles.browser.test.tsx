@@ -700,3 +700,59 @@ describe("house scrollbar", () => {
     },
   );
 });
+
+describe("the parts that an engine draws into a field", () => {
+  /**
+   * How far the bluest place of `el` is from grey, as the page shows it. A place is three by three
+   * pixels: the edge of a letter has a blue one and, beside it, a red one.
+   */
+  async function bluest(el: HTMLElement): Promise<number> {
+    const image = new Image();
+    image.src = `data:image/png;base64,${await page.screenshot({ element: el, save: false })}`;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext("2d");
+    if (context === null) throw new Error("No 2D context");
+    context.drawImage(image, 0, 0);
+    const { data } = context.getImageData(0, 0, image.width, image.height);
+    let most = 0;
+    for (let y = 1; y < image.height - 1; y++) {
+      for (let x = 1; x < image.width - 1; x++) {
+        let blue = 0;
+        for (let k = 0; k < 9; k++) {
+          const i = ((y + Math.floor(k / 3) - 1) * image.width + x + (k % 3) - 1) * 4;
+          blue += (data[i + 2] ?? 0) - (data[i] ?? 0);
+        }
+        most = Math.max(most, blue / 9);
+      }
+    }
+    return most;
+  }
+
+  afterEach(() => document.documentElement.removeAttribute("data-theme"));
+
+  it.each(["light", "dark"])(
+    "are in the ink of the page, not in the engine's blue: %s",
+    async (theme) => {
+      document.documentElement.setAttribute("data-theme", theme);
+      const at = render(
+        <div style={{ padding: 8, background: "var(--color-void)" }}>
+          <input type="search" className="swarm-input" aria-label="Search" defaultValue="tide" />
+          <input type="date" className="swarm-input" aria-label="From" defaultValue="2026-12-28" />
+        </div>,
+      );
+      const [search, date] = [
+        page.getByRole("searchbox", { name: "Search" }),
+        page.getByLabelText("From"),
+      ];
+      // It shows its cross under the pointer, the date its chosen part with the focus.
+      await userEvent.hover(search);
+      expect(await bluest(at)).toBeLessThan(80);
+      (date.element() as HTMLElement).focus();
+      await userEvent.keyboard("{ArrowUp}");
+      expect(await bluest(at)).toBeLessThan(80);
+    },
+  );
+});

@@ -106,6 +106,26 @@ it.each([1440, 1024, 390])("puts nothing over anything, in a window of %i", asyn
   }
 });
 
+it("sets the choices of a theme beside each other from the axis on, in one column", async () => {
+  await page.viewport(720, 900);
+  const at = draw("visible", 720, 900);
+  const labels = [...at.querySelectorAll(".setting-choices > label")].map((label) =>
+    label.getBoundingClientRect(),
+  );
+  const [first, second, third] = labels;
+  if (!(first && second && third)) throw new Error("No Choices");
+  expect(first.left).toBe(one(at, ".setting-words").getBoundingClientRect().left);
+  expect([second.left - first.right, third.left - second.right]).toEqual([24, 24]);
+  expect(labels.map(({ height }) => height)).toEqual([44, 44, 44]);
+  // A button is as wide as its words where a line has room for more.
+  const save = page.getByRole("button", { name: "Save API Key" }).element();
+  expect(save.getBoundingClientRect().width).toBeLessThan(200);
+  expect(save.getBoundingClientRect().left).toBe(first.left);
+  await page.viewport(390, 844);
+  draw("visible", 390, 844);
+  expect(save.getBoundingClientRect().width).toBeGreaterThan(300);
+});
+
 it("gives a finger the whole row", async () => {
   await page.viewport(390, 844);
   const at = draw("visible", 390, 844);

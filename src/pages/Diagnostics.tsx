@@ -41,7 +41,7 @@ export function Diagnostics(): React.ReactElement {
               </span>
             )}
             <Button
-              variant="ghost"
+              variant="secondary"
               size="sm"
               disabled={!canExport}
               title="Every Sample Since The App Started, At Most 30 Minutes"

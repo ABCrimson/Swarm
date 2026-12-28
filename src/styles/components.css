@@ -294,6 +294,12 @@
     font-size: 13px;
     line-height: 20px;
     overflow-wrap: anywhere;
+
+    > div {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
   }
 
   .empty {

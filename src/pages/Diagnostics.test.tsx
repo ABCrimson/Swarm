@@ -50,6 +50,8 @@ describe("Diagnostics", () => {
   it("exports what the whole session kept as CSV, and says so", async () => {
     const user = userEvent.setup();
     render(<Diagnostics />);
+    // An action of a head has a ground at rest; bare words end a line that repeats.
+    expect(exportButton()).toHaveAttribute("data-variant", "secondary");
     expect(exportButton()).not.toHaveAttribute("aria-describedby");
     expect(exportButton()).toHaveAttribute(
       "title",

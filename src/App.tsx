@@ -102,9 +102,9 @@ function Frames(): React.ReactElement {
  * Deferred until the first idle period: the auto-snapshot loop and the
  * persisted-store integrity check, so neither competes with startup.
  *
- * The toaster sits outside the root error boundary, so the toast a
- * root-level failure raises (and its "Retrying" follow-up) still shows
- * while the boundary's fallback replaces everything else.
+ * The toaster sits outside the root error boundary, so its toasts (the
+ * "Retrying" one among them) still show while the boundary's fallback
+ * replaces everything else.
  */
 export function App(): React.ReactElement {
   // Connect the single ordered event bus once at mount, and hear a refused

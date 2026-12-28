@@ -302,7 +302,7 @@ function createTool<S extends z.ZodType>(
 const spawnWorkerTool = createTool(
   "spawn_worker",
   "Spawn a new worker process. Returns the worker ID.",
-  "Spawn A New Worker Process. Returns The Worker ID.",
+  "Start A New Thread. Returns Its ID.",
   SpawnWorkerInput,
   async ({ name }, prov) => {
     // Through spawnWorkerFromSpec, like every other spawn path, so the
@@ -321,7 +321,7 @@ const spawnWorkerTool = createTool(
 const killWorkerTool = createTool(
   "kill_worker",
   "Terminate a running worker process by its UUID.",
-  "Terminate A Running Worker Process By Its UUID.",
+  "End A Running Thread By Its ID.",
   KillWorkerInput,
   async ({ workerId }, prov) => {
     await killWorker(workerId, prov);
@@ -333,7 +333,7 @@ const killWorkerTool = createTool(
 const runCommandTool = createTool(
   "run_command",
   "Type a shell command into a worker's terminal and press Enter. The command's output is not returned; it appears in the worker's terminal.",
-  "Type A Shell Command Into A Worker's Terminal. Its Output Stays In The Terminal.",
+  "Type A Shell Command Into A Thread's Terminal. Its Output Stays In The Terminal.",
   RunCommandInput,
   async ({ workerId, command }, prov) => {
     // Enter is a carriage return: a Windows ConPTY shell does not run a line that ends in a line feed.
@@ -385,7 +385,7 @@ const writeFileTool = createTool(
 const getMetricsTool = createTool(
   "get_metrics",
   "Retrieve system-wide metrics (CPU, memory, worker counts by state) and every worker's process CPU and memory; pass a worker UUID to get just that worker's process metrics alongside the system figures.",
-  "Retrieve System Metrics And Per-Worker Process CPU And Memory.",
+  "Retrieve System Metrics And The CPU And Memory Of Each Thread.",
   GetMetricsInput,
   async ({ workerId }) => {
     const snapshot = MetricsSnapshotSchema.parse(await invoke<unknown>("get_metrics"));

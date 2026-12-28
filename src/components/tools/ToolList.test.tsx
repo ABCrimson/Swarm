@@ -17,7 +17,11 @@ describe("ToolList", () => {
   it("renders the Title Case uiDescription of built-ins, not the model-facing description", () => {
     render(<ToolList customTools={[]} onEdit={vi.fn()} onDelete={vi.fn()} onCreateNew={vi.fn()} />);
 
-    expect(screen.getByText("Spawn A New Worker Process. Returns The Worker ID.")).toBeVisible();
+    expect(screen.getByText("Start A New Thread. Returns Its ID.")).toBeVisible();
+    // What a person reads calls it a thread; the tool's own name is the model's.
+    for (const { uiDescription } of toolRegistry.values()) {
+      expect(uiDescription).not.toMatch(/worker/i);
+    }
     expect(
       screen.queryByText("Spawn a new worker process. Returns the worker ID."),
     ).not.toBeInTheDocument();

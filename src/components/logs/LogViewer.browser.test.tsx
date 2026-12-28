@@ -6,6 +6,7 @@
 // included. jsdom has no layout, so it cannot see either.
 
 import "#test/browser-styles";
+import "#styles/view.css";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -71,6 +72,20 @@ function baseline(message: HTMLElement): number {
 }
 
 describe("LogViewer in a real engine", () => {
+  it("begins its filter on the axis, with fields as high as every other", async () => {
+    await page.viewport(1024, 768);
+    await renderRow("one");
+    const box = (selector: string) => {
+      const element = host?.querySelector(selector);
+      if (element == null) throw new Error(`No ${selector}`);
+      return element.getBoundingClientRect();
+    };
+    expect(box(".segment").left).toBe(box(".log-filter").left);
+    expect([box(".log-filter__source").height, box(".log-filter__search").height]).toEqual([
+      32, 32,
+    ]);
+  });
+
   // Under reduced motion animations.css gives every element a transition of 10 µs, and a track
   // whose height is on its way is not yet as high as its rows when the viewer jumps to its end.
   it("follows a burst of entries to the last one under reduced motion", async () => {

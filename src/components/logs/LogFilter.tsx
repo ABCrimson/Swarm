@@ -85,7 +85,7 @@ export function LogFilter({
       />
 
       <Button
-        variant="ghost"
+        variant="secondary"
         size="sm"
         className="log-filter__clear"
         disabled={count === 0}

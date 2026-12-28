@@ -41,7 +41,7 @@ describe("built-in tool description split", () => {
     const spawnWorker = toolRegistry.get("spawn_worker");
     expect(spawnWorker).toBeDefined();
     expect(spawnWorker?.description).toBe("Spawn a new worker process. Returns the worker ID.");
-    expect(spawnWorker?.uiDescription).toBe("Spawn A New Worker Process. Returns The Worker ID.");
+    expect(spawnWorker?.uiDescription).toBe("Start A New Thread. Returns Its ID.");
 
     const anthropicTools = getAnthropicTools();
     const spawnWorkerTool = anthropicTools.find((t) => t.name === "spawn_worker");

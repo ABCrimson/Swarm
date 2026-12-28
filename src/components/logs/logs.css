@@ -106,14 +106,9 @@
     gap: 8px 12px;
     padding-block-end: 8px;
 
-    > .segments {
-      margin-inline-start: -4px;
-    }
-
     > .log-filter__source {
       width: auto;
       max-width: 160px;
-      height: 28px;
       padding-inline: 8px;
       cursor: pointer;
     }
@@ -122,7 +117,6 @@
       flex: 1 1 120px;
       width: auto;
       min-width: 120px;
-      height: 28px;
       padding-inline: 8px;
     }
   }

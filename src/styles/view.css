@@ -255,6 +255,45 @@
     padding-block: 12px;
   }
 
+  /* ── What an engine draws into a field ──────────── */
+
+  /* Its cross and the chosen part of a date are the engine's blue. No image: the policy of the window
+     takes none from the sheet, so the cross is two strokes of a gradient. */
+  .swarm-input {
+    &::-webkit-search-cancel-button {
+      width: 16px;
+      height: 16px;
+      margin-inline-start: 4px;
+      appearance: none;
+      background: var(--color-fg);
+      mask:
+        linear-gradient(
+          45deg,
+          transparent calc(50% - 0.75px),
+          var(--color-fg) calc(50% - 0.75px) calc(50% + 0.75px),
+          transparent calc(50% + 0.75px)
+        ),
+        linear-gradient(
+          -45deg,
+          transparent calc(50% - 0.75px),
+          var(--color-fg) calc(50% - 0.75px) calc(50% + 0.75px),
+          transparent calc(50% + 0.75px)
+        );
+      mask-position: center;
+      mask-size: 9px 9px;
+      mask-repeat: no-repeat;
+      cursor: pointer;
+    }
+
+    /* Chromium matches no `:focus` of a page here. */
+    &::-webkit-datetime-edit-year-field:focus-within,
+    &::-webkit-datetime-edit-month-field:focus-within,
+    &::-webkit-datetime-edit-day-field:focus-within {
+      background: color-mix(in oklab, var(--color-fg-bright) 9%, transparent);
+      color: var(--color-fg-bright);
+    }
+  }
+
   /* ── One column ────────────────────────────────── */
   @media (width < 760px) {
     .page-head,
