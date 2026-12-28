@@ -265,7 +265,13 @@ test("the seven pages open from the foot of the list, and say what a browser can
     await expect(view.getByRole("heading", { level: 1, name: title })).toBeVisible();
     return view;
   };
-  for (const title of ["Swarm", "Recorder", "Sessions", "Tools", "Settings"]) await open(title);
+  for (const title of ["Swarm", "Recorder", "Sessions", "Settings"]) await open(title);
+  // A tool is kept in a file of the desktop app: none is taken here that a reload would lose.
+  const tools = await open("Tools");
+  await expect(tools.getByRole("region", { name: "Yours" })).toContainText(
+    "Available In The Desktop App Only",
+  );
+  await expect(tools.getByRole("button")).toHaveCount(0);
   await expect(await open("Workspace")).toContainText(
     "Files Of A Project Can Be Read In The Desktop App Only",
   );

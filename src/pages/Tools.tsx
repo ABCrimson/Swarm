@@ -9,6 +9,7 @@ import { Button } from "#components/ui/Button";
 import { isNowhere } from "#hooks/usePageKeys";
 import type { CustomToolDef } from "#lib/custom-tools";
 import { escapeForDisplay } from "#lib/display-escape";
+import { hasCapability } from "#lib/tauri";
 import { toolRegistry } from "#lib/tools";
 import { useCustomToolsStore } from "#store/custom-tools";
 
@@ -33,6 +34,7 @@ function focusToolOrNew(page: HTMLElement | null, toolName: string | undefined):
  * of every tool, and a builder form beside the live JSON that Claude is told.
  * Custom tools persist via the settings store and are offered to Claude
  * with every AI chat request (see `#store/custom-tools`, `#lib/tools`).
+ * A build without `localStores` could not keep one, and offers none.
  * Deleting a custom tool is undoable from its toast.
  */
 export function Tools(): React.ReactElement {
@@ -87,7 +89,7 @@ export function Tools(): React.ReactElement {
         title="Tools"
         subtitle="What The Built-In Claude Chat May Call. Claude Code And Codex Bring Their Own"
         actions={
-          view.mode === "list" ? (
+          view.mode === "list" && hasCapability("localStores") ? (
             <Button variant="primary" size="sm" onClick={() => showBuilder()}>
               New Tool
             </Button>
@@ -95,7 +97,12 @@ export function Tools(): React.ReactElement {
         }
       />
 
-      <div className="page-body">
+      {/* Where no tool can be written, nothing in it takes the focus: the keys scroll the page itself. */}
+      <section
+        className="page-body"
+        aria-label="All Tools"
+        tabIndex={hasCapability("localStores") ? undefined : 0}
+      >
         {view.mode === "build" ? (
           <ToolBuilder
             key={view.tool?.id ?? "new"}
@@ -116,7 +123,7 @@ export function Tools(): React.ReactElement {
             onCreateNew={() => showBuilder()}
           />
         )}
-      </div>
+      </section>
     </div>
   );
 }

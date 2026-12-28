@@ -2,6 +2,7 @@ import { useId } from "react";
 import { Button } from "#components/ui/Button";
 import type { CustomToolDef } from "#lib/custom-tools";
 import { escapeForDisplay } from "#lib/display-escape";
+import { DESKTOP_ONLY_REASON, hasCapability } from "#lib/tauri";
 import { toolRegistry } from "#lib/tools";
 
 /** Props for the tool list component. */
@@ -33,7 +34,9 @@ const BUILT_IN_TOOLS = toolRegistry
  * with its sentence under it: the user's own first, with Edit and Delete
  * (named per tool for assistive technology), then the built-in ones. A `?`
  * marks what a tool can do without; a custom tool requires every parameter it
- * has (`customToolToAnthropic`), and one without a name is never sent.
+ * has (`customToolToAnthropic`), and one without a name is never sent. The
+ * user's own are kept in a local store file, so a build without `localStores`
+ * (the swarmd web page) has none and says why.
  */
 export function ToolList({
   customTools,
@@ -49,10 +52,14 @@ export function ToolList({
         <h2 id={yoursId}>Yours</h2>
         {customTools.length === 0 ? (
           <div className="tools-none">
-            <p className="line-note">None Of Yours Yet</p>
-            <Button variant="ghost" size="sm" onClick={onCreateNew}>
-              Write The First
-            </Button>
+            <p className="line-note">
+              {hasCapability("localStores") ? "None Of Yours Yet" : DESKTOP_ONLY_REASON}
+            </p>
+            {hasCapability("localStores") && (
+              <Button variant="ghost" size="sm" onClick={onCreateNew}>
+                Write The First
+              </Button>
+            )}
           </div>
         ) : (
           <ul className="lines">

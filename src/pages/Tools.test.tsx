@@ -1,11 +1,19 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Tools } from "#pages/Tools";
 import { customToolsReady, useCustomToolsStore } from "#store/custom-tools";
 
+/** `true` makes the active transport report no capabilities (the `build:web` page). */
+const web = vi.hoisted(() => ({ on: false }));
+vi.mock(import("#lib/tauri"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  hasCapability: () => !web.on,
+}));
+
 beforeEach(() => {
+  web.on = false;
   useCustomToolsStore.setState({ customTools: [] });
 });
 
@@ -15,6 +23,20 @@ async function createTool(user: ReturnType<typeof userEvent.setup>, name: string
   await user.click(screen.getByRole("button", { name: "Save Tool" }));
   await act(() => customToolsReady());
 }
+
+describe("Tools page of the browser build", () => {
+  it("offers no tool that a reload would lose, says why, and scrolls what is left by the keys", () => {
+    web.on = true;
+    render(<Tools />);
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    const yours = within(screen.getByRole("region", { name: "Yours" }));
+    expect(yours.getByText("Available In The Desktop App Only")).toBeVisible();
+    expect(yours.queryByText("None Of Yours Yet")).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: /^Built In, \d+$/ })).toBeVisible();
+    // Nothing in it takes the focus.
+    expect(screen.getByRole("region", { name: "All Tools" })).toHaveAttribute("tabindex", "0");
+  });
+});
 
 describe("Tools page focus management", () => {
   it("says whose tools these are, and has no way to a second draft while one is written", async () => {

@@ -1027,8 +1027,8 @@ load by the Vite define `__SWARM_TRANSPORT__` (`"ws"` only for `pnpm build:web`)
 zod-validated functions on top; `isTauri()` means the Tauri bridge specifically, `hasTransport()` means
 some backend is reachable, and `hasCapability(feature)` reads the transport's capability flags
 (`workspaceBrowsing`, `nativeNotifications`, `autoUpdate`, `localAiChat`, `localStores`; all on for `tauriTransport`, all off for
-`wsTransport`). Desktop-only controls gate on it: the remote build hides Graph Export / Import Workflow and
-Open Project (the Workspace page says where files can be read), and disables session file export and import, the snapshot and template controls (the local
+`wsTransport`). Desktop-only controls gate on it: the remote build hides Graph Export / Import Workflow,
+Open Project (the Workspace page says where files can be read) and New Tool (the Tools page says where tools can be written), and disables session file export and import, the snapshot and template controls (the local
 store files), the update check and native-notification toggles, the
 Settings API key field and Save API Key, the Ship preview's summary Generate / Regenerate (its text area stays
 editable), and the spawn dialog's Webview Anthropic provider (the dialog starts on Claude Code) and folder picker, each showing
