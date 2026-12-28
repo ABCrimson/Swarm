@@ -1035,6 +1035,10 @@
       margin-block: 0;
     }
 
+    > h3:focus-visible {
+      outline-offset: 4px;
+    }
+
     > p {
       color: var(--color-fg-muted);
       font-variant-numeric: tabular-nums;

@@ -371,19 +371,12 @@ function mayHave(step: string | undefined, isDone: boolean): string {
     : "The Commit Was Asked For And Nobody Has Said How It Ended. It May Have Been Made.";
 }
 
-// ── Focus ──────────────────────────────────────────
+// ── The room ───────────────────────────────────────
 
-/** What leaves with the focus in it gives it to the heading, which says what stands there now. */
-function useToHead(leavingRef: RefObject<HTMLElement | null>, headRef: Head): void {
-  useLayoutEffect(() => {
-    const leaving = leavingRef.current;
-    return () => {
-      if (leaving?.contains(document.activeElement)) headRef.current?.focus();
-    };
-  }, [leavingRef, headRef]);
-}
-
-/** The room of the foot. Whoever is in it when it goes is not left on `<body>`. */
+/**
+ * The room of the foot. What goes in it with the focus gives that to the heading (`keepInTab`);
+ * the text box of a foot that goes as a whole has it again in the next one.
+ */
 function Room({
   thread,
   state,
@@ -515,7 +508,6 @@ function Notice({
 }): React.ReactElement {
   const ref = useRef<HTMLDivElement>(null);
   const toldRef = useRef<unknown>(null);
-  useToHead(ref, headRef);
   useLayoutEffect(() => {
     const notice = ref.current;
     if (notice === null || fresh === null || toldRef.current === fresh) return;
@@ -1003,7 +995,6 @@ function Door({
   label,
   hold,
   entries,
-  headRef,
   onSend,
   children,
 }: {
@@ -1011,24 +1002,17 @@ function Door({
   /** Why it cannot be pressed; null when it can. */
   readonly hold: string | null;
   readonly entries: readonly MenuEntry[];
-  readonly headRef: Head;
   readonly onSend: () => void;
   /** What stands beside the reason. */
   readonly children?: React.ReactNode;
 }): React.ReactElement {
   const whyId = useId();
   const barRef = useRef<HTMLDivElement>(null);
-  const mainRef = useRef<HTMLButtonElement>(null);
   const [source, setSource] = useState<HTMLElement | null>(null);
   const { armed, armedNow, round } = useArmed(barRef);
   /** The round that a pointer's press began in. */
   const beganRef = useRef<number | null>(null);
-  useToHead(barRef, headRef);
   const isHeld = hold !== null;
-  // A button that is held keeps no focus, and the page would have it.
-  useLayoutEffect(() => {
-    if (isHeld && document.activeElement === mainRef.current) headRef.current?.focus();
-  }, [isHeld, headRef]);
   return (
     <div ref={barRef} className="ship-bar">
       {isHeld && (
@@ -1039,7 +1023,6 @@ function Door({
       {children}
       <div className="acts">
         <button
-          ref={mainRef}
           type="button"
           className="button main"
           disabled={isHeld}
@@ -1285,7 +1268,6 @@ function Ready({
   lack,
   isEnding,
   hasRead,
-  headRef,
   onReadLog,
   onSend,
 }: {
@@ -1296,12 +1278,9 @@ function Ready({
   readonly isEnding: boolean;
   /** A notice above has its own way to read again. */
   readonly hasRead: boolean;
-  readonly headRef: Head;
   readonly onReadLog: () => void;
   readonly onSend: (sent: Sent) => void;
 }): React.ReactElement | null {
-  const ref = useRef<HTMLDivElement>(null);
-  useToHead(ref, headRef);
   const { preflight, mode, list, reading, read } = changes;
   if (preflight === null) return null;
   if (list?.truncated === true) {
@@ -1335,7 +1314,7 @@ function Ready({
   const hasFailed = screen.error !== null || screen.files.some(({ failed }) => failed);
   const wayOn = lack === null ? null : LACKS[lack].way;
   return (
-    <div ref={ref} className="ship-ready">
+    <div className="ship-ready">
       {candidates > 0 && <Message ship={ship} />}
       <ModeChoice changes={changes} />
       <Names changes={changes} />
@@ -1347,7 +1326,7 @@ function Ready({
       <Door
         key={`${preflight.seal}|${candidates}|${mode}|${ship.message.trim() === ""}|${label}`}
         hold={holdOf("push")}
-        {...{ label, headRef }}
+        label={label}
         entries={candidates > 0 ? [entryOf("commit"), entryOf("compare")] : [entryOf("compare")]}
         onSend={() => onSend(sentBy("push"))}
       >
@@ -1600,7 +1579,7 @@ export function ShipFoot({
       {face.is === "nothing" && <Nothing changes={changes} />}
       {face.is === "ready" && (
         <Ready
-          {...{ ship, changes, lack, isEnding, headRef, onReadLog }}
+          {...{ ship, changes, lack, isEnding, onReadLog }}
           hasRead={notice !== null && notice.ship.error !== null}
           onSend={send}
         />

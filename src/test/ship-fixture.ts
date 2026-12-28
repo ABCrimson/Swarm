@@ -126,12 +126,13 @@ const record = (over: Partial<ShipRecord>): ShipRecord => ({
   ...over,
 });
 
+/** Of one without a `name` nobody has heard anything. */
 export const awaiting = (
-  name: string,
+  name?: string,
   status: "running" | "ok" | "error" = "running",
 ): ShipStand => ({
   kind: "awaiting",
-  ship: record({ step: { name, status, at: AT } }),
+  ship: record({ step: name === undefined ? null : { name, status, at: AT } }),
 });
 export const stopped: ShipStand = {
   kind: "stopped",

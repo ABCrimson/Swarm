@@ -13,6 +13,7 @@ import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cdp, page, server, userEvent } from "vitest/browser";
 import { ShipFoot } from "#components/panel/ShipFoot";
+import { keepInTab } from "#hooks/keepInTab";
 import { gitStageCommit, ShipCommandError, shipContext } from "#lib/tauri";
 import type { ShipError } from "#store/types";
 import { at, failedWith, ID, makeContext, TIDES } from "#test/ship-fixture";
@@ -47,18 +48,20 @@ function show(over: Partial<Props> = {}, width = 420): void {
         >
           <div className="panel-body" data-testid="body">
             <div style={{ height: 300 }} />
-            <ShipFoot
-              thread={{ ...TIDES, id: `${ID}-${cases}` }}
-              changes={at("s1")}
-              stand={{ kind: "none" }}
-              lack={null}
-              onReadLog={() => {}}
-              busy={null}
-              onDraft={() => {}}
-              toShip={false}
-              onShip={() => {}}
-              {...over}
-            />
+            <div ref={keepInTab}>
+              <ShipFoot
+                thread={{ ...TIDES, id: `${ID}-${cases}` }}
+                changes={at("s1")}
+                stand={{ kind: "none" }}
+                lack={null}
+                onReadLog={() => {}}
+                busy={null}
+                onDraft={() => {}}
+                toShip={false}
+                onShip={() => {}}
+                {...over}
+              />
+            </div>
           </div>
         </aside>
       </>,

@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ShipFoot } from "#components/panel/ShipFoot";
+import { keepInTab } from "#hooks/keepInTab";
 import { ARMING_DELAY_MS } from "#hooks/useArmed";
 import type { DomainEvent } from "#lib/event-bus";
 import {
@@ -93,18 +94,20 @@ let id = "";
 let cases = 0;
 const tides = () => ({ ...TIDES, id });
 const props = (over: Partial<Props> = {}): React.ReactElement => (
-  <ShipFoot
-    thread={tides()}
-    changes={at("s1")}
-    stand={{ kind: "none" }}
-    busy={null}
-    onDraft={onDraft}
-    toShip={false}
-    onShip={() => {}}
-    lack={null}
-    onReadLog={() => {}}
-    {...over}
-  />
+  <div ref={keepInTab}>
+    <ShipFoot
+      thread={tides()}
+      changes={at("s1")}
+      stand={{ kind: "none" }}
+      busy={null}
+      onDraft={onDraft}
+      toShip={false}
+      onShip={() => {}}
+      lack={null}
+      onReadLog={() => {}}
+      {...over}
+    />
+  </div>
 );
 const foot = (over: Partial<Props> = {}) => render(props(over));
 
@@ -817,12 +820,12 @@ describe("the message and the mode", () => {
     expect(screen.queryByText(/Letters In The First Line/)).toBeNull();
   });
 
-  it("keeps what was typed while a turn runs", () => {
+  it("keeps what was typed while a turn runs", async () => {
     const { rerender } = foot();
     fireEvent.change(messageField(), { target: { value: "fix: tides" } });
     messageField().focus();
     rerender(props({ busy: "turn" }));
-    expect(heading()).toHaveFocus();
+    await waitFor(() => expect(heading()).toHaveFocus());
     rerender(props());
     expect(messageField()).toHaveValue("fix: tides");
   });
@@ -1404,12 +1407,12 @@ describe("the focus", () => {
     await armed();
     ship().focus();
     rerender(props({ changes: at("s2") }));
-    expect(heading()).toHaveFocus();
+    await waitFor(() => expect(heading()).toHaveFocus());
     await armed();
     ship().focus();
     // Held, and not another button.
     rerender(props({ changes: { ...at("s2"), seal: null } }));
-    expect(heading()).toHaveFocus();
+    await waitFor(() => expect(heading()).toHaveFocus());
   });
 
   it("stays where somebody went meanwhile, and the notice comes into view", async () => {

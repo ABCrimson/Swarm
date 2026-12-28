@@ -566,6 +566,10 @@ which lists what it ran and how that ended; and Family, which tells who started 
   it before the panel, and puts the focus into a panel that opens over what has it (`coverOf`): over everything on a
   phone, and over the end of the header in a tile narrower than 1,016 px. It never takes it from a question. What goes
   away inside the panel with the focus on it gives it to the selected tab (`useHandOff`).
+- **Changes has one guard for the focus, and no button of it sees to that by itself** (`keepInTab`). A control that
+  leaves the page or is disabled while it has the focus, by its own press or by an answer that comes, gives it to the
+  heading of its part. The guard watches the page and not React, so a new button needs nothing. It takes the focus back
+  from the rail, which takes any that is nowhere in the same change.
 - **One thing at a time has the scroller** (`hold.ts`): a jump goes through `bringTo`, and whatever opens or closes
   around a line through `holdLine` or `holdReading`. Each takes over from the one before, and a reader who scrolls ends
   it. Whoever sets `scrollTop` calls `letGo` first, or two pull at one transcript.

@@ -4,7 +4,7 @@ import { Counts, countWords, NUMBER } from "#components/panel/Counts";
 import { DiffLines, FileDiff } from "#components/panel/FileDiff";
 import { Path, spokenPath } from "#components/panel/Path";
 import { ShipFoot } from "#components/panel/ShipFoot";
-import { PassingButton } from "#components/thread/PassingButton";
+import { keepInTab } from "#hooks/keepInTab";
 import type { OpenFile, Changes as ThreadChanges } from "#hooks/useChanges";
 import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
 import { clock, day } from "#lib/recorder/clock";
@@ -77,7 +77,7 @@ function Sum({
   const isWhole = known === files.length && !isPart;
   return (
     <div className="changed-head">
-      {view ?? <h3>Whole Thread</h3>}
+      {view ?? <h3 tabIndex={-1}>Whole Thread</h3>}
       <p>
         {hasSum && (
           <>
@@ -254,9 +254,9 @@ function Failure({
   return (
     <div className="acts">
       <p role="alert">{`The Changes Could Not Be Read. ${reason(error)}`}</p>
-      <PassingButton className="button" aria-busy={reading} onClick={onRead}>
+      <button type="button" className="button" aria-busy={reading} onClick={onRead}>
         Read Again
-      </PassingButton>
+      </button>
     </div>
   );
 }
@@ -408,7 +408,15 @@ function OneTurn({
 }
 
 /** What the thread changed, by file, with the lines of those that are open, and under it the way out. */
-export function Changes({
+export function Changes(props: React.ComponentProps<typeof Tab>): React.ReactElement {
+  return (
+    <div ref={keepInTab}>
+      <Tab {...props} />
+    </div>
+  );
+}
+
+function Tab({
   thread,
   changes,
   recording,
