@@ -554,7 +554,9 @@ which lists what it ran and how that ended; and Family, which tells who started 
   because what stood there before is not in the log. What git finds no difference in any more is no row of Changes, so a
   file beside a turn then leads to the step that wrote it.
 - **No ship is offered while one may still run** (`shipStand`). The log is asked, because another window may have begun
-  it, and while a part of the log is missing the button is held. What the log cannot say yet this window knows of its own
+  it, and while a part of the log is missing the button is held. A log that begins later than a push may have begun is
+  loaded further back while Changes is on screen, and what holds the button says "Reading" only while something reads
+  (`lackOf`, `whyNot`): else it names what is missing, beside a button that brings it. What the log cannot say yet this window knows of its own
   ship alone (`own-ships.ts`): that it runs, that an answer to it was lost, or that it is over. A ship of another window
   whose commit or push failed has no receipt either, and the failed step is its end. The header and the foot read the
   same functions, so neither offers what the other holds.

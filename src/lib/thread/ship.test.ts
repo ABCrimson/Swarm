@@ -7,6 +7,7 @@ import {
   longestStep,
   type OnScreen,
   type OwnShip,
+  overBy,
   type ShipRecord,
   type ShipStand,
   shipStand,
@@ -48,6 +49,17 @@ describe("shipStand", () => {
     const between = ship({ sha: "c0ffee", step: { name: "commit", status: "ok", at: 1000 } });
     expect(standAt(1000 + 29_999, between)).toBe("awaiting");
     expect(standAt(1000 + 30_000, between)).toBe("stopped");
+  });
+
+  it("says until when it waits for one", () => {
+    const made = ship({ step: { name: "commit", status: "ok", at: 2000 } });
+    for (const one of [ship(), made, ship({ step: null })]) {
+      const until = overBy(one, longest);
+      expect([standAt(until - 1, one), standAt(until, one)]).toEqual([
+        "awaiting",
+        expect.not.stringMatching("awaiting"),
+      ]);
+    }
   });
 
   it("asks the newest ship of this thread, wherever it was sent from", () => {
@@ -149,7 +161,7 @@ const preflight = (over: Partial<ShipPreflight> = {}): ShipPreflight => ({
   ...over,
 });
 const read = { seal: "s", failed: false };
-const seen: OnScreen = { list: "s", files: [read], error: null };
+const seen: OnScreen = { list: "s", files: [read], error: null, reads: false };
 const commit = { sha: "c", subject: "wip", message: "wip", files: 1, withheld: [] };
 const ENV = { path: ".env", reason: "Looks Like A Credential" };
 const why = (
@@ -166,12 +178,16 @@ describe("whyNot", () => {
     expect(whyNot(null, "all", "fix", seen, 1, true)).toBe("Reading What Would Be Sent");
   });
 
-  it("holds while the list, or one open file, is older than the seal", () => {
-    expect(why({ seal: "t" })).toBe("Reading The Changes Again");
+  it.each([
+    ["reads", true, "Reading The Changes Again"],
+    ["stands still", false, "The Changes Above Are Not What Would Be Sent Now. Read Them Again."],
+  ])("holds what is older than the seal, and says that it %s", (_, reads, words) => {
+    const screen = { ...seen, reads };
+    expect(why({ seal: "t" }, screen)).toBe(words);
     for (const seal of ["r", null]) {
       const files = [read, { seal, failed: false }];
-      expect(why({}, { ...seen, files })).toBe("Reading The Changes Again");
-      expect(why({}, { ...seen, list: seal, files: [] })).toBe("Reading The Changes Again");
+      expect(why({}, { ...screen, files })).toBe(words);
+      expect(why({}, { ...screen, list: seal, files: [] })).toBe(words);
     }
   });
 

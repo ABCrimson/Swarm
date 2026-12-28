@@ -12,7 +12,7 @@ import { gitPath } from "#lib/recorder/payload";
 import { type FileWrite, partlyLoaded, type Recording } from "#lib/recorder/recording";
 import { type ChangedFile, linesOf, type WorkerChanges } from "#lib/thread/changes";
 import { type CallEdit, editsIn, hunksIn, type TurnFile } from "#lib/thread/edits";
-import { commitPaths, type ShipStand } from "#lib/thread/ship";
+import { commitPaths, type LogLack, type ShipStand } from "#lib/thread/ship";
 import type { ThreadRow } from "#lib/thread/threads";
 import type { ThreadTurn } from "#lib/thread/turns";
 
@@ -437,8 +437,8 @@ export function Changes({
   readonly onStep: (seq: number) => void;
   /** How its newest ship stands. */
   readonly stand: ShipStand;
-  /** Why the log cannot say that no ship runs, null when it can; and the way to read it again. */
-  readonly lack: "reading" | "failed" | null;
+  /** Why the log cannot say that no ship runs, null when it can; and the way to read what is missing. */
+  readonly lack: LogLack | null;
   readonly onReadLog: () => void;
   /** What it is at, which no ship may cut into. */
   readonly busy: "turn" | "question" | null;

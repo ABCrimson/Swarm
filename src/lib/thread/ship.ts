@@ -58,6 +58,12 @@ export type ShipStand =
   | { readonly kind: "shipped"; readonly ship: ShipRecord }
   | { readonly kind: "failed"; readonly ship: ShipRecord };
 
+/**
+ * Why the log cannot say that no ship of a thread runs: it is being read, a part of it could not be,
+ * or it is `short`: not loaded as far back as a step can take, while nothing loads more of it.
+ */
+export type LogLack = "reading" | "short" | "failed";
+
 /** Between two steps a window asks for the next one, which takes a moment. */
 const BETWEEN_STEPS_MS = 30_000;
 
@@ -77,12 +83,19 @@ export const longestStep = (step: string): number =>
 const arrived = ({ step }: ShipRecord): boolean =>
   step?.name === "compare" || (step?.name === "push" && step.status === "ok");
 
+/** When a ship of which nothing more is heard has had all the time that it can take. */
+export function overBy(
+  { step, at: began }: ShipRecord,
+  longest: (step: string) => number = longestStep,
+): number {
+  const { name, status, at } = step ?? { name: "staging", status: "running", at: began };
+  return at + (status === "running" ? longest(name) : BETWEEN_STEPS_MS);
+}
+
 function mayRun(ship: ShipRecord, now: number, longest: (step: string) => number): boolean {
-  if (ship.end !== null || arrived(ship)) return false;
-  const { name, status, at } = ship.step ?? { name: "staging", status: "running", at: ship.at };
-  // Whether the window that sent it pushes older commits then is told by its next step.
-  if (status === "error") return false;
-  return now - at < (status === "running" ? longest(name) : BETWEEN_STEPS_MS);
+  // Whether the window that sent it pushes older commits after a step that failed is told by its next step.
+  if (ship.end !== null || arrived(ship) || ship.step?.status === "error") return false;
+  return now < overBy(ship, longest);
 }
 
 /** Whether it was refused before it made anything, and wrote no receipt: it left nothing to speak of. */
@@ -270,7 +283,13 @@ export interface OnScreen {
   readonly files: readonly { readonly seal: string | null; readonly failed: boolean }[];
   /** Why the preflight or the list could not be read; null while something reads. */
   readonly error: string | null;
+  /** Whether something of it is being read. */
+  readonly reads: boolean;
 }
+
+/** Whether something on screen was not read under the seal that would be sent. */
+export const isOld = ({ seal }: ShipPreflight, { list, files }: OnScreen): boolean =>
+  list !== seal || files.some((one) => one.seal !== seal);
 
 /**
  * Why the button waits, in words; null when it may be pressed. The order is the
@@ -322,8 +341,10 @@ export function whyNot(
   if (screen.files.some(({ failed }) => failed)) {
     return "A File You Opened Could Not Be Read. Read It Again, Or Close It.";
   }
-  if (screen.list !== seal || screen.files.some((one) => one.seal !== seal)) {
-    return "Reading The Changes Again";
+  if (isOld(preflight, screen)) {
+    return screen.reads
+      ? "Reading The Changes Again"
+      : "The Changes Above Are Not What Would Be Sent Now. Read Them Again.";
   }
   return null;
 }
@@ -335,7 +356,8 @@ export function whyNot(
 export function whyNever(preflight: ShipPreflight, mode: StagingMode): string | null {
   const seal = preflight.seal ?? null;
   const count = commitPaths(preflight, mode).length;
-  const why = whyNot(preflight, mode, "x", { list: seal, files: [], error: null }, count, true);
+  const screen: OnScreen = { list: seal, files: [], error: null, reads: false };
+  const why = whyNot(preflight, mode, "x", screen, count, true);
   return why ?? whyNoHead(preflight);
 }
 

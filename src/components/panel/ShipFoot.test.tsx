@@ -206,6 +206,10 @@ describe("what may be sent", () => {
     expect(
       screen.getByText("The Push Was Sent And Nobody Has Said How It Ended. It May Have Arrived."),
     ).toBeInTheDocument();
+    // As long as this page waits for an answer to a push.
+    expect(
+      screen.getByText("If Nobody Says It Until 07:53, What Stands Here Can Be Shipped."),
+    ).toBeInTheDocument();
   });
 
   it("says of a commit elsewhere no more than is known", () => {
@@ -289,6 +293,26 @@ describe("what may be sent", () => {
     expect(screen.getByText("Git Timed Out")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Read Again" }));
     expect(read).toHaveBeenCalledOnce();
+  });
+
+  it("says that it reads the changes again only while something does", () => {
+    const read = vi.fn<() => Promise<void>>();
+    const old = { ...at("s2"), seal: "s1", read };
+    const { rerender } = foot({ changes: { ...old, reading: true } });
+    expect(ship()).toHaveAccessibleDescription("Reading The Changes Again");
+    expect(screen.queryByRole("button", { name: "Read Again" })).toBeNull();
+    rerender(props({ changes: old }));
+    expect(ship()).toHaveAccessibleDescription(
+      "The Changes Above Are Not What Would Be Sent Now. Read Them Again.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Read Again" }));
+    expect(read).toHaveBeenCalledOnce();
+    // The lines of one file are on their way.
+    const open = new Map([["fit.py", { patch: null, error: null, seal: "s1" }]]);
+    rerender(props({ changes: { ...at("s1"), open } }));
+    expect(ship()).toBeEnabled();
+    rerender(props({ changes: { ...at("s2"), open } }));
+    expect(ship()).toHaveAccessibleDescription("Reading The Changes Again");
   });
 
   it("offers nothing where nothing was ever read, and says why", () => {
@@ -487,6 +511,18 @@ describe("a log that does not say whether a ship runs", () => {
     expect(onReadLog).toHaveBeenCalledOnce();
     rerender(props());
     expect(ship()).toBeEnabled();
+  });
+
+  it("does not say that it reads what nobody loads, and has the way to it", () => {
+    const onReadLog = vi.fn();
+    foot({ lack: "short", onReadLog });
+    expect(heading()).toHaveTextContent("Not Ready To Ship");
+    expect(ship()).toHaveAccessibleDescription(
+      "The Log Is Not Loaded Far Enough Back To Tell Whether A Ship Still Runs.",
+    );
+    expect(document.body).not.toHaveTextContent(/Reading/);
+    fireEvent.click(screen.getByRole("button", { name: "Load Earlier Turns" }));
+    expect(onReadLog).toHaveBeenCalledOnce();
   });
 });
 

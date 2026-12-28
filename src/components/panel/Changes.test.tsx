@@ -564,7 +564,7 @@ describe("the way out below it", () => {
     const older = draw({ ...now, seal: "s0" });
     expect(ship()).toBeDisabled();
     older.unmount();
-    draw({ ...now, open: opened("fit.py", { seal: "s0" }) });
+    draw({ ...now, open: opened("fit.py", { seal: "s0" }), reading: true });
     expect(ship()).toBeDisabled();
     expect(ship()).toHaveAccessibleDescription("Reading The Changes Again");
   });

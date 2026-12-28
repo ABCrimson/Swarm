@@ -42,8 +42,11 @@ import {
   commitPaths,
   ELSEWHERE_SOURCE,
   elsewhereLines,
+  isOld,
+  type LogLack,
   type OnScreen,
   type OwnShip,
+  overBy,
   type ShipRecord,
   type ShipStand,
   stillTrue,
@@ -1134,6 +1137,11 @@ function Awaiting({
       ) : (
         own === null && <p className="ship-lead">{mayHave(step?.name, step?.status === "ok")}</p>
       )}
+      {ship !== null && own === null && (
+        <p className="said">
+          {`If Nobody Says It Until ${clock(overBy(ship))}, What Stands Here Can Be Shipped.`}
+        </p>
+      )}
       {isSilent && isUp && (
         <div className="acts">
           <p className="said">
@@ -1236,10 +1244,17 @@ const BUSY = {
 
 const UNREADABLE = "What Would Be Sent Could Not Be Read. Read It Again.";
 
-/** Why a log that does not say whether a ship runs holds the next one. */
+/** Why a log that does not say whether a ship runs holds the next one, and the button that leads on. */
 const LACKS = {
-  reading: "Reading Whether A Ship Still Runs",
-  failed: "The Log Could Not Be Read, So Nobody Knows Whether A Ship Still Runs.",
+  reading: { why: "Reading Whether A Ship Still Runs", way: null },
+  short: {
+    why: "The Log Is Not Loaded Far Enough Back To Tell Whether A Ship Still Runs.",
+    way: "Load Earlier Turns",
+  },
+  failed: {
+    why: "The Log Could Not Be Read, So Nobody Knows Whether A Ship Still Runs.",
+    way: "Read The Log Again",
+  },
 };
 
 /** Why this deed has to wait; null when it need not. */
@@ -1303,7 +1318,7 @@ function Ready({
   // The button and the entries of its menu: one way out, and the same questions at it.
   const holdOf = (deed: Deed): string | null => {
     if (isEnding) return READING;
-    if (lack !== null) return LACKS[lack];
+    if (lack !== null) return LACKS[lack].why;
     return holdBy(deed, preflight, mode, ship.message, screen);
   };
   const sentBy = (deed: Deed): Sent => ({ deed, preflight, mode, message: ship.message });
@@ -1318,6 +1333,7 @@ function Ready({
   const label = wordsOf("push", candidates, waiting(preflight));
   const steps = stepsOf(sentBy("push"));
   const hasFailed = screen.error !== null || screen.files.some(({ failed }) => failed);
+  const wayOn = lack === null ? null : LACKS[lack].way;
   return (
     <div ref={ref} className="ship-ready">
       {candidates > 0 && <Message ship={ship} />}
@@ -1335,14 +1351,14 @@ function Ready({
         entries={candidates > 0 ? [entryOf("commit"), entryOf("compare")] : [entryOf("compare")]}
         onSend={() => onSend(sentBy("push"))}
       >
-        {lack === "failed" && (
+        {wayOn !== null && (
           <div className="acts">
             <button type="button" className="button" onClick={onReadLog}>
-              Read The Log Again
+              {wayOn}
             </button>
           </div>
         )}
-        {hasFailed && !hasRead && (
+        {(hasFailed || (!screen.reads && !isEnding && isOld(preflight, screen))) && !hasRead && (
           <Unread reason={screen.error} {...{ reading }} onRead={() => void read()} />
         )}
       </Door>
@@ -1359,6 +1375,7 @@ function onScreen({ seal, open, reading, preflightError, error }: Changes): OnSc
       failed: !reading && one.error !== null,
     })),
     error: reading ? null : (preflightError?.message ?? error),
+    reads: reading || [...open.values()].some((one) => one.patch === null && one.error === null),
   };
 }
 
@@ -1388,7 +1405,8 @@ function Nothing({ changes }: { readonly changes: Changes }): React.ReactElement
 function headingOf(preflight: ShipPreflight, { mode, list }: Changes, lack: Told["lack"]): string {
   const [count, commits] = [commitPaths(preflight, mode).length, waiting(preflight)];
   if (count === 0 && commits === 0) return "Nothing To Ship";
-  if (list?.truncated === true || lack === "failed" || whyNever(preflight, mode) !== null)
+  const isHeld = lack !== null && LACKS[lack].way !== null;
+  if (list?.truncated === true || isHeld || whyNever(preflight, mode) !== null)
     return "Not Ready To Ship";
   if (count > 0) return "Ready To Ship";
   return `${pluralize("Commit", commits)} ${commits === 1 ? "Waits" : "Wait"}`;
@@ -1444,7 +1462,8 @@ interface Told {
   /** How the newest ship of the thread stands by the log. */
   readonly stand: ShipStand;
   /** Why the log cannot say that no ship runs; null when it can. */
-  readonly lack: "reading" | "failed" | null;
+  readonly lack: LogLack | null;
+  /** Reads what is missing: again where that failed, else further back. */
   readonly onReadLog: () => void;
   /** What the thread is at, which no ship may cut into. */
   readonly busy: "turn" | "question" | null;

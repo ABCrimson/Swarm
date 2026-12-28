@@ -41,7 +41,14 @@ import { bringTo, holdLine, inSight } from "#lib/thread/hold";
 import { rowKey } from "#lib/thread/keys";
 import { pagesOf, type TurnPage } from "#lib/thread/pages";
 import { rowIn } from "#lib/thread/places";
-import { longestStep, type OwnShip, type ShipStand, shipStand, shipWord } from "#lib/thread/ship";
+import {
+  type LogLack,
+  longestStep,
+  type OwnShip,
+  type ShipStand,
+  shipStand,
+  shipWord,
+} from "#lib/thread/ship";
 import { type Boundary, marksOf, newIn, rowAt } from "#lib/thread/spine";
 import type { ThreadStatus } from "#lib/thread/status";
 import { eventWords, overIn } from "#lib/thread/step-words";
@@ -539,18 +546,20 @@ function WhySaid({
 /** How often it is asked whether a ship may still be under way. */
 const STAND_MS = 5000;
 
-/**
- * Why the log cannot say that no ship of the thread runs: it is being read, or a part of it that may
- * tell of one could not be. Null when it can.
- */
-function lackOf(
-  { recording, unread, loading, error, torn, closing, earlier }: ThreadTurns,
-  now: number,
-): "reading" | "failed" | null {
+/** Whether a part of the log that was read, or should have been, is not here. */
+const isMissing = ({ recording, unread, error, torn }: ThreadTurns): boolean =>
+  recording === null || unread || error !== null || torn;
+
+/** Why the log cannot say that no ship of the thread runs. Null when it can. */
+function lackOf(log: ThreadTurns, now: number): LogLack | null {
+  const { recording, loading, error, closing, earlier, loadingEarlier, earlierError } = log;
+  if (isMissing(log)) {
+    return error === null && (loading || closing || recording === null) ? "reading" : "failed";
+  }
   // Of a log that is not loaded from its beginning, what is here has to reach as far back as a step can take.
-  const isShort = earlier && recording !== null && now - recording.from < longestStep("push");
-  if (recording !== null && !unread && error === null && !torn && !isShort) return null;
-  return error === null && (loading || closing || recording === null) ? "reading" : "failed";
+  if (!earlier || recording === null || now - recording.from >= longestStep("push")) return null;
+  if (loadingEarlier) return "reading";
+  return earlierError === null ? "short" : "failed";
 }
 
 /** What the header says of the thread's changes; undefined until they were read, but for a ship on its way. */
@@ -729,12 +738,21 @@ export function ThreadTile({
   const ownShip = useOwnShips(({ ships }) => ships.get(id));
   const stand = shipStand(recording?.ships.values() ?? [], id, now, longestStep, ownShip);
   const lack = lackOf(known, now);
+  const isSeen = panel.open && panel.tab === "changes";
+  const isShort = isSeen && thread.worktreePath !== null && lack === "short";
+  const loadFurther = useEffectEvent(known.loadEarlier);
+  // A thread that did much in the last minutes has a log that says so only further back. Before the
+  // paint: nobody has to press for it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another thread has another log
+  useLayoutEffect(() => {
+    if (isShort) loadFurther();
+  }, [isShort, id]);
   const changes = useChanges(thread, {
     turn,
     // The clock ends a ship of which nobody will say any more, and then all is read again.
     ship: "ship" in stand ? `${stand.kind}:${stand.ship.id}` : stand.kind,
     wrote: recording?.files.findLast(({ worker }) => worker === id)?.seq ?? null,
-    seen: panel.open && panel.tab === "changes",
+    seen: isSeen,
   });
 
   /**
@@ -918,7 +936,7 @@ export function ThreadTile({
           turns={log.turns}
           tab={panel.tab}
           {...{ stand, lack }}
-          onReadLog={known.retry}
+          onReadLog={isMissing(known) ? known.retry : known.loadEarlier}
           busy={asks ? "question" : turn === null ? null : "turn"}
           selected={own?.seq ?? null}
           wide={panel.wide === true}

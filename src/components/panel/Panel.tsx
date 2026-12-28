@@ -17,7 +17,7 @@ import { ErrorBoundary } from "#components/ui/ErrorBoundary";
 import type { Changes as ThreadChanges } from "#hooks/useChanges";
 import type { ThreadTurns } from "#hooks/useThreadTurns";
 import { day } from "#lib/recorder/clock";
-import type { ShipStand } from "#lib/thread/ship";
+import type { LogLack, ShipStand } from "#lib/thread/ship";
 import { rowAt } from "#lib/thread/spine";
 import type { ThreadRow } from "#lib/thread/threads";
 import type { ThreadTurn } from "#lib/thread/turns";
@@ -150,8 +150,8 @@ export function Panel({
   /** How its newest ship stands, and what the thread is at: a ship waits for both. */
   readonly stand: ShipStand;
   readonly busy: "turn" | "question" | null;
-  /** Why the log cannot say that no ship runs, null when it can; and the way to read it again. */
-  readonly lack: "reading" | "failed" | null;
+  /** Why the log cannot say that no ship runs, null when it can; and the way to read what is missing. */
+  readonly lack: LogLack | null;
   readonly onReadLog: () => void;
   /** The selected event of this thread. */
   readonly selected: number | null;

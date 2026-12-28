@@ -517,7 +517,8 @@ describe("how far the thread is on its way out", () => {
     show(here);
     expect(await banner().findByText("Awaiting Confirmation")).toBeVisible();
     await userEvent.setup().click(screen.getByRole("button", { name: /^Changes:/ }));
-    expect(within(panel()).getByRole("heading", { name: "Awaiting Confirmation" })).toBeVisible();
+    const foot = await within(panel()).findByRole("heading", { name: "Awaiting Confirmation" });
+    expect(foot).toBeVisible();
     expect(button(/^(?:Commit|Push) /)).toBeNull();
     expect(button("Ship")).toBeNull();
     const { promise, resolve } = Promise.withResolvers<never>();
@@ -583,16 +584,51 @@ describe("how far the thread is on its way out", () => {
     again(shown, { ...here });
     expect(toShip()).toBeDisabled();
     expect(button("Ship")).toBeNull();
-    // It begins later than a push that still runs may have begun.
-    const lane = recording.lanes.get(here.id);
-    const lanes = new Map(recording.lanes).set(here.id, { ...lane, spawn: null } as never);
-    const earlier = { seq: 1, at: 1 };
-    const late = { ...recording, lanes, from: Date.now() - 1000 };
-    feed.state = { ...ready, earlier, recording: late };
-    again(shown, { ...here });
-    expect(toShip()).toBeDisabled();
     feed.state = ready;
     again(shown, { ...here });
+    await waitFor(() => expect(toShip()).toBeEnabled());
+    expect(button("Ship")).toBeVisible();
+  });
+
+  it("loads a log that begins later than a push may have begun, and says so only meanwhile", async () => {
+    git(["fit.py"]);
+    const { state: ready } = feed;
+    if (ready === null) throw new Error("No state");
+    const lane = recording.lanes.get(here.id);
+    const lanes = new Map(recording.lanes).set(here.id, { ...lane, spawn: null } as never);
+    const from = (ago: number): FeedState => ({
+      ...ready,
+      earlier: { seq: 1, at: 1 },
+      recording: { ...recording, lanes, from: Date.now() - ago },
+    });
+    const page = (state: FeedState): void => {
+      feed.state = state;
+      again(shown, { ...here });
+    };
+    feed.loadEarlier.mockReset();
+    feed.state = from(1000);
+    const shown = show(here);
+    // The panel is closed, and nobody waits for it.
+    expect(feed.loadEarlier).not.toHaveBeenCalled();
+    act(inChangesNow);
+    await waitFor(() => expect(toShip()).toBeDisabled());
+    expect(feed.loadEarlier).toHaveBeenCalledOnce();
+    // One that nothing loads says so, and has the way to it.
+    expect(within(panel()).queryByText(/^Reading Whether/)).toBeNull();
+    page({ ...from(1000), loadingEarlier: true });
+    expect(toShip()).toHaveAccessibleDescription("Reading Whether A Ship Still Runs");
+    // The page before it does not go back far enough either.
+    page(from(60_000));
+    expect(feed.loadEarlier).toHaveBeenCalledTimes(2);
+    page({ ...from(60_000), loadingEarlier: true });
+    page({ ...from(60_000), earlierError: "Database Is Locked" });
+    expect(toShip()).toHaveAccessibleDescription(/^The Log Could Not Be Read/);
+    expect(feed.loadEarlier).toHaveBeenCalledTimes(2);
+    feed.retry.mockClear();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Read The Log Again" }));
+    expect(feed.loadEarlier).toHaveBeenCalledTimes(3);
+    expect(feed.retry).not.toHaveBeenCalled();
+    page(from(longestStep("push") + 1000));
     await waitFor(() => expect(toShip()).toBeEnabled());
     expect(button("Ship")).toBeVisible();
   });
