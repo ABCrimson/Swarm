@@ -245,6 +245,7 @@ it.each([360, 390])(
   "says that the server is away on a phone in all three places, clear of what stands around it, at %i px",
   async (width) => {
     onTestFinished(() => useLink.setState(useLink.getInitialState()));
+    onTestFinished(() => useNotices.getState().dismiss());
     const closed = { open: false, tab: "why" } as const;
     onTestFinished(() => store.set(frameAtom, (was) => ({ ...was, panel: closed })));
     for (const [id, open, around] of [
@@ -261,11 +262,17 @@ it.each([360, 390])(
       await show(width, null);
       if (open) await expect.element(page.getByRole("tab", { name: "Why" })).toBeInTheDocument();
       flushSync(() => useLink.setState({ link: { kind: "away", heardAt: 0, refused: false } }));
+      flushSync(() =>
+        useNotices.getState().say("Archived High Water Is Six Minutes Early", () => {}),
+      );
       const line = host.querySelector<HTMLElement>(".server");
       if (line === null) throw new Error("No line about the server");
       const box = line.getBoundingClientRect();
-      const parts = [...host.querySelectorAll(around)].filter((part) => part.checkVisibility());
-      expect(parts.length).toBeGreaterThan(1);
+      const parts = [...host.querySelectorAll(`${around}, .notice > p`)].filter((part) =>
+        part.checkVisibility(),
+      );
+      expect(parts.length).toBeGreaterThan(2);
+      expect(parts.some((part) => part.matches(".notice > p"))).toBe(true);
       for (const part of parts) {
         const { left, right, top, bottom } = paintedBox(part);
         const isBeside = right <= box.left || left >= box.right;

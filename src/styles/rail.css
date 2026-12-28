@@ -897,9 +897,9 @@
       width: auto;
     }
 
-    /* The message box has the place at the foot of a thread. */
+    /* The message box has the place at the foot of a thread, and the line about the server the first 62 px. */
     [data-depth="thread"] > .notice {
-      top: 52px;
+      top: 66px;
       bottom: auto;
     }
 
