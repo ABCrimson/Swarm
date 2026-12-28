@@ -564,12 +564,13 @@ function lackOf(log: ThreadTurns, now: number): LogLack | null {
 
 /** What the header says of the thread's changes; undefined until they were read, but for a ship on its way. */
 function headerOf(
-  { list, preflight, isCurrent, mode }: Changes,
+  { list, preflight, isCurrent, isAfterShip, mode }: Changes,
   stand: ShipStand,
-  mayShip: boolean,
+  isFree: boolean,
   own: OwnShip | undefined,
 ): HeaderChanges | undefined {
   const isCut = list?.truncated === true;
+  const mayShip = isFree && isAfterShip;
   const ship = shipWord(stand, { preflight, isCurrent, mode, isCut, mayShip }, own);
   if (list === null) {
     return ship === "awaiting" || ship === "shipping"

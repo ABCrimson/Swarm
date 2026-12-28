@@ -477,6 +477,17 @@ describe("how far the thread is on its way out", () => {
     }
   });
 
+  it("offers no ship by what was read before the last one ended", async () => {
+    git(["fit.py"]);
+    const shown = show(here);
+    expect(await screen.findByRole("button", { name: "Ship" })).toBeVisible();
+    vi.mocked(gitShipPreflight).mockReturnValue(new Promise(() => {}));
+    logged(ship({}));
+    again(shown, { ...here });
+    expect(button("Ship")).toBeNull();
+    expect(button(/^Changes:/)).toBeVisible();
+  });
+
   it("Shipped becomes Ship again with the next change", async () => {
     git([]);
     logged(ship({}));

@@ -631,6 +631,10 @@ async function refreshPreflight(
   }
 }
 
+/** Numbers the fetches of causal records, and keeps for each worker the newest that loaded: an older answer that comes after it is dropped. */
+let contextTickets = 0;
+const loadedContext = new Map<string, number>();
+
 /**
  * Best-effort causal record fetch. A failure never surfaces as a ship
  * error and never blocks the `"previewing"` transition — the Causal
@@ -644,8 +648,13 @@ async function fetchContext(
   { silent = false } = {},
 ): Promise<void> {
   if (!silent) dispatch({ type: "contextRequested" });
+  contextTickets += 1;
+  const ticket = contextTickets;
   try {
-    dispatch({ type: "contextLoaded", context: await shipContext(workerId) });
+    const context = await shipContext(workerId);
+    if (ticket < (loadedContext.get(workerId) ?? 0)) return;
+    loadedContext.set(workerId, ticket);
+    dispatch({ type: "contextLoaded", context });
   } catch (err) {
     console.error("useShip: ship_context failed", err);
     if (!silent) dispatch({ type: "contextFailed" });
@@ -753,11 +762,10 @@ async function runAction(
     }
     if (page !== null) {
       awaitingConfirmation.delete(workerId);
-      await Promise.all([
-        page.read(),
-        fetchContext(workerId, dispatch, { silent: true }),
-        openComparePage(prUrl),
-      ]);
+      // The next ship waits for what stands there now, and for neither of these.
+      void fetchContext(workerId, dispatch, { silent: true });
+      void openComparePage(prUrl);
+      await page.read();
     }
   } finally {
     attempt.recorder.dispose();

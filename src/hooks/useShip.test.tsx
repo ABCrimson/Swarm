@@ -1881,6 +1881,19 @@ describe("a ship beside the page that shows it", () => {
     },
   );
 
+  it("ends once the page was read, and keeps the newest record in whatever order they come", async () => {
+    const { result } = await beside();
+    const [older, newer] = [1, 2].map(() => Promise.withResolvers<ShipContext>());
+    if (older === undefined || newer === undefined) throw new Error("No records");
+    mockShipContext.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+    await act(() => result.current.commitAndPush());
+    await act(() => result.current.commitAndPush());
+    expect(mockGitStageCommit).toHaveBeenCalledTimes(2);
+    await act(async () => newer.resolve(makeContext({ seqTo: 9 })));
+    await act(async () => older.resolve(makeContext({ seqTo: 3 })));
+    expect(result.current.context?.seqTo).toBe(9);
+  });
+
   it("opens the compare page without waiting for the reading", async () => {
     const { result } = await beside();
     mockShipCompareUrl.mockImplementation(settlesWith(COMPARE_URL));

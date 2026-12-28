@@ -100,6 +100,7 @@ const NOTHING: ThreadChanges = {
   preflight: null,
   preflightError: null,
   isCurrent: true,
+  isAfterShip: true,
   mode: "all",
   setMode: () => {},
   open: new Map(),

@@ -43,9 +43,11 @@ import {
   ELSEWHERE_SOURCE,
   elsewhereLines,
   isOld,
+  isOut,
   isUnstaged,
   type LeftStand,
   type LogLack,
+  leavesRest,
   type OnScreen,
   type OwnShip,
   overBy,
@@ -302,19 +304,19 @@ function ownStand(
 }
 
 /**
- * What of the last ship is still true. While what it left is read, git's answer holds: nothing can
- * have changed since. `isUnread`: that reading brought nothing, so nobody knows what stands there now.
+ * What of the last ship is still true. `isUnread`: nothing was read since it ended, so nobody knows
+ * what stands there now; but `isWhole`, by git's own answer: all went out, and nothing came after it.
  */
 function leftBy(
   own: ShipStand,
   stand: ShipStand,
   { preflight, isCurrent }: Pick<Changes, "preflight" | "isCurrent">,
-  isEnding: boolean,
   isUnread: boolean,
+  isWhole: boolean,
 ): LeftStand {
-  if (isEnding || isUnread || preflight === null) {
+  if (isUnread || preflight === null) {
     if (own.kind !== "none" && own.ship.pushedRef !== null)
-      return { kind: isEnding ? "shipped" : "out", ship: own.ship };
+      return { kind: isWhole ? "shipped" : "out", ship: own.ship };
     if (own.kind !== "none" || preflight === null) return own;
   }
   const known = { preflight, isCurrent };
@@ -1314,7 +1316,7 @@ function Ready({
   readonly ship: UseShipReturn;
   readonly changes: Changes;
   readonly lack: Told["lack"];
-  /** The last ship has ended, and what it left is still being read. */
+  /** The last ship has ended, and the changes are still read again after it. */
   readonly isEnding: boolean;
   /** A notice above has its own way to read again. */
   readonly hasRead: boolean;
@@ -1377,7 +1379,7 @@ function Ready({
             </button>
           </div>
         )}
-        {(hasFailed || (!screen.reads && !isEnding && isOld(preflight, screen))) && !hasRead && (
+        {(hasFailed || (!screen.reads && isOld(preflight, screen))) && !hasRead && (
           <Unread reason={screen.error} {...{ reading }} onRead={() => void read()} />
         )}
       </Door>
@@ -1519,7 +1521,7 @@ function useSending(ship: UseShipReturn): {
   readonly send: (next: Sent) => void;
 } {
   const [sent, setSent] = useState<Sent | null>(null);
-  /** From the press until all that the ship changed was read again. */
+  /** From the press until the changes were read again after the ship. */
   const [isEnding, setEnding] = useState(false);
   const send = (next: Sent): void => {
     const act = {
@@ -1557,8 +1559,14 @@ export function ShipFoot({
   const { preflight, read } = changes;
 
   const own = ownStand(ship, sent);
-  const isUnread = !isEnding && own.kind !== "none" && preflight === sent?.preflight;
-  const left = leftBy(own, stand, changes, isEnding, isUnread);
+  // While the ship ends, what was read before its push may still come: then that commit is not the newest,
+  // or it waits.
+  const isTold = isEnding
+    ? preflight !== null && own.kind !== "none" && isOut(own.ship, preflight)
+    : preflight !== sent?.preflight;
+  const isUnread = own.kind !== "none" && !isTold;
+  const hasRest = sent !== null && leavesRest(sent.preflight, sent.mode);
+  const left = leftBy(own, stand, changes, isUnread, isEnding && changes.isCurrent && !hasRest);
   const face = faceOf({ changes, stand, busy, lack }, ship, sent, left, isUnread, last);
   const bring = useEffectEvent(() => {
     const head = headRef.current;

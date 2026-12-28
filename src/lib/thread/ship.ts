@@ -168,7 +168,7 @@ export function commitPaths(preflight: ShipPreflight, mode: StagingMode): readon
 export type LeftStand = ShipStand | { readonly kind: "out"; readonly ship: ShipRecord };
 
 /** Whether its commit went out and is still the newest. A ship whose compare page alone failed did send it. */
-const isOut = ({ sha, pushedRef }: ShipRecord, preflight: ShipPreflight): boolean =>
+export const isOut = ({ sha, pushedRef }: ShipRecord, preflight: ShipPreflight): boolean =>
   pushedRef !== null && preflight.headSha === sha && waiting(preflight) === 0;
 
 /**
@@ -177,6 +177,12 @@ const isOut = ({ sha, pushedRef }: ShipRecord, preflight: ShipPreflight): boolea
  */
 const isClean = ({ staged, unstaged, untracked, skipped, gone = [] }: ShipPreflight): boolean =>
   [staged, unstaged, untracked, skipped, gone].every(({ length }) => length === 0);
+
+/** Whether a ship by `mode` leaves files that stood there before it. */
+export const leavesRest = (
+  { skipped, unstaged, untracked }: ShipPreflight,
+  mode: StagingMode,
+): boolean => skipped.length > 0 || (mode === "staged" && unstaged.length + untracked.length > 0);
 
 /** Whether there is a file to commit or a commit to push. */
 const hasMore = (preflight: ShipPreflight): boolean =>

@@ -100,6 +100,7 @@ export function at(
     },
     preflightError: null,
     isCurrent: true,
+    isAfterShip: true,
     mode: "all",
     setMode: () => {},
     open: new Map(),

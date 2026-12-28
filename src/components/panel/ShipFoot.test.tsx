@@ -1446,6 +1446,76 @@ describe("Shipped", () => {
     },
   );
 
+  describe("while what the ship left is still read", () => {
+    const never = new Promise<never>(() => {});
+    /** A ship by `mode` of what `over` tells, whose page is read for as long as the case runs. */
+    const shipOf = async (
+      over: Parameters<typeof at>[1] = {},
+      mode: ThreadChanges["mode"] = "all",
+    ) => {
+      const { rerender } = foot({ changes: { ...at("s1", over), mode, read: () => never } });
+      await press();
+      return (more: Partial<ThreadChanges>, busy: Props["busy"] = null) =>
+        rerender(
+          props({
+            busy,
+            changes: { ...at("s1", over), mode, reading: true, read: () => never, ...more },
+          }),
+        );
+    };
+
+    it("is said by git's own answer, and by nothing else that is known", async () => {
+      const be = await shipOf();
+      be({});
+      expect(heading()).toHaveTextContent("Shipped");
+      be({ ...SHIPPED, reading: true });
+      expect(heading()).toHaveTextContent("Shipped");
+      // The files are told first, and the lines of the open ones long after them.
+      be({ ...at("s2", { unstaged: ["late.py"], headSha: SHA }), reading: true });
+      expect(heading()).toHaveTextContent("Ready To Ship");
+      expect(wentOut()).toHaveTextContent("c0ffee1");
+    });
+
+    it("is not said once a turn begins or the window is left", async () => {
+      const be = await shipOf();
+      be({ isCurrent: false }, "turn");
+      expect(heading()).toHaveTextContent("Not Ready To Ship");
+      expect(wentOut()).toHaveTextContent("c0ffee1");
+      expect(screen.getByText("It Can Be Shipped Once This Turn Has Ended")).toBeInTheDocument();
+      be({ isCurrent: false });
+      expect(heading()).not.toHaveTextContent("Shipped");
+      noShip();
+    });
+
+    it.each<[string, Parameters<typeof at>[1], ThreadChanges["mode"]]>([
+      ["what nobody staged", { staged: ["fit.py"], unstaged: ["late.py"] }, "staged"],
+      [
+        "what is left out of every commit",
+        { untracked: [".env"], skipped: [{ path: ".env", reason: "Credentials" }] },
+        "all",
+      ],
+    ])("is not said over %s", async (_, over, mode) => {
+      const be = await shipOf(over, mode);
+      be({});
+      expect(heading()).not.toHaveTextContent("Shipped");
+      expect(wentOut()).toHaveTextContent("c0ffee1");
+      expect(screen.getByText("Reading The Changes Again")).toBeInTheDocument();
+      noShip();
+    });
+  });
+
+  it("holds nothing for the record of the ship, which may take long", async () => {
+    vi.mocked(shipContext).mockReturnValue(new Promise(() => {}));
+    footThen(at("s2", { unstaged: ["late.py"], headSha: SHA }));
+    await press();
+    expect(heading()).toHaveTextContent("Ready To Ship");
+    expect(wentOut()).toHaveTextContent("c0ffee1");
+    expect(document.body).not.toHaveTextContent("Reading The Changes Again");
+    vi.mocked(gitStageCommit).mockClear();
+    await press();
+    expect(gitStageCommit).toHaveBeenCalledOnce();
+  });
+
   it("is not said when nothing could be read after the ship", async () => {
     foot();
     await press();

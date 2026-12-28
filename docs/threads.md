@@ -565,11 +565,13 @@ which lists what it ran and how that ended; and Family, which tells who started 
 - **"Shipped" is said only while git can prove it** (`stillTrue`): the pushed commit is the newest, no commit waits, no
   file stands there otherwise than in it, and the reading that says so began after the last turn (`isCurrent`). It is so
   by either mode and after a reload. Whoever leaves the window may go to an editor, and what a thread does while the
-  server is away is not heard: either ends the word at once, and all is read again when both are back (`useWatch`). What
+  server is away is not heard: either ends the word at once, and all is read again when both are back (`useWatch`).
+  Until the first reading after a ship of this window, git's own answer to its push says it, where that ship left no
+  file behind. Neither the record of the ship nor the opener of its page holds the next one. What
   another program writes while the window stays in front is told by nothing, and is read with the next turn, the next
-  ship or the next return. A file that is left out of every commit counts as well, because no seal covers it
-  and nobody can say whether it changed since the ship. While more stands there, or while that cannot be told, the commit,
-  its branch and its page stay readable under "What Went Out", until the next press or the next commit.
+  ship or the next return. A file that is left out of every commit counts as well, because no seal covers it and nobody
+  can say whether it changed since the ship. While more stands there, or while that cannot be told, the commit, its
+  branch and its page stay readable under "What Went Out", until the next press or the next commit.
 - **`anchor(--dock top, 100%)` errs to the small side on purpose.** WebKit lays the panel out without the anchor first.
   A fallback that made the panel high then would let nothing in it scroll, and put what is read back to its beginning.
 - **Every change of the panel goes through `usePanel`.** It holds the line that is read, gives the focus back to what had

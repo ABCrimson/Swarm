@@ -48,6 +48,8 @@ export interface Changes {
    * server was there. Whoever goes to an editor changes files that nothing tells of.
    */
   readonly isCurrent: boolean;
+  /** Whether `preflight` was read since the newest ship stands as it does: one that ended sent what stood there before. */
+  readonly isAfterShip: boolean;
   readonly mode: StagingMode;
   readonly setMode: (mode: StagingMode) => void;
   readonly open: ReadonlyMap<string, OpenFile>;
@@ -84,6 +86,8 @@ type State = Pick<
   readonly purpose: string | null;
   /** The turn after which the preflight was read, and in which watch; null when a turn ran, outside of a watch, or before it was read. */
   readonly after: { readonly turn: string | null; readonly watch: number } | null;
+  /** How the newest ship stood when the preflight was read. */
+  readonly ship: string | null;
   /** The newest reading, and the newest question for each open file: an older answer is dropped. */
   readonly newest: number;
   readonly asked: ReadonlyMap<string, number>;
@@ -101,6 +105,7 @@ type Action =
       readonly ticket: number;
       readonly mode: StagingMode;
       readonly after: State["after"];
+      readonly ship: string;
       readonly preflight: ShipPreflight | null;
       readonly error: ShipError | null;
     }
@@ -131,6 +136,7 @@ function firstOf({ id, kind }: ThreadRow): State {
     seal: null,
     purpose: null,
     after: null,
+    ship: null,
     preflight: null,
     preflightError: null,
     mode: "all",
@@ -207,7 +213,8 @@ function told(
       if (action.mode !== state.mode) return state;
       const { preflight, error } = action;
       if (preflight === null) return { ...state, preflightError: error };
-      return { ...state, preflight, preflightError: null, after: action.after };
+      const { after, ship } = action;
+      return { ...state, preflight, preflightError: null, after, ship };
     }
     case "list": {
       const { list, seal, purpose } = action;
@@ -335,7 +342,7 @@ async function readOnce(reader: Reader, inTurn: Queue): Promise<void> {
     const error = "thrown" in answer ? toShipError(answer.thrown) : null;
     seal = preflight?.seal ?? null;
     const after = turn === null && watch !== null ? { turn: begun, watch } : null;
-    tell({ do: "preflight", ticket, mode, after, preflight, error });
+    tell({ do: "preflight", ticket, mode, after, ship, preflight, error });
   }
   const answer = await outcomeOf(workerChanges(thread));
   if ("thrown" in answer) {
@@ -488,6 +495,7 @@ export function useChanges(
     preflightError,
     isCurrent:
       turn === null && after?.turn === begun && after.watch === watch && preflightError === null,
+    isAfterShip: state.ship === ship,
     mode,
     setMode: (next) => send({ of: id, action: { do: "mode", mode: next } }),
     open,
