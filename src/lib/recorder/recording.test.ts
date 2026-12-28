@@ -156,7 +156,7 @@ describe("the recorded night", () => {
   it("keeps who killed a worker, what it cut off and that its work was kept", () => {
     const killed = momentOf(recording, night.seqOf("killed"));
     const cut = momentOf(recording, night.seqOf("cutOff"));
-    expect(killed).toMatchObject({ by: night.workers["Night Desk"], kept: true });
+    expect(killed).toMatchObject({ by: night.workers["Night Desk"], kept: "dirty" });
     expect(cut?.kind === "cut" && killed?.kind === "killed" && killed.turn === cut.turn).toBe(true);
   });
 

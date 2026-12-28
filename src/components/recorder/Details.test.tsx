@@ -402,6 +402,26 @@ describe("the card of a moment", () => {
     expect(card(named("failed")).field("Error")).toMatch(/\S/);
   });
 
+  it("says of a worktree that left its repository that it was kept", () => {
+    const rows = [
+      ["worktree_removed", { disposition: "preserved_astray" }],
+      ["worker_killed", {}],
+    ] as const;
+    const log = foldLog(
+      rows.map(([type, payload], i) => ({
+        seq: i + 1,
+        ts: START + i,
+        type,
+        payload: { workerId: DESK, ...payload },
+      })),
+    );
+    const moment = momentAt(log, 2);
+    if (moment === null) throw new Error("not loaded");
+    expect(card(moment, { of: log }).field("Work")).toBe(
+      "Its Worktree Left Its Repository And Was Kept",
+    );
+  });
+
   it("lists both calls of a turn that share an id", () => {
     const complaint = vi.spyOn(console, "error").mockImplementation(() => {});
     const twice = foldLog(
