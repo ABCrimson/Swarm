@@ -16,6 +16,7 @@ Recorder](recorder.md), whose list of what the log does not say holds here too.
 | `src/store/compose.ts` | Drafts, the queue of each thread, and the one way a message goes out (`sendNow`). |
 | `src/store/beginnings.ts` | What a thread's own read told of its beginning. |
 | `src/store/thread-facts.ts` | What a person did to a thread: its title, pinned, settled, snoozed, and how far it was read. |
+| `src/store/places.ts`, `shell/FullView.tsx` | Which thread or page is open, and the seven pages beside the threads ([Two Frames](#two-frames)). `view.css` styles them, and the pages of the classic view. |
 
 ## One State For Each Thread
 
@@ -263,8 +264,8 @@ A press counts only when all that applies to it holds. The cases named here are 
   a receipt that is a whole turn and names nobody (`onlyReceipt`), so `unheardReceipts` gives those out in order. A
   server that dies says no end at all: there a newer list of sessions that leaves the worker out is the end (`isGone`).
 - **Only a turn that finished is headed "Answered".** The words of any other may be a part of an answer, or the error
-  itself, so its line says how it ended: "Turn Failed", "Cut Off", "Interrupted" or "Stopped", as its mark in the Recorder
-  does. The second line of a row in the list has the same word where such a turn is the last (`spokenLabel` in
+  itself, so its line says how it ended: "Turn Failed", "Limit Reached", "Cut Off", "Interrupted" or "Stopped", as
+  its mark in the Recorder does. The second line of a row in the list has the same word where such a turn is the last (`spokenLabel` in
   `marks.ts`). Without an end in the log the line is left out.
 - **Words that a stop cut short stand once, as "Cut Off Here".** `agent_block.partial` marks them. Claude Code can write
   an interrupted answer as a block without that mark; then only the end of the turn says that it was stopped.
@@ -702,7 +703,8 @@ that was done twice cannot.
 | Alt+1 to Alt+9 | Anywhere in the frame | Opens the row at that place; the digits show while Alt is held |
 | Ctrl+Z | Outside a text field | Takes back what the notice says |
 | Ctrl+. | Anywhere in the frame, with a thread open | Opens or closes the panel |
-| F6, Shift+F6 | Anywhere in the frame | Goes to the next part, or the one before: list, thread, panel |
+| Ctrl+, | Anywhere in the frame, but not in a browser on a Mac, which keeps it | Opens Settings, and leads back from there |
+| F6, Shift+F6 | Anywhere in the frame | Goes to the next part, or the one before: list, thread or page, panel |
 | Escape | Outside a text field and the slider | Closes the panel |
 | Up, Down, Home, End | On a row | Moves over the rows |
 | A, D | On a row | Presses Allow Once or Deny of its question |
@@ -765,8 +767,10 @@ their stylesheet are a chunk of their own that loads with the first visit.
   (`store/persisted.ts`): in a browser each tab keeps its own in `sessionStorage`, and a new tab begins with what was set
   last in any. The classic view begins with its Dashboard. Until the chunk of the threads is there the window is empty,
   on the ground of the threads' own theme.
-- **`ShellColors` sets `data-shell` and `data-theme` on `<html>`, and its cleanup takes them off.** The page's
-  `theme-color` follows them, for the browser's own bars; `index.html` states the classic view's. They stand on the
+- **The seven pages beside the threads are places, as a thread is,** and stay mounted once they were opened
+  ([Pages and components](architecture.md#pages-and-components)).
+- **`ShellColors` sets `data-theme` on `<html>`, and its cleanup takes it off.** The page's `theme-color` follows it, for
+  the browser's own bars; `index.html` states the classic view's, which has one theme and no attribute. It stands on the
   root because dialogs and toasts are drawn outside both frames and need the colours of the one on screen. A rule of
   `shell.css` that reaches outside `[data-frame="threads"]` changes the classic view. `useThemeCommands` gives the
   command palette its theme commands (`frameCommandsAtom`) while the threads are on screen: they load with the threads.
@@ -781,6 +785,10 @@ their stylesheet are a chunk of their own that loads with the first visit.
   and takes it from the one that had it, so `useKeptFocus` focuses a pressed button of the rail itself. A thread that
   has ended has no message box, so its transcript gets the focus and the keys scroll it. A line at its side marks that,
   because a ring there would frame the whole window.
+- **On a page the keys scroll the box that was pressed last,** or before any press the first one that has more than it
+  shows (`usePageKeys`, for both frames). An engine scrolls from what has the focus, so the box takes it while such a key
+  goes down. `data-box` says that nobody chose it, and `tokens.css` draws no ring there. A page needs no code for this,
+  but a box of its own that scrolls has to be a real scroller (`overflow-y`), or it is not found.
 - **A thread that comes to wait is said where the rail is not heard or not seen:** by a `role="status"` line of
   `ThreadShell`, which counts the others, and by the number beside the way back in a window of one column. The line is
   in the shell and not in `App`, because every byte there is on the first screen; so it is silent in the classic view,
@@ -804,9 +812,10 @@ their stylesheet are a chunk of their own that loads with the first visit.
 
 ## Colours
 
-The frame's tokens are in `src/styles/tokens.css`, under `:root[data-shell]` for dark and
-`:root[data-shell][data-theme="light"]` for light. This is the lowest contrast of each against the four grounds
-(`void`, `surface-0`, `surface-1`, `surface-2`), by WCAG 2:
+Both frames draw with the tokens of `src/styles/tokens.css`: `@theme static` has the dark ones, which the classic view
+always has, and `:root[data-theme="light"]` the light ones. A second name for a token under "Names of the classic frame"
+is for that frame alone. This is the lowest contrast of each against the four grounds (`void`, `surface-0`, `surface-1`,
+`surface-2`), by WCAG 2:
 
 | Token | Used for | Dark | Light |
 | --- | --- | --- | --- |
@@ -819,6 +828,6 @@ The frame's tokens are in `src/styles/tokens.css`, under `:root[data-shell]` for
 | `--color-border-control` | The outline of a control | 3.48 | 3.28 |
 | `--color-spine` | The line of the record and its marks, a link's underline | 3.05 | 3.04 |
 
-`shell.browser.test.tsx` holds 4.5:1 for words and 3:1 for marks and controls in both themes and both engines.
+`tokens.browser.test.tsx` and `shell.browser.test.tsx` hold 4.5:1 for words and 3:1 for marks and controls in both themes and both engines.
 `--color-fg-muted` on `surface-0` in light has the least room of the words: a darker ground there needs a darker token.
 `--color-spine-faint` is below 3:1 on every ground, so it may only repeat what something else says.

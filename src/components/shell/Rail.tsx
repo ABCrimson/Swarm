@@ -32,7 +32,7 @@ import {
 } from "#lib/thread/rail";
 import type { ThreadRow } from "#lib/thread/threads";
 import { useLostAt } from "#store/link";
-import { frameAtom } from "#store/places";
+import { frameAtom, type ViewId } from "#store/places";
 import { useThreadFacts } from "#store/thread-facts";
 import { commandPaletteOpenAtom, keybindingsAtom } from "#store/ui";
 
@@ -245,6 +245,7 @@ export function Rail({
   threads,
   focused,
   isNew = false,
+  view = null,
   numbered,
   heldRef,
   onOpen,
@@ -252,6 +253,7 @@ export function Rail({
   onAct,
   onNew,
   onHome,
+  onView,
   onClassic,
 }: {
   readonly threads: Threads;
@@ -259,6 +261,8 @@ export function Rail({
   readonly focused: string | null;
   /** Whether the page that starts a thread is open. */
   readonly isNew?: boolean;
+  /** The page that is open in place of a thread. */
+  readonly view?: ViewId | null;
   /** Whether the first rows show the digits that open them. */
   readonly numbered: boolean;
   /** Whether a control of the frame has the focus (`ThreadShell`). */
@@ -269,6 +273,7 @@ export function Rail({
   readonly onAct: (row: ThreadRow, act: ThreadAct) => void;
   readonly onNew: () => void;
   readonly onHome: () => void;
+  readonly onView: (view: ViewId) => void;
   readonly onClassic: () => void;
 }): React.ReactElement {
   const { status, rows, order, retry } = threads;
@@ -466,7 +471,7 @@ export function Rail({
         <button
           type="button"
           className="brand"
-          aria-current={focused === null && !isNew ? "page" : undefined}
+          aria-current={focused === null && !isNew && view === null ? "page" : undefined}
           onClick={onHome}
         >
           <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
@@ -569,7 +574,7 @@ export function Rail({
           ))}
         </Clock>
       </div>
-      <RailFoot threads={threads} onClassic={onClassic} />
+      <RailFoot threads={threads} view={view} onView={onView} onClassic={onClassic} />
       {menu !== null && hanging !== undefined && (
         <ThreadMenu
           key={menu.id}

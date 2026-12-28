@@ -1,6 +1,6 @@
 /* biome-ignore-all lint/style/noDescendingSpecificity: the rules are grouped by part, and a later part is a later layer */
-/* The front page and the docs pages. Colours, faces and manners are the app's own: src/styles/tokens.css under
-   `:root[data-shell]`, and shell.css for the axis (72 px from the line), the column (680 px) and the margin.
+/* The front page and the docs pages. Colours, faces and manners are the app's own: src/styles/tokens.css, its values
+   and those under `:root[data-theme="light"]`, and shell.css for the axis (72 px from the line), the column (680 px) and the margin.
    What holds words is in rem, so the page grows with the size a reader has set, and with the text alone;
    what belongs to a picture of the app or to the line is in px.
    scripts/build-site.ts brings the fonts from the Fontsource packages and writes the places of the marks. */

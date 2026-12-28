@@ -230,7 +230,11 @@ export function Sidebar(): React.ReactElement {
             <button
               key={item.id}
               type="button"
-              onClick={() => navigate(item.id)}
+              onClick={({ detail }) => {
+                navigate(item.id);
+                // By the pointer, and not by a key: the keys are the page's from now on.
+                if (detail > 0) document.getElementById("main-content")?.focus();
+              }}
               onKeyDown={(e) => handleKeyDown(e, index)}
               aria-current={isActive ? "page" : undefined}
               tabIndex={index === tabStop ? 0 : -1}

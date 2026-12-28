@@ -1,69 +1,95 @@
+import { useId } from "react";
 import { EmptyState } from "#components/ui/EmptyState";
 import { useNow } from "#hooks/useNow";
 import { useSessionStore } from "#store/sessions";
+import type { Session } from "#store/types";
+import { dateName, dayOf } from "./day.ts";
 import { SessionCard } from "./SessionCard.tsx";
 
-/** How often the cards' relative times refresh: the smallest unit they show is a minute. */
-const RELATIVE_TIME_TICK_MS = 60_000;
+/** How often the list looks whether its days still have the right names. */
+const DAY_TICK_MS = 60_000;
 
+/** What the menu of a line does, each with the id of the session it was opened on. */
 interface SessionListProps {
-  readonly onDelete: (id: string) => void;
-  readonly onExport: (id: string) => void;
+  readonly onSnapshot: (id: string) => void;
+  readonly onExportMarkdown: (id: string) => void;
+  readonly onExportJson: (id: string) => void;
   readonly onCreateTemplate: (id: string) => void;
+  readonly onDelete: (id: string) => void;
 }
 
 /**
- * Every session, most recently updated first, with the active one
- * highlighted and a per-session actions menu (export / save as template /
- * delete — see `SessionCard`).
+ * Every session under the day it was last changed on, newest first; the one
+ * that new threads join says so, and each has a menu (`SessionCard`).
  *
- * Rows are plain flow layout with `content-visibility: auto`: the browser
- * skips rendering off-screen cards (the win a hand-rolled virtualizer
- * would buy) while every card keeps its real, content-driven height — so
- * a card with a wrapped tag row can never overlap the next one, which a
- * fixed-row-height virtualizer cannot promise. `contain-intrinsic-size:
- * auto 80px` reserves an estimate until a card has been laid out once,
- * then remembers its real size.
+ * Lines are plain flow layout with `content-visibility: auto` (sessions.css):
+ * the browser skips those off screen while every line keeps the height of its
+ * words, so one that wraps never lies over the next.
  */
-export function SessionList({
-  onDelete,
-  onExport,
-  onCreateTemplate,
-}: SessionListProps): React.ReactElement {
+export function SessionList(acts: SessionListProps): React.ReactElement {
   const sessions = useSessionStore((s) => s.sessions);
+  const now = useNow(DAY_TICK_MS);
+
+  if (sessions.size === 0) {
+    return (
+      <EmptyState title="No Sessions Yet" body="A Session Keeps Threads Together Under A Name" />
+    );
+  }
+
+  const days = Map.groupBy(
+    sessions
+      .values()
+      .toArray()
+      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)),
+    ({ updatedAt }) => dayOf(updatedAt).toString(),
+  );
+  const today = dayOf(new Date(now).toISOString());
+  const names = new Map([
+    [today.toString(), "Today"],
+    [today.subtract({ days: 1 }).toString(), "Yesterday"],
+  ]);
+  return (
+    <>
+      {[...days].map(([date, [first, ...rest]]) =>
+        first === undefined ? null : (
+          <Day
+            key={date}
+            name={names.get(date) ?? dateName(Date.parse(first.updatedAt), now)}
+            sessions={[first, ...rest]}
+            {...acts}
+          />
+        ),
+      )}
+    </>
+  );
+}
+
+function Day({
+  name,
+  sessions,
+  ...acts
+}: SessionListProps & {
+  readonly name: string;
+  readonly sessions: readonly Session[];
+}): React.ReactElement {
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const setActiveSession = useSessionStore((s) => s.setActiveSession);
-  const now = useNow(RELATIVE_TIME_TICK_MS);
-
-  const sortedSessions = sessions
-    .values()
-    .toArray()
-    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-
-  if (sortedSessions.length === 0)
-    return <EmptyState title="No Sessions Yet" body="Create A New Session To Get Started" />;
-
+  const headingId = useId();
   return (
-    <ul
-      aria-label="Sessions"
-      className="m-0 flex h-full list-none flex-col gap-2 overflow-y-auto p-0"
-    >
-      {sortedSessions.map((session) => (
-        <li
-          key={session.id}
-          className="[contain-intrinsic-size:auto_80px] [content-visibility:auto]"
-        >
-          <SessionCard
-            session={session}
-            isActive={session.id === activeSessionId}
-            now={now}
-            onActivate={setActiveSession}
-            onExport={onExport}
-            onCreateTemplate={onCreateTemplate}
-            onDelete={onDelete}
-          />
-        </li>
-      ))}
-    </ul>
+    <section className="day">
+      <h2 id={headingId}>{name}</h2>
+      <ul className="lines" aria-labelledby={headingId}>
+        {sessions.map((session) => (
+          <li key={session.id} className="session" data-session={session.id}>
+            <SessionCard
+              session={session}
+              isActive={session.id === activeSessionId}
+              onActivate={setActiveSession}
+              {...acts}
+            />
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

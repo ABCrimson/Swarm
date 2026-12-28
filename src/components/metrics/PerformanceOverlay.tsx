@@ -14,13 +14,7 @@ import {
 } from "#store/ui";
 
 const OVERLAY_CLASS =
-  "pointer-events-none fixed top-14 right-3 z-[9999] flex w-[220px] flex-col gap-1.5 rounded-md border border-border bg-void/88 px-3.5 py-2.5 font-mono text-[11px] text-[color:oklch(0.7_0.05_220)] backdrop-blur-[12px] backdrop-saturate-150";
-
-function fpsClass(fps: number): string {
-  if (fps >= 55) return "text-lime";
-  if (fps >= 30) return "text-amber";
-  return "text-rose";
-}
+  "pointer-events-none fixed top-14 right-3 z-[9999] flex w-[220px] flex-col gap-1.5 rounded-md border border-border bg-surface-2 px-3.5 py-2.5 font-mono text-[11px] text-fg";
 
 /** Frames per second, measured with requestAnimationFrame while `active`. */
 function useFps(active: boolean): number {
@@ -46,17 +40,14 @@ function useFps(active: boolean): number {
 function Row({
   label,
   children,
-  colorClass = "text-[color:oklch(0.78_0.04_220)]",
 }: {
   readonly label: string;
   readonly children: React.ReactNode;
-  /** Text-colour class of the value. */
-  readonly colorClass?: string;
 }): React.ReactElement {
   return (
     <div className="flex items-center justify-between">
-      <span className="text-[color:oklch(0.58_0.04_220)]">{label}</span>
-      <span className={`font-semibold ${colorClass}`}>{children}</span>
+      <span>{label}</span>
+      <span className="font-medium text-fg-bright">{children}</span>
     </div>
   );
 }
@@ -86,10 +77,9 @@ function DevPerformanceOverlay(): React.ReactElement | null {
   // second and must not be announced.
   return (
     <section className={OVERLAY_CLASS} aria-label="Performance Overlay">
-      <div className="mb-0.5 text-[10px] font-bold text-plasma">Performance</div>
-      <Row label="FPS" colorClass={fpsClass(fps)}>
-        {fps}
-      </Row>
+      <div className="mb-0.5 font-medium text-fg-bright">Performance</div>
+      {/* Nothing is measured in the first second. */}
+      <Row label="FPS">{fps === 0 ? "…" : fps < 55 ? `${fps} Slow` : fps}</Row>
       <Row label="GPU Frame">{gpuFrameTime.toFixed(2)}ms</Row>
       <Row label="Particles">{particleCount.toLocaleString()}</Row>
     </section>

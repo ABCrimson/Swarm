@@ -89,4 +89,28 @@ describe("log store sources", () => {
     expect(useLogStore.getState().entries).toEqual([]);
     expect(useLogStore.getState().sources.size).toBe(0);
   });
+
+  it("puts what was cleared before what came since, under the cap, once", () => {
+    useLogStore.getState().setMaxEntries(3);
+    for (const message of ["a", "b", "c"]) add(message, "backend");
+    const undo = useLogStore.getState().clear();
+    add("d", "react");
+
+    undo();
+    expect(messages(useLogStore.getState().entries)).toEqual(["b", "c", "d"]);
+    expect([...useLogStore.getState().sources]).toEqual(["backend", "react"]);
+
+    undo();
+    expect(messages(useLogStore.getState().entries)).toEqual(["b", "c", "d"]);
+  });
+
+  it("keeps the order of the entries whichever of two Clears is undone first", () => {
+    add("a", "backend");
+    const first = useLogStore.getState().clear();
+    add("b", "backend");
+    const second = useLogStore.getState().clear();
+    first();
+    second();
+    expect(messages(useLogStore.getState().entries)).toEqual(["a", "b"]);
+  });
 });

@@ -11,10 +11,10 @@ export interface TabItem<T extends string> {
 const tabId = (base: string, id: string): string => `${base}-tab-${id}`;
 const panelId = (base: string, id: string): string => `${base}-panel-${id}`;
 
-/** Segmented-control look for every view switch: Workers' tablist and Sessions' pressed toggles. */
-export const SEGMENT_LIST_CLASS = "flex rounded-lg border border-border bg-surface-0 p-0.5";
-export const SEGMENT_TAB_CLASS =
-  "cursor-pointer rounded-md px-3 py-1.5 text-sm font-medium text-fg-muted transition-colors hover:text-fg aria-selected:bg-plasma/15 aria-selected:text-plasma aria-pressed:bg-plasma/15 aria-pressed:text-plasma";
+/** The look of every view switch (components.css): Workers' tablist and Sessions' pressed toggles. */
+export const SEGMENT_LIST_CLASS = "segments";
+/** `data-label` holds the segment's words again: they reserve the room of the chosen, heavier ones. */
+export const SEGMENT_TAB_CLASS = "segment";
 
 /**
  * A WAI-ARIA tablist (automatic activation): one Tab stop on the selected
@@ -80,6 +80,7 @@ export function TabList<T extends string>({
             tabIndex={selected ? 0 : -1}
             disabled={item.disabled}
             title={item.title}
+            data-label={item.label}
             onClick={() => onChange(item.id)}
             className={tabClassName}
           >

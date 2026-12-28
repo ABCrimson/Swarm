@@ -309,7 +309,7 @@ const LINKS: Readonly<Record<Step["link"], string>> = {
   sameCall: "Same Call",
   sameTurn: "Same Turn",
   sameShip: "Same Ship",
-  sameWorker: "Same Worker",
+  sameWorker: "Same Thread",
 };
 
 /** What stands where the walk back through unloaded history has not reached a root; null when it has. */

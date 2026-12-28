@@ -81,17 +81,14 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
           // Rolldown's codeSplitting groups define the vendor chunks and one
           // of the app's own. A group also takes its modules' dependencies
           // unless it says otherwise, and at equal priority the first match
-          // wins. So `state` and `d3-shared` come before `graph`: otherwise it
-          // takes zustand's core and the d3 modules recharts shares, and every
-          // page loads it.
+          // wins. So `state` comes before `graph`: otherwise that takes
+          // zustand's core, and every page loads it.
           codeSplitting: {
             groups: [
               { name: "react-vendor", test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
               { name: "state", test: /node_modules[\\/](zustand|immer|jotai)[\\/]/ },
-              { name: "d3-shared", test: /node_modules[\\/]d3-(color|interpolate)[\\/]/ },
               { name: "graph", test: /node_modules[\\/](@xyflow|elkjs)[\\/]/ },
               { name: "terminal", test: /node_modules[\\/]@xterm[\\/]/ },
-              { name: "charts", test: /node_modules[\\/](recharts|d3-[a-z-]+)[\\/]/ },
               // The first screen loads them all. The threads and the pages load
               // some of them, which would make each of those a file of its own there.
               {
@@ -132,7 +129,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       port: 1420,
       strictPort: true,
       // boot.ts loads the app through `import("./main.tsx")` and PageHost
-      // lazy-loads every page and App the thread shell; unbundled dev (the default) pre-transforms only static imports, so a
+      // and FullView lazy-load every page and App the thread shell; unbundled dev (the default) pre-transforms only static imports, so a
       // cold server would transform each of these on first request. Pages are
       // named one by one: a `*.tsx` glob also matches the colocated
       // `*.test.tsx` files and pulls vitest and Testing Library into the dev
@@ -145,6 +142,8 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
           "./src/pages/Recorder.tsx",
           "./src/pages/Sessions.tsx",
           "./src/pages/Metrics.tsx",
+          "./src/pages/Diagnostics.tsx",
+          "./src/pages/Swarm.tsx",
           "./src/pages/Logs.tsx",
           "./src/pages/Tools.tsx",
           "./src/pages/Workspace.tsx",

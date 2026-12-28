@@ -259,13 +259,11 @@ Vendor code is split into dedicated chunks by `rolldownOptions.output.codeSplitt
 |-------|----------|
 | `react-vendor` | `react`, `react-dom`, `scheduler` |
 | `state` | `zustand`, `immer`, `jotai` |
-| `d3-shared` | `d3-color`, `d3-interpolate` (used by both `graph` and `charts`) |
-| `graph` | `@xyflow/react` with its other d3 modules (`d3-zoom`, `d3-selection`, `d3-drag`, `d3-transition`, `d3-dispatch`, `d3-ease`, `d3-timer`), `elkjs` |
+| `graph` | `@xyflow/react` with its d3 modules (`d3-zoom`, `d3-selection`, `d3-drag`, `d3-transition`, `d3-dispatch`, `d3-ease`, `d3-timer`, `d3-interpolate`, `d3-color`), `elkjs` |
 | `terminal` | `@xterm/xterm`, `@xterm/addon-fit`, `@xterm/addon-webgl` |
-| `charts` | `recharts` and its other `d3-*` |
 | `live` | From `src/store/`: `agent-sessions.ts`, `ai.ts`, `logs.ts`, `message-history.ts`, `system.ts`, `worker-agents.ts`, `workers.ts`. From `src/lib/`: `ansi.ts`, `format.ts`, `memory.ts`, `metrics-aggregation.ts`, `project-root.ts`, `tool-approvals.ts`. From `src/hooks/`: `useNavigate.ts`, `useRequestKill.ts`, `useWaitingWorkers.ts`. The first screen loads them all and the threads and the pages some of them, and each of those would be a file of its own |
 
-The order matters: a vendor group also takes its modules' dependencies and the first match wins, so `state` and `d3-shared` come before `graph`, and only the lazy Workers page loads `graph`.
+The order matters: a vendor group also takes its modules' dependencies and the first match wins, so `state` comes before `graph`, which would else take zustand's core with it. Only the pages that draw the graph load `graph`, and both are lazy: Swarm and Workers.
 
 `@anthropic-ai/sdk` has no vendor group. Only `src/lib/anthropic.ts` imports it at runtime, with an `import()` that runs on the first webview request that has an API key, so Rolldown gives the SDK its own chunk and no page loads it: the swarmd web build, which has no webview chat, never downloads it. A static import of the SDK, there or in a module a page imports, would put it back in that page's chunks. `zodToTool` lives in `src/lib/tool-schema.ts` so that the Tools page needs neither the SDK nor the API client.
 

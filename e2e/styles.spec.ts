@@ -48,39 +48,32 @@ test.describe("Stylesheet cascade", () => {
     await expect(app.nav).toHaveCSS("padding-left", "10px");
     await expect(app.nav).toHaveCSS("padding-top", "12px");
 
-    // `.swarm-btn[data-size="sm"]` in @layer components.
+    // `.swarm-btn` in @layer components.
     await app.goTo("Workers");
     await expect(page.getByRole("button", { name: "Spawn Worker" })).toHaveCSS(
       "padding-left",
-      "10px",
+      "12px",
     );
   });
 
-  test("every Settings group after the first has the same pad above its rule", async ({ app }) => {
-    // `py-6` on SettingsSection; only the column's first group drops its top
-    // pad. Alert Thresholds sits inside its own <form>, so a first-child rule
-    // that misses the wrapper leaves it flush on its rule.
+  test("every section of Settings after the first stands 40 px under the one before", async ({
+    app,
+  }) => {
     await app.goTo("Settings");
-    const groups = [
-      "AI Connectivity",
-      "AI Model",
-      "Visual Preferences",
-      "Workers & AI",
-      "Sessions & Logs",
-      "Keybindings",
-      "Alert Thresholds",
-      "About",
-    ];
-    for (const [index, name] of groups.entries()) {
-      await expect(app.main.getByRole("region", { name })).toHaveCSS(
-        "padding-top",
-        index === 0 ? "0px" : "24px",
-      );
-    }
+    const sections = app.main.getByRole("region");
+    await expect(sections).toHaveCount(9);
+    const boxes = await sections.evaluateAll((all) =>
+      all.map((one) => {
+        const { top, bottom } = one.getBoundingClientRect();
+        return { top, bottom };
+      }),
+    );
+    const gaps = boxes.slice(1).map(({ top }, index) => top - (boxes[index]?.bottom ?? 0));
+    expect(gaps).toEqual(gaps.map(() => 40));
   });
 
   test("the page title sits at the same height on a page with header actions", async ({ app }) => {
-    // PageHeader is items-start: the 36px Graph/List segment on Workers must not push its h1 below pt-6.
+    // The head is 48 px whatever stands at its end: the Graph/List tabs of Workers must not push its title down.
     await app.goTo("Logs");
     const plain = await app.heading().boundingBox();
     await app.goTo("Workers");
@@ -88,36 +81,29 @@ test.describe("Stylesheet cascade", () => {
     expect(withActions?.y).toBe(plain?.y);
   });
 
-  test("tools are rule-divided grid rows, and a 64-character name stays in its column", async ({
-    app,
-    page,
-  }) => {
-    // ToolList rows carry no glass card (no blur, no fill), are divided by
-    // a rule (`divide-y`: a bottom border on every row but the last) and
-    // keep the name in a fixed 200px first column.
-    await app.goTo("Tools");
-    const rows = app.main.getByRole("article");
-    await expect(rows.first()).toHaveCSS("display", "grid");
-    await expect(rows.first()).toHaveCSS("backdrop-filter", "none");
-    await expect(rows.first()).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-    await expect(rows.first()).toHaveCSS("border-bottom-width", "1px");
-    await expect(rows.first()).toHaveCSS("grid-template-columns", /^200px /);
-
-    // A custom name may run to 64 characters with no natural break point.
+  test("a 64-character name stays inside its line at 390 and at 1440", async ({ app, page }) => {
+    // A name has no break of its own: the signature breaks anywhere, and nothing runs out of the page.
     const name = `fetch_repository_documentation_index_${"x".repeat(27)}`;
     expect(name).toHaveLength(64);
+    await app.goTo("Tools");
     await app.main.getByRole("button", { name: "New Tool" }).click();
     await page.getByLabel("Tool Name").fill(name);
     await page.getByLabel("Description").fill("Fetches The Documentation Index");
     await page.getByRole("button", { name: "Save Tool" }).click();
-    const heading = app.main.getByRole("heading", { level: 3, name });
-    await expect(heading).toBeVisible();
-    await expect.poll(() => heading.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const signature = page.getByRole("heading", { level: 3, name: `${name}()` });
+    const body = app.main.locator(".page-body").filter({ has: signature });
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(signature).toBeVisible();
+      for (const box of [signature, body]) {
+        await expect.poll(() => box.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      }
+    }
   });
 
   test.describe("with a log entry present", () => {
     // Particles on and WebGPU hidden: the particle background writes its
-    // "unavailable" WARN entry to the Logs page.
+    // "unavailable" WARN entry to the log.
     test.use({ reducedMotion: "no-preference" });
 
     test("the log level label is not clipped by its column", async ({ page }) => {
@@ -130,11 +116,10 @@ test.describe("Stylesheet cascade", () => {
       const app = new SwarmApp(page);
       await app.open();
       await app.goTo("Logs");
-      const label = app.main.locator(".log-row__level .swarm-pill-label").first();
-      await expect(app.main.locator(".log-row__level").first()).toHaveCSS("width", "56px");
-      // The label text is Title Case; `.log-row__level` paints it uppercase.
+      const label = app.main.locator(".log-row__level").first();
+      await expect(label).toHaveCSS("width", "48px");
       await expect(label).toHaveText("Warn");
-      await expect(label).toHaveCSS("text-transform", "uppercase");
+      await expect(label).toHaveCSS("text-transform", "none");
       await expect.poll(() => label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     });
   });

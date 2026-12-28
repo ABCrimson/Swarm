@@ -208,7 +208,7 @@ describe("Why", () => {
     );
     const { rerender } = show(recording, 2);
     expect(within(led()).getByRole("button", { name: /, Step/ })).toHaveTextContent(
-      /^Worker 00000000, Step/,
+      /^Thread 00000000, Step/,
     );
     const other = { ...thread, id: OTHER, title: "Name The Buoys \u202E" };
     const rows = new Map([

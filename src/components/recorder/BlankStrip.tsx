@@ -1,12 +1,14 @@
 import { useLayoutEffect, useRef } from "react";
-import { RecorderTitle } from "#components/recorder/RecorderHead";
+import { PageHeader } from "#components/layout/PageHeader";
 import { Button } from "#components/ui/Button";
+import { isNowhere } from "#hooks/usePageKeys";
 
 /** The strip with nothing on it: it is being read, there is nothing yet, or what there may be is not loaded or could not be read. */
 export function BlankStrip({
   title,
   state,
   note = null,
+  shownRef,
   retriedRef,
   onSpawn,
   onRetry,
@@ -15,6 +17,8 @@ export function BlankStrip({
   readonly state: keyof typeof BLANKS;
   /** The way to what is not loaded. */
   readonly note?: React.ReactNode;
+  /** Whether the recorder was on screen before this. */
+  readonly shownRef: React.RefObject<boolean>;
   /** Whether the log is being read again because the button here was pressed. */
   readonly retriedRef: React.RefObject<boolean>;
   readonly onSpawn: () => void;
@@ -27,11 +31,15 @@ export function BlankStrip({
   useLayoutEffect(() => {
     if (state === "loading" || !retriedRef.current) return;
     retriedRef.current = false;
-    if (document.activeElement === document.body) buttonRef.current?.focus();
+    if (isNowhere(document.activeElement)) buttonRef.current?.focus();
   }, [state, retriedRef]);
   return (
     <>
-      <RecorderTitle title={title} range="What Every Worker Did, As One Strip Of Time" />
+      <PageHeader
+        title={title}
+        subtitle="What Every Thread Did, As One Strip Of Time"
+        shownRef={shownRef}
+      />
       <div className="rec-blank" data-state={state} aria-busy={state === "loading"}>
         <div role={failed ? "alert" : "status"}>
           <h2>{heading}</h2>
@@ -40,7 +48,7 @@ export function BlankStrip({
         </div>
         {state === "empty" && (
           <Button ref={buttonRef} size="sm" onClick={onSpawn}>
-            Spawn A Worker
+            New Thread
           </Button>
         )}
         {failed && (
@@ -61,18 +69,18 @@ const BLANKS = {
   empty: {
     heading: "Nothing Recorded Yet",
     words:
-      "Swarm Records What Every Worker Does, Even With This Window Closed. Spawn One And Its Lane Starts Here.",
+      "Swarm Records What Every Thread Does, Even With This Window Closed. Start One And Its Lane Begins Here.",
   },
   unread: {
-    heading: "No Worker Is Loaded Yet",
+    heading: "No Thread Is Loaded Yet",
     words: "What Is Loaded Of The Log Names None That Belongs Here. Earlier Events May.",
   },
   torn: {
-    heading: "No Worker Is Loaded",
-    words: "Part Of The Log Could Not Be Read. Your Workers Are Not Affected.",
+    heading: "No Thread Is Loaded",
+    words: "Part Of The Log Could Not Be Read. Your Threads Are Not Affected.",
   },
   failed: {
     heading: "The Log Could Not Be Read",
-    words: "Your Workers Are Not Affected.",
+    words: "Your Threads Are Not Affected.",
   },
 } as const;

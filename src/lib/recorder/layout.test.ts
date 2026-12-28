@@ -4,8 +4,10 @@ import { describe, expect, it } from "vitest";
 import { clock } from "#lib/recorder/clock";
 import {
   clustersOf,
+  heightFor,
   hitAt,
   lanesIn,
+  leastLane,
   marksByLane,
   type Present,
   placeEdges,
@@ -67,11 +69,24 @@ describe("stageOf", () => {
     expect(stageOf(recording, many, wide).crowded).toBe(true);
   });
 
+  it("makes each lane a target of 24 pixels in a high recorder, and scrolls for that up to a point", () => {
+    const need = heightFor(20, 76, 900) ?? 0;
+    const twenty = Array.from({ length: 20 }, (_, i) => ids[i % ids.length] ?? "");
+    const set = (height: number, box: number) =>
+      stageOf(recording, twenty, { height, ruler: 76, slim: false, least: leastLane(box) });
+    expect(set(need, 900).rows.map(({ h }) => h)).toEqual(twenty.map(() => 24));
+    expect(set(need - 1, 900).crowded).toBe(true);
+    expect(heightFor(30, 76, 900)).toBeNull();
+    // A low one stays on one page.
+    expect(heightFor(4, 76, 768)).toBeNull();
+    expect(set(need - 1, 768).crowded).toBe(false);
+  });
+
   it("lets a slim window scroll through its lanes, up to a few boxes of them", () => {
     const slim = { height: 780, ruler: 76, slim: true };
     const some = stageOf(recording, ids, slim);
     expect(some.crowded).toBe(false);
-    expect(some.rows.every(({ h }) => h === 58)).toBe(true);
+    expect(some.rows.every(({ h }) => h === 68)).toBe(true);
     const many = stageOf(recording, Array.from({ length: 5 }, () => ids).flat(), slim);
     expect(many.crowded).toBe(true);
     expect(many.height).toBeLessThan(slim.height);
@@ -225,6 +240,37 @@ describe("the times beside the folds", () => {
     }
   });
 
+  it("are left out whole where they would lie on each other", () => {
+    // A word every half an hour, for ten hours.
+    const workerId = "00000000-0000-4000-8000-000000000001";
+    const said = Array.from({ length: 20 }, (_, i) => ({
+      seq: i + 1,
+      ts: tape.from + i * 30 * 60_000,
+      type: "worker_state",
+      payload: { workerId, state: "running" },
+    }));
+    const log = foldLog(said);
+    const quiet = foldsOf(log, log.to);
+    const close = fitScale(
+      { from: log.from, to: log.to, folds: quiet, open: new Map() },
+      log.from,
+      log.to,
+      480,
+    );
+    const edges = placeEdges(close, 0, 480, placeTabs(close, 0, 480, words));
+    expect(edges.length).toBeGreaterThan(8);
+    expect(edges.length).toBeLessThan(2 * quiet.length);
+    const lying = edges.filter((a, i) =>
+      edges
+        .slice(0, i)
+        .some(
+          (b) =>
+            a.lifted === b.lifted && !(a.left >= b.left + b.width || b.left >= a.left + a.width),
+        ),
+    );
+    expect(lying).toEqual([]);
+  });
+
   it("leave a playhead that rests on the edge six pixels, where there is room for that", () => {
     const { fitted, edges } = placed(1500);
     const [before, after] = edges;
@@ -261,12 +307,39 @@ describe("rulerOf", () => {
 });
 
 describe("clustersOf", () => {
+  const every = { x: (at: number) => scale.x(at), least: 0 };
   it("always has more than one stretch to press", () => {
-    const clusters = clustersOf(recording, tape.from, tape.to, present);
+    const clusters = clustersOf(recording, tape.from, tape.to, present, every);
     expect(clusters.length).toBe(folds.length + 1);
     expect(clusters.at(-1)).toMatchObject({ workers: 3, waited: 2 });
-    const calm = clustersOf(recording, nightTime("22:10:00"), nightTime("22:50:00"), present);
+    const calm = clustersOf(
+      recording,
+      nightTime("22:10:00"),
+      nightTime("22:50:00"),
+      present,
+      every,
+    );
     expect(calm).toHaveLength(4);
+  });
+
+  it("joins stretches that begin too close to be pressed apart, and never all of them", () => {
+    const apart = clustersOf(recording, tape.from, tape.to, present, every);
+    const [first, second] = apart;
+    const end = apart.at(-1);
+    if (first === undefined || second === undefined) throw new Error("the night has stretches");
+    const gap = scale.x(second.from) - scale.x(first.from);
+    const joined = clustersOf(recording, tape.from, tape.to, present, { ...every, least: gap + 1 });
+    expect(joined.length).toBeLessThan(apart.length);
+    expect(joined[0]?.from).toBe(first.from);
+    expect(joined[0]?.to).toBeGreaterThanOrEqual(second.to);
+    expect(joined.at(-1)?.to).toBe(end?.to);
+    for (const [i, { from }] of joined.entries()) {
+      const next = joined[i + 1];
+      if (next) expect(scale.x(next.from) - scale.x(from)).toBeGreaterThan(gap);
+    }
+    // A press on the only one would open what is open already.
+    const wide = clustersOf(recording, tape.from, tape.to, present, { ...every, least: 5000 });
+    expect(wide.length).toBeGreaterThan(1);
   });
 });
 

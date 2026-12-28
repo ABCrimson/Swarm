@@ -3,19 +3,23 @@
 // joined back together are exactly the input, so a viewer shows the
 // file as it is on disk, comments and invalid text included.
 
-/** CSS color per token type: the design token where one matches, else an OKLCH literal. */
+/**
+ * The ink of each token type, a design token each, so it follows the theme.
+ * JSON is read by its keys: they and the bare values stand out, strings are
+ * text, structure and comments step back.
+ */
 const TOKEN_COLORS = {
-  key: "var(--color-plasma)",
-  string: "var(--color-lime)",
-  number: "var(--color-amber)",
-  boolean: "oklch(0.72 0.20 290)",
-  null: "oklch(0.72 0.20 290)",
-  brace: "oklch(0.66 0.04 220)",
-  colon: "var(--color-fg-dim)",
-  comma: "var(--color-fg-dim)",
+  key: "var(--color-fg-bright)",
+  string: "var(--color-fg)",
+  number: "var(--color-fg-bright)",
+  boolean: "var(--color-fg-bright)",
+  null: "var(--color-fg-bright)",
+  brace: "var(--color-fg-muted)",
+  colon: "var(--color-fg-muted)",
+  comma: "var(--color-fg-muted)",
   /** `//` and `/* *\/` comments (JSONC: tsconfig.json, biome.jsonc). */
-  comment: "oklch(0.62 0.02 220)",
-  whitespace: "oklch(0 0 0 / 0)",
+  comment: "var(--color-fg-muted)",
+  whitespace: "transparent",
   /** Anything that is not JSON, e.g. `NaN` or trailing garbage: shown as is. */
   plain: "var(--color-fg)",
 } as const;
@@ -23,7 +27,7 @@ const TOKEN_COLORS = {
 /** A token category. */
 export type TokenType = keyof typeof TOKEN_COLORS;
 
-/** One highlighted token and its CSS color (a design-token var() or an OKLCH literal). */
+/** One highlighted token and its CSS color (a design-token `var()`, or `transparent`). */
 export interface HighlightToken {
   readonly type: TokenType;
   readonly value: string;

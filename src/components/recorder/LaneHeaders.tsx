@@ -2,8 +2,11 @@ import { useDeck, useSwarmAt } from "#hooks/useDeck";
 import { pluralize } from "#lib/format";
 import type { LaneAt } from "#lib/recorder/as-of";
 import { countWords, type Deck } from "#lib/recorder/deck";
-import type { Row, Stage } from "#lib/recorder/layout";
+import type { Stage } from "#lib/recorder/layout";
 import { costOf, spoken, stamp, stateLine, workerName } from "#lib/recorder/words";
+
+/** The height of a name and its state under each other. */
+const TWO_LINES = 36;
 
 /** The swarm at the playhead, beside its lanes: every state is a button to the moment that explains it. */
 export function LaneHeaders({
@@ -25,9 +28,9 @@ export function LaneHeaders({
   const kept = useDeck(deck, (state) => state.lane);
   const picked = useDeck(deck, (state) => state.picked?.worker ?? null);
   const states = new Map(swarm.lanes.map((lane) => [lane.lane.id, lane]));
-  const single = !slim && (narrow || (rows[0]?.h ?? 0) < 31);
+  const single = !slim && (narrow || (rows[0]?.h ?? 0) < TWO_LINES);
   return (
-    <section className="rec-gutter" aria-label="Workers At The Playhead" style={{ height }}>
+    <section className="rec-gutter" aria-label="Threads At The Playhead" style={{ height }}>
       <div className="rec-asof" style={{ height: ruler }}>
         <h2>
           Swarm At <time>{stamp(swarm.at, spread, true)}</time>
@@ -36,7 +39,7 @@ export function LaneHeaders({
       </div>
       {crowded ? (
         <p className="rec-crowd" style={{ "--ruler": `${ruler}px` }}>
-          <b>{pluralize("Worker", rows.length)}</b>
+          <b>{pluralize("Thread", rows.length)}</b>
           Press A Stretch To Open It
         </p>
       ) : (
@@ -53,7 +56,6 @@ export function LaneHeaders({
                   words={spoken(stateLine(recording, lane, swarm.at, { short: single || slim }))}
                   whole={spoken(stateLine(recording, lane, swarm.at))}
                   single={single}
-                  bar={row}
                   on={picked === row.lane.id}
                   kept={kept === row.lane.id}
                 />
@@ -73,7 +75,6 @@ function LaneButton({
   words,
   whole,
   single,
-  bar: { h },
   on,
   kept,
 }: {
@@ -84,7 +85,6 @@ function LaneButton({
   /** The same with everything the lane has no room for. */
   readonly whole: string;
   readonly single: boolean;
-  readonly bar: Row;
   readonly on: boolean;
   readonly kept: boolean;
 }): React.ReactElement {
@@ -96,7 +96,6 @@ function LaneButton({
       className="rec-lane"
       data-state={lane.state}
       data-single={single || undefined}
-      data-tight={h < 24 || undefined}
       data-on={on || undefined}
       data-kept={kept || undefined}
       aria-disabled={explains === null || undefined}

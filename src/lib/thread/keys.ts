@@ -9,7 +9,7 @@ export function isBound(event: KeyboardEvent, bindings: Keybindings): boolean {
 }
 
 export type ShellKey =
-  | { readonly do: "new" | "next" | "undo" | "panel" | "close" }
+  | { readonly do: "new" | "next" | "undo" | "panel" | "close" | "settings" }
   /** To the next part of the frame, or to the one before it. */
   | { readonly do: "part"; readonly by: 1 | -1 }
   /** The thread at this place of the list, from 0. */
@@ -21,6 +21,14 @@ export interface KeyPlace {
   readonly mac: boolean;
   /** Whether what has the focus takes letters. */
   readonly typing: boolean;
+}
+
+/** Opens Settings, and leads back from there. */
+export const SETTINGS_KEY = "ctrl+,";
+
+/** Whether a browser keeps `binding` for itself: on a Mac it opens its own settings with it. */
+export function isBrowsers(binding: string, at: Pick<KeyPlace, "desktop" | "mac">): boolean {
+  return binding === SETTINGS_KEY && at.mac && !at.desktop;
 }
 
 /** The row under a digit key, by its place on the keyboard: Alt with a digit types another character on some layouts. */
@@ -42,6 +50,9 @@ export function shellKey(
   if (desktop && matchesBinding(event, "ctrl+n")) return { do: "new" };
   if (matchesBinding(event, "ctrl+j")) return { do: "next" };
   if (matchesBinding(event, "ctrl+.")) return { do: "panel" };
+  if (!isBrowsers(SETTINGS_KEY, { desktop, mac }) && matchesBinding(event, SETTINGS_KEY)) {
+    return { do: "settings" };
+  }
   if (matchesBinding(event, "f6")) return { do: "part", by: 1 };
   if (matchesBinding(event, "shift+f6")) return { do: "part", by: -1 };
   // Whoever types leaves the text with it, and not the panel.

@@ -78,6 +78,20 @@ describe("useAlerts", () => {
     expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toContain("CPU Usage Critically High");
   });
 
+  it("leaves the look to the toaster, and says how bad it is in words", () => {
+    renderAlerts();
+    act(() => tick(75));
+    act(() => tick(95));
+    for (const [say, words] of [
+      [toast.warning, "CPU Usage Elevated"],
+      [toast.error, "CPU Usage Critically High"],
+    ] as const) {
+      const [said, how] = vi.mocked(say).mock.calls[0] ?? [];
+      expect(said).toMatch(new RegExp(`^${words}: \\d+\\.0% \\(Threshold: \\d+%\\)$`));
+      expect(how?.className ?? "").not.toMatch(/oklch\(|font-mono/);
+    }
+  });
+
   it("does not fire twice for two ticks that land before any re-render", () => {
     renderAlerts();
     act(() => {

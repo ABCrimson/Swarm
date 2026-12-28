@@ -29,7 +29,7 @@ const GROWTH = 2048;
 const LAZY = [
   "terminal",
   "graph",
-  "charts",
+  "Diagnostics",
   "ThreadShell",
   "Changes",
   "Files",

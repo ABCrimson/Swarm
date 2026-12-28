@@ -159,6 +159,13 @@ describe("escapePathForDisplay", () => {
   // The reader's decoder. In a path with a drive or a server `<U+XXXX>` is a character and a
   // backslash is one. In any other: `\\` is one backslash, `\n` `\r` `\t` `\uXXXX` and
   // `\u{X…}` are the escapes, and any other backslash is literal.
+  const SIMPLE: Readonly<Record<string, string>> = {
+    "\\\\": "\\",
+    "\\n": "\n",
+    "\\r": "\r",
+    "\\t": "\t",
+  };
+
   function decode(shown: string): string {
     if (isWindowsPath(shown)) {
       return shown.replace(/<U\+([0-9A-F]{4,6})>/g, (_, hex: string) =>
@@ -170,13 +177,7 @@ describe("escapePathForDisplay", () => {
     while (i < shown.length) {
       const rest = shown.slice(i);
       const hex = /^\\u(?:\{([0-9A-F]{5,6})\}|([0-9A-F]{4}))/.exec(rest);
-      const simple: Readonly<Record<string, string>> = {
-        "\\\\": "\\",
-        "\\n": "\n",
-        "\\r": "\r",
-        "\\t": "\t",
-      };
-      const unit = simple[rest.slice(0, 2)];
+      const unit = SIMPLE[rest.slice(0, 2)];
       if (unit !== undefined) {
         out += unit;
         i += 2;
@@ -193,14 +194,18 @@ describe("escapePathForDisplay", () => {
 
   it("is lossless: decoding the output returns the input, for every short string over a hostile alphabet", () => {
     const alphabet = ["\\", "n", "r", "t", "u", "0", "A", "{", "\n", "\u202E", "/", "<U+"];
+    const lost: string[] = [];
     const walk = (prefix: string, depth: number): void => {
       for (const path of [prefix, `C:\\${prefix}`]) {
-        expect(decode(escapePathForDisplay(path))).toBe(path);
+        if (decode(escapePathForDisplay(path)) !== path) lost.push(path);
       }
       if (depth === 0) return;
       for (const char of alphabet) walk(prefix + char, depth - 1);
     };
-    walk("", 5);
+    walk("", 4);
+    // The longest escape is a backslash, a `u` and four digits.
+    walk("\\u", 4);
+    expect(lost).toEqual([]);
     for (const path of [
       String.raw`C:\u0041`,
       String.raw`C:\u{1F600}x`,

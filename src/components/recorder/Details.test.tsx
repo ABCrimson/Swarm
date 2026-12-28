@@ -308,8 +308,8 @@ describe("a cause that is not loaded", () => {
     expect(chain()[0]).toMatch(/^Reading Its Cause/);
     await screen.findByText("Agent Turn Started");
     expect(chain()).toEqual([
-      expect.stringMatching(/^Agent Turn StartedWorker 00000000 Dec 24, .*Caused$/),
-      expect.stringMatching(/^Tool WishedWorker 00000000 Dec 24, .*Caused$/),
+      expect.stringMatching(/^Agent Turn StartedThread 00000000 Dec 24, .*Caused$/),
+      expect.stringMatching(/^Tool WishedThread 00000000 Dec 24, .*Caused$/),
       expect.stringMatching(/^Killed/),
     ]);
   });
@@ -374,10 +374,7 @@ describe("the card of a moment", () => {
     });
     expect(answers).toEqual([
       ["pnpm add iconv-lite@0.7.2", expect.stringMatching(/^Allowed\. The Answer Itself Is Not/)],
-      [
-        expect.any(String),
-        expect.stringMatching(/^Nobody Answered, So It Was Denied After 10 min$/),
-      ],
+      [expect.any(String), expect.stringMatching(/^Auto-Denied After 10 min, Nobody Answered$/)],
       ["pnpm migrate --database harbor_dev", "No Answer Is Recorded Yet"],
     ]);
   });

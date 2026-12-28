@@ -1,6 +1,7 @@
 import "./recorder.css";
 
 import { useResizeObserver } from "@crimson_dev/use-resize-observer";
+import { useAtomValue } from "jotai";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { BlankStrip } from "#components/recorder/BlankStrip";
 import { Brief } from "#components/recorder/Brief";
@@ -12,6 +13,7 @@ import { RecorderTitle, RecorderTools } from "#components/recorder/RecorderHead"
 import { Stage, useRuler } from "#components/recorder/Stage";
 import { Keys, Transport } from "#components/recorder/Transport";
 import { useDeck } from "#hooks/useDeck";
+import { isNowhere } from "#hooks/usePageKeys";
 import { usePresent } from "#hooks/usePresent";
 import { useRecorderFeed } from "#hooks/useRecorderFeed";
 import { escapeForDisplay } from "#lib/display-escape";
@@ -21,11 +23,12 @@ import { clock, DAY_MS, day } from "#lib/recorder/clock";
 import { Deck, type DeckInput } from "#lib/recorder/deck";
 import { answered, named, narrow, newestStretch } from "#lib/recorder/digest";
 import { appLog, type FeedState, type LogSource, PAGE_EVENTS } from "#lib/recorder/feed";
-import { stageOf } from "#lib/recorder/layout";
+import { heightFor, leastLane, stageOf } from "#lib/recorder/layout";
 import type { Moment, Recording } from "#lib/recorder/recording";
 import { rangeWords } from "#lib/recorder/words";
+import { oneColumnAtom } from "#store/ui";
 
-/** The recorder's own width from which it has a gutter, and three columns under the strip. */
+/** The recorder's own width from which it has room for a gutter, and for three columns under the strip. */
 const GUTTER_FROM = 640;
 const WIDE_FROM = 880;
 /** Until the strip is measured, and at the least; the stylesheet never gives its box less. */
@@ -72,6 +75,14 @@ export function Recorder({
   const { state, retry, loadEarlier } = useRecorderFeed(source);
   const absence = useSyncExternalStore(onAbsence, lastAbsence);
   const retriedRef = useRef(false);
+  const shownRef = useRef(false);
+  // After the effects of the head, which asks for what was before it; and again each time the page is shown.
+  useLayoutEffect(() => {
+    shownRef.current = true;
+    return () => {
+      shownRef.current = false;
+    };
+  }, []);
   const { recording: read } = state;
   const known = read === null ? null : answered(read, asks);
   const whole = known === null || names === undefined ? known : named(known, names);
@@ -105,6 +116,7 @@ export function Recorder({
               <History recording={recording} feed={state} onEarlier={loadEarlier} />
             )
           }
+          shownRef={shownRef}
           retriedRef={retriedRef}
           onSpawn={onSpawn}
           onRetry={again}
@@ -121,6 +133,7 @@ export function Recorder({
       absence={absence}
       feed={state}
       source={source}
+      shownRef={shownRef}
       retriedRef={retriedRef}
       onRetry={again}
       onEarlier={loadEarlier}
@@ -137,6 +150,7 @@ interface RecordedProps {
   readonly absence: Absence | null;
   readonly feed: FeedState;
   readonly source: LogSource;
+  readonly shownRef: React.RefObject<boolean>;
   /** Whether this is what reading the log again brought: from "Read It Again", or from the tab of a tear. */
   readonly retriedRef: React.RefObject<boolean>;
   readonly onRetry: () => void;
@@ -158,6 +172,7 @@ function Recorded({
   absence,
   feed,
   source,
+  shownRef,
   retriedRef,
   onRetry,
   onEarlier,
@@ -177,7 +192,9 @@ function Recorded({
   const keysId = useId();
   const root = useBox(rootRef);
   const strip = useBox(windowRef);
-  const slim = root.width > 0 && root.width < GUTTER_FROM;
+  // In a window of one column it is pressed with a finger, and lanes that share a height are too low for one.
+  const oneColumn = useAtomValue(oneColumnAtom);
+  const slim = root.width > 0 && (root.width < GUTTER_FROM || oneColumn);
   const wide = root.width === 0 || root.width >= WIDE_FROM;
 
   useLayoutEffect(() => {
@@ -188,9 +205,11 @@ function Recorded({
 
   const rows = useDeck(deck, (state) => state.rows);
   const shown = useDeck(deck, (state) => state.recording);
-  const ruler = useRuler(deck);
+  const ruler = useRuler(deck, slim);
+  const lanes = slim ? null : heightFor(rows.length, ruler.height, root.height);
   const layout = stageOf(shown, rows, {
-    height: slim ? root.height : Math.max(STAGE_MIN, strip.height),
+    height: slim ? root.height : Math.max(STAGE_MIN, strip.height, lanes ?? 0),
+    least: leastLane(root.height),
     ruler: ruler.height,
     slim,
   });
@@ -206,7 +225,7 @@ function Recorded({
   // the document, where the strip's keys are dead, so it goes on from there.
   useLayoutEffect(() => {
     const had = focusedRef.current;
-    if (had === null || had.isConnected || document.activeElement !== document.body) return;
+    if (had === null || had.isConnected || !isNowhere(document.activeElement)) return;
     if (picked !== null && detailsRef.current !== null) {
       detailsRef.current.focus({ preventScroll: true });
     } else toStrip();
@@ -216,7 +235,11 @@ function Recorded({
   useLayoutEffect(() => {
     if (!retriedRef.current) return;
     retriedRef.current = false;
-    if (document.activeElement === document.body) gripRef.current?.focus({ preventScroll: true });
+    const at = document.activeElement;
+    // The title of a page has taken it already where it would have been nowhere.
+    if (isNowhere(at) || at === rootRef.current?.querySelector("h1")) {
+      gripRef.current?.focus({ preventScroll: true });
+    }
   }, [retriedRef]);
 
   /** Escape lets go of what is selected, wherever in the recorder the focus is. */
@@ -232,10 +255,18 @@ function Recorded({
     toStrip();
   };
 
+  const tools = (
+    <RecorderTools
+      deck={deck}
+      list={list}
+      onList={(on) => setListed(on ? { only: null, pages: 1 } : null)}
+    />
+  );
   return (
     <section
       ref={rootRef}
       className="rec"
+      data-slim={slim || undefined}
       aria-label={title}
       onKeyDown={onKeyDown}
       onFocus={(event) => {
@@ -255,13 +286,12 @@ function Recorded({
             rangeWords(shown.from, shown.to),
           ].join(", ")}
           note={history}
+          shownRef={shownRef}
         >
-          <RecorderTools
-            deck={deck}
-            list={list}
-            onList={(on) => setListed(on ? { only: null, pages: 1 } : null)}
-          />
+          {slim ? undefined : tools}
         </RecorderTitle>
+        {/* The head stays in view where the page scrolls, and these scroll with it. */}
+        {slim && tools}
         <Brief
           deck={deck}
           absence={absence}
@@ -270,7 +300,10 @@ function Recorded({
           onList={(only) => setListed({ only, pages: 1 })}
         />
         {listed === null ? (
-          <div className="rec-body">
+          <div
+            className="rec-body"
+            style={lanes === null ? undefined : { "--lanes": `${lanes}px` }}
+          >
             <div ref={windowRef} className="rec-window">
               <Stage
                 deck={deck}

@@ -1,0 +1,114 @@
+/*
+ * The menu (Menu.tsx), in both frames. The row under the pointer or the focus
+ * has a tint, on which its key is the middle ink.
+ */
+@layer components {
+  .menu {
+    position: fixed;
+    /* Under what it was opened at and from its start, or from the window's where an edge cuts that. */
+    inset: anchor(bottom) auto auto max(8px, anchor(left));
+    margin: 4px 0;
+    width: max-content;
+    min-width: 220px;
+    max-width: min(360px, calc(100vw - 16px));
+    max-height: calc(100dvh - 16px);
+    padding: 4px;
+    overflow: auto;
+    border-radius: 8px;
+    background: var(--color-surface-2);
+    box-shadow:
+      var(--shadow-lift),
+      0 0 0 1px var(--color-border);
+    color: var(--color-fg-bright);
+    font-size: 13px;
+    line-height: 20px;
+    position-try-fallbacks:
+      flip-block,
+      flip-inline,
+      flip-block flip-inline,
+      --menu-over,
+      --menu-over flip-inline;
+
+    hr {
+      height: 8px;
+      border: 0;
+    }
+  }
+
+  /* Where a low window has no room under it and none above it. */
+  @position-try --menu-over {
+    inset: auto auto 8px max(8px, anchor(left));
+    margin: 0;
+  }
+
+  .menu-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    width: 100%;
+    padding: 6px 12px;
+    border-radius: 4px;
+    text-align: start;
+    cursor: pointer;
+
+    &:focus-visible {
+      border-radius: 4px;
+      outline-offset: -2px;
+    }
+
+    &[aria-disabled="true"] {
+      color: var(--color-fg-muted);
+      cursor: default;
+    }
+
+    &[data-danger]:not([aria-disabled="true"]) {
+      color: var(--color-rose);
+    }
+
+    &[aria-checked="true"]::after {
+      content: "✓" / "";
+    }
+  }
+
+  .menu-key {
+    flex: none;
+    color: var(--color-fg-muted);
+    font: 500 11px / 16px var(--font-sans);
+  }
+
+  /* Whoever has no pointer but a finger has no such key. */
+  @media (pointer: coarse) {
+    .menu-key {
+      display: none;
+    }
+  }
+
+  /* It is there to be read, also where the focus is. */
+  .menu-why {
+    display: block;
+    color: var(--color-fg);
+    font-size: 12px;
+  }
+
+  /* No tint on what cannot be pressed: the ring says where the focus is. */
+  .menu-item:is(:hover, :focus):not([aria-disabled="true"]) {
+    background-color: color-mix(in oklab, var(--color-fg-bright) 6%, transparent);
+
+    > .menu-key {
+      color: var(--color-fg);
+    }
+  }
+
+  @media (width < 760px) {
+    .menu-item {
+      min-height: 44px;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .menu {
+      border: 1px solid;
+    }
+  }
+}

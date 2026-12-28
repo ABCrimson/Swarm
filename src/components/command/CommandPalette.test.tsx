@@ -15,6 +15,7 @@ import { CommandPalette } from "#components/command/CommandPalette";
 import { KillWorkerDialog } from "#components/worker/KillWorkerDialog";
 import { useThemeCommands } from "#hooks/useThemeCommands";
 import { killWorker } from "#lib/tauri";
+import { VIEWS } from "#lib/thread/views";
 import { RpcConnectionLostError } from "#lib/transport";
 import { spawnWorkerFromSpec } from "#lib/worker-spawn";
 import { colorThemeAtom } from "#store/color-theme";
@@ -27,6 +28,7 @@ import {
   graphViewAtom,
   narrowWindowAtom,
   selectedWorkerIdAtom,
+  shellCommandsAtom,
 } from "#store/ui";
 import { useWorkerStore } from "#store/workers";
 
@@ -218,6 +220,45 @@ describe("CommandPalette", () => {
 
     await vi.waitFor(() => expect(store.get(currentPageAtom)).toBe("threads"));
     expect(store.get(commandPaletteOpenAtom)).toBe(false);
+  });
+
+  it("offers the pages beside the threads there, and nothing that leads out of their frame", async () => {
+    addWorker("w-1", "Builder");
+    const pages = Object.values(VIEWS).map(({ title }) => `Open ${title}`);
+    const command = (label: string) => ({
+      id: `threads:${label}`,
+      label,
+      group: "Pages",
+      keywords: [],
+      action: () => {},
+    });
+    store.set(shellCommandsAtom, { read: () => pages.map(command) });
+    onTestFinished(() => store.set(shellCommandsAtom, null));
+    render(<CommandPalette />);
+    act(() => store.set(commandPaletteOpenAtom, true));
+    await palette();
+    const labels = () => screen.getAllByRole("option").map((option) => option.textContent ?? "");
+    expect(labels().filter((label) => label.startsWith("Open "))).toEqual(pages);
+    expect(labels().filter((label) => /^(Go To|Switch To|Toggle|Spawn) /.test(label))).toEqual([]);
+    expect(labels()).toContain("Kill Builder");
+    expect(labels()).toContain("Snapshot Session");
+    // Over the classic view it is the other way round.
+    act(() => store.set(commandPaletteOpenAtom, false));
+    act(() => store.set(shellCommandsAtom, null));
+    act(() => store.set(commandPaletteOpenAtom, true));
+    await palette();
+    expect(labels()).toEqual(
+      expect.arrayContaining([
+        "Go To Metrics",
+        "Go To Settings",
+        "Toggle Sidebar",
+        "Switch To List View",
+        "Spawn Worker",
+        "Open Builder",
+        "Kill Builder",
+      ]),
+    );
+    expect(labels()).not.toContain("Open Swarm");
   });
 
   it("offers no theme over the classic view, which has its own colours", async () => {

@@ -102,7 +102,7 @@ const OPTION =
 
 const OPTION_HEADER = "flex items-center justify-between text-[13px] font-semibold";
 
-const OPTION_META = "flex items-center gap-2 text-[11px] text-[oklch(0.58_0.03_220)]";
+const OPTION_META = "flex items-center gap-2 text-[11px] text-fg-muted";
 
 const DOT = "size-1.5 shrink-0 rounded-full";
 
@@ -204,7 +204,7 @@ export function ModelSelector({ workerId }: ModelSelectorProps): React.ReactElem
       >
         <span aria-hidden="true" className={`${DOT} ${MODEL_STYLE[currentKey].dot}`} />
         <span className="truncate">{current.label}</span>
-        <span aria-hidden="true" className="ml-auto text-[oklch(0.55_0.03_220)]">
+        <span aria-hidden="true" className="ml-auto text-fg-muted">
           {open ? "▴" : "▾"}
         </span>
       </button>

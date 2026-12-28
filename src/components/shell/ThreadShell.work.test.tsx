@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createStore, Provider } from "jotai";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { FeedState } from "#lib/recorder/feed";
 import { foldLog } from "#lib/recorder/recording";
 import { agentPermissionRespond, agentSpawn } from "#lib/tauri";
@@ -380,6 +380,30 @@ describe("ThreadShell and what is put away", () => {
     await user.keyboard("{Control>}z{/Control}");
     expect(factsOf(tides.id)?.pinned).toBe(false);
     expect(document.activeElement?.closest(".rail")).not.toBeNull();
+  });
+
+  it("gives the focus to the title of a page that hides the list when the line goes", async () => {
+    // One column: the page covers the list, which then takes no focus.
+    const list = document.createElement("style");
+    list.textContent = '[data-depth="thread"] > .rail { display: none }';
+    document.head.append(list);
+    onTestFinished(() => list.remove());
+    const user = userEvent.setup();
+    show();
+    rowOf(tides.id).focus();
+    await user.keyboard("p");
+    act(() =>
+      store.set(the.tilesAtom, {
+        open: [{ kind: "view", view: "tools" }],
+        focus: 0,
+        sizes: [1],
+      }),
+    );
+    const tools = await screen.findByRole("heading", { level: 1, name: "Tools" });
+    screen.getByRole("button", { name: "Undo" }).focus();
+    await user.keyboard("{Control>}z{/Control}");
+    expect(factsOf(tides.id)?.pinned).toBe(false);
+    expect(tools).toHaveFocus();
   });
 
   it("answers nothing for the second press of a double one on Undo, which lay over the question", async () => {

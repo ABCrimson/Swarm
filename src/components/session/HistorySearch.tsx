@@ -1,11 +1,13 @@
-import { useDeferredValue, useId, useRef, useState } from "react";
+import { Fragment, useDeferredValue, useId, useRef, useState } from "react";
 import { Button } from "#components/ui/Button";
 import { Input } from "#components/ui/Input";
-import { Pill } from "#components/ui/Pill";
+import { useNow } from "#hooks/useNow";
 import { escapeForDisplay } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
+import { clock } from "#lib/recorder/clock";
 import { useSessionStore } from "#store/sessions";
 import type { Session } from "#store/types";
+import { dateName, dayOf } from "./day.ts";
 
 interface HistorySearchProps {
   readonly onResultSelect: (sessionId: string) => void;
@@ -17,6 +19,15 @@ interface DateRange {
   /** Inclusive end day, `yyyy-mm-dd`, or `""`. */
   readonly to: string;
 }
+
+const changedAt = ({ updatedAt }: Session): number => Date.parse(updatedAt);
+
+/** The orders the hits can have. */
+const ORDERS = new Map<string, (a: Session, b: Session) => number>([
+  ["Newest First", (a, b) => changedAt(b) - changedAt(a)],
+  ["Oldest First", (a, b) => changedAt(a) - changedAt(b)],
+  ["Name", (a, b) => a.name.localeCompare(b.name)],
+]);
 
 /** Whether `session` matches a lowercased, trimmed `query` by name, tag or description. */
 function matchesQuery(session: Session, query: string): boolean {
@@ -50,45 +61,34 @@ function withinRange(session: Session, range: DateRange): boolean {
   const from = toDay(range.from);
   const to = toDay(range.to);
   if (from === undefined && to === undefined) return true;
-  const day = Temporal.Instant.from(session.updatedAt)
-    .toZonedDateTimeISO(Temporal.Now.timeZoneId())
-    .toPlainDate();
+  const day = dayOf(session.updatedAt);
   if (from !== undefined && Temporal.PlainDate.compare(day, from) < 0) return false;
   if (to !== undefined && Temporal.PlainDate.compare(day, to) > 0) return false;
   return true;
 }
 
-/** `text` with every case-insensitive occurrence of `query` wrapped in `<mark>`. */
+/** `text`, in its own direction, with every case-insensitive occurrence of `query` wrapped in `<mark>`. */
 function Highlighted({ text: raw, query }: { readonly text: string; readonly query: string }) {
   // Matching runs on the escaped text, so the highlighted spans are exactly what is shown.
   const text = escapeForDisplay(raw);
-  if (query === "") return text;
+  if (query === "") return <bdi>{text}</bdi>;
   const nodes: React.ReactNode[] = [];
   let cursor = 0;
   for (const { 0: match, index } of text.matchAll(
     new RegExp(RegExp.escape(escapeForDisplay(query)), "gi"),
   )) {
-    nodes.push(
-      text.slice(cursor, index),
-      <mark
-        key={index}
-        className="rounded-xs bg-[oklch(0.65_0.18_85/0.3)] px-0.5 text-[oklch(0.88_0.14_85)]"
-      >
-        {match}
-      </mark>,
-    );
+    nodes.push(text.slice(cursor, index), <mark key={index}>{match}</mark>);
     cursor = index + match.length;
   }
   nodes.push(text.slice(cursor));
-  return nodes;
+  return <bdi>{nodes}</bdi>;
 }
 
 /**
  * Session history search: a case-insensitive substring match over each
  * session's name, tags and description, plus an inclusive date range on
- * its last update. Results are newest first (the list's order), every
- * occurrence of the query is highlighted, and tags that matched are shown,
- * so a tag-only match is never a result with no visible reason.
+ * its last update. Every occurrence of the query is marked in a hit, and the
+ * tags that matched are shown, so a hit always shows why it is one.
  *
  * The query filters through `useDeferredValue`: typing stays responsive
  * and the (synchronous, in-memory) filter re-runs at lower priority — no
@@ -99,8 +99,10 @@ export function HistorySearch({ onResultSelect }: HistorySearchProps): React.Rea
   const [query, setQuery] = useState("");
   const [dateRange, setDateRange] = useState<DateRange>({ from: "", to: "" });
   const deferredQuery = useDeferredValue(query.trim().toLowerCase());
-  const fromId = useId();
-  const toId = useId();
+  const [order, setOrder] = useState("Newest First");
+  const id = useId();
+  // For the year, which a date of this one leaves out.
+  const now = useNow(60_000);
   // Clear Dates unmounts once both dates are empty; focus moves to From first so it never drops to <body>.
   const fromInputRef = useRef<HTMLInputElement>(null);
 
@@ -109,124 +111,137 @@ export function HistorySearch({ onResultSelect }: HistorySearchProps): React.Rea
     .values()
     .filter((session) => matchesQuery(session, deferredQuery) && withinRange(session, dateRange))
     .toArray()
-    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-
-  const labelClass = "shrink-0 text-xs text-fg-dim";
+    .sort(ORDERS.get(order));
 
   return (
-    <div className="flex flex-col gap-4">
-      <search className="flex flex-col gap-3">
+    <>
+      <search className="search-fields">
         <Input
           type="search"
           aria-label="Search Sessions"
-          placeholder="Search Sessions…"
+          placeholder="Name, Tag Or Description"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          className="w-full"
         />
-
-        <div className="flex items-center gap-2">
-          <label htmlFor={fromId} className={labelClass}>
-            From
-          </label>
-          <input
+        <div>
+          <label htmlFor={`${id}-from`}>From</label>
+          <Input
             ref={fromInputRef}
-            id={fromId}
+            id={`${id}-from`}
             type="date"
             value={dateRange.from}
             max={dateRange.to || "9999-12-31"}
             onChange={(e) => setDateRange((prev) => ({ ...prev, from: e.target.value }))}
-            className="swarm-input flex-1 text-xs"
           />
-          <label htmlFor={toId} className={labelClass}>
-            To
-          </label>
-          <input
-            id={toId}
+        </div>
+        <div>
+          <label htmlFor={`${id}-to`}>To</label>
+          <Input
+            id={`${id}-to`}
             type="date"
             value={dateRange.to}
             min={dateRange.from || undefined}
             max="9999-12-31"
             onChange={(e) => setDateRange((prev) => ({ ...prev, to: e.target.value }))}
-            className="swarm-input flex-1 text-xs"
           />
-          {(dateRange.from !== "" || dateRange.to !== "") && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                setDateRange({ from: "", to: "" });
-                fromInputRef.current?.focus();
-              }}
-            >
-              Clear Dates
-            </Button>
-          )}
+        </div>
+        <div>
+          <label htmlFor={`${id}-order`}>Sort By</label>
+          <select
+            id={`${id}-order`}
+            className="swarm-input"
+            value={order}
+            onChange={(e) => setOrder(e.target.value)}
+          >
+            {[...ORDERS.keys()].map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+          </select>
         </div>
       </search>
 
       {filtering && (
-        <section aria-label="Search Results" className="flex flex-col gap-1.5">
-          <p role="status" className="text-xs text-fg-dim font-mono">
-            {pluralize("Result", results.length)}
-          </p>
-
-          {results.map((session) => (
-            <SearchResultItem
-              key={session.id}
-              session={session}
-              query={deferredQuery}
-              onSelect={onResultSelect}
-            />
-          ))}
-
-          {results.length === 0 && (
-            <p className="py-4 text-center text-sm text-fg-dim">No Matching Sessions Found.</p>
+        <section aria-label="Search Results">
+          <div className="hits-head">
+            <p role="status">{pluralize("Result", results.length)}</p>
+            {(dateRange.from !== "" || dateRange.to !== "") && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setDateRange({ from: "", to: "" });
+                  fromInputRef.current?.focus();
+                }}
+              >
+                Clear Dates
+              </Button>
+            )}
+          </div>
+          {results.length === 0 ? (
+            <p className="hits-none">No Matching Sessions Found.</p>
+          ) : (
+            <ul className="lines">
+              {results.map((session) => (
+                <li key={session.id} className="session">
+                  <Hit
+                    session={session}
+                    query={deferredQuery}
+                    now={now}
+                    onSelect={onResultSelect}
+                  />
+                </li>
+              ))}
+            </ul>
           )}
         </section>
       )}
-    </div>
+    </>
   );
 }
 
-function SearchResultItem({
+function Hit({
   session,
   query,
+  now,
   onSelect,
 }: {
   readonly session: Session;
   readonly query: string;
+  readonly now: number;
   readonly onSelect: (id: string) => void;
 }): React.ReactElement {
-  const description = session.metadata?.description;
-  const matchedTags =
+  const description = session.metadata?.description ?? "";
+  const tags =
     query === ""
       ? []
       : (session.metadata?.tags ?? []).filter((tag) => tag.toLowerCase().includes(query));
-
+  const at = changedAt(session);
   return (
-    <button
-      type="button"
-      onClick={() => onSelect(session.id)}
-      className="w-full cursor-pointer rounded-lg border border-[oklch(0.25_0.03_220/0.4)] bg-[oklch(0.15_0.02_220/0.4)] p-3 text-left transition-colors hover:bg-[oklch(0.18_0.04_220/0.5)]"
-    >
-      <span className="block text-sm font-medium text-[oklch(0.85_0.03_220)] font-display">
-        <Highlighted text={session.name} query={query} />
+    <button type="button" className="session-use" onClick={() => onSelect(session.id)}>
+      <span className="hit-words">
+        <span className="line-title">
+          <Highlighted text={session.name} query={query} />
+        </span>
+        {description !== "" && (
+          <span className="line-note">
+            <Highlighted text={description} query={query} />
+          </span>
+        )}
+        {tags.length > 0 && (
+          <span className="line-note">
+            {"Tagged "}
+            {tags.map((tag, index) => (
+              <Fragment key={tag}>
+                {index > 0 && ", "}
+                <Highlighted text={tag} query={query} />
+              </Fragment>
+            ))}
+          </span>
+        )}
       </span>
-      {description != null && description !== "" && (
-        <span className="mt-1 block truncate text-xs text-fg-dim">
-          <Highlighted text={description} query={query} />
-        </span>
-      )}
-      {matchedTags.length > 0 && (
-        <span className="mt-2 flex flex-wrap gap-1">
-          {matchedTags.map((tag) => (
-            <Pill key={tag} tone="warning" size="sm" maxWidth={120}>
-              <Highlighted text={tag} query={query} />
-            </Pill>
-          ))}
-        </span>
-      )}
+      <time className="line-end" dateTime={session.updatedAt}>
+        {`${dateName(at, now)}, ${clock(at)}`}
+      </time>
     </button>
   );
 }

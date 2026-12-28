@@ -32,13 +32,13 @@ function resetStore(): void {
   }
 }
 
-/** Result buttons, in order, by their visible name. */
+/** The hits, in order, by their visible name. */
 function resultNames(): string[] {
   const results = screen.queryByRole("region", { name: "Search Results" });
   if (results == null) return [];
   return within(results)
-    .queryAllByRole("button")
-    .map((button) => button.querySelector("span")?.textContent ?? "");
+    .queryAllByRole("listitem")
+    .map((hit) => hit.querySelector(".line-title")?.textContent ?? "");
 }
 
 beforeEach(resetStore);
@@ -125,6 +125,30 @@ describe("HistorySearch", () => {
     fireEvent.change(screen.getByLabelText("From"), { target: { value: "20261-01-01" } });
 
     expect(resultNames()).toEqual(["Kept"]);
+  });
+
+  it("puts the hits in the order that was asked for", async () => {
+    const user = userEvent.setup();
+    addSession("Beta Dock", "2026-09-01T10:00:00.000Z");
+    addSession("alpha dock", "2026-09-02T10:00:00.000Z");
+    addSession("Gamma Dock", "2026-09-03T10:00:00.000Z");
+    render(<HistorySearch onResultSelect={vi.fn()} />);
+    await user.type(screen.getByRole("searchbox"), "dock");
+    const order = screen.getByRole("combobox", { name: "Sort By" });
+
+    expect(order).toHaveDisplayValue("Newest First");
+    expect(resultNames()).toEqual(["Gamma Dock", "alpha dock", "Beta Dock"]);
+    await user.selectOptions(order, "Oldest First");
+    expect(resultNames()).toEqual(["Beta Dock", "alpha dock", "Gamma Dock"]);
+    await user.selectOptions(order, "Name");
+    expect(resultNames()).toEqual(["alpha dock", "Beta Dock", "Gamma Dock"]);
+  });
+
+  it("says when a hit was last changed", async () => {
+    addSession("Tides", localInstant("2025-09-01T10:05:00"));
+    render(<HistorySearch onResultSelect={vi.fn()} />);
+    await userEvent.setup().type(screen.getByRole("searchbox"), "tides");
+    expect(screen.getByText("Sep 1, 2025, 10:05")).toBeInTheDocument();
   });
 
   it("reports the chosen result", async () => {

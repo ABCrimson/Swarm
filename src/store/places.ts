@@ -6,6 +6,18 @@ import { atom } from "jotai";
 import * as z from "zod";
 import { atomWithSettings } from "#store/persisted";
 
+/** The pages that stand beside the list of threads, in the order of their menu. */
+export const VIEW_IDS = [
+  "swarm",
+  "recorder",
+  "diagnostics",
+  "sessions",
+  "tools",
+  "workspace",
+  "settings",
+] as const;
+export type ViewId = (typeof VIEW_IDS)[number];
+
 export type Place =
   | { readonly kind: "home" }
   /**
@@ -13,7 +25,8 @@ export type Place =
    * the one used last. `from`: the ended thread that it goes on from.
    */
   | { readonly kind: "new"; readonly project: string | null; readonly from: string | null }
-  | { readonly kind: "thread"; readonly id: string };
+  | { readonly kind: "thread"; readonly id: string }
+  | { readonly kind: "view"; readonly view: ViewId };
 
 export interface Tiles {
   /** One to four, left to right. */
@@ -29,6 +42,7 @@ export type TileAction =
 export function samePlace(a: Place, b: Place): boolean {
   if (a.kind === "thread") return b.kind === "thread" && a.id === b.id;
   if (a.kind === "new") return b.kind === "new" && a.project === b.project && a.from === b.from;
+  if (a.kind === "view") return b.kind === "view" && a.view === b.view;
   return a.kind === b.kind;
 }
 
@@ -54,6 +68,7 @@ const PlaceSchema = z.discriminatedUnion("kind", [
     from: z.string().nullable(),
   }),
   z.object({ kind: z.literal("thread"), id: z.string() }),
+  z.object({ kind: z.literal("view"), view: z.enum(VIEW_IDS) }),
 ]);
 
 /** A row whose parts do not fit each other opens nothing. */

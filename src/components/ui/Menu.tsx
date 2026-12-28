@@ -1,3 +1,4 @@
+import "#styles/menu.css";
 import { Fragment, useEffect, useEffectEvent, useId, useRef } from "react";
 import { openContextMenu } from "#lib/context-menu";
 

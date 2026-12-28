@@ -18,7 +18,7 @@ export function resetParticlesUnavailableWarning(): void {
 }
 
 /**
- * Writes to the Logs page why the particle background cannot start, unless that
+ * Writes to the app's log why the particle background cannot start, unless that
  * reason was the last one reported. It also briefly toasts the reasons a user can
  * act on or would not expect; a WebView that does not expose WebGPU at all (every
  * launch on WebKitGTK) is logged only, because the user did not ask for the

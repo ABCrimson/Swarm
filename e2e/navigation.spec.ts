@@ -61,14 +61,13 @@ test.describe("Navigation", () => {
         drawn.color = ground;
         return [asked.color, drawn.color];
       });
-    const classic = ["oklch(0.06 0.02 220)", "oklch(0.06 0.02 220)"];
+    const classic = ["oklch(0.188 0.004 230)", "oklch(0.188 0.004 230)"];
     expect(await bars()).toEqual(classic);
     await app.goTo("Logs");
     await app.nav.getByRole("button", { name: "Threads" }).click();
     const rail = page.getByRole("navigation", { name: "Threads" });
     await expect(rail).toBeVisible();
     await expect(app.nav).toBeHidden();
-    await expect(page.locator("html")).toHaveAttribute("data-shell", "");
     for (const colorScheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme });
       await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
@@ -80,7 +79,7 @@ test.describe("Navigation", () => {
     await expect(rail.getByRole("button").first()).toBeFocused();
     await rail.getByRole("button", { name: "Classic View" }).click();
     await expect(app.heading("Logs")).toBeVisible();
-    await expect(page.locator("html")).not.toHaveAttribute("data-shell");
+    await expect(page.locator("html")).not.toHaveAttribute("data-theme");
     expect(await bars()).toEqual(classic);
     await expect(app.nav.getByRole("button", { name: "Logs" })).toBeFocused();
   });
@@ -142,7 +141,7 @@ test.describe("Navigation", () => {
     expect(await seen()).toEqual(["Page Navigation"]);
   });
 
-  test("the palette leads into the threads and out to another page, and the focus follows", async ({
+  test("the palette leads into the threads and on to a page beside them, and the focus follows", async ({
     app,
     page,
   }) => {
@@ -153,12 +152,13 @@ test.describe("Navigation", () => {
     await expect(rail.getByRole("button").first()).toBeFocused();
 
     palette = await app.openPalette();
-    await palette.getByRole("option", { name: "Go To Metrics" }).click();
-    await expect(app.heading("Metrics")).toBeVisible();
-    await expect(rail).toBeHidden();
-    const metrics = app.nav.getByRole("button", { name: "Metrics" });
-    await expect(metrics).toHaveAttribute("aria-current", "page");
-    await expect(metrics).toBeFocused();
+    await expect(palette.getByRole("option", { name: /^Go To / })).toHaveCount(0);
+    await palette.getByRole("option", { name: "Open Diagnostics" }).click();
+    const title = page
+      .locator("[data-view]")
+      .getByRole("heading", { level: 1, name: "Diagnostics" });
+    await expect(title).toBeFocused();
+    await expect(rail).toBeVisible();
   });
 
   test("arrow keys move focus between sidebar nav items", async ({ app, page }) => {
@@ -199,12 +199,12 @@ test.describe("Navigation", () => {
     // kept mounted while hidden still shows it.
     await app.goTo("Settings");
     await page.getByRole("button", { name: "Edit Thresholds" }).click();
-    await page.getByLabel("CPU Warning").fill("55");
+    await page.getByRole("spinbutton", { name: "CPU Warning" }).fill("55");
 
     await app.goTo("Metrics");
     await app.goTo("Settings");
 
-    await expect(page.getByLabel("CPU Warning")).toHaveValue("55");
+    await expect(page.getByRole("spinbutton", { name: "CPU Warning" })).toHaveValue("55");
   });
 
   test("Tab reaches the sidebar from any page", async ({ app }) => {
@@ -247,6 +247,6 @@ test.describe("Navigation", () => {
     await app.goTo("Sessions");
 
     await expect(page.getByText("No Sessions Yet")).toBeVisible();
-    await expect(page.getByText("Create A New Session To Get Started")).toBeVisible();
+    await expect(page.getByText("A Session Keeps Threads Together Under A Name")).toBeVisible();
   });
 });

@@ -36,12 +36,12 @@ function foldWords({ kind, from, to }: Fold): string {
   return kind === "tear" ? "Not Loaded" : elapsed(to - from);
 }
 
-/** The ruler for the strip as it is pulled now. */
-export function useRuler(deck: Deck): Ruler {
+/** The ruler for the strip as it is pulled now; in a `slim` box a tab is as wide as a finger. */
+export function useRuler(deck: Deck, slim: boolean): Ruler {
   const scale = useDeck(deck, (state) => state.scale);
   const offset = useDeck(deck, (state) => state.offset);
   const width = useDeck(deck, (state) => state.width);
-  return rulerOf(scale, offset, width, foldWords);
+  return rulerOf(scale, offset, width, foldWords, slim ? 44 : TAB_ROW);
 }
 
 /**
@@ -143,8 +143,8 @@ export function Stage({
           left,
           torn,
           ink,
-          sans: '"DM Sans Variable", system-ui, sans-serif',
-          mono: '"JetBrains Mono Variable", ui-monospace, monospace',
+          sans: '"Hanken Grotesk Variable", "IBM Plex Sans Arabic", "IBM Plex Sans Hebrew", ui-sans-serif, system-ui, sans-serif',
+          mono: '"IBM Plex Mono", "IBM Plex Sans Arabic", "IBM Plex Sans Hebrew", ui-monospace, monospace',
         };
 
   useLayoutEffect(() => {
@@ -345,7 +345,7 @@ export function Stage({
         tabIndex={-1}
       />
       <Playhead deck={deck} tabs={tabs} gripRef={gripRef} keysId={keysId} onReload={onReload} />
-      {crowded && <Clusters deck={deck} layout={layout} />}
+      {crowded && <Clusters deck={deck} layout={layout} least={slim ? 44 : 24} />}
       {pointed !== null && (
         <HoverCard
           deck={deck}
@@ -467,7 +467,7 @@ function Playhead({
       <div
         className="rec-veil"
         hidden={dimmed}
-        style={{ transform: `translateX(${Math.max(0, Math.min(width, x))}px)` }}
+        style={{ transform: `scaleX(${width > 0 ? Math.max(0, Math.min(1, 1 - x / width)) : 0})` }}
       />
       <div className="rec-line" hidden={!seen} style={{ transform: `translateX(${x}px)` }} />
       <Grip
@@ -550,7 +550,11 @@ function FoldTab({
   readonly hidden: boolean;
   readonly onReload: () => void;
 }): React.ReactElement {
-  const style = { transform: `translate(${left}px, ${GRIP_ROW + row * TAB_ROW}px)`, width };
+  const style = {
+    "--row": row,
+    transform: `translate(${left}px, ${GRIP_ROW + row * TAB_ROW}px)`,
+    width,
+  };
   const spread = useDeck(deck, ({ recording }) => recording.to - recording.from);
   const span = spanWords(fold.from, fold.to, spread);
   if (fold.kind === "tear") {
@@ -643,13 +647,15 @@ function LeftFlag({
   );
 }
 
-/** With lanes too thin to press, each stretch of activity is one large button. */
+/** With lanes too thin to press, each stretch of activity is one button, `least` pixels wide or more. */
 function Clusters({
   deck,
   layout: { ruler, height },
+  least,
 }: {
   readonly deck: Deck;
   readonly layout: StageLayout;
+  readonly least: number;
 }): React.ReactElement {
   const recording = useDeck(deck, (state) => state.recording);
   const present = useDeck(deck, (state) => state.present);
@@ -661,38 +667,49 @@ function Clusters({
   const spread = to - from;
   return (
     <>
-      {clustersOf(recording, from, to, present).map((cluster) => {
-        const left = scale.x(cluster.from) - offset;
-        const name = spread > DAY_MS ? day(cluster.from) : stamp(cluster.from, spread);
-        const workers = pluralize("Worker", cluster.workers);
-        const across = Math.max(24, scale.x(cluster.to) - offset - left);
-        // Half a word says nothing: a narrow one keeps its words for its label.
-        const broad = across >= 96;
-        const waited = cluster.waited > 0 ? `${cluster.waited} Waited` : null;
-        return (
-          <button
-            key={cluster.from}
-            type="button"
-            className="rec-cluster"
-            style={{
-              transform: `translate(${left}px, ${ruler}px)`,
-              width: across,
-              height: height - ruler - 9,
-            }}
-            aria-label={[name, workers, waited].filter(Boolean).join(", ")}
-            title={broad ? undefined : [name, workers, waited].filter(Boolean).join(", ")}
-            onClick={() => deck.openStretch(cluster.from, cluster.to)}
-          >
-            {broad && (
-              <>
-                <b>{name}</b>
-                <span>{workers}</span>
-                {waited !== null && <span data-tone="wait">{waited}</span>}
-              </>
-            )}
-          </button>
-        );
-      })}
+      {clustersOf(recording, from, to, present, { x: (at) => scale.x(at), least }).map(
+        (cluster) => {
+          const left = scale.x(cluster.from) - offset;
+          const name = spread > DAY_MS ? day(cluster.from) : stamp(cluster.from, spread);
+          const workers = pluralize("Thread", cluster.workers);
+          const across = Math.max(least, scale.x(cluster.to) - offset - left);
+          // Half a word says nothing: a narrow one keeps its words for its label.
+          const broad = across >= 96;
+          const waited = cluster.waited > 0 ? `${cluster.waited} Waited` : null;
+          // What a label says beyond the words on the button is not found by its words.
+          const [first, last] = [day(cluster.from), day(cluster.to)];
+          const whole = [
+            !broad && spread > DAY_MS && first !== last ? `${first} To ${last}` : name,
+            workers,
+            waited,
+          ]
+            .filter(Boolean)
+            .join(", ");
+          return (
+            <button
+              key={cluster.from}
+              type="button"
+              className="rec-cluster"
+              style={{
+                transform: `translate(${left}px, ${ruler}px)`,
+                width: across,
+                height: height - ruler - 9,
+              }}
+              aria-label={whole}
+              title={broad ? undefined : whole}
+              onClick={() => deck.openStretch(cluster.from, cluster.to)}
+            >
+              {broad && (
+                <>
+                  <b>{name}</b>
+                  <span>{workers}</span>
+                  {waited !== null && <span data-tone="wait">{waited}</span>}
+                </>
+              )}
+            </button>
+          );
+        },
+      )}
     </>
   );
 }

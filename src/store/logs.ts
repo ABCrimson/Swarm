@@ -1,5 +1,5 @@
 // ── Centralized Log Store ────────────────────────────
-// Bounded, immutable in-memory log (newest last) for the Logs page.
+// Bounded, immutable in-memory log (newest last), which `LogViewer` shows on Diagnostics and on the classic Logs page.
 
 import { create } from "zustand";
 import { DEFAULT_APP_SETTINGS } from "#store/ui";
@@ -7,10 +7,10 @@ import { DEFAULT_APP_SETTINGS } from "#store/ui";
 /** Severity level for a log entry. */
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
-/** Every level, in severity order — the Logs page's filter toggles render in this order. */
+/** Every level, in severity order — the filter's toggles stand in this order. */
 export const LOG_LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"];
 
-/** Title Case display label per level (the Logs page renders them upper-case via CSS). */
+/** The word for each level, in the log and in its filter. */
 export const LOG_LEVEL_LABEL: Readonly<Record<LogLevel, string>> = {
   debug: "Debug",
   info: "Info",
@@ -42,8 +42,8 @@ interface LogStoreState {
 interface LogStoreActions {
   /** Append an entry, dropping the oldest ones beyond {@link LogStoreState.maxEntries}. */
   readonly addEntry: (entry: Omit<LogEntry, "id">) => void;
-  /** Remove all log entries and reset sources. */
-  readonly clear: () => void;
+  /** Remove all log entries and reset sources. What it returns puts them back, before those that came since; a second call of that does nothing. */
+  readonly clear: () => () => void;
   /** Update the retention cap, trimming existing entries if it shrank. */
   readonly setMaxEntries: (max: number) => void;
 }
@@ -66,7 +66,7 @@ function keepLast(entries: readonly LogEntry[], max: number): readonly LogEntry[
  * array's identity. The `sources` set is copied only when a new source
  * appears.
  */
-export const useLogStore = create<LogStoreState & LogStoreActions>()((set) => ({
+export const useLogStore = create<LogStoreState & LogStoreActions>()((set, get) => ({
   entries: [],
   sources: new Set<string>(),
   maxEntries: DEFAULT_APP_SETTINGS.logMaxEntries,
@@ -84,7 +84,21 @@ export const useLogStore = create<LogStoreState & LogStoreActions>()((set) => ({
   },
 
   clear() {
+    const { entries, sources } = get();
     set({ entries: [], sources: new Set<string>() });
+    let undone = false;
+    return () => {
+      if (undone) return;
+      undone = true;
+      set((state) => ({
+        // By number: what an earlier Clear took may come back after what a later one did.
+        entries: keepLast(
+          [...entries, ...state.entries].sort((a, b) => Number(a.id) - Number(b.id)),
+          state.maxEntries,
+        ),
+        sources: sources.union(state.sources),
+      }));
+    };
   },
 
   setMaxEntries(max) {

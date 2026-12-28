@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "#components/ui/Button";
 import { useArmed } from "#hooks/useArmed";
+import { isNowhere } from "#hooks/usePageKeys";
 import { useShownToEnd } from "#hooks/useShownToEnd";
 import {
   getPendingToolApprovals,
@@ -103,8 +104,7 @@ function ApprovalRow({
     if (!armedNow.current) return;
     if (press === null ? detail !== 0 : !press.armed || press.round !== round.current) return;
     const active = document.activeElement;
-    const handOff =
-      active === null || active === document.body || row.current?.contains(active) === true;
+    const handOff = isNowhere(active) || row.current?.contains(active) === true;
     resolveToolApproval(request.id, choice);
     if (handOff) onHandOff();
   };

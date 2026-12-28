@@ -7,99 +7,46 @@
  * uses it, so inline styles can reference the same tokens.
  *
  * Colors are OKLCH only. Alpha variants use Tailwind's `/N` modifier
- * (`bg-plasma/15`) or relative color syntax
- * (`oklch(from var(--color-plasma) l c h / 0.15)`).
+ * (`bg-fg-bright/6`), `color-mix()`, or relative color syntax
+ * (`oklch(from var(--color-strip) l c h / 0.88)`).
  *
- * Variable fonts come from @fontsource-variable packages imported in
- * src/main.tsx, bundled locally so the CSP can stay `'self'`.
+ * The faces come from the Fontsource packages: src/main.tsx imports those of
+ * the first screen, ThreadShell.tsx the rest. They are bundled, so the CSP can
+ * stay `'self'`.
  */
 
 @theme {
-  /* ── Accents (OKLCH) ──────────────────────────── */
-  --color-plasma: oklch(0.78 0.18 205);
-  --color-plasma-bright: oklch(0.84 0.16 205);
-  --color-plasma-dim: oklch(0.55 0.12 205);
-  --color-amber: oklch(0.82 0.19 70);
-  --color-rose: oklch(0.72 0.2 10);
-  --color-rose-bright: oklch(0.78 0.18 10);
-  --color-lime: oklch(0.82 0.18 140);
-
-  /* ── Surfaces, darkest to lightest ─────────────── */
-  --color-void: oklch(0.06 0.02 220);
-  --color-surface-0: oklch(0.08 0.02 220);
-  --color-surface-1: oklch(0.11 0.03 220);
-  --color-surface-2: oklch(0.14 0.03 220);
-  --color-surface-3: oklch(0.17 0.04 220);
-  --color-border: oklch(0.22 0.04 220);
-  --color-border-2: oklch(0.28 0.05 220);
-  --color-border-3: oklch(0.35 0.06 220);
-  /* Form-control boundary: 3:1+ (WCAG 1.4.11) against every surface, void … surface-3. */
-  --color-border-control: oklch(0.52 0.06 220);
-
-  /*
-   * ── Foreground ───────────────────────────────────
-   * Lowest contrast against any surface above (void … surface-3), WCAG 2:
-   * fg-bright 16.4:1, fg 10.9:1, fg-muted 7.1:1, fg-dim 5.2:1 — every step
-   * clears the 4.5:1 AA minimum for small text.
-   */
-  --color-fg-bright: oklch(0.95 0.02 220);
-  --color-fg: oklch(0.82 0.04 220);
-  --color-fg-muted: oklch(0.7 0.04 220);
-  --color-fg-dim: oklch(0.62 0.04 220);
-
-  /*
-   * ── The recorder's strip ─────────────────────────
-   * Its surface is the one lit thing on the page. The canvases read these by
-   * computed style (`#lib/recorder/paint`), the rest of the page through CSS.
-   * On strip and strip-lit the marks, a turn's strokes and the idle line clear
-   * 3:1 (WCAG 1.4.11) and the words 4.5:1. The soft tones only back them.
-   */
-  --color-strip: oklch(0.225 0.034 222);
-  --color-strip-lit: oklch(0.255 0.038 222);
-  --color-strip-line: oklch(0.17 0.03 222);
-  --color-strip-edge: oklch(0.42 0.05 220);
-  --color-strip-shade: oklch(0.05 0.02 220 / 0.72);
-  --color-strip-light: oklch(0.88 0.05 215 / 0.3);
-  --color-strip-plate: oklch(from var(--color-strip) l c h / 0.88);
-  --color-work: oklch(0.72 0.13 208);
-  --color-work-soft: oklch(0.38 0.065 212);
-  --color-wait-soft: oklch(0.38 0.085 70);
-  --color-fail-soft: oklch(0.36 0.1 10);
-  --color-still: oklch(0.6 0.03 220);
-  --color-still-soft: oklch(0.36 0.03 220);
-  --color-thread: oklch(0.96 0.03 95);
-  --color-veil: oklch(0.06 0.02 220 / 0.6);
-
   /* ── Typography ──────────────────────────────── */
-  --font-sans: "DM Sans Variable", system-ui, sans-serif;
-  /* DM Sans's default optical size, as Google Fonts serves it. The files default to 9, the caption cut, whose wider text wraps the Workers header at 390px; without this line the browser picks a size per font size. Preflight sets it on the root and it inherits; the other faces have no `opsz` axis. */
-  --font-sans--font-variation-settings: "opsz" 14;
-  /* The body face by role: the `font-body` utility, and `var(--font-body)` where a rule or an inline style needs it. */
+  /* A person's words and the controls; Arabic and Hebrew have faces of their own (ThreadShell.tsx). */
+  --font-sans:
+    "Hanken Grotesk Variable", "IBM Plex Sans Arabic", "IBM Plex Sans Hebrew", ui-sans-serif,
+    system-ui, sans-serif;
+  /* The same face by role: the `font-body` and `font-display` utilities, and `var(--font-body)` where a rule or an inline style needs it. */
   --font-body: var(--font-sans);
-  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
-  /* JetBrains Mono's code ligatures live in `calt`: off, so `->`, `!=` and `<=` show the characters the text holds, never a glyph that reads as `→`, `≠` or `≤`. Tailwind applies it with `font-mono` and to preflight's code, kbd, samp and pre. It inherits, so a non-mono child of a mono element carries it too. */
-  --font-mono--font-feature-settings: "calt" 0;
-  --font-display: "Syne Variable", sans-serif;
+  --font-display: var(--font-sans);
+  /* Paths, commands, code, keys and counts. */
+  --font-mono:
+    "IBM Plex Mono", "IBM Plex Sans Arabic", "IBM Plex Sans Hebrew", ui-monospace, monospace;
 
   /* ── Type scale: size + line height per step ───── */
-  --text-2xs: 0.625rem; /* 10px — micro labels */
-  --text-2xs--line-height: calc(0.875 / 0.625);
-  --text-xs: 0.6875rem; /* 11px — badges, mono captions */
+  --text-2xs: var(--text-xs); /* another name of the smallest step */
+  --text-2xs--line-height: var(--text-xs--line-height);
+  --text-xs: 0.6875rem; /* 11px — a time, a count, a heading of a group */
   --text-xs--line-height: calc(1 / 0.6875);
-  --text-sm: 0.75rem; /* 12px — secondary text */
-  --text-sm--line-height: 1.5;
-  --text-md: 0.8125rem; /* 13px — body default */
+  --text-sm: 0.75rem; /* 12px — code, a second line */
+  --text-sm--line-height: calc(1 / 0.75);
+  --text-md: 0.8125rem; /* 13px — controls, rows and the sentences of a page */
   --text-md--line-height: calc(1.25 / 0.8125);
-  --text-lg: 0.9375rem; /* 15px — section and dialog titles, empty states, the palette input */
-  --text-lg--line-height: calc(1.375 / 0.9375);
-  --text-xl: 1.125rem; /* 18px — the sidebar wordmark */
-  --text-xl--line-height: calc(1.625 / 1.125);
-  --text-2xl: 1.5rem; /* 24px — page headings */
-  --text-2xl--line-height: calc(2 / 1.5);
+  --text-lg: 0.875rem; /* 14px — what is read at length, a dialog's title */
+  --text-lg--line-height: calc(1.25 / 0.875);
+  --text-xl: 1rem; /* 16px — the title of an empty page */
+  --text-xl--line-height: 1.5;
+  --text-2xl: 1.25rem; /* 20px — the number that is a page's point */
+  --text-2xl--line-height: 1.4;
 
-  /* ── Radius: controls 8px (rounded-md), panels 12px (rounded-lg); sm keeps Tailwind's 4px ── */
-  --radius-md: 8px;
-  --radius-lg: 12px;
+  /* ── Radius: controls 6px (rounded-md), panels 8px (rounded-lg); sm keeps Tailwind's 4px ── */
+  --radius-md: 6px;
+  --radius-lg: 8px;
 
   /* ── Easing ──────────────────────────────────── */
   /* The shell's entrance curve (easeOutCubic). */
@@ -134,6 +81,85 @@
   );
 }
 
+/*
+ * The colours, by night; by day they are under `:root[data-theme="light"]`.
+ * `static` emits every one of them: Tailwind reads no stylesheet, and some
+ * stand in shell.css alone. What may stand on what, and by how much they
+ * differ, is measured in tokens.browser.test.tsx.
+ */
+@theme static {
+  /* ── Ink, in three strengths ───────────────────── */
+  /* 4.5:1 on every ground. Only the first two may lie on a tint, too. */
+  --color-fg-bright: oklch(0.925 0.004 230);
+  --color-fg: oklch(0.755 0.007 230);
+  --color-fg-muted: oklch(0.635 0.009 230);
+
+  /* ── Grounds ───────────────────────────────────── */
+  /* The page; what lies deeper (code, logs); the row under the pointer; what floats. */
+  --color-void: oklch(0.188 0.004 230);
+  --color-surface-0: oklch(0.163 0.004 230);
+  --color-surface-1: oklch(0.215 0.005 230);
+  --color-surface-2: oklch(0.232 0.005 230);
+  /* A rule between two things, never the only sign of a control: that is border-control, 3:1. It is
+     the thumb of a scrollbar, too, which says that there is more to read. */
+  --color-border: oklch(0.27 0.005 230);
+  --color-border-control: oklch(0.55 0.01 230);
+
+  /* ── States ────────────────────────────────────── */
+  /* Now; it waits; it failed. No state is told by its colour alone. */
+  --color-live: oklch(0.8 0.1 200);
+  --color-amber: oklch(0.8 0.12 75);
+  --color-rose: oklch(0.72 0.145 22);
+
+  /* ── The record ────────────────────────────────── */
+  --color-spine: oklch(0.52 0.008 230);
+  --color-spine-new: oklch(0.755 0.007 230);
+  --color-spine-faint: oklch(0.4 0.006 230);
+
+  /* ── A diff ────────────────────────────────────── */
+  --color-diff-add: oklch(0.245 0.028 165);
+  --color-diff-add-word: oklch(0.335 0.055 165);
+  --color-diff-add-ink: oklch(0.915 0.02 165);
+  --color-diff-del: oklch(0.232 0.026 20);
+  --color-diff-del-word: oklch(0.33 0.065 20);
+  --color-diff-del-ink: oklch(0.8 0.025 20);
+
+  /* ── The recorder's strip ──────────────────────── */
+  /* The canvases read these by computed style (#lib/recorder/paint). The soft tones only back a mark. By
+     night the strip is a sheet a little lighter than the page, and its folds are cut by shadow. By day it is
+     white paper on a grey desk: a fold is the shadow of paper, and its lit edge shows only beside one. */
+  --color-strip: var(--color-surface-2);
+  --color-strip-lit: oklch(0.262 0.006 230);
+  --color-strip-line: oklch(0.188 0.004 230);
+  --color-strip-edge: oklch(0.42 0.008 230);
+  --color-strip-shade: oklch(0.1 0.004 230 / 0.62);
+  --color-strip-light: oklch(0.925 0.004 230 / 0.2);
+  --color-strip-plate: oklch(from var(--color-strip) l c h / 0.88);
+  --color-work: oklch(0.8 0.006 230);
+  --color-work-soft: oklch(0.41 0.008 230);
+  --color-wait-soft: oklch(0.4 0.075 75);
+  --color-fail-soft: oklch(0.38 0.09 22);
+  --color-still: oklch(0.6 0.009 230);
+  --color-still-soft: oklch(0.33 0.006 230);
+  --color-thread: oklch(0.985 0.002 230);
+  --color-veil: oklch(0.1 0.004 230 / 0.6);
+
+  /* ── The particle field ────────────────────────── */
+  /* And what the classic frame still draws in it. No page that stays asks for it. */
+  --color-plasma: oklch(0.78 0.18 205);
+
+  /* ── Names of the classic frame ────────────────── */
+  --color-fg-dim: var(--color-fg-muted);
+  --color-border-2: var(--color-border);
+  --color-border-3: var(--color-border-control);
+  --color-surface-3: var(--color-surface-2);
+  --color-plasma-dim: var(--color-plasma);
+  --color-lime: var(--color-fg-bright);
+
+  /* ── What floats ───────────────────────────────── */
+  --shadow-lift: 0 20px 48px -20px oklch(0 0 0 / 0.75), 0 2px 8px -2px oklch(0 0 0 / 0.4);
+}
+
 @layer base {
   html {
     color-scheme: dark;
@@ -142,11 +168,13 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
+    /* `->` and `!=` show the characters the text holds, never one sign that reads as another. */
+    font-variant-ligatures: none;
   }
 
   ::selection {
-    background: oklch(from var(--color-plasma) l c h / 0.3);
-    color: var(--color-fg-bright);
+    background: var(--color-fg-bright);
+    color: var(--color-void);
   }
 
   /*
@@ -155,11 +183,16 @@
    * (Windows High Contrast), where the UA repaints it in a system color.
    */
   :focus-visible {
-    outline: 2px solid var(--color-plasma);
+    outline: 2px solid var(--color-fg-bright);
     outline-offset: 2px;
   }
 
-  /* Every scroller draws the thin house scrollbar. `scrollbar-color` inherits, so it is set once on html; `scrollbar-width` does not, so every element takes it where `scrollbar-color` exists. The thumb is the form-control boundary token (3:1 or more on void through surface-3). Chromium and Edge draw it as a 10 px bar and have no author hover colour. */
+  /* It is no control, and a press or a key that scrolls gave it the focus (usePageKeys.ts). */
+  [data-box] {
+    outline: none;
+  }
+
+  /* Every scroller draws the thin house scrollbar. `scrollbar-color` inherits, so it is set once on html; `scrollbar-width` does not, so every element takes it where `scrollbar-color` exists. The thumb is the form-control boundary token (3:1 or more on every ground). Chromium and Edge draw it as a 10 px bar and have no author hover colour. */
   html {
     scrollbar-color: var(--color-border-control) transparent;
   }
@@ -182,7 +215,7 @@
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background: var(--color-fg-dim);
+    background: var(--color-fg-muted);
   }
 
   /* The thumb stops short of the box's ends, clear of a rounded corner and of the 2 px inset focus ring's curve there. */
@@ -203,17 +236,6 @@
   ::-webkit-scrollbar-thumb:horizontal {
     min-width: 1rem;
   }
-
-  /* The metrics charts set `fontFamily: "var(--font-mono)"` inline (chart-theme.ts), where neither `font-mono` nor preflight reaches, so their wrapper carries the mono feature settings and the tick and tooltip text inherit them. */
-  .recharts-wrapper {
-    font-feature-settings: var(--font-mono--font-feature-settings);
-  }
-
-  /* Recharts 3 paints an axis tick label in the axis stroke (CartesianAxis gives the tick `fill: stroke`, and Text writes it into the inline style over the theme's typography colour), 1.21:1 on the chart ground, and its theme has no tick colour apart from the axis line's. Only `!important` outranks an inline style. */
-  .recharts-cartesian-axis-tick-value {
-    /* biome-ignore lint/complexity/noImportantStyles: Recharts sets the tick's fill inline (see above) */
-    fill: var(--color-fg-dim) !important;
-  }
 }
 
 /* ── @utility blocks ─────────────────────────────── */
@@ -229,54 +251,8 @@
   backdrop-filter: blur(12px) saturate(1.5);
 }
 
-/* The thread shell, while it is on screen (`ShellColors`). It names the same tokens again, so the
-   palette and the toasts over it follow. Which may stand on which, and by how much they differ:
-   shell.browser.test.tsx. `border-control` is the thumb of a scrollbar, too: it says that there is
-   more to read, so it keeps the 3:1 of whatever is only seen. */
-:root[data-shell] {
-  color-scheme: dark;
-  --color-void: oklch(0.188 0.004 230);
-  --color-surface-0: oklch(0.163 0.004 230);
-  --color-surface-1: oklch(0.215 0.005 230);
-  --color-surface-2: oklch(0.232 0.005 230);
-  --color-fg-bright: oklch(0.925 0.004 230);
-  --color-fg: oklch(0.755 0.007 230);
-  --color-fg-muted: oklch(0.635 0.009 230);
-  --color-border: oklch(0.27 0.005 230);
-  --color-border-control: oklch(0.55 0.01 230);
-  --color-spine: oklch(0.52 0.008 230);
-  --color-spine-new: oklch(0.755 0.007 230);
-  --color-spine-faint: oklch(0.4 0.006 230);
-  --color-live: oklch(0.8 0.1 200);
-  --color-amber: oklch(0.8 0.12 75);
-  --color-rose: oklch(0.72 0.145 22);
-  --color-diff-add: oklch(0.245 0.028 165);
-  --color-diff-add-word: oklch(0.335 0.055 165);
-  --color-diff-add-ink: oklch(0.915 0.02 165);
-  --color-diff-del: oklch(0.232 0.026 20);
-  --color-diff-del-word: oklch(0.33 0.065 20);
-  --color-diff-del-ink: oklch(0.8 0.025 20);
-  --color-fg-dim: var(--color-fg-muted);
-  --color-border-2: var(--color-border);
-  --color-border-3: var(--color-border-control);
-  --color-surface-3: var(--color-surface-2);
-  --color-lime: var(--color-fg-bright);
-  --color-plasma: var(--color-fg-bright);
-  --color-plasma-bright: var(--color-fg-bright);
-  --color-plasma-dim: var(--color-fg-muted);
-  --color-rose-bright: var(--color-rose);
-  --shadow-lift: 0 20px 48px -20px oklch(0 0 0 / 0.75), 0 2px 8px -2px oklch(0 0 0 / 0.4);
-  --font-sans:
-    "Hanken Grotesk Variable", "IBM Plex Sans Arabic", "IBM Plex Sans Hebrew", ui-sans-serif,
-    system-ui, sans-serif;
-  /* DM Sans has an optical size to set; Hanken Grotesk has none. */
-  --font-sans--font-variation-settings: normal;
-  --font-display: var(--font-sans);
-  --font-mono:
-    "IBM Plex Mono", "IBM Plex Sans Arabic", "IBM Plex Sans Hebrew", ui-monospace, monospace;
-}
-
-:root[data-shell][data-theme="light"] {
+/* By day. The threads' frame alone sets the attribute (ShellColors.tsx). */
+:root[data-theme="light"] {
   color-scheme: light;
   --color-void: oklch(0.968 0.002 230);
   --color-surface-0: oklch(0.938 0.003 230);
@@ -299,8 +275,55 @@
   --color-diff-del: oklch(0.945 0.018 20);
   --color-diff-del-word: oklch(0.89 0.045 20);
   --color-diff-del-ink: oklch(0.42 0.05 20);
-  /* The lightness of a typed toast's ground (Toast.tsx). */
-  --toast-lightness: 0.95;
+  --color-strip-lit: oklch(0.955 0.003 230);
+  --color-strip-line: oklch(0.9 0.003 230);
+  --color-strip-edge: oklch(0.7 0.008 230);
+  --color-strip-shade: oklch(0.4 0.01 230 / 0.16);
+  --color-strip-light: oklch(1 0 0 / 0.9);
+  --color-work: oklch(0.4 0.01 230);
+  --color-work-soft: oklch(0.8 0.005 230);
+  --color-wait-soft: oklch(0.8 0.07 75);
+  --color-fail-soft: oklch(0.82 0.05 25);
+  --color-still: oklch(0.56 0.012 230);
+  --color-still-soft: oklch(0.86 0.004 230);
+  --color-thread: oklch(0.17 0.008 230);
+  --color-veil: oklch(0.3 0.01 230 / 0.12);
   --shadow-lift:
     0 20px 44px -22px oklch(0.2 0.02 230 / 0.4), 0 1px 4px -1px oklch(0.2 0.02 230 / 0.14);
+}
+
+/* More contrast: the weakest ink becomes the middle one, and every rule and bound that ink, too. */
+@media (prefers-contrast: more) {
+  :root,
+  :root[data-theme] {
+    --color-fg-muted: var(--color-fg);
+    --color-border: var(--color-fg);
+    --color-border-control: var(--color-fg);
+    --color-spine: var(--color-spine-new);
+    --color-spine-faint: var(--color-fg);
+    --color-still: var(--color-fg);
+  }
+}
+
+/* The system's palette. Forced colours repaint text, fills and borders, but neither a stroke in
+   an SVG nor a canvas, so the roles that those read are its colours. The strip has its own (recorder.css). */
+@media (forced-colors: active) {
+  :root,
+  :root[data-theme] {
+    --color-void: Canvas;
+    --color-surface-0: Canvas;
+    --color-surface-1: Canvas;
+    --color-surface-2: Canvas;
+    --color-fg-bright: CanvasText;
+    --color-fg: CanvasText;
+    --color-fg-muted: CanvasText;
+    --color-border: GrayText;
+    --color-border-control: CanvasText;
+    --color-spine: CanvasText;
+    --color-spine-new: CanvasText;
+    --color-spine-faint: GrayText;
+    --color-live: CanvasText;
+    --color-amber: CanvasText;
+    --color-rose: CanvasText;
+  }
 }

@@ -42,6 +42,7 @@ Swarm supervises many coding agents at once. Each worker is a shell on its own p
 The code on `main` as of this commit.
 
 - **Threads.** Each worker is one thread: what you asked, the steps it took, its open question with Deny and Allow Once, and the message box, beside a list where whoever needs you stands first ([Threads](docs/threads.md)).
+- **Seven pages beside the threads.** Swarm, the graph of who started whom, Recorder, Diagnostics, Sessions, Tools, Workspace and Settings, in a dark and a light theme.
 - **One Tauri-free core, two shells.** A Tauri 3 (alpha) desktop app and the headless `swarmd` daemon ([guide](docs/daemon.md)) both embed the same `swarm-core` library ([ADR-0001](docs/adr/0001-tauri-free-core-two-shells.md)).
 - **Two providers behind one trait pair.** Claude Code over its stream-json control protocol ([ADR-0016](docs/adr/0016-claude-code-control-protocol.md)) and Codex over `codex app-server` ([ADR-0017](docs/adr/0017-codex-app-server-protocol.md)) both implement `AgentAdapter` and `AgentSession` ([ADR-0013](docs/adr/0013-provider-adapter-trait-pair.md)).
 - **Trust tiers that fail closed.** Three tiers, `restricted`, `standard` and `write_enabled`; absent means `standard`, and any other token is refused ([the tier table](#providers-and-trust-tiers), [ADR-0015](docs/adr/0015-trust-tiers-closed-vocabulary.md)).
@@ -190,7 +191,7 @@ The commands a change must pass are listed in [AGENTS.md](AGENTS.md#gates), the 
 | --- | --- | --- |
 | App | 0.14.1 | `package.json` |
 | pnpm | 13.0.0-alpha.0 | `package.json` `packageManager` |
-| Node.js | 28.0.0-nightly20261227c756b94216 | `package.json` `devEngines.runtime` |
+| Node.js | 28.0.0-nightly2026122893d30516a5 | `package.json` `devEngines.runtime` |
 | Rust toolchain | nightly-2026-12-28 (rustc 1.103.0-nightly; `rust-version` 1.101, edition 2024) | `rust-toolchain.toml`, `Cargo.toml` |
 | Tauri | 3.0.0-alpha.7 (`tauri`, `tauri-runtime-wry`) | `Cargo.toml` |
 | React | 19.3.0-canary-0572957b-20261221 | `package.json` |

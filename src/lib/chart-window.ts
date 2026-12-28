@@ -1,18 +1,17 @@
 // ── Chart Window ────────────────────────────────────
-// Shared sliding-window rule for every metrics chart box.
+// The sliding window of every trace.
 //
-// Owner rule (Albert, 2026-07-11): a chart tracks at most 20 pings — pings
+// Owner rule (Albert, 2026-07-11): a chart tracks at most 20 pings: pings
 // 1-20 all show, and as soon as ping 21 arrives, ping 1 drops (2-21, 3-22,
-// …). Without this, long-lived sessions accumulate points until every
-// chart compresses into unreadable noise and re-renders get progressively
-// heavier.
+// …). Without this a long session gathers points until a trace is
+// unreadable noise and each render is heavier than the last.
 
-/** Maximum samples a chart box may track/render at once. */
+/** The most samples a trace holds. */
 export const MAX_CHART_POINTS = 20;
 
 /**
  * Returns the trailing `max` items of `items` — the sliding-window rule:
- * the oldest items drop first. Always a fresh mutable array, as chart `data` props want.
+ * the oldest items drop first. Always a fresh array.
  * A `max` of 0 (or less) keeps nothing — never `slice(-0)`, which is the whole array.
  */
 export function lastN<T>(items: readonly T[], max: number = MAX_CHART_POINTS): T[] {

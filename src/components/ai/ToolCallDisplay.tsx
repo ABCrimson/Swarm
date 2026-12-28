@@ -89,7 +89,7 @@ const LONG_LINE = 1000;
  * measured. So a `<pre>` with a longer line is not measured:
  * `contain-inline-size` drops its content from its width, and the viewport's
  * width stands in, which every cap is under. 1,000 characters of 12 px
- * JetBrains Mono are over 6,500 px in both engines, so a card with such a line
+ * IBM Plex Mono are 7,200 px in both engines, so a card with such a line
  * reaches its cap either way, unless the line is mostly combining marks.
  */
 const LONG_LINE_BOX = "contain-inline-size [contain-intrinsic-inline-size:100vw]";
@@ -331,7 +331,7 @@ const SUMMARY_STATES =
 
 /** The open and close arrow, brighter while the summary is hovered. */
 const CHEVRON =
-  "ml-auto text-[14px] text-[oklch(0.55_0.03_220)] transition-[color] duration-150 ease-(--ease-out) group-hover/summary:text-fg-muted";
+  "ml-auto text-[14px] text-fg-muted transition-[color] duration-150 ease-(--ease-out) group-hover/summary:text-fg";
 
 // ── Component ───────────────────────────────────────
 
@@ -365,7 +365,11 @@ export function ToolCallDisplay({
         aria-label={`Tool Call: ${escapeForDisplay(name)}, ${STATUS_LABEL[status]}`}
       >
         <StatusIndicator status={status} />
-        <Pill tone="neutral" size="sm" className={`font-mono ${badgeClasses}`}>
+        <Pill
+          tone="neutral"
+          size="sm"
+          className={`rounded-sm border px-2 font-mono ${badgeClasses}`}
+        >
           {escapeForDisplay(name)}
         </Pill>
         {SPOKEN.has(status) && (

@@ -1,14 +1,12 @@
 // The thread shell's colours, faces, marks and controls in Chromium and
 // WebKit, in both themes: every pair of tokens that may stand on one another,
-// then the marks and the controls as the page paints them. A ratio is
-// WCAG 2's, taken from the pixel a canvas makes of the computed colours, so
-// `color-mix()` and a see-through fill count as they are drawn.
+// then the marks and the controls as the page paints them (#test/contrast).
 
 import "#test/browser-styles";
-import "@fontsource-variable/hanken-grotesk/index.css";
+// The build puts this sheet before shell.css, so nothing in it may count on being the last word.
+import "#styles/view.css";
+
 import "@fontsource-variable/hanken-grotesk/wght-italic.css";
-import "@fontsource/ibm-plex-mono/400.css";
-import "@fontsource/ibm-plex-mono/500.css";
 import "@fontsource/ibm-plex-sans-arabic/arabic-400.css";
 import "@fontsource/ibm-plex-sans-arabic/arabic-500.css";
 import "@fontsource/ibm-plex-sans-hebrew/hebrew-400.css";
@@ -21,12 +19,15 @@ import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { Home } from "#components/home/Home";
+import { PageHeader } from "#components/layout/PageHeader";
 import { Markdown } from "#components/thread/Markdown";
 import { StatusMark } from "#components/thread/StatusMark";
 import { type HeaderChanges, ThreadHeader } from "#components/thread/ThreadHeader";
 import { SwarmToaster } from "#components/ui/Toast";
+import { ViewDoorsContext } from "#hooks/useViewDoors";
 import { URGENCY } from "#lib/thread/status";
 import { NO_FACTS, railOrder, type ThreadRow } from "#lib/thread/threads";
+import { groundsOf, ratio, token } from "#test/contrast";
 
 const { documentElement: html } = document;
 
@@ -34,7 +35,6 @@ let host: HTMLElement;
 let root: Root;
 
 beforeEach(() => {
-  html.setAttribute("data-shell", "");
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -43,55 +43,12 @@ afterEach(async () => {
   root.unmount();
   host.remove();
   toast.dismiss();
-  html.removeAttribute("data-shell");
   html.removeAttribute("data-theme");
   await page.viewport(1280, 800);
 });
 
 function draw(ui: React.ReactNode): void {
   flushSync(() => root.render(ui));
-}
-
-const canvas = document.createElement("canvas");
-canvas.width = 1;
-canvas.height = 1;
-const context = canvas.getContext("2d", { willReadFrequently: true });
-if (context === null) throw new Error("No 2D context");
-const pixel = context;
-
-/** The relative luminance of the pixel that `colors`, painted one over the other, leave. */
-function luminance(colors: readonly string[]): number {
-  pixel.clearRect(0, 0, 1, 1);
-  for (const color of colors) {
-    pixel.fillStyle = color;
-    pixel.fillRect(0, 0, 1, 1);
-  }
-  const [r = 0, g = 0, b = 0] = [...pixel.getImageData(0, 0, 1, 1).data].map((byte) => {
-    const s = byte / 255;
-    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-/** The contrast of `color` over `grounds`, which lie one over the other. */
-function ratio(color: string, grounds: readonly string[]): number {
-  const [a, b] = [luminance([...grounds, color]), luminance(grounds)];
-  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-}
-
-/** The backgrounds under `el`'s text, its own last. */
-function groundsOf(el: Element | null): string[] {
-  return el === null ? [] : [...groundsOf(el.parentElement), getComputedStyle(el).backgroundColor];
-}
-
-/** A colour token's value under the theme that is on. */
-function token(name: string): string {
-  const el = document.createElement("span");
-  el.style.color = `var(--color-${name})`;
-  host.append(el);
-  const { color } = getComputedStyle(el);
-  el.remove();
-  return color;
 }
 
 const GROUNDS = ["void", "surface-0", "surface-1", "surface-2"] as const;
@@ -220,8 +177,18 @@ describe("the faces", () => {
     expect(faces.map((face) => face.status)).toContain("loaded");
   });
 
-  it("asks Hanken Grotesk for no optical size, also outside the frame", () => {
-    expect(getComputedStyle(html).fontVariationSettings).toBe("normal");
+  // Hanken Grotesk draws an arrow for the two signs `->`.
+  it("join no signs in the frame, in words or in code", () => {
+    draw(
+      <div data-frame="threads">
+        <p>
+          a -&gt; b <code>a -&gt; b</code>
+        </p>
+      </div>,
+    );
+    for (const el of host.querySelectorAll("p, code")) {
+      expect(getComputedStyle(el).fontVariantLigatures).toBe("none");
+    }
   });
 });
 
@@ -337,31 +304,6 @@ describe("Home", () => {
       />
     </div>
   );
-
-  it.for([
-    [1440, 900],
-    [1024, 768],
-    [800, 500],
-  ] as const)("begins under the toasts, at %s x %s", async ([width, height]) => {
-    await page.viewport(width, height);
-    draw(
-      <>
-        {view("rail")}
-        <SwarmToaster />
-      </>,
-    );
-    // Two lines, as the toasts of a missing GPU or a failed answer have.
-    const words = `Could Not Be Read At ${width}`;
-    toast.error("The Threads", { description: words });
-    const said = page.getByText(words);
-    await expect.element(said).toBeVisible();
-    const box = said.element().closest("[data-sonner-toast]");
-    if (box === null) throw new Error("No toast");
-    // Where it comes to stand (Toast.tsx).
-    await expect.poll(() => box.getBoundingClientRect().top).toBe(56);
-    const title = page.getByRole("heading", { level: 1 }).element();
-    expect(title.getBoundingClientRect().top).toBeGreaterThan(box.getBoundingClientRect().bottom);
-  });
 });
 
 describe("the head of a tile", () => {
@@ -564,4 +506,108 @@ describe("the head of a tile", () => {
     expect(head(440).shown).toEqual(["title", "tile-runs"]);
     expect(head(300).shown).toEqual(["title"]);
   });
+});
+
+describe("the title of a view", () => {
+  // What is left of a window of 1024, 1440 and 1920 beside the rail.
+  it.each([760, 1176, 1656])(
+    "stands where a thread's stands, in its size, at %i",
+    async (width) => {
+      await page.viewport(1920, 900);
+      draw(
+        <>
+          <main className="tile" style={{ width }}>
+            <header className="tile-head">
+              <div className="tile-line">
+                <h1>Dock</h1>
+              </div>
+            </header>
+          </main>
+          <ViewDoorsContext value={{ back() {}, openThread() {}, openStep() {}, newThread() {} }}>
+            <main className="view" style={{ width }}>
+              <PageHeader title="Tools" />
+            </main>
+          </ViewDoorsContext>
+        </>,
+      );
+      const [thread, view] = [...host.querySelectorAll("h1")].map((title) => {
+        const { fontSize, fontWeight, lineHeight } = getComputedStyle(title);
+        return { x: title.getBoundingClientRect().x, fontSize, fontWeight, lineHeight };
+      });
+      expect(view).toEqual(thread);
+    },
+  );
+
+  // A window of one column, its height, and that of the head: it keeps the room of the line about the server.
+  it.each([
+    [700, 900, 62],
+    [599, 900, 62],
+    [390, 844, 62],
+    [700, 560, 48],
+    [340, 844, 48],
+  ])(
+    "stands beside the way back as a thread's does, in a window of %i by %i",
+    async (width, height, high) => {
+      await page.viewport(width, height);
+      draw(
+        <>
+          <main className="tile" style={{ width }}>
+            <header className="tile-head">
+              <button type="button" className="quiet back">
+                Back
+              </button>
+              <div className="tile-line">
+                <h1>Dock</h1>
+              </div>
+            </header>
+          </main>
+          <ViewDoorsContext value={{ back() {}, openThread() {}, openStep() {}, newThread() {} }}>
+            <main className="view" style={{ width }}>
+              <PageHeader title="Tools" />
+            </main>
+          </ViewDoorsContext>
+        </>,
+      );
+      const [thread, view] = [...host.querySelectorAll("header")].map((head) => {
+        const { y, height: tall } = head.getBoundingClientRect();
+        const title = head.querySelector("h1")?.getBoundingClientRect();
+        const back = head.querySelector("button")?.getBoundingClientRect();
+        return {
+          tall,
+          x: title?.x,
+          y: (title?.y ?? 0) - y,
+          back: [back?.x, back?.width, back?.height],
+        };
+      });
+      expect(view).toEqual(thread);
+      expect(view?.tall).toBe(high);
+    },
+  );
+
+  // The window, what is left of it for the page, and where the text begins.
+  it.each([
+    [1024, 760, 76],
+    [800, 536, 44],
+    [700, 700, 76],
+    [599, 599, 28],
+    [390, 390, 28],
+  ])(
+    "begins the body of a page on one axis in a tile and in a view, at %i",
+    async (viewport, width, axis) => {
+      await page.viewport(viewport, 900);
+      draw(
+        ["tile", "view"].map((place) => (
+          <main key={place} className={place} style={{ width }}>
+            <div className="page-body">
+              <p>Nothing Is Waiting On You</p>
+            </div>
+          </main>
+        )),
+      );
+      const begins = [...host.querySelectorAll("p")].map(
+        (words) => words.getBoundingClientRect().x - host.getBoundingClientRect().x,
+      );
+      expect(begins).toEqual([axis, axis]);
+    },
+  );
 });

@@ -888,7 +888,8 @@ and [api.md](api.md#wire-protocol-swarmd)):
 
 React 19 canary with the React Compiler (Oxc port, WASI fallback binding,
 [ADR-0032](adr/0032-react-compiler-oxc-wasi.md)), Vite, Tailwind, Zustand + immer, Jotai, XYFlow + ELK,
-xterm.js (WebGL), Recharts, `modern-cmdk`, Sonner. Versions are in `package.json`. There is no animation
+xterm.js (WebGL), `modern-cmdk`, Sonner. Versions are in `package.json`. The lines of Diagnostics are SVG
+of its own (`src/components/metrics/Trace.tsx`): there is no chart library. Nor is there an animation
 library: entrances use `@starting-style` (`starting:`), exits an explicit exiting state, disclosures
 `details-content:` with a `grid-template-rows` transition, and springs the `--ease-spring` `linear()` token.
 
@@ -896,15 +897,19 @@ library: entrances use `@starting-style` (`starting:`), exits an explicit exitin
 utilities, the `/N` alpha modifier or `oklch(from var(--color-…) l c h / a)`. The inline styles left set
 only CSS custom properties for runtime values (widths, anchor names, stagger index, token colour), typed
 without a cast by the `--*` key that `src/react-css.d.ts` adds to React's `CSSProperties`; a tsconfig whose
-`include` does not reach `src` wholesale (`tsconfig.browser.json`) lists that file, or the keys fail. Raw
-`oklch(` literals remain where no token matches yet: the semantic tokens for them wait for the light-theme
-design direction, and the Biome GritQL plugins `biome-plugins/no-raw-oklch.grit` (TS/TSX) and
-`no-raw-oklch-css.grit` (CSS) fail `biome ci` on any new one. Their known exceptions are keyed on file and
-value; `pnpm check:raw-oklch` prints how many there are and proves the fixtures still fail and no exception
-is stale.
-The canvas, xterm, WebGPU and syntax-highlight consumers (`useTerminal.ts`, `particles.ts`,
-`postprocess.ts`, `syntax-highlight.ts`) are outside the gate, because they need concrete colours;
-`chart-theme.ts` is, for the chart colours no token matches; and `tokens.css` itself is too.
+`include` does not reach `src` wholesale (`tsconfig.browser.json`) lists that file, or the keys fail.
+
+A colour has its night value in the `@theme` of `tokens.css` and its day value under
+`:root[data-theme="light"]`. `ShellColors` sets that attribute while the threads are on screen; the classic view
+has no day side and stays dark, so a surface that both show must be right in either. `tokens.browser.test.tsx`
+fails a colour without a day side, and measures what may stand on what in both themes.
+
+The Biome GritQL plugins `biome-plugins/no-raw-oklch.grit` (TS/TSX) and `no-raw-oklch-css.grit` (CSS) fail
+`biome ci` on a raw `oklch(` literal outside `tokens.css`. CSS has no exception. The known ones in TSX are the
+classic view's, keyed on file and value; `pnpm check:raw-oklch` prints how many there are and proves the fixtures
+still fail and no exception is stale. The xterm and WebGPU consumers (`useTerminal.ts`, `particles.ts`,
+`postprocess.ts`) are outside the gate, because they need concrete colours. The Recorder's canvas is inside it:
+`useInk` reads the tokens.
 
 The bundle targets `esnext` and calls recent APIs (iterator helpers, `Error.isError`, `RegExp.escape`,
 `JSON.rawJSON`) unguarded, so the webview must be WebKit 18.4 or Chromium 136 class or newer: WebView2 (Chromium) on
@@ -1001,7 +1006,7 @@ adapter, which knows what runs under it at that moment, puts the changes into th
 `useSettingsBridge` only starts and stops `src/lib/settings-sync.ts`, which subscribes to the jotai store with
 `store.sub` (a settings change re-renders no component), pushes persisted settings into the zustand stores and the backend,
 and runs the once-on-launch update check. It pushes the
-agent concurrency cap ("AI Concurrent Stream Limit") to the backend and waits for the acknowledgement: Settings
+agent concurrency cap ("Streams At Once") to the backend and waits for the acknowledgement: Settings
 shows "Applying…", and a failure or a 10 s timeout rolls the field back to the last acknowledged value with an
 alert and Retry (a late acknowledgement is adopted, and an older push the backend acknowledges becomes the
 rollback target). The reply is the cap in force and wins: if it differs from the request, the field shows it
@@ -1022,8 +1027,8 @@ load by the Vite define `__SWARM_TRANSPORT__` (`"ws"` only for `pnpm build:web`)
 zod-validated functions on top; `isTauri()` means the Tauri bridge specifically, `hasTransport()` means
 some backend is reachable, and `hasCapability(feature)` reads the transport's capability flags
 (`workspaceBrowsing`, `nativeNotifications`, `autoUpdate`, `localAiChat`, `localStores`; all on for `tauriTransport`, all off for
-`wsTransport`). Desktop-only controls gate on it: the remote build hides Graph Export / Import Workflow and
-disables Open Project, session file export and import, the snapshot and template controls (the local
+`wsTransport`). Desktop-only controls gate on it: the remote build hides Graph Export / Import Workflow,
+Open Project (the Workspace page says where files can be read) and New Tool (the Tools page says where tools can be written), and disables session file export and import, the snapshot and template controls (the local
 store files), the update check and native-notification toggles, the
 Settings API key field and Save API Key, the Ship preview's summary Generate / Regenerate (its text area stays
 editable), and the spawn dialog's Webview Anthropic provider (the dialog starts on Claude Code) and folder picker, each showing
@@ -1064,7 +1069,7 @@ Three tiers ([ADR-0027](adr/0027-three-tier-frontend-state.md)), and beside them
 | --- | --- | --- |
 | Domain (Zustand 5, immer, `subscribeWithSelector`) | `src/store/` | `workers`, `sessions`, `agent-sessions`, `worker-agents`, `provenance`, `system`, `ai` (webview queue and accounting), `message-history`, `custom-tools`, `logs` |
 | Ephemeral UI (Jotai) | `store/ui.ts` | selection, current page, panels, `causalityInspectorAtom`, `reducedMotionAtom` (starts from the OS setting and follows it), perf overlay |
-| Persisted preferences (Jotai `atomWithSettings`) | `store/ui.ts` and `store/places.ts` over `store/persisted.ts` | theme, pane sizes, app settings, keybindings, selected model, which frame is open, open threads and how their list is drawn; `swarm-settings.json`, or the browser's own storage outside the desktop shell, validated per key |
+| Persisted preferences (Jotai `atomWithSettings`) | `store/ui.ts`, `store/color-theme.ts` and `store/places.ts` over `store/persisted.ts` | theme, pane sizes, app settings, keybindings, selected model, which frame is open, open threads and how their list is drawn; `swarm-settings.json`, or the browser's own storage outside the desktop shell, validated per key |
 | The threads' own (Zustand 5) | `src/store/`, loaded with the threads | `thread-facts` (title, pin, settled, snoozed, seen: the server's `thread_facts`, read when the threads open or the window is shown again, and written act by act), `answers` (one answer for each request, whichever surface gives it), `starts` (threads that are being started), `heard-turns`, `notices` |
 | What is typed (Zustand 5) | `store/compose.ts` over `lib/page-store.ts` | the draft of each message box and the queue of each thread: the browser's own storage in both builds, never the server; one window sends a queue, the one that it names |
 
@@ -1079,7 +1084,18 @@ through `useNavigate` animates with a `ViewTransition`. `AppShell` is a CSS grid
 area, status bar; below 640 px the sidebar is its icons, whatever `sidebarCollapsedAtom` says) over the particle background; its entrance is pure CSS (`@starting-style`). The
 `CommandPalette` (`modern-cmdk`) is frecency-ranked.
 
-The Workers page is the centre: a graph/list switch (`WorkerGraph`, XYFlow with ELK layout in
+In the threads a page is a place (`Place` in `src/store/places.ts`), like a thread, New Thread and Home: it
+stands beside the list, is kept with the rest of what is open, and Back leads out of it. `FullView` renders
+the seven of them (`swarm`, `recorder`, `diagnostics`, `sessions`, `tools`, `workspace`, `settings`), each a
+lazy chunk, in an `<Activity>` once visited, and behind an error boundary of its own.
+A page asks `useViewDoors` for the ways out; it gets null in the classic view, which has its own. Diagnostics
+is made of the two parts that the classic view shows on Metrics and on Logs (`Measures`, `LogViewer`).
+
+The classic view keeps its `PageHost` until it is taken away, so a page that was visited in both is mounted
+twice, one of them hidden. An id in a page must therefore come from `useId`, and what both copies are to share
+must be in a store and not in the component.
+
+The Workers page is the centre of the classic view: a graph/list switch (`WorkerGraph`, XYFlow with ELK layout in
 `workers/elk.worker.ts`), a detail panel with three tabs (`WorkerDetail`, `WorkerAIPanel`, `ShipPanel`),
 `WorkerTerminal` (xterm.js with the WebGL addon; its canvas is opaque to screen readers, so the Terminal
 Screen Reader Support setting turns on xterm's DOM mirror, `screenReaderMode`), `SpawnWorkerDialog` (a native modal `<dialog>` with
@@ -1112,7 +1128,15 @@ whose endpoint is gone without deleting them.
   `events_since` with `limit: 1`) up to 50 hops, and says "Cause Event Not Available (Ephemeral Or
   Pruned)" instead of presenting a cold trail as a root. The graph's Delete and zoom shortcuts are off
   while it is open.
-- With no measured causality, workers render with no edges and a quiet hint.
+- `src/lib/graph-ways.ts` gives every line a way of its own: a place at both its cards, a turn in the gap between
+  two ranks, and a lane beside the cards it passes. That holds for ranks as ELK sets them; among cards that a
+  person has moved into a gap a line may pass under one.
+- On the Swarm page the lines have two sources. The provenance store knows what this window heard. A thread
+  whose start it did not hear gets a line from the log's own record of who started it (`parent` of its row,
+  `recordedStarts` in `WorkerGraph.tsx`), with `lastSeq` 0: no event that the window holds stands
+  for it, so a press on it opens the thread and not a moment in it. A start that was heard is never drawn a second time.
+- With no line to draw, a quiet hint says so, and claims no more than was read: while the log is not read, or
+  read in part, it does not say that nothing is recorded.
 
 ### AI chat paths
 
@@ -1156,8 +1180,8 @@ whose endpoint is gone without deleting them.
 
 `ParticleBackground` (via `useWebGPU`) renders only when WebGPU exists, `particlesEnabled` is on and
 reduced motion is off; otherwise it draws the plain background colour. `lib/webgpu.ts` initialises the
-device with reason-specific failures and recovers a lost device. Why it cannot start is one line on the
-Logs page and one toast in the classic view, which leaves with the canvas: the threads have no such
+device with reason-specific failures and recovers a lost device. Why it cannot start is one line in the
+log and one toast in the classic view, which leaves with the canvas: the threads have no such
 background, so opening them takes the toast away. `lib/particles.ts` is a WGSL compute
 shader (workgroup size 64; PCG respawn, damping, one gravity well per running worker, parameters from
 live metrics) feeding an instanced additive billboard render; `lib/postprocess.ts` runs bloom
@@ -1186,8 +1210,8 @@ See [SECURITY.md](../SECURITY.md) for the reporting policy.
 True at this commit and deliberately not hidden:
 
 - Nothing counts provider requests, so `system_metrics` reports no request rate.
-- The provenance graph is session-scoped (never hydrated from the log; the Recorder is the view that reads
-  history) and a relayout overwrites manual
+- The provenance store is session-scoped: it is never hydrated from the log. The Swarm page adds who started
+  whom from the log and nothing else of it; the Recorder is the view that reads history. A relayout overwrites manual
   node drags.
 - Killing a worker signals only its shell; a detached process can keep a worktree busy
   (`disposition: "failed"`). Only the configured default repo is pruned at startup.

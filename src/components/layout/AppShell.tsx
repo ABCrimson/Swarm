@@ -1,5 +1,6 @@
 import { useAtomValue } from "jotai";
 import type { ReactNode } from "react";
+import { usePageKeys } from "#hooks/usePageKeys";
 import { sidebarIconsAtom } from "#store/ui";
 import { ParticleBackground } from "./ParticleBackground.tsx";
 import { Sidebar } from "./Sidebar.tsx";
@@ -27,6 +28,7 @@ interface AppShellProps {
  */
 export function AppShell({ children }: AppShellProps): React.ReactElement {
   const sidebarIcons = useAtomValue(sidebarIconsAtom);
+  usePageKeys();
 
   return (
     <>
@@ -59,8 +61,9 @@ export function AppShell({ children }: AppShellProps): React.ReactElement {
 
           <main
             id="main-content"
+            tabIndex={-1}
             data-entrance=""
-            className="relative overflow-hidden transition-opacity delay-250 duration-250 ease-out-cubic starting:opacity-0"
+            className="relative outline-none overflow-hidden transition-opacity delay-250 duration-250 ease-out-cubic starting:opacity-0"
           >
             {children}
           </main>

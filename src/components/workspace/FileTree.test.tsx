@@ -1,9 +1,11 @@
 import { ResizeObserverContext } from "@crimson_dev/use-resize-observer";
 import { type DirEntry, readDir } from "@tauri-apps/plugin-fs";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { getDefaultStore } from "jotai";
 import { StrictMode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FileTree, ROW_HEIGHT } from "#components/workspace/FileTree";
+import { oneColumnAtom } from "#store/ui";
 
 vi.mock("@tauri-apps/plugin-fs", () => ({ readDir: vi.fn() }));
 
@@ -91,6 +93,29 @@ describe("FileTree", () => {
     expect(items[2]).toHaveAttribute("aria-posinset", "3");
     expect(items[2]).toHaveAttribute("aria-setsize", "3");
     expect(screen.getByRole("tree", { name: "Project Files" })).toBeInTheDocument();
+  });
+
+  it("draws no picture of a kind of file", async () => {
+    vi.mocked(readDir).mockResolvedValue([dir("src"), link("latest"), file("a.md"), file("b.rs")]);
+    await renderTree();
+
+    for (const row of await screen.findAllByRole("treeitem")) {
+      expect(row.textContent).not.toMatch(/\p{Extended_Pictographic}|▶/u);
+    }
+  });
+
+  it("gives a finger rows of 44 px in one column", async () => {
+    vi.mocked(readDir).mockResolvedValue([file("a.md"), file("b.rs")]);
+    await renderTree();
+    const tree = await screen.findByRole("tree");
+    expect(tree.style.getPropertyValue("--row-height")).toBe(`${ROW_HEIGHT}px`);
+
+    using cleanup = new DisposableStack();
+    cleanup.defer(() => act(() => getDefaultStore().set(oneColumnAtom, false)));
+    act(() => getDefaultStore().set(oneColumnAtom, true));
+
+    expect(tree.style.getPropertyValue("--row-height")).toBe("44px");
+    expect(screen.getAllByRole("treeitem")[1]?.style.getPropertyValue("--row-top")).toBe("44px");
   });
 
   it("shows a root listing failure instead of an empty tree", async () => {

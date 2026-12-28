@@ -1,0 +1,309 @@
+/*
+ * The page of a project's files: the tree on the page itself, a hairline, and
+ * the text of the open file, whose address is in the head. The forms it shares
+ * with other pages are in view.css.
+ */
+@layer components {
+  /* ── The address ───────────────────────────────── */
+  .file-head {
+    display: flex;
+    flex: 1 1 0;
+    align-items: center;
+    min-width: 0;
+    margin-inline-start: 8px;
+  }
+
+  .file-back {
+    width: 12px;
+    height: 12px;
+    margin-inline-end: 4px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  /* As wide as the path where that has room, so what is cut is cut at the left. */
+  .file-address {
+    min-width: 0;
+    color: var(--color-fg-muted);
+    font: 400 12px / 28px var(--font-mono);
+    font-variant-ligatures: none;
+
+    > span {
+      display: block;
+      overflow: hidden;
+      direction: rtl;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+
+  .file-name {
+    color: var(--color-fg-bright);
+    font-weight: 500;
+  }
+
+  .file-facts {
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    line-height: 28px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  /* ── The tree ──────────────────────────────────── */
+  .files {
+    display: flex;
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .files-pane {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    width: var(--sidebar-width);
+    /* A name in the tree begins where the title of the page does. */
+    margin-inline-start: 60px;
+  }
+
+  .files-head {
+    display: flex;
+    flex: none;
+    align-items: center;
+    padding-inline: 16px 8px;
+
+    > p {
+      flex: 1 1 0;
+      min-width: 0;
+      overflow: hidden;
+      color: var(--color-fg-bright);
+      font-size: 13px;
+      line-height: 28px;
+      font-weight: 600;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+
+  .files-scroll {
+    flex: 1 1 0;
+    min-height: 0;
+    padding-block: 4px 24px;
+    padding-inline: 0 8px;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+  }
+
+  .files-tree {
+    position: relative;
+    height: var(--tree-height);
+    outline: none;
+  }
+
+  .files-row {
+    position: absolute;
+    inset-block-start: var(--row-top);
+    inset-inline: 0;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    height: var(--row-height);
+    padding-inline: var(--row-indent) 8px;
+    border-radius: 6px;
+    color: var(--color-fg);
+    font-size: 13px;
+    white-space: nowrap;
+    cursor: pointer;
+
+    > svg {
+      flex: none;
+      width: 12px;
+      height: 12px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.5;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    &[aria-expanded="true"] > svg {
+      rotate: 90deg;
+    }
+
+    &:hover {
+      background-color: color-mix(in oklab, var(--color-fg-bright) 6%, transparent);
+    }
+
+    &[aria-selected="true"] {
+      background-color: color-mix(in oklab, var(--color-fg-bright) 9%, transparent);
+      color: var(--color-fg-bright);
+      font-weight: 500;
+    }
+  }
+
+  .files-head > .line-more > svg {
+    stroke-width: 1.25;
+    stroke-linejoin: round;
+  }
+
+  .files-tree:focus-visible > [data-active] {
+    outline: 2px solid var(--color-fg-bright);
+    outline-offset: -2px;
+  }
+
+  .files-note {
+    padding: 4px 16px;
+    color: var(--color-fg-muted);
+    font-size: 13px;
+    line-height: 20px;
+    overflow-wrap: anywhere;
+  }
+
+  .files-problem {
+    color: var(--color-rose);
+  }
+
+  /* ── The hairline ──────────────────────────────── */
+  .files-edge {
+    position: relative;
+    z-index: 1;
+    flex: none;
+    width: 1px;
+    height: auto;
+    margin: 0;
+    border: 0;
+    background-color: var(--color-border);
+    cursor: col-resize;
+    touch-action: none;
+    user-select: none;
+
+    /* What a pointer hits is wider than what is drawn. */
+    &::before {
+      position: absolute;
+      inset: 0 -11px 0 -12px;
+      content: "";
+    }
+
+    &:is(:hover, [data-dragging]) {
+      background-color: var(--color-border-control);
+    }
+  }
+
+  /* ── The file ──────────────────────────────────── */
+  .files-file {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .file {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+
+    &[data-pending] {
+      opacity: 0.6;
+    }
+  }
+
+  .file-pane {
+    position: relative;
+    display: flex;
+    flex: 1 1 0;
+    min-height: 0;
+
+    /* Over the gutter, which is drawn above whatever stands in the scroller. */
+    &::after {
+      position: absolute;
+      inset: 0;
+      z-index: 2;
+      pointer-events: none;
+      content: "";
+    }
+
+    &:has(> :focus-visible)::after {
+      outline: 2px solid var(--color-fg-bright);
+      outline-offset: -2px;
+    }
+  }
+
+  .file-text {
+    display: flex;
+    flex: 1 1 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    font: 400 13px / 20px var(--font-mono);
+    font-variant-ligatures: none;
+
+    &:focus-visible {
+      outline: none;
+    }
+  }
+
+  /* As tall as its lines and at least as the pane, or code would show through it. */
+  .file-gutter {
+    position: sticky;
+    inset-inline-start: 0;
+    flex: none;
+    align-self: start;
+    min-width: var(--gutter-width);
+    min-height: 100%;
+    padding-block: 4px 24px;
+    padding-inline: 12px;
+    border-inline-end: 1px solid var(--color-border);
+    background-color: var(--color-void);
+    color: var(--color-fg-muted);
+    text-align: end;
+    user-select: none;
+  }
+
+  .file-code {
+    padding-block: 4px 24px;
+    padding-inline: 12px 32px;
+    color: var(--color-fg);
+  }
+
+  .file-comment {
+    font-style: italic;
+  }
+
+  /* ── One column ────────────────────────────────── */
+  @media (width < 760px) {
+    .files-pane {
+      width: 100%;
+      margin: 0;
+      padding-inline: 12px 8px;
+    }
+
+    .files-note {
+      padding-block: 12px;
+    }
+
+    /* The address goes under the title, and what leads back stands before it. */
+    .page-head > .file-head {
+      flex: 1 0 100%;
+      order: 1;
+      gap: 4px;
+      margin-inline-start: -12px;
+    }
+
+    .file-gutter {
+      padding-inline: 16px 8px;
+    }
+
+    .file-code {
+      padding-inline-start: 8px;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .files-row[aria-selected="true"] {
+      outline: 1px solid;
+      outline-offset: -1px;
+    }
+  }
+}

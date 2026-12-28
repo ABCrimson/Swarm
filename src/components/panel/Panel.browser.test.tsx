@@ -3,8 +3,6 @@
 // focus goes into it where it covers the thread, and back where it came from.
 
 import "#test/browser-styles";
-import "@fontsource-variable/hanken-grotesk/index.css";
-import "@fontsource/ibm-plex-mono/400.css";
 import "#styles/shell.css";
 import "#styles/rail.css";
 import "#styles/spine.css";
@@ -147,7 +145,7 @@ beforeAll(loadPanel);
 beforeEach(async () => {
   localStorage.clear();
   await page.viewport(1440, 900);
-  document.documentElement.setAttribute("data-shell", "");
+  document.documentElement.setAttribute("data-theme", "dark");
   feed.state = {
     status: "ready",
     error: null,
@@ -165,7 +163,7 @@ beforeEach(async () => {
 afterEach(() => {
   root.unmount();
   host.remove();
-  document.documentElement.removeAttribute("data-shell");
+  document.documentElement.removeAttribute("data-theme");
 });
 
 /** Where every line of the thread begins, by what it is. */

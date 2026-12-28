@@ -29,7 +29,7 @@ test.describe("Temporal polyfill", () => {
     await expect(app.heading("Logs")).toBeVisible();
     await app.openPalette();
     await page.keyboard.press("Escape");
-    // The chart axes and log timestamps format through Temporal.
+    // The log's timestamps format through Temporal.
     await app.goTo("Metrics");
     await app.goTo("Logs");
     // The automatic `pageErrors` fixture fails the test at teardown on any uncaught error.

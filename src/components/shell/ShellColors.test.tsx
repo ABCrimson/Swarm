@@ -54,7 +54,7 @@ describe("ShellColors", () => {
       </Provider>,
     );
     act(() => store.set(lightSchemeAtom, light));
-    expect(root).toHaveAttribute("data-shell");
+    expect(root).not.toHaveAttribute("data-shell");
     expect(root).toHaveAttribute("data-theme", shown);
   });
 
@@ -67,9 +67,8 @@ describe("ShellColors", () => {
       </Provider>
     );
     const { rerender } = render(frame("visible"));
-    expect(root).toHaveAttribute("data-shell");
+    expect(root).toHaveAttribute("data-theme");
     rerender(frame("hidden"));
-    expect(root).not.toHaveAttribute("data-shell");
     expect(root).not.toHaveAttribute("data-theme");
   });
 });

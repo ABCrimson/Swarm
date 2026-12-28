@@ -1,8 +1,7 @@
 // ── Memory Percent Helper ───────────────────────────
 // Single source of truth for turning (used, total) memory in MB into a
-// percentage, a severity, and a "free" figure for charting. Every consumer
-// (useAlerts, the metric cards, MetricsChart, MemoryChart) goes through
-// this module — no local 16GB-style assumptions.
+// percentage and a severity. Every consumer (useAlerts, the measures)
+// goes through this module — no local 16GB-style assumptions.
 //
 // Divide-by-zero guard: `memoryTotalMb` starts at 0 in the store until
 // the first `system_metrics` payload arrives from the real hardware. All
@@ -36,18 +35,4 @@ export function memPercent(usedMb: number, totalMb: number): number | undefined 
 export function memSeverity(usedMb: number, totalMb: number, bands: SeverityBands): Severity {
   const pct = memPercent(usedMb, totalMb);
   return pct === undefined ? "good" : severityFor(pct, bands);
-}
-
-/**
- * Free memory (total minus used) for the memory chart — exactly what the
- * backend reports, with nothing estimated: `sysinfo` gives used and total,
- * so there is no cached/available split to draw.
- *
- * Clamped to 0 (never negative), and 0 while the total is still unknown
- * rather than measured against a fabricated ceiling.
- */
-export function memoryFreeMb(usedMb: number, totalMb: number): number {
-  if (!Number.isFinite(totalMb) || totalMb <= 0) return 0;
-  if (!Number.isFinite(usedMb) || usedMb < 0) return 0;
-  return Math.max(0, totalMb - usedMb);
 }

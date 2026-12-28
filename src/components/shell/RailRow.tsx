@@ -90,7 +90,7 @@ export function TitleField({
 }
 
 /** What the server's own names for a branch begin with. */
-const OWN_BRANCH = /^swarm\//;
+export const OWN_BRANCH = /^swarm\//;
 
 /** What a call did, by itself: of a script the line that a step's row shows (`callRow`), and how many others there are. */
 function Did({ call, root }: { readonly call: ToolCall; readonly root: string | null }) {

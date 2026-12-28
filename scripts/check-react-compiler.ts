@@ -42,7 +42,7 @@ const REQUIRED = [
   "src/components/ui/Button.tsx",
   "src/components/ui/Pill.tsx",
   "src/components/ui/Spinner.tsx",
-  "src/components/metrics/MetricCard.tsx",
+  "src/components/metrics/Measures.tsx",
   "src/components/layout/SplitPane.tsx",
   "src/components/panel/Changes.tsx",
   "src/components/panel/FileDiff.tsx",

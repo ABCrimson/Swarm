@@ -1,11 +1,19 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Tools } from "#pages/Tools";
 import { customToolsReady, useCustomToolsStore } from "#store/custom-tools";
 
+/** `true` makes the active transport report no capabilities (the `build:web` page). */
+const web = vi.hoisted(() => ({ on: false }));
+vi.mock(import("#lib/tauri"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  hasCapability: () => !web.on,
+}));
+
 beforeEach(() => {
+  web.on = false;
   useCustomToolsStore.setState({ customTools: [] });
 });
 
@@ -16,7 +24,39 @@ async function createTool(user: ReturnType<typeof userEvent.setup>, name: string
   await act(() => customToolsReady());
 }
 
+describe("Tools page of the browser build", () => {
+  it("offers no tool that a reload would lose, says why, and scrolls what is left by the keys", () => {
+    web.on = true;
+    render(<Tools />);
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    const yours = within(screen.getByRole("region", { name: "Yours" }));
+    expect(yours.getByText("Available In The Desktop App Only")).toBeVisible();
+    expect(yours.queryByText("None Of Yours Yet")).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: /^Built In, \d+$/ })).toBeVisible();
+    // Nothing in it takes the focus.
+    expect(screen.getByRole("region", { name: "All Tools" })).toHaveAttribute("tabindex", "0");
+  });
+});
+
 describe("Tools page focus management", () => {
+  it("names no box around the lists where it is no stop of the Tab key", () => {
+    render(<Tools />);
+    expect(screen.queryByRole("region", { name: "All Tools" })).not.toBeInTheDocument();
+  });
+
+  it("says whose tools these are, and has no way to a second draft while one is written", async () => {
+    const user = userEvent.setup();
+    render(<Tools />);
+    expect(
+      screen.getByText(
+        "What The Built-In Claude Chat May Call. Claude Code And Codex Bring Their Own",
+      ),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "New Tool" }));
+    expect(screen.getByRole("form", { name: "New Tool" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "New Tool" })).not.toBeInTheDocument();
+  });
+
   it("focuses the name field when New Tool opens the builder", async () => {
     const user = userEvent.setup();
     render(<Tools />);
@@ -54,7 +94,7 @@ describe("Tools page focus management", () => {
     const user = userEvent.setup();
     render(<Tools />);
 
-    await user.click(screen.getByRole("button", { name: `Delete ${name}` }));
+    await user.click(screen.getByRole("button", { name: String.raw`Delete my\u202Etool` }));
 
     await vi.waitFor(() =>
       expect(success).toHaveBeenCalledWith(

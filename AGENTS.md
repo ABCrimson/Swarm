@@ -56,8 +56,8 @@ file is canonical; `CLAUDE.md` only imports it.
   Playwright specs live in `e2e/`.
 - Every user-facing UI string is Title Case. Colors are OKLCH only — never
   hex, `rgb()`, `hsl()` or named colors — and a new raw `oklch(` value goes
-  only in `src/styles/tokens.css` (the canvas, xterm, WebGPU and
-  syntax-highlight consumers excepted); components use the tokens. The Biome
+  only in `src/styles/tokens.css` (the canvas, xterm and WebGPU
+  consumers excepted); components use the tokens. The Biome
   GritQL raw-OKLCH plugins in `biome-plugins/` fail anything new, and the
   literals that predate them are a baselined exception list that `pnpm
   check:raw-oklch` only lets shrink. Animation is CSS

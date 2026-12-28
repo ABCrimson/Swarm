@@ -31,6 +31,11 @@ vi.mock("#hooks/useRecorderFeed", () => ({
   }),
 }));
 vi.mock("#lib/thread/start", () => ({ startThreads: vi.fn() }));
+vi.mock("#pages/Tools", () => ({
+  Tools: function Tools(): never {
+    throw new Error("The Tools Broke");
+  },
+}));
 
 const { hebrew, backfill, harmonics } = THREADS;
 let host: HTMLElement;
@@ -58,6 +63,12 @@ const panelButton = () =>
   page.getByRole("main").getByRole("button", { name: "Panel", exact: true });
 const choose = async (name: string): Promise<void> => {
   await userEvent.click(menu());
+  await userEvent.click(page.getByRole("menuitem", { name }));
+};
+/** From the list, which is all that a phone shows. */
+const openPage = async (name: string): Promise<void> => {
+  flushSync(() => store.set(tilesAtom, { open: [{ kind: "home" }], focus: 0, sizes: [1] }));
+  await userEvent.click(page.getByRole("button", { name: "Pages" }));
   await userEvent.click(page.getByRole("menuitem", { name }));
 };
 const isOnGlass = (element: Element): boolean => {
@@ -104,6 +115,30 @@ it.each([1280, 390])(
     expect(document.activeElement?.closest(width < 760 ? ".tile" : ".rail")).not.toBeNull();
   },
 );
+
+it("keeps the focus on a page over the list when a notice goes, and gives it to a row with Back", async () => {
+  await show(390, null);
+  await openPage("Sessions");
+  const title = page.getByRole("heading", { level: 1, name: "Sessions" });
+  await expect.element(title).toHaveFocus();
+  flushSync(() => useNotices.getState().say("Pinned: Tides", () => {}));
+  await userEvent.click(undo);
+  await expect.element(undo).not.toBeInTheDocument();
+  await expect.element(title).toHaveFocus();
+  await userEvent.click(page.getByRole("button", { name: /^Back/ }));
+  await expect.element(page.getByRole("button", { name: "Pages" })).toBeVisible();
+  expect(document.activeElement?.closest(".rail")).not.toBeNull();
+});
+
+it("gives the focus to the way out of a page that broke and covers the list", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  onTestFinished(() => void vi.restoreAllMocks());
+  await show(390, null);
+  await openPage("Tools");
+  await expect
+    .element(page.getByRole("main").getByRole("button", { name: "Back", exact: true }))
+    .toHaveFocus();
+});
 
 it("takes no focus with a press on the words of a notice", async () => {
   await show(1280, hebrew.id);

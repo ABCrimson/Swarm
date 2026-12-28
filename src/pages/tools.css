@@ -1,0 +1,268 @@
+/*
+ * The page of tools: a tool is a line with its signature, and the form of one
+ * stands beside what it makes Claude read. The forms it shares with other
+ * pages are in view.css.
+ */
+@layer components {
+  /* ── A tool ────────────────────────────────────── */
+  .tool {
+    display: flex;
+    flex: 1 1 0;
+    /* Without room for both, the buttons go under the words. */
+    flex-wrap: wrap;
+    align-items: start;
+    gap: 0 24px;
+    min-width: 0;
+    padding-block: 10px;
+  }
+
+  .tool-words {
+    display: grid;
+    flex: 1 1 320px;
+    gap: 2px;
+    min-width: 0;
+
+    > p {
+      max-width: 72ch;
+      display: -webkit-box;
+      overflow: hidden;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 3;
+    }
+  }
+
+  .tool-signature {
+    color: var(--color-fg-bright);
+    font: 500 13px / 20px var(--font-mono);
+    font-variant-ligatures: none;
+    /* A name of 64 characters has no place of its own to break at. */
+    overflow-wrap: anywhere;
+
+    > span {
+      color: var(--color-fg);
+      font-weight: 400;
+    }
+  }
+
+  .tool-acts {
+    display: flex;
+    flex: none;
+    gap: 4px;
+    margin-inline: auto -4px;
+  }
+
+  .tools-none {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+  }
+
+  /* ── The form of a tool ────────────────────────── */
+  .tool-builder {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 40px;
+    max-width: 1120px;
+  }
+
+  .tool-form {
+    display: grid;
+    gap: 20px;
+    min-width: 0;
+
+    > h2 {
+      color: var(--color-fg-bright);
+      font-size: 13px;
+      line-height: 20px;
+      font-weight: 600;
+    }
+
+    label,
+    .tool-label {
+      display: block;
+      margin-block-end: 4px;
+      color: var(--color-fg);
+      font-size: 12px;
+      line-height: 16px;
+    }
+
+    textarea {
+      height: auto;
+      min-height: 72px;
+      padding-block: 6px;
+      line-height: 20px;
+      resize: vertical;
+      field-sizing: content;
+    }
+  }
+
+  .tool-form .tool-script {
+    min-height: 176px;
+    font-family: var(--font-mono);
+    font-variant-ligatures: none;
+  }
+
+  .tool-problem {
+    margin-block-start: 4px;
+    color: var(--color-rose);
+    font-size: 12px;
+    line-height: 16px;
+    overflow-wrap: anywhere;
+  }
+
+  .tool-params-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 28px;
+
+    > .tool-label {
+      margin: 0;
+    }
+  }
+
+  .tool-params {
+    display: grid;
+    gap: 8px;
+
+    &:not(:empty) {
+      margin-block-start: 8px;
+    }
+  }
+
+  .tool-param {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 100px minmax(0, 1.3fr) 32px;
+    align-items: center;
+    gap: 0 8px;
+
+    > .tool-problem {
+      grid-column: 1 / -1;
+    }
+  }
+
+  .tool-remove {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 6px;
+    color: var(--color-fg);
+    cursor: pointer;
+
+    &:hover {
+      background-color: color-mix(in oklab, var(--color-fg-bright) 6%, transparent);
+      color: var(--color-fg-bright);
+    }
+
+    > svg {
+      width: 12px;
+      height: 12px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.5;
+      stroke-linecap: round;
+    }
+  }
+
+  .tool-form-acts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: end;
+    gap: 8px;
+
+    > .tool-problem {
+      flex: 1 1 0;
+      min-width: 160px;
+      margin: 0;
+    }
+  }
+
+  /* ── What Claude is told ───────────────────────── */
+  .tool-told {
+    position: sticky;
+    inset-block-start: 0;
+    min-width: 0;
+
+    :is(h2, summary) {
+      color: var(--color-fg-bright);
+      font-size: 13px;
+      line-height: 20px;
+      font-weight: 600;
+    }
+
+    > h2 {
+      margin-block-end: 8px;
+    }
+  }
+
+  .tool-told summary {
+    min-height: 44px;
+    padding-block: 12px;
+    cursor: pointer;
+
+    > h2 {
+      display: inline;
+    }
+  }
+
+  /* ── A narrow view ─────────────────────────────── */
+  @container view (width < 1100px) {
+    .tool-builder {
+      grid-template-columns: minmax(0, 720px);
+    }
+
+    .tool-told {
+      position: static;
+    }
+  }
+
+  @container view (width < 600px) {
+    /* The buttons' own height is room enough under them. */
+    .tool:has(> .tool-acts) {
+      padding-block-end: 2px;
+    }
+
+    /* What a parameter is goes under its name. */
+    .tool-param {
+      grid-template-columns: minmax(0, 1fr) 52px 44px;
+      padding-block-end: 12px;
+
+      > select {
+        grid-column: 2 / -1;
+      }
+
+      > :nth-child(3) {
+        grid-area: 3 / 1 / auto / 3;
+        margin-block-start: 8px;
+      }
+
+      > .tool-remove {
+        grid-area: 3 / 3;
+        margin-block-start: 8px;
+      }
+
+      /* What is wrong is the name: it is said under that, not under the description. */
+      > .tool-problem {
+        grid-row: 2;
+      }
+    }
+  }
+
+  @container view (width < 600px) {
+    .tool-form-acts > .tool-problem {
+      flex-basis: 100%;
+    }
+  }
+
+  @media (width < 760px) {
+    .tool-remove {
+      width: 44px;
+      height: 44px;
+    }
+  }
+}

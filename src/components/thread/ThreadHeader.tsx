@@ -10,7 +10,7 @@ import { providerName } from "#lib/recorder/words";
 import { rename } from "#lib/thread/actions";
 import type { shipWord } from "#lib/thread/ship";
 import type { ThreadRow } from "#lib/thread/threads";
-import { modelName } from "#lib/thread/words";
+import { modelName, needs } from "#lib/thread/words";
 
 /** How a branch ends: the last eight of its thread's id and the dash before them. */
 const BRANCH_END = 9;
@@ -183,7 +183,6 @@ export function ThreadHeader({
     provider === null ? null : providerName(provider),
     model === null ? null : escapeForDisplay(modelName(model)),
   ].filter((one) => one !== null);
-  const back = `Back To Threads${waiting === 0 ? "" : `, ${waiting} ${waiting === 1 ? "Needs" : "Need"} You`}`;
   const branch = thread.branch === null ? null : escapeForDisplay(thread.branch);
   const cut = branch === null || branch.length <= BRANCH_LEAST ? 0 : branch.length - BRANCH_END;
   const ship = changes?.ship ? SHIP[changes.ship] : null;
@@ -201,7 +200,12 @@ export function ThreadHeader({
   };
   return (
     <header className="tile-head">
-      <button type="button" className="quiet back" aria-label={back} onClick={onBack}>
+      <button
+        type="button"
+        className="quiet back"
+        aria-label={`Back To Threads${needs(waiting)}`}
+        onClick={onBack}
+      >
         <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
           <path d="M10 3 5 8l5 5" />
         </svg>

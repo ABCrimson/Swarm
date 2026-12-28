@@ -1,4 +1,5 @@
 import { Button } from "#components/ui/Button";
+import { SEGMENT_LIST_CLASS, SEGMENT_TAB_CLASS } from "#components/ui/Tabs";
 import type { LogLevel } from "#store/logs";
 import { LOG_LEVEL_LABEL, LOG_LEVELS } from "#store/logs";
 
@@ -18,15 +19,20 @@ interface LogFilterProps {
   readonly searchQuery: string;
   /** Update the search query. */
   readonly onSearchChange: (query: string) => void;
-  /** Clear all log entries. */
+  /** How many entries the log holds. */
+  readonly count: number;
+  /** Clear all of them. */
   readonly onClear: () => void;
 }
 
-/**
- * Filter toolbar for the log viewer: level toggle buttons (`aria-pressed`),
- * a source dropdown, a search box and a clear button. Hover and
- * `:focus-visible` states live in `logs.css`, not inline styles.
- */
+const GROUPED = new Intl.NumberFormat("en-US");
+
+/** "1 Entry", "1,204 Entries". */
+export function countEntries(count: number): string {
+  return `${GROUPED.format(count)} ${count === 1 ? "Entry" : "Entries"}`;
+}
+
+/** The filter of the log in one line: its levels, each on or off, a source, a search, and Clear. */
 export function LogFilter({
   activeLevels,
   onToggleLevel,
@@ -35,17 +41,18 @@ export function LogFilter({
   onSelectSource,
   searchQuery,
   onSearchChange,
+  count,
   onClear,
 }: LogFilterProps): React.ReactElement {
   return (
-    <search className="log-filter glass-panel">
-      <div className="log-filter__levels">
+    <search className="log-filter">
+      <div className={SEGMENT_LIST_CLASS}>
         {LOG_LEVELS.map((level) => (
           <button
             key={level}
             type="button"
-            className="log-filter__level"
-            data-level={level}
+            className={SEGMENT_TAB_CLASS}
+            data-label={LOG_LEVEL_LABEL[level]}
             aria-pressed={activeLevels.has(level)}
             onClick={() => onToggleLevel(level)}
           >
@@ -77,8 +84,14 @@ export function LogFilter({
         aria-label="Search Log Messages"
       />
 
-      <Button variant="ghost" size="sm" onClick={onClear} aria-label="Clear All Logs">
-        Clear
+      <Button
+        variant="secondary"
+        size="sm"
+        className="log-filter__clear"
+        disabled={count === 0}
+        onClick={onClear}
+      >
+        {count === 0 ? "Clear" : `Clear ${countEntries(count)}`}
       </Button>
     </search>
   );

@@ -38,10 +38,10 @@ const PANEL_CONTAINER = "@container flex h-full flex-col overflow-hidden bg-void
  * below it, and WebKit then loses the pin to its newest turn.
  */
 const TOOLBAR =
-  "flex shrink-0 items-center gap-2 border-b border-border bg-[oklch(0.10_0.02_220/0.9)] px-3 py-1.5 backdrop-blur-[8px]";
+  "flex shrink-0 items-center gap-2 border-b border-border bg-[oklch(0.10_0.02_220/0.9)] px-2 py-1.5 backdrop-blur-[8px]";
 
 const FLOW_INDICATOR =
-  "flex shrink-0 items-center gap-1.5 whitespace-nowrap font-sans text-[11px] text-[oklch(0.58_0.04_220)]";
+  "flex shrink-0 items-center gap-1.5 whitespace-nowrap font-sans text-[11px] text-fg-muted";
 
 const FLOW_DOT = "size-1.5 shrink-0 rounded-full bg-lime";
 
@@ -209,7 +209,7 @@ export function WorkerAIPanel({
             size="sm"
             variant="secondary"
             onClick={() => setShowInject(true)}
-            className="border-[oklch(0.35_0.10_70)] text-amber"
+            className="text-amber"
           >
             {/* One flex item, so the button's gap does not split the label. */}
             <span>
@@ -225,9 +225,7 @@ export function WorkerAIPanel({
             onClick={onRequestShipTab}
             disabled={!shippable}
             title={shippable ? undefined : "Shipping Requires An Isolated Worktree"}
-            className={
-              shippable ? "border-[oklch(0.35_0.10_150)] text-[oklch(0.75_0.16_150)]" : undefined
-            }
+            className={shippable ? "text-[oklch(0.75_0.16_150)]" : undefined}
           >
             Ship
           </Button>
@@ -239,7 +237,7 @@ export function WorkerAIPanel({
             variant="secondary"
             onClick={() => setShowQueue(!showQueue)}
             aria-pressed={showQueue}
-            className={`ml-auto border-[oklch(0.35_0.10_205)] text-plasma ${showQueue ? "bg-[oklch(0.20_0.08_205/0.6)]" : ""}`}
+            className={`ml-auto text-plasma ${showQueue ? "bg-[oklch(0.20_0.08_205/0.6)]" : ""}`}
           >
             Queue
           </Button>
