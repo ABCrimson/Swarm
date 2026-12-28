@@ -556,7 +556,7 @@ session reach its `Arc<dyn AgentSession>` through the
 | | Claude Code ([ADR-0016](adr/0016-claude-code-control-protocol.md)) | Codex ([ADR-0017](adr/0017-codex-app-server-protocol.md)) |
 | --- | --- | --- |
 | Process | `claude -p --input-format stream-json --output-format stream-json`, one child per session | `codex app-server`, JSON-RPC 2.0 without the `jsonrpc` member, one child per session (the binary is found on absolute `PATH` entries only; on Windows the `codex.cmd` npm shim is resolved through `PATHEXT`) |
-| Verified against | `claude` 2.1.280 and 2.1.281 (the protocol, turn frames); 2.1.296 (the settings sources, deny lists and `disable*Mode` settings keys of [ADR-0038](adr/0038-agent-provider-trust-model.md)); 2.1.318 (the settings sources and the `initialize`, `get_settings` and `get_binary_version` control requests); oldest accepted CLI 2.1.318 | codex-cli 0.181.0-alpha.18 (protocol, `VERIFIED_CODEX_VERSION`; schema snapshots of 0.180.0 and 0.181.0-alpha.18 under `crates/swarm-core/tests/fixtures/codex/schema/`, method names tested against both); 0.168.0-alpha.1, 0.172.0, 0.174.0-alpha.15, 0.180.0 and 0.181.0-alpha.18 (the private `CODEX_HOME` of [ADR-0038](adr/0038-agent-provider-trust-model.md)); 0.163.0-alpha.5 (repo-config trust measured) |
+| Verified against | `claude` 2.1.280 and 2.1.281 (the protocol, turn frames); 2.1.296 (the settings sources, deny lists and `disable*Mode` settings keys of [ADR-0038](adr/0038-agent-provider-trust-model.md)); 2.1.318 (the settings sources and the `initialize`, `get_settings` and `get_binary_version` control requests); oldest accepted CLI 2.1.318 | codex-cli 0.181.0-alpha.18 (protocol, `VERIFIED_CODEX_VERSION`; schema snapshots of 0.180.0 and 0.181.0-alpha.18 under `crates/swarm-core/tests/fixtures/codex/schema/`, method names tested against both); 0.168.0-alpha.1, 0.172.0, 0.174.0-alpha.15, 0.180.0 and 0.181.0-alpha.18 (the private `CODEX_HOME` of [ADR-0038](adr/0038-agent-provider-trust-model.md)); 0.163.0-alpha.5 (repo-config trust measured); oldest accepted version 0.154.0, as the server states it in `initialize` (`codex/floor.rs`) |
 | Handshake | `initialize` control request (30 s) opens every session | `initialize`, `initialized`, then `thread/start` or `thread/resume` (30 s) |
 | A turn | user line stamped with the turn id as `uuid`; the `result` line settles it | `turn/start` (acknowledged within 30 s); `turn/completed` settles it |
 | Permissions | `can_use_tool` over `--permission-prompt-tool stdio`; an unanswered ask is denied after 10 min | server requests `…/requestApproval`, answered by `respond_permission`; one about a turn that has ended is answered `-32602` without a row, and any other server request `-32601` |
@@ -575,15 +575,21 @@ session reach its `Arc<dyn AgentSession>` through the
 - **In the home folder no agent writes without a question** (`agent/work_folder.rs`), nor in a folder that contains
   it (a drive root, `/`, `/home`) or that cannot be compared with it. There Write-Enabled is refused for both providers
   before anything is spawned, and never lowered in silence. Claude Code's Standard asks for every write anyway. Codex's
-  Standard gets the `read-only` sandbox, because `untrusted` with `workspace-write` would trust the home folder as a
-  project and load the `rules/` of your own `~/.codex`, and what the model types into an approved shell is not asked
-  about (`codex/tier.rs` names the sources). On Linux and macOS a command that has to write is then asked about twice:
-  before it runs, and before it runs outside the sandbox. On Windows Codex has no sandbox, because the private
-  `config.toml` names none, so `read-only` stops nothing and the first question is the only one. That is why the
-  `config.toml` of such a worker also turns `unified_exec_tty` off, on every platform: no command gets a terminal that
-  could be typed into after its Allow. The folders are compared as they are on disk, whatever they are called. An adapter
+  Standard gets the `read-only` sandbox, so on Linux and macOS a command that has to write is asked about twice: before
+  it runs, and before it runs outside the sandbox. The folders are compared as they are on disk, whatever they are called. An adapter
   takes its folder only as a `WorkFolder`, so every session, a resumed one too, passes the same check. A worktree that
   Swarm made is not touched by it, nor is a folder below the home folder.
+- **Where Codex asks about every command nothing reaches an allowed one unasked** (`codex/tier.rs` names the sources and
+  what stays). Under `untrusted` the private `config.toml` turns `unified_exec_tty` off: no command gets a terminal that
+  the model could type into after its Allow. A Codex that does not know the key would ignore it without a word, so one
+  older than 0.154.0, or one that does not say its version, gets no session, and the probe says so before a start.
+  The choice hangs on the approval policy that is sent and not on the tier or the folder. Under `on-request` commands
+  keep their terminals, and the text for one that was let out of the sandbox is asked about, because the private
+  `config.toml` turns `write_stdin_approval` on: Codex before 0.158.0 has it off and says nothing.
+  In every tier `thread/start` leaves `cwd` out, because Codex trusts the project of a folder that is named
+  there and loads its `.codex/` (`rules/` that let commands run unasked, hooks, MCP servers, settings above the private
+  ones); the child runs in the folder, and the session is refused if the thread answers with another one. On Windows
+  Codex has no sandbox, because the private `config.toml` names none, so the questions are all there is.
 - **Exactly one `agent_turn_settled` for each message**, with its `requestId`. `send_turn` decides who writes
   it. `Ok` means that the session has written it or will, synthesised ("Process Exited Without A Receipt
   (<cause>)", the cause being the known teardown reason or the stderr tail) if the process ends first, or

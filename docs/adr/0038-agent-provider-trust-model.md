@@ -126,10 +126,12 @@ resolution: a probe resolves afresh, a spawn reuses it.
 - Codex repo-config trust, measured on codex-cli 0.163.0-alpha.5 via `config/read`: with a fresh
   `CODEX_HOME` and no trust entry, the project layer (`.codex/config.toml`) is listed but disabled
   ("To load project-local config, hooks, and exec policies, add <dir> as a trusted project in
-  <CODEX_HOME>/config.toml"), and its model and `approval_policy` were not applied. SWARM does not
-  rely on this beyond the tier policy check it already makes. Codex workers run with a private
-  `CODEX_HOME` with no `[projects]` trust entries (amendment of 2026-11-04), so a repo
-  `.codex/config.toml` stays disabled for every worker whatever the operator trusts.
+  <CODEX_HOME>/config.toml"), and its model and `approval_policy` were not applied. Codex workers run
+  with a private `CODEX_HOME` with no `[projects]` trust entries (amendment of 2026-11-04). Codex adds one
+  by itself for a `thread/start` that names a `cwd` its sandbox can write to
+  (`app-server/src/request_processors/thread_processor.rs`, 0.154.0 to 0.181.0-alpha.18, read
+  2026-12-27), so SWARM names none (amendment of 2026-12-27), and a repo's `.codex/` stays disabled for
+  every worker whatever the operator trusts.
 - Probe and spawn can still resolve different binaries if a `PATH` directory changes between them; the
   cache narrows that for Claude, and changing a `PATH` directory already needs the user's own write
   access.
@@ -161,8 +163,8 @@ Every Codex child runs with `CODEX_HOME` at `<data dir>/codex-home/<worker id>`
 at every spawn, with no `[mcp_servers]` table, no plugins and no `[projects]` trust entries, and a
 `[features]` table that turns off eight features: `apps` (the built-in `codex_apps` connectors),
 `remote_plugin`, `computer_use`, `browser_use`, `browser_use_external`, `browser_use_full_cdp_access`,
-`in_app_browser` and `skill_mcp_dependency_install`. For a worker around the home folder a ninth line turns
-`unified_exec_tty` off ([ADR-0015](0015-trust-tiers-closed-vocabulary.md)). codex-cli 0.168.0-alpha.1, 0.172.0,
+`in_app_browser` and `skill_mcp_dependency_install`. It turns `write_stdin_approval` on, and under the approval
+policy `untrusted` `unified_exec_tty` off (amendment of 2026-12-27). codex-cli 0.168.0-alpha.1, 0.172.0,
 0.174.0-alpha.15, 0.180.0 and 0.181.0-alpha.18 list the eight as `stable`, enabled by default. When the operator is signed in
 through a file, the home also holds a copy of the operator's `auth.json` (copied when missing or
 older than the source, kept when newer). Codex keeps its own state
@@ -194,7 +196,7 @@ returned 3 keys and 12 servers. Limits of that evidence:
   only Swarm's `config.toml` (0.168.0-alpha.1, 0.172.0, 0.174.0-alpha.15, 2026-12-01; 0.180.0, 0.181.0-alpha.18,
   2026-12-25): `plugins` (the
   private home has no plugins installed), `hooks` (the home has no hooks, and project-local hooks
-  need a trusted project, which the home never grants) and `image_generation` (a model tool that
+  need a trusted project, which no session of SWARM grants) and `image_generation` (a model tool that
   spends the operator's account; it is not a sandbox escape). Whether a tool reaches a worker through
   any of them is not measured.
 - User skills under `~/.agents/skills` are outside `CODEX_HOME` and still load in every worker at any
@@ -232,3 +234,33 @@ instructions as a system-prompt append whose bytes are counted against a committ
   can bring in a file from outside the working directory. That needs same-user write access to the
   worktree and is accepted like the `settings.json` FIFO case. On case-insensitive file systems (Windows,
   macOS by default) a file named `agents.md` is read as `AGENTS.md`.
+
+## Amended 2026-12-27: nothing reaches an allowed Codex command unasked
+
+Under `untrusted` (Restricted and Standard) Codex asks about every command that no exec-policy rule allows. Two
+ways led past that question, read in the sources of 0.180.0 and 0.181.0-alpha.18:
+
+- **A terminal.** What the model types into a running command is not asked about, and on Windows, where Codex has
+  no sandbox under SWARM's configuration, one Allow for a shell covered everything typed into it. The private
+  `config.toml` turns `unified_exec_tty` off wherever `untrusted` is sent, in every folder and on every platform. A
+  program that needs a terminal cannot be used there. The model is not offered one, is told so if it asks, and
+  a long-running command goes on without. Under `on-request` (WriteEnabled) commands keep their terminals.
+  Codex asks there about text for a command that was let out of the sandbox, but has that question
+  (`write_stdin_approval`) off by default before 0.158.0, so the private `config.toml` turns it on in every tier.
+- **The repository.** `thread/start` with a `cwd` trusted the project as soon as its sandbox could write there, and
+  loaded its `.codex/`: `rules/` that let commands run unasked and outside the sandbox, hooks, MCP servers, and settings
+  that outrank the private ones. SWARM leaves `cwd` out in every tier, starts the server in the folder, and refuses a
+  session whose thread reports another one. Marking the project `untrusted` was rejected: Codex then does not read its
+  `AGENTS.md` either.
+
+A Codex that does not know `unified_exec_tty` ignores it in silence. The key came with 0.154.0-alpha.4, so SWARM
+drives Codex 0.154.0 and newer: the first stable release whose sources refuse a terminal and close every other
+input. Every stable release from there to 0.180.0 knows each key that the private `config.toml` names, and a
+setting that SWARM relies on is written there and not left to the default of the release that runs. The version
+is the one that the running server states in its answer to `initialize`, because `codex --version` can find
+another program. An older server, and one whose version cannot be read, gets no session, before it hears of a
+thread. The probe starts a server of its own for this (in a private home with no login, with Codex's plugins off
+so that it downloads nothing), so the page that starts a thread says so before Start.
+
+Codex's Windows sandbox that needs no administrator (`[windows] sandbox = "unelevated"`) stays off until it is
+proven on real machines. What that takes, and what stays open, is in `crates/swarm-core/src/agent/codex/tier.rs`.

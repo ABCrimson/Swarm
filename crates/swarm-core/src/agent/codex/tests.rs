@@ -24,6 +24,8 @@ use super::protocol::{
 };
 use super::reader::{handle_line, permission_id};
 use super::state::ApprovalKind;
+#[cfg(windows)]
+use super::tier::verify_folder;
 use super::tier::{NO_CWD_EXE_LOOKUP_ENV, child_env, policy, verify_effective_policy};
 use super::*;
 use crate::agent::adapter::{AgentTurnStatus, CancelGranularity, TrustTier};
@@ -62,6 +64,7 @@ fn test_timeouts() -> Timeouts {
         interrupt_settle: WAIT,
         graceful_exit: Duration::from_secs(5),
         probe: WAIT,
+        probe_handshake: WAIT,
     }
 }
 
@@ -143,6 +146,20 @@ impl Harness {
             timeouts,
             scratch,
         )
+    }
+
+    /// A harness whose server says that it is `version` (an empty one: says
+    /// none), whatever `codex --version` prints.
+    fn stating(version: &str) -> Self {
+        let mut h = Self::new("handshake.script");
+        let stated = ["--server-version".to_owned(), version.to_owned()];
+        h.adapter.extra_prefix_args.extend(stated);
+        h
+    }
+
+    /// The folders of the private homes there are.
+    fn homes(&self) -> Vec<String> {
+        entries(&self.scratch.data_dir().join(HOMES_DIR))
     }
 
     /// A harness whose adapter runs the fake with `script` through its npm
@@ -433,7 +450,6 @@ fn unknown_trust_tiers_are_refused() {
 #[test]
 fn thread_start_serializes_the_sandbox_key_and_omits_a_missing_model() {
     let params = serde_json::to_value(ThreadStartParams {
-        cwd: "/work",
         model: None,
         approval_policy: AskForApproval::Untrusted,
         approvals_reviewer: ApprovalsReviewer::User,
@@ -443,7 +459,6 @@ fn thread_start_serializes_the_sandbox_key_and_omits_a_missing_model() {
     assert_eq!(
         params,
         json!({
-            "cwd": "/work",
             "approvalPolicy": "untrusted",
             "approvalsReviewer": "user",
             "sandbox": "read-only",
@@ -493,6 +508,7 @@ fn claude_model_names_and_blanks_fall_back_to_the_codex_default() {
 fn opened(sandbox: &str, approval: Value) -> ThreadOpened {
     serde_json::from_value(json!({
         "thread": { "id": THREAD },
+        "cwd": "/work",
         "model": "gpt-6-astra",
         "approvalPolicy": approval,
         "approvalsReviewer": "user",
@@ -506,6 +522,7 @@ fn a_sandbox_widened_by_user_config_is_refused() {
     let opened_with = |sandbox: Value| -> ThreadOpened {
         serde_json::from_value(json!({
             "thread": { "id": THREAD },
+            "cwd": "/work",
             "model": "gpt-6-astra",
             "approvalPolicy": "on-request",
             "approvalsReviewer": "user",
@@ -550,6 +567,7 @@ fn a_thread_whose_approvals_bypass_swarm_is_refused() {
     for reviewer in [Some("auto_review"), Some("guardian_subagent"), None] {
         let mut response = json!({
             "thread": { "id": THREAD },
+            "cwd": "/work",
             "model": "gpt-6-astra",
             "approvalPolicy": "on-request",
             "sandbox": { "type": "workspaceWrite" },
@@ -846,7 +864,31 @@ async fn handshake_is_initialize_then_initialized_then_thread_start_with_the_tie
         assert_eq!(params["sandbox"], sandbox, "{tier:?}");
         assert_eq!(params["approvalPolicy"], approval, "{tier:?}");
         assert_eq!(params["approvalsReviewer"], "user", "{tier:?}");
-        assert_eq!(params["cwd"], h.scratch.path().display().to_string());
+        assert_eq!(
+            params.get("cwd"),
+            None,
+            "with a folder here Codex trusts what its `.codex/` says"
+        );
+        assert_eq!(
+            h.record()[0]["cwd"]
+                .as_str()
+                .map(std::fs::canonicalize)
+                .expect("the fake says where it runs")
+                .expect("a folder"),
+            h.scratch.path().canonicalize().expect("a folder")
+        );
+        let homes = h.adapter.homes.as_ref().expect("the harness has homes");
+        let config = config_of(&homes.home(h.worker_id));
+        assert_eq!(
+            turns_off(&config, "unified_exec_tty"),
+            params["approvalPolicy"] == "untrusted",
+            "{tier:?}: {config}"
+        );
+        assert_eq!(
+            says(&config, "write_stdin_approval"),
+            Some(true),
+            "off by default before 0.158.0, {tier:?}: {config}"
+        );
         assert!(
             params.get("sandboxPolicy").is_none(),
             "the ignored legacy key must not be sent"
@@ -904,6 +946,7 @@ async fn resume_opens_the_thread_with_thread_resume() {
     assert_eq!(wire[2]["method"], "thread/resume");
     let params = &wire[2]["params"];
     assert_eq!(params["threadId"], old_thread);
+    assert_eq!(params["cwd"], h.scratch.path().display().to_string());
     assert_eq!(params["sandbox"], "read-only");
     assert_eq!(params["approvalPolicy"], "untrusted");
     assert_eq!(params["approvalsReviewer"], "user");
@@ -992,6 +1035,57 @@ async fn a_looser_applied_sandbox_refuses_the_session() {
     h.flush().await;
     assert!(h.events().is_empty());
     assert_eq!(h.record().last(), Some(&json!({ "fake": "stdin-eof" })));
+}
+
+/// The request names no folder, so the one Codex answers with is compared, and one
+/// that cannot be is not taken for the session's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_thread_that_is_not_known_to_work_in_the_folder_refuses_the_session() {
+    for (script, unknown) in [
+        ("works_elsewhere.script", false),
+        ("works_nowhere.script", true),
+    ] {
+        let h = Harness::new(script);
+        let error = h
+            .adapter
+            .spawn(h.spec(None, None, None))
+            .await
+            .err()
+            .expect("spawn must fail");
+        let AppError::PermissionDenied(message) = error else {
+            panic!("expected AppError::PermissionDenied, got {error:?}");
+        };
+        assert!(message.contains("Codex Works In "), "{message}");
+        assert_eq!(
+            message.contains("They Could Not Be Compared"),
+            unknown,
+            "{message}"
+        );
+        assert!(!message.contains("Drive Letter"), "{message}");
+        h.flush().await;
+        assert!(h.events().is_empty());
+        assert_eq!(h.record().last(), Some(&json!({ "fake": "stdin-eof" })));
+    }
+}
+
+/// `cmd.exe` cannot stand in a network folder, so the refusal says what to do. The
+/// folder here is a device that does not exist, which no network is asked about.
+#[cfg(windows)]
+#[tokio::test]
+async fn the_refusal_of_a_network_folder_says_to_give_it_a_drive_letter() {
+    let folder = WorkFolder::worktree(r"\\.\swarm-no-such-device\repo".to_owned());
+    let opened = serde_json::from_value::<ThreadOpened>(json!({
+        "thread": { "id": THREAD },
+        "cwd": r"C:\Windows",
+        "model": "gpt-6-astra",
+        "approvalPolicy": "untrusted",
+        "sandbox": { "type": "readOnly" },
+    }))
+    .expect("a thread");
+    let error = verify_folder(&opened, &folder).await.expect_err("refused");
+    assert_matches!(&error, AppError::PermissionDenied(message)
+        if message.contains(r"Codex Works In C:\Windows And Not In \\.\swarm-no-such-device\repo")
+            && message.contains("Give The Folder A Drive Letter"), "{error}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1137,7 +1231,8 @@ async fn a_spawn_dropped_while_its_child_starts_stops_the_child() {
         h.worker_id,
         "node".to_owned(),
         argv,
-        h.spec(None, None, None).folder,
+        Some(h.scratch.path().display().to_string()),
+        AskForApproval::Untrusted,
     ));
 
     // One poll takes the lease and hands the start to the blocking pool.
@@ -1183,7 +1278,8 @@ async fn an_unclaimed_child_dropped_during_runtime_shutdown_is_still_killed() {
         h.worker_id,
         "node".to_owned(),
         argv,
-        h.spec(None, None, None).folder,
+        Some(h.scratch.path().display().to_string()),
+        AskForApproval::Untrusted,
     )
     .await
     .expect("the fake starts");
@@ -1585,22 +1681,26 @@ fn child_env_points_codex_home_at_the_private_home() {
     assert_eq!(env[NO_CWD_EXE_LOOKUP_ENV], "1");
 }
 
-/// A folder that is not around the home folder.
-fn apart() -> WorkFolder {
-    WorkFolder::worktree("/work".to_owned())
-}
-
 fn config_of(codex_home: &Path) -> String {
     std::fs::read_to_string(codex_home.join("config.toml")).expect("read config.toml")
 }
 
-/// Whether the `[features]` table of `config`, its last one, turns `feature` off.
-fn turns_off(config: &str, feature: &str) -> bool {
+/// What the `[features]` table of `config`, its last one, says of `feature`: `None`
+/// leaves it to Codex, whose default is another one in another release.
+fn says(config: &str, feature: &str) -> Option<bool> {
     let (_, features) = config.split_once("\n[features]\n").expect("a table");
     assert!(!features.contains('['), "{config}");
-    features
+    let mut said = features
         .lines()
-        .any(|line| line == format!("{feature} = false"))
+        .filter_map(|line| line.strip_prefix(feature)?.strip_prefix(" = "))
+        .map(|value| value.parse().expect("on or off"));
+    let first = said.next();
+    assert_eq!(said.next(), None, "{feature} is said twice: {config}");
+    first
+}
+
+fn turns_off(config: &str, feature: &str) -> bool {
+    says(config, feature) == Some(false)
 }
 
 #[test]
@@ -1609,7 +1709,7 @@ fn a_private_home_holds_only_swarm_config_and_keeps_codex_state_across_spawns() 
     let homes = PrivateHomes::new(&scratch.data_dir(), None);
     let worker = Uuid::new_v4();
     let home = homes
-        .prepare(worker, &apart())
+        .prepare(worker, AskForApproval::OnRequest)
         .expect("prepare the private home");
     assert_eq!(
         home,
@@ -1640,6 +1740,11 @@ fn a_private_home_holds_only_swarm_config_and_keeps_codex_state_across_spawns() 
         assert!(turns_off(&config, key), "{key}: {config}");
     }
     assert!(!turns_off(&config, "unified_exec_tty"), "{config}");
+    homes
+        .prepare(worker, AskForApproval::Untrusted)
+        .expect("prepare for a session that is asked about every command");
+    let asked = config_of(&home);
+    assert!(turns_off(&asked, "unified_exec_tty"), "{asked}");
 
     // Codex keeps threads in its home, so a later spawn (thread/resume)
     // must find them; a config.toml edited in between is reset.
@@ -1650,7 +1755,9 @@ fn a_private_home_holds_only_swarm_config_and_keeps_codex_state_across_spawns() 
     )
     .expect("tamper with config.toml");
     assert_eq!(
-        homes.prepare(worker, &apart()).expect("prepare again"),
+        homes
+            .prepare(worker, AskForApproval::OnRequest)
+            .expect("prepare again"),
         home
     );
     assert_eq!(entries(&home), ["config.toml", "sessions"]);
@@ -1668,7 +1775,9 @@ fn the_operator_auth_is_copied_refreshed_when_newer_and_dropped_when_gone() {
     let homes = PrivateHomes::new(&scratch.data_dir(), Some(operator));
     let worker = Uuid::new_v4();
 
-    let home = homes.prepare(worker, &apart()).expect("prepare");
+    let home = homes
+        .prepare(worker, AskForApproval::OnRequest)
+        .expect("prepare");
     let copy = home.join("auth.json");
     assert_eq!(
         std::fs::read_to_string(&copy).unwrap(),
@@ -1680,7 +1789,9 @@ fn the_operator_auth_is_copied_refreshed_when_newer_and_dropped_when_gone() {
     // copy is kept.
     std::fs::write(&copy, r#"{"placeholder":2}"#).unwrap();
     set_modified(&copy, modified(&source) + Duration::from_mins(1));
-    homes.prepare(worker, &apart()).expect("prepare");
+    homes
+        .prepare(worker, AskForApproval::OnRequest)
+        .expect("prepare");
     assert_eq!(
         std::fs::read_to_string(&copy).unwrap(),
         r#"{"placeholder":2}"#
@@ -1689,7 +1800,9 @@ fn the_operator_auth_is_copied_refreshed_when_newer_and_dropped_when_gone() {
     // The operator signed in again: the newer source replaces the copy.
     std::fs::write(&source, r#"{"placeholder":3}"#).unwrap();
     set_modified(&source, modified(&copy) + Duration::from_mins(1));
-    homes.prepare(worker, &apart()).expect("prepare");
+    homes
+        .prepare(worker, AskForApproval::OnRequest)
+        .expect("prepare");
     assert_eq!(
         std::fs::read_to_string(&copy).unwrap(),
         r#"{"placeholder":3}"#
@@ -1697,7 +1810,9 @@ fn the_operator_auth_is_copied_refreshed_when_newer_and_dropped_when_gone() {
 
     // The operator signed out: the worker is signed out too.
     std::fs::remove_file(&source).unwrap();
-    homes.prepare(worker, &apart()).expect("prepare");
+    homes
+        .prepare(worker, AskForApproval::OnRequest)
+        .expect("prepare");
     assert_eq!(entries(&home), ["config.toml"]);
 }
 
@@ -1710,7 +1825,9 @@ fn removing_a_private_home_deletes_its_auth_copy_and_a_missing_home_is_ok() {
     std::fs::write(operator.join("auth.json"), r#"{"placeholder":1}"#).expect("write the source");
     let homes = PrivateHomes::new(&scratch.data_dir(), Some(operator));
     let worker = Uuid::new_v4();
-    let home = homes.prepare(worker, &apart()).expect("prepare");
+    let home = homes
+        .prepare(worker, AskForApproval::OnRequest)
+        .expect("prepare");
     std::fs::create_dir_all(home.join("sessions")).expect("create sessions/");
     assert_eq!(entries(&home), ["auth.json", "config.toml", "sessions"]);
 
@@ -6147,6 +6264,123 @@ async fn probe_reports_a_non_executable_binary_as_not_startable() {
             .is_some_and(|d| d.starts_with("Codex CLI Could Not Be Started")),
         "{report:?}"
     );
+}
+
+/// The version is the one that the server states, not the one of `codex --version`,
+/// which is new enough here. The same words refuse New Thread and the start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_codex_that_is_too_old_or_says_no_version_gets_no_session() {
+    for (stated, found) in [
+        ("0.153.4", "The Codex It Found Is 0.153.4."),
+        ("0.154.0-alpha.4", "The Codex It Found Is 0.154.0-alpha.4."),
+        ("0.0.0", "The Codex It Found Is 0.0.0."),
+        ("", "The Codex It Found Does Not Say Its Version."),
+        ("dev", "The Codex It Found Does Not Say Its Version."),
+    ] {
+        let h = Harness::stating(stated);
+        let report = h.adapter.probe().await.expect("probe");
+        assert!(!report.available, "{stated}: {report:?}");
+        let says = found
+            .contains(" Is ")
+            .then(|| format!("codex-cli {stated}"));
+        assert_eq!(report.version, says);
+        let words = report.detail.expect("the reason");
+        assert!(words.contains(found), "{words}");
+        assert!(words.contains("Needs Codex 0.154.0 Or Newer"), "{words}");
+        assert!(
+            words.contains("`npm install -g @openai/codex@latest`"),
+            "{words}"
+        );
+
+        for resume in [None, Some(THREAD)] {
+            let before = h.wire().len();
+            let error = h
+                .adapter
+                .spawn(h.spec(None, None, resume))
+                .await
+                .err()
+                .expect("spawn must fail");
+            assert_matches!(error, AppError::Ai(message) if message == words);
+            let wire = h.wire().split_off(before);
+            assert_eq!(wire.len(), 1, "{stated}: nothing after it: {wire:?}");
+            assert_eq!(wire[0]["method"], "initialize");
+        }
+        h.flush().await;
+        assert!(h.events().is_empty());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_floor_and_everything_later_gets_a_session() {
+    for stated in ["0.154.0", "0.155.0-alpha.1", "0.181.0-alpha.18", "1.0.0"] {
+        let h = Harness::stating(stated);
+        let report = h.adapter.probe().await.expect("probe");
+        assert!(report.available, "{stated}: {report:?}");
+        assert_eq!(report.version, Some(format!("codex-cli {stated}")));
+        let session = h.spawn().await;
+        session.shutdown().await.expect("shutdown");
+    }
+}
+
+/// The probe asks a server of its own: with Swarm's configuration, without the
+/// operator's login, outside every project and without a download, and nothing of it
+/// stays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_probe_asks_a_server_that_it_removes_again() {
+    let mut h = Harness::new("handshake.script");
+    let operator = h.scratch.path().join("operator-codex");
+    std::fs::create_dir_all(&operator).expect("create the operator home");
+    // A placeholder, never a credential.
+    std::fs::write(operator.join("auth.json"), r#"{"placeholder":1}"#).expect("write the source");
+    h.adapter.homes = Some(PrivateHomes::new(&h.scratch.data_dir(), Some(operator)));
+    let report = h.adapter.probe().await.expect("probe");
+    assert!(report.available, "{report:?}");
+    let record = h.record();
+    let started = &record[0];
+    assert_eq!(started["codexHomeEntries"], json!(["config.toml"]));
+    assert_eq!(started["config"], json!(["features.plugins=false"]));
+    let home = started["codexHome"].as_str().expect("a home");
+    assert_eq!(started["cwd"], home, "it runs in its home");
+    assert_eq!(h.wire().len(), 1, "`initialize` and nothing else");
+    assert_eq!(record.last(), Some(&json!({ "fake": "stdin-eof" })));
+    assert_eq!(h.homes(), [] as [String; 0]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_that_does_not_answer_makes_codex_unavailable() {
+    let timeouts = Timeouts {
+        probe_handshake: Duration::from_secs(2),
+        ..test_timeouts()
+    };
+    for (script, why) in [
+        ("handshake_hang.script", "within 2s"),
+        ("stderr_then_exit.script", "exited before answering"),
+    ] {
+        let h = Harness::with_timeouts(script, timeouts);
+        let report = h.adapter.probe().await.expect("probe");
+        assert!(!report.available, "{report:?}");
+        assert_eq!(report.version.as_deref(), Some("codex-cli 0.156.1"));
+        let detail = report.detail.expect("the reason");
+        assert!(detail.starts_with("Codex Did Not Start: "), "{detail}");
+        assert!(detail.contains(why), "{detail}");
+        assert_eq!(h.homes(), [] as [String; 0]);
+    }
+}
+
+/// Whoever asked may be gone before the answer: the server and its home go all the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_probe_that_nobody_waits_for_leaves_nothing() {
+    let h = Harness::new("handshake.script");
+    let homes = h.scratch.data_dir().join(HOMES_DIR);
+    tokio::select! {
+        report = h.adapter.probe() => panic!("node takes longer to start: {report:?}"),
+        () = wait_for("the home of the server", || homes.is_dir().then_some(())) => {}
+    }
+    wait_for("the end of the server", || {
+        let ended = h.record().last() == Some(&json!({ "fake": "stdin-eof" }));
+        (ended && h.homes().is_empty()).then_some(())
+    })
+    .await;
 }
 
 // ── Working directory and binary resolution ──────────────────────────

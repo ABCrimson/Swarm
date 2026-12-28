@@ -16,7 +16,7 @@
  *   missing, report the user's configured default instead (here the most
  *   permissive one: `dangerFullAccess`, and `auto_review` approvals), exactly
  *   as the live server answered a request that used the wrong
- *   `sandboxPolicy` key.
+ *   `sandboxPolicy` key. Without a `cwd` the thread works where the server runs.
  * - `login status` writes nothing to stdout: a startup warning, then the
  *   status, go to stderr.
  * - Stdin EOF ends the process (exit 0), unless IGNORE_STDIN_EOF or ON_STDIN_EOF was given.
@@ -25,8 +25,8 @@
  * one JSON line, so a test can assert the exact wire traffic. The first
  * entry, `{"fake":"started",...}`, records the fake's pid and its parent's
  * (the shim's, when one starts it) and the child's environment: the
- * current-directory exe lookup switch, `CODEX_HOME` and the sorted entries
- * of that directory at startup. The fake also records `{"fake":"stdin-eof"}`
+ * current-directory exe lookup switch, its working directory, its `-c`
+ * overrides, `CODEX_HOME` and the sorted entries of that directory at startup. The fake also records `{"fake":"stdin-eof"}`
  * when stdin closes.
  *
  * Usage:
@@ -34,7 +34,11 @@
  *   node fake_codex_app_server.mjs [--logged-out | --keyring] login status
  *        [-c cli_auth_credentials_store=file]
  *        (--keyring: signed in, unless -c limits the check to the file store)
- *   node fake_codex_app_server.mjs --script <file> [--record <file>] app-server
+ *   node fake_codex_app_server.mjs [--script <file>] [--record <file>]
+ *        [--server-version <version>] [-c <key=value>]... app-server
+ *        (without a script it answers `initialize` and serves on;
+ *        --server-version: what `initialize` says instead of what --version
+ *        prints; an empty one leaves the version out)
  *
  * Script format — one entry per line; blank lines and `#` comments are
  * skipped; any other line is written to stdout verbatim after these
@@ -47,6 +51,8 @@
  *   EXPECT_RESPONSE <json-id>     next client message must answer that id
  *                                 (type-exact: 7 and "7" differ)
  *   RESPOND_INITIALIZE            answer the last request like `initialize`
+ *   WORK_IN <dir>                 name <dir> as the folder of every thread that is
+ *                                 opened from now on
  *   RESPOND_THREAD_START <thread-id> [<sandbox>]
  *                                 answer like `thread/start`; <sandbox>
  *                                 forces the applied sandbox mode
@@ -133,6 +139,7 @@ const { values: options, positionals } = parseArgs({
     version: { type: "boolean", default: false },
     "logged-out": { type: "boolean", default: false },
     keyring: { type: "boolean", default: false },
+    "server-version": { type: "string", default: VERSION },
     config: { type: "string", short: "c", multiple: true, default: [] },
     script: { type: "string" },
     record: { type: "string" },
@@ -151,8 +158,8 @@ if (positionals[0] === "login" && positionals[1] === "status") {
   console.error(loggedOut ? "Not logged in" : "Logged in using ChatGPT");
   process.exit(loggedOut ? 1 : 0);
 }
-if (positionals[0] !== "app-server" || options.script === undefined) {
-  console.error("usage: fake_codex_app_server.mjs --script <file> [--record <file>] app-server");
+if (positionals[0] !== "app-server") {
+  console.error("usage: fake_codex_app_server.mjs [--script <file>] [--record <file>] app-server");
   process.exit(2);
 }
 
@@ -184,6 +191,7 @@ const fail = (message) => {
 
 const state = {
   lastRequest: undefined,
+  cwd: undefined,
   thread: "",
   turn: "",
   initialized: false,
@@ -197,6 +205,8 @@ record({
   fake: "started",
   pid: process.pid,
   ppid: process.ppid,
+  cwd: process.cwd(),
+  config: options.config,
   noCwdExeLookup: process.env.NoDefaultCurrentDirectoryInExePath ?? null,
   codexHome: process.env.CODEX_HOME ?? null,
   codexHomeEntries:
@@ -252,7 +262,7 @@ const hang = async () => {
 /** A `thread/start` / `thread/resume` result, shaped like 0.156.1's. */
 const threadOpened = (threadId, params, forcedSandbox) => {
   const model = params.model ?? "gpt-6-astra";
-  const cwd = params.cwd ?? "/";
+  const cwd = state.cwd ?? params.cwd ?? process.cwd();
   const sandbox = forcedSandbox ?? params.sandbox ?? CONFIGURED_DEFAULT.sandbox;
   return {
     thread: {
@@ -318,12 +328,17 @@ const directives = {
     }
   },
   RESPOND_INITIALIZE() {
+    const { name, version } = state.lastRequest.params.clientInfo;
+    const stated = options["server-version"] === "" ? "" : `/${options["server-version"]}`;
     respond({
-      userAgent: `swarm/${VERSION} (fake)`,
+      userAgent: `${name}${stated} (Fake 1.0; x86_64) unknown (${name}; ${version})`,
       codexHome: process.env.CODEX_HOME ?? "/tmp/fake-codex-home",
       platformFamily: "unix",
       platformOs: "linux",
     });
+  },
+  WORK_IN(dir) {
+    state.cwd = dir;
   },
   RESPOND_THREAD_START(args) {
     const [threadId, forcedSandbox] = args.split(" ");
@@ -406,7 +421,9 @@ const directives = {
   },
 };
 
-for (const raw of readFileSync(options.script, "utf8").split("\n")) {
+const HANDSHAKE = "#DIRECTIVE EXPECT_REQUEST initialize\n#DIRECTIVE RESPOND_INITIALIZE";
+const script = options.script === undefined ? HANDSHAKE : readFileSync(options.script, "utf8");
+for (const raw of script.split("\n")) {
   const line = raw.replace(/\r$/, "");
   if (line.trim() === "") continue;
   const directive = line.match(/^#DIRECTIVE\s+(\S+)(?:\s+(.*))?$/);

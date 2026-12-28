@@ -28,7 +28,7 @@ pub(super) static PANIC_STOP_FOR: parking_lot::Mutex<Option<Uuid>> = parking_lot
 /// current runtime, if any.
 pub(super) fn teardown_on_drop(
     shared: &Arc<Shared>,
-) -> DropGuard<Arc<Shared>, impl FnOnce(Arc<Shared>)> {
+) -> DropGuard<Arc<Shared>, impl FnOnce(Arc<Shared>) + use<>> {
     teardown_on_drop_within(shared, shared.timeouts.graceful_exit)
 }
 
@@ -38,7 +38,7 @@ pub(super) fn teardown_on_drop(
 /// session was never announced.
 pub(super) fn abandon_on_drop(
     shared: &Arc<Shared>,
-) -> DropGuard<Arc<Shared>, impl FnOnce(Arc<Shared>)> {
+) -> DropGuard<Arc<Shared>, impl FnOnce(Arc<Shared>) + use<>> {
     teardown_on_drop_within(shared, Duration::ZERO)
 }
 
@@ -48,7 +48,7 @@ pub(super) fn abandon_on_drop(
 fn teardown_on_drop_within(
     shared: &Arc<Shared>,
     grace: Duration,
-) -> DropGuard<Arc<Shared>, impl FnOnce(Arc<Shared>)> {
+) -> DropGuard<Arc<Shared>, impl FnOnce(Arc<Shared>) + use<>> {
     DropGuard::new(Arc::clone(shared), move |shared| {
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(run_teardown(shared, grace));

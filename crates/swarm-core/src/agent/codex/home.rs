@@ -7,11 +7,12 @@
 //! 'mcp_servers={}'` override merges an empty table into the loaded one and
 //! removes nothing. So every worker runs with its own home under
 //! `<data dir>/codex-home/<worker id>`, holding a Swarm-written
-//! `config.toml` (no `[mcp_servers]`, no plugins, and eight of Codex's
+//! `config.toml` (no `[mcp_servers]`, no plugins, eight of Codex's
 //! built-in features turned off: apps, remote plugins, computer use, the
-//! four browser features and skill MCP-dependency installs, see
-//! [`SWARM_CONFIG`]; around the user's home folder also the terminals of
-//! commands, see [`NO_TERMINAL`]) and, when the operator is signed in through a
+//! four browser features and skill MCP-dependency installs, and the question
+//! about text for a command outside the sandbox turned on, see
+//! [`SWARM_CONFIG`]; where Codex asks about every command also the terminals of
+//! commands off, see [`NO_TERMINAL`]) and, when the operator is signed in through a
 //! file, a copy of the operator's `auth.json`.
 //!
 //! Two limits were measured on codex-cli 0.168.0-alpha.1 (2026-11-04).
@@ -43,7 +44,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use uuid::Uuid;
 
-use crate::agent::WorkFolder;
+use super::protocol::AskForApproval;
 use crate::agent::child_leases::ChildLeases;
 
 /// The variable Codex reads its home directory from.
@@ -65,7 +66,7 @@ const AUTH_FILE: &str = "auth.json";
 const AUTH_STAGING_FILE: &str = "auth.json.swarm-staging";
 
 /// The `config.toml` of a private home, rewritten at every spawn; [`NO_TERMINAL`]
-/// follows where the worker's folder asks for it.
+/// follows where the approval policy of the session gives no terminals.
 /// It has no `[mcp_servers]` table and no plugins, and its `[features]`
 /// table turns off eight features that codex-cli 0.168.0-alpha.1, 0.172.0,
 /// 0.174.0-alpha.15, 0.180.0 and 0.181.0-alpha.18 all list as `stable`:
@@ -79,12 +80,20 @@ const AUTH_STAGING_FILE: &str = "auth.json.swarm-staging";
 /// 0.168.0-alpha.1 the same reading was taken with only the first five keys,
 /// which left the three browser keys `true` (0.180.0 and 0.181.0-alpha.18 on
 /// 2026-12-25, the others on 2026-12-01). Which tools each of the eight
-/// grants a worker is not measured. Every other key keeps Codex's default.
+/// grants a worker is not measured.
+///
+/// `write_stdin_approval` is turned on. With it Codex asks about text for a command
+/// that runs with more than the session's permissions. Codex reads the key in every
+/// version that `super::floor` lets in, and has it on by itself only from 0.158.0
+/// (`features/src/lib.rs` of every stable release from 0.154.0 to 0.180.0 and of
+/// 0.181.0-alpha.32, read 2026-12-27). Every other key keeps Codex's default.
 const SWARM_CONFIG: &str = "\
 # Written by Swarm Orchestrator at every spawn of this Codex worker; edits are overwritten.
 # No MCP server table and no plugins, and the features below off, so this worker gets
 # none of the operator's MCP servers and none of Codex's built-in app, remote-plugin,
 # computer-use, browser or skill-dependency features (docs/adr/0038-agent-provider-trust-model.md).
+# write_stdin_approval is on, so you are asked about what is typed into a command that was let out
+# of the sandbox: Codex before 0.158.0 does not ask by itself.
 [features]
 apps = false
 remote_plugin = false
@@ -94,14 +103,15 @@ browser_use_external = false
 browser_use_full_cdp_access = false
 in_app_browser = false
 skill_mcp_dependency_install = false
+write_stdin_approval = true
 ";
 
-/// What follows [`SWARM_CONFIG`], in its `[features]` table, where nothing may be
-/// written without a question ([`WorkFolder::asks_first`]). `super::tier::policy`
-/// says what Codex does with it.
+/// What follows [`SWARM_CONFIG`], in its `[features]` table, for a session in which
+/// Codex asks about every command ([`AskForApproval::gives_terminals`]).
+/// `super::tier::policy` says what Codex does with it.
 const NO_TERMINAL: &str = "\
-# This worker's folder is your home folder, contains it or could not be compared with it. No command
-# gets a terminal there, so nothing can be typed into one that you allowed before.
+# You are asked about every command of this worker. None of them gets a terminal, so nothing can be
+# typed into one that you allowed before.
 unified_exec_tty = false
 ";
 
@@ -128,7 +138,6 @@ impl PrivateHomes {
     }
 
     /// The same homes with no operator login to copy.
-    #[cfg(test)]
     pub(super) fn without_login(self) -> Self {
         Self {
             operator: None,
@@ -150,20 +159,24 @@ impl PrivateHomes {
     }
 
     /// Creates (or reuses) `worker_id`'s home, rewrites its `config.toml` for
-    /// a session in `folder` and brings its `auth.json` in line with the
+    /// a session under `approval` and brings its `auth.json` in line with the
     /// operator's: copied when missing or older than the source, kept when
     /// newer (Codex refreshed the token inside the private home), removed when
     /// the operator has none. Everything Codex wrote there itself is left
     /// alone. Blocking file I/O: call it off the async worker threads.
-    pub(super) fn prepare(&self, worker_id: Uuid, folder: &WorkFolder) -> io::Result<PathBuf> {
+    pub(super) fn prepare(&self, worker_id: Uuid, approval: AskForApproval) -> io::Result<PathBuf> {
         let home = self.home(worker_id);
         let mut dir = fs::DirBuilder::new();
         dir.recursive(true);
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut dir, 0o700);
         dir.create(&home)?;
-        let no_terminal = if folder.asks_first() { NO_TERMINAL } else { "" };
-        fs::write(home.join(CONFIG_FILE), [SWARM_CONFIG, no_terminal].concat())?;
+        let terminals = if approval.gives_terminals() {
+            ""
+        } else {
+            NO_TERMINAL
+        };
+        fs::write(home.join(CONFIG_FILE), [SWARM_CONFIG, terminals].concat())?;
         self.sync_auth(&home)?;
         Ok(home)
     }
