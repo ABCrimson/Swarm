@@ -91,6 +91,7 @@ pub use self::push::{
 };
 pub use self::seal::UnpushedCommit;
 pub use self::status::DiffStat;
+use super::belongs;
 use super::cli::{self, GitOutput, READ_TIMEOUT, args_in};
 use super::repo;
 use super::{RepoLocks, is_lock_contention_message};
@@ -160,6 +161,27 @@ pub fn worktree_info_for_worker(
         last_shipped_seq,
         last_shipped_commit,
     })
+}
+
+/// [`worktree_info_for_worker`] for whoever is about to run git there, which every
+/// operation of this module begins with.
+///
+/// # Errors
+///
+/// Those of [`worktree_info_for_worker`]; and [`ShipErrorKind::Unknown`] for a
+/// worktree that does not belong to its repository any more ([`belongs`]), or
+/// [`ShipErrorKind::Unknown`] / [`ShipErrorKind::Timeout`] when git does not know
+/// that repository.
+fn worktree_that_belongs(
+    registry: &WorkerRegistry,
+    id: WorkerId,
+) -> Result<ShipWorktreeInfo, ShipError> {
+    let info = worktree_info_for_worker(registry, id)?;
+    if belongs::still_belongs(&info.repo_root, &info.worktree_path)? {
+        Ok(info)
+    } else {
+        Err(ShipError::new(ShipErrorKind::Unknown, belongs::ASTRAY))
+    }
 }
 
 // ── git plumbing (argv vectors, `-C`-scoped) ─────────────────────────

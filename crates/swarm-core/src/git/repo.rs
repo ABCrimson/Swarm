@@ -50,6 +50,17 @@ fn rev_parse_failure(dir: &Path, output: &cli::GitOutput) -> AppError {
     ))
 }
 
+/// Refuses a `dir` that git would look for below the process's own directory.
+pub(super) fn must_be_absolute(dir: &Path) -> Result<(), AppError> {
+    if dir.is_absolute() {
+        return Ok(());
+    }
+    Err(AppError::Git(format!(
+        "repository path must be absolute: {:?}",
+        dir.display().to_string()
+    )))
+}
+
 /// Resolves `dir`'s repository toplevel (the directory containing
 /// `.git`), following git's own rules (works from any subdirectory).
 ///
@@ -61,12 +72,7 @@ fn rev_parse_failure(dir: &Path, output: &cli::GitOutput) -> AppError {
 ///   dubious ownership), or `git` could not be spawned.
 /// * [`AppError::GitTimeout`] — the query exceeded its budget.
 pub fn discover_toplevel(dir: &Path) -> Result<PathBuf, AppError> {
-    if !dir.is_absolute() {
-        return Err(AppError::Git(format!(
-            "repository path must be absolute: {:?}",
-            dir.display().to_string()
-        )));
-    }
+    must_be_absolute(dir)?;
     let output = cli::run(&rev_parse_toplevel_args(dir), READ_TIMEOUT)?;
     if !output.success() {
         return Err(rev_parse_failure(dir, &output));

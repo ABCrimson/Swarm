@@ -629,7 +629,14 @@ pub async fn ship_context(ctx: Ctx, args: Value) -> Result<Value, Value> {
     ok_value(&context)
 }
 
-/// Where a worker's worktree is, and the commit it began at.
+/// A worker's worktree, as it was made.
+struct Made {
+    worktree: PathBuf,
+    repo_root: PathBuf,
+    base: String,
+}
+
+/// Where a worker's worktree is, of which repository, and the commit it began at.
 ///
 /// The registry knows it while the worker lives. After that, also after a
 /// restart, its `worktree_created` row in the log at `db_path` does.
@@ -637,12 +644,17 @@ fn worktree_of(
     registry: &WorkerRegistry,
     db_path: Option<&Path>,
     id: Uuid,
-) -> Result<(PathBuf, String), AppError> {
+) -> Result<Made, AppError> {
     let none = || AppError::ThreadRead(NO_WORKTREE.to_owned());
     if let Ok(worker) = registry.get_worker(&id) {
-        let worktree = worker.worktree_path.zip(worker.base_commit);
-        return worktree
-            .map(|(path, base)| (path.into(), base))
+        let made = worker.worktree_path.zip(worker.repo_root);
+        return made
+            .zip(worker.base_commit)
+            .map(|((worktree, repo_root), base)| Made {
+                worktree: worktree.into(),
+                repo_root: repo_root.into(),
+                base,
+            })
             .ok_or_else(none);
     }
     let unknown = || AppError::WorkerNotFound { id: id.to_string() };
@@ -654,8 +666,12 @@ fn worktree_of(
     };
     let row = log.events_since(seq.saturating_sub(1), 1)?;
     let text = |key: &str| row.first()?.payload.get(key)?.as_str().map(str::to_owned);
-    match (text("worktreePath"), text("baseCommit")) {
-        (Some(path), Some(base)) => Ok((path.into(), base)),
+    match (text("worktreePath"), text("repoRoot"), text("baseCommit")) {
+        (Some(worktree), Some(repo_root), Some(base)) => Ok(Made {
+            worktree: worktree.into(),
+            repo_root: repo_root.into(),
+            base,
+        }),
         _ => Err(AppError::EventLog(format!(
             "the worktree_created row {seq} names no worktree"
         ))),
@@ -663,7 +679,8 @@ fn worktree_of(
 }
 
 /// Finds the worktree of `worker_id` and gives it to `read`, with the commit it
-/// began at, on a blocking thread.
+/// began at, on a blocking thread. One that does not belong to its repository any
+/// more ([`git::belongs`]) is not read.
 async fn compare<T: serde::Serialize + Send + 'static>(
     ctx: &Ctx,
     worker_id: &str,
@@ -673,8 +690,11 @@ async fn compare<T: serde::Serialize + Send + 'static>(
     let registry = ctx.registry.clone();
     let db_path = ctx.engine.db_path().map(Path::to_path_buf);
     let compare = move || {
-        let (worktree, base) = worktree_of(&registry, db_path.as_deref(), id)?;
-        read(&worktree, &base)
+        let made = worktree_of(&registry, db_path.as_deref(), id)?;
+        if !git::belongs::still_belongs(&made.repo_root, &made.worktree)? {
+            return Err(AppError::ThreadRead(git::belongs::ASTRAY.to_owned()));
+        }
+        read(&made.worktree, &made.base)
     };
     let answer = read_in_place(&GIT_READS, READ_TIMEOUT, compare)
         .await?
@@ -726,7 +746,7 @@ mod tests {
     use crate::commands::Registry;
     use crate::commands::test_support::{runtime, test_ctx};
     use crate::events::{Provenance, WorkerSpawnedPayload, WorktreeCreatedPayload};
-    use crate::git::test_support::{TempRepo, git_in, install_hook, write_file};
+    use crate::git::test_support::{TempRepo, git_in, install_hook, lead_astray, write_file};
     use crate::orchestration::DomainEvent;
     use crate::worker::handle::{WorkerHandle, WorkerState};
 
@@ -1571,6 +1591,49 @@ mod tests {
             ask("worker_changes", json!({ "workerId": plain })).await,
             Err(json!(NO_WORKTREE))
         );
+    }
+
+    /// Neither while its worker lives nor after it does a read run git there.
+    #[tokio::test]
+    async fn test_a_thread_whose_worktree_leads_to_another_repository_is_not_read() {
+        let repo = TempRepo::new("cmd-astray");
+        let wt = repo.add_worktree("wt", "swarm/a");
+        let base = git_in(&wt, &["rev-parse", "HEAD"]).stdout_trimmed();
+        let (rt, _cleanup) = runtime("cmd-astray");
+        let (alive, ended) = (Uuid::new_v4(), Uuid::new_v4());
+        rt.registry
+            .register(handle(alive, Some((wt.as_path(), &repo, base.as_str()))))
+            .unwrap();
+        rt.sink
+            .emit_awaiting_seq(
+                SwarmEvent::WorktreeCreated(WorktreeCreatedPayload {
+                    worker_id: ended,
+                    session_id: None,
+                    repo_root: repo.root().display().to_string(),
+                    worktree_path: wt.display().to_string(),
+                    branch: "swarm/a".to_owned(),
+                    base_commit: base.clone(),
+                }),
+                Provenance::default(),
+            )
+            .await
+            .unwrap();
+        rt.engine.flush().await.unwrap();
+        let (_other, marker) = lead_astray(&wt);
+        let registry = Registry::new();
+        for id in [alive, ended] {
+            for (cmd, args) in [
+                ("worker_changes", json!({ "workerId": id })),
+                (
+                    "worker_file_diff",
+                    json!({ "workerId": id, "path": "README.md" }),
+                ),
+            ] {
+                let answer = registry.dispatch_remote(cmd, Ctx::from_runtime(&rt), args);
+                assert_eq!(answer.await, Err(json!(git::belongs::ASTRAY)), "{cmd}");
+            }
+        }
+        assert!(!marker.exists(), "a program of the other repository ran");
     }
 
     /// The log knows it, and that is all there is: it never had a worktree.

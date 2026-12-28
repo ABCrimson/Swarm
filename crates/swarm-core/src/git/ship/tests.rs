@@ -9,7 +9,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 use super::*;
-use crate::git::test_support::{TempRepo, git_in, install_hook, link_dir, write_file};
+use crate::git::test_support::{TempRepo, git_in, install_hook, lead_astray, link_dir, write_file};
 use crate::worker::handle::{WorkerHandle, WorkerState};
 use crate::worker::registry::PushRecord;
 
@@ -17,13 +17,13 @@ use crate::worker::registry::PushRecord;
 /// `repo`'s current `HEAD`.
 fn register(registry: &WorkerRegistry, repo: &TempRepo, worktree: &Path, branch: &str) -> WorkerId {
     let base_commit = repo::head_sha(repo.root()).unwrap();
-    register_at(registry, repo, worktree, branch, &base_commit)
+    register_at(registry, repo.root(), worktree, branch, &base_commit)
 }
 
 /// [`register`] with an explicit recorded base commit.
 fn register_at(
     registry: &WorkerRegistry,
-    repo: &TempRepo,
+    repo_root: &Path,
     worktree: &Path,
     branch: &str,
     base_commit: &str,
@@ -37,7 +37,7 @@ fn register_at(
         pty_writer: None,
         child: None,
         worktree_path: Some(worktree.display().to_string()),
-        repo_root: Some(repo.root().display().to_string()),
+        repo_root: Some(repo_root.display().to_string()),
         branch: Some(branch.to_owned()),
         base_commit: Some(base_commit.to_owned()),
         last_shipped_seq: None,
@@ -1548,7 +1548,7 @@ fn test_preflight_errors_when_the_base_commit_is_gone() {
     let registry = WorkerRegistry::new();
     let id = register_at(
         &registry,
-        &repo,
+        repo.root(),
         &worktree,
         "swarm/gone-abcd1234",
         "0000000000000000000000000000000000000001",
@@ -2762,6 +2762,34 @@ fn test_a_repository_that_leads_to_another_machine_stops_the_ship() {
     }
 }
 
+/// Git obeys the repository that `.git` names, and an agent can write that file.
+#[test]
+fn test_a_worktree_that_leads_to_another_repository_is_not_shipped() {
+    let (repo, worktree, registry, id) = fixture("ship-astray", "swarm/astray");
+    write_file(&worktree, "README.md", "changed\n");
+    let (other, marker) = lead_astray(&worktree);
+    let refs = |repo: &TempRepo| repo.git(&["for-each-ref"]).stdout;
+    let before = [refs(&repo), refs(&other)];
+    let refused = [
+        preflight(&registry, id, StagingMode::All).unwrap_err(),
+        commit(&registry, id, &request(StagingMode::All, "feat: x")).unwrap_err(),
+        push(&registry, &RepoLocks::new(), id, Expected::default()).unwrap_err(),
+        compare_url(&registry, id, "x", "").unwrap_err(),
+    ];
+    for error in refused {
+        let told = (error.kind, error.message.as_str(), error.output);
+        let astray = crate::git::belongs::ASTRAY;
+        assert_eq!(told, (ShipErrorKind::Unknown, astray, None));
+    }
+    assert!(!marker.exists(), "a program of the other repository ran");
+    assert_eq!([refs(&repo), refs(&other)], before);
+
+    // Moved out and repaired, as the refusal says, it ships again.
+    std::fs::rename(worktree.join(".git"), repo.base().join("moved-out")).unwrap();
+    repo.git(&["worktree", "repair"]);
+    preflight(&registry, id, StagingMode::All).unwrap();
+}
+
 /// A git that trusts every directory goes to the share, finds nobody, and says
 /// nothing of the folder. The runners of GitHub are set up like that.
 #[cfg(windows)]
@@ -3315,7 +3343,7 @@ fn sparse_fixture(tag: &str) -> (TempRepo, std::path::PathBuf, WorkerRegistry, W
     git_in(&worktree, &["commit", "-qm", "theirs"]);
     git_in(&worktree, &["checkout", "-q", &branch]);
     let registry = WorkerRegistry::new();
-    let id = register_at(&registry, &repo, &worktree, &branch, &second);
+    let id = register_at(&registry, repo.root(), &worktree, &branch, &second);
     (repo, worktree, registry, id)
 }
 
@@ -4108,7 +4136,7 @@ fn test_preflight_fetches_nothing_to_look_into_a_commit() {
 
     let registry = WorkerRegistry::new();
     let base = repo::head_sha(&cwt).unwrap();
-    let id = register_at(&registry, &repo, &cwt, "swarm/part", &base);
+    let id = register_at(&registry, &clone, &cwt, "swarm/part", &base);
     let shown = preflight(&registry, id, StagingMode::All).unwrap();
     assert!(!mark.exists(), "`origin` was asked");
     let told: Vec<_> = shown

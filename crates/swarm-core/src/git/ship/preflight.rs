@@ -14,7 +14,7 @@ use super::seal::{self, Has, Seal, Unpushed, UnpushedCommit};
 use super::status::{self, DiffStat, NUMSTAT_ARGS, StatusSnapshot};
 use super::{
     NOT_A_WORKTREE, PRIMARY_CHECKOUT, ShipError, git, is_protected_branch, many_push_urls,
-    preview_remote, push_urls, resolve_base_branch, single_value, worktree_info_for_worker,
+    preview_remote, push_urls, resolve_base_branch, single_value, worktree_that_belongs,
 };
 use crate::error::AppError;
 use crate::git::cli::{READ_TIMEOUT, SCAN_TIMEOUT};
@@ -106,7 +106,8 @@ pub struct ShipPreflight {
 ///   [`super::worktree_info_for_worker`].
 /// * [`super::ShipErrorKind::Unknown`] / [`super::ShipErrorKind::Timeout`]
 ///   — `git status` itself failed (e.g. the worktree was deleted).
-/// * [`super::ShipErrorKind::Unknown`] — a repository inside the worktree
+/// * [`super::ShipErrorKind::Unknown`] — the worktree does not belong to its
+///   repository any more ([`crate::git::belongs`]), or a repository inside it
 ///   leads git to another machine (`status::stays_on_this_machine`).
 /// * [`super::ShipErrorKind::Unknown`] / [`super::ShipErrorKind::Timeout`]
 ///   — the seal could not be taken, or the commits that wait to be pushed
@@ -132,7 +133,7 @@ pub fn preflight(
     id: WorkerId,
     mode: StagingMode,
 ) -> Result<ShipPreflight, ShipError> {
-    let info = worktree_info_for_worker(registry, id)?;
+    let info = worktree_that_belongs(registry, id)?;
     let wt = info.worktree_path.as_path();
 
     let mut blockers = Vec::new();

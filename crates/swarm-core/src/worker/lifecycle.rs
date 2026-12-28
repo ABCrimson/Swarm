@@ -83,7 +83,7 @@ impl WorktreeIsolation {
         worker_name: &str,
         repo_root_input: &str,
     ) -> Result<Self, AppError> {
-        let repo_root = git::repo::discover_toplevel(Path::new(repo_root_input))?;
+        let repo_root = git::belongs::begin_from(Path::new(repo_root_input))?;
         let base_commit = git::repo::head_sha(&repo_root)?;
 
         let id8 = short_id8(worker_id);
@@ -131,6 +131,10 @@ impl WorktreeIsolation {
         let repo_root = Path::new(&self.repo_root);
         let worktree_path = Path::new(&self.worktree_path);
 
+        if let Err(reason) = ask_whether_it_belongs(repo_root, worktree_path) {
+            tracing::warn!(%worker_id, path = %self.worktree_path, reason = reason.1, "rollback: worktree kept; manual cleanup needed");
+            return;
+        }
         if let Err(e) = repo_locks.run_serialized(repo_root, || {
             git::worktree::unlock(repo_root, worktree_path)
         }) {
@@ -168,6 +172,9 @@ enum WorktreeDisposition {
     /// git refused because the worktree has uncommitted or untracked
     /// changes; it stays on disk.
     PreservedDirty,
+    /// It does not belong to its repository any more ([`git::belongs`]), so
+    /// git was not run in it and it stays on disk, locked.
+    PreservedAstray,
     /// The unlock or the removal failed for another reason.
     Failed,
 }
@@ -178,6 +185,7 @@ impl WorktreeDisposition {
         match self {
             Self::Removed => "removed",
             Self::PreservedDirty => "preserved_dirty",
+            Self::PreservedAstray => "preserved_astray",
             Self::Failed => "failed",
         }
     }
@@ -636,7 +644,9 @@ pub fn do_resize_worker(
 ///    Windows master's drop closes the pseudoconsole.
 /// 4. If the worker was isolated: unlocks and `git worktree remove`s its
 ///    worktree (never `--force`) and emits `worktree_removed` with the
-///    disposition (`removed`/`preserved_dirty`/`failed`). After a clean
+///    disposition (`removed`/`preserved_dirty`/`preserved_astray`/`failed`).
+///    One that does not belong to its repository any more
+///    ([`git::belongs`]) is left as it is. After a clean
 ///    removal only, deletes the isolation branch if it still points at
 ///    the worker's base commit (see
 ///    `delete_isolation_branch_if_unchanged`).
@@ -700,6 +710,22 @@ pub fn do_kill_worker(
     Ok(())
 }
 
+/// Whether git may look into a worktree that is to be removed. If not, what
+/// happens to it instead, and why.
+fn ask_whether_it_belongs(
+    repo_root: &Path,
+    worktree_path: &Path,
+) -> Result<(), (WorktreeDisposition, String)> {
+    match git::belongs::still_belongs(repo_root, worktree_path) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err((
+            WorktreeDisposition::PreservedAstray,
+            git::belongs::ASTRAY.to_owned(),
+        )),
+        Err(e) => Err((WorktreeDisposition::Failed, e.to_string())),
+    }
+}
+
 /// Unlocks and removes a killed worker's worktree, then deletes its
 /// branch after a clean removal if it is unchanged. Returns the
 /// disposition, the worktree's `HEAD` before removal, and a reason for
@@ -712,6 +738,11 @@ fn remove_worktree(
     branch: &str,
     base_commit: Option<&str>,
 ) -> (WorktreeDisposition, Option<String>, Option<String>) {
+    if let Err((disposition, reason)) = ask_whether_it_belongs(repo_root, worktree_path) {
+        tracing::error!(%worker_id, path = %worktree_path.display(), %reason, "worktree not removed");
+        return (disposition, None, Some(reason));
+    }
+
     // Once removed, the directory is gone and `HEAD` no longer resolves.
     let head_commit = git::repo::head_sha(worktree_path).ok();
 

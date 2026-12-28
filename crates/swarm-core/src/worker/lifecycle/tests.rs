@@ -8,7 +8,7 @@ use tracing_subscriber::fmt::format::FmtSpan;
 
 use super::*;
 use crate::events::emitter::WriterMsg;
-use crate::git::test_support::{TempRepo, git_in};
+use crate::git::test_support::{TempRepo, git_in, lead_astray};
 use crate::test_support::{SharedBuf, capture_logs};
 use crate::worker::registry::WorkerId;
 
@@ -1302,6 +1302,61 @@ fn test_kill_reports_failed_when_unlock_fails() {
         Path::new(&worktree_path).exists(),
         "remove() was never attempted"
     );
+}
+
+/// A worktree whose `.git` leads to another repository, or that has none, stays as
+/// it is with its branch, no git runs in it, and the kill succeeds.
+#[test]
+fn test_kill_leaves_a_worktree_that_belongs_to_its_repository_no_more() {
+    for is_led_away in [true, false] {
+        let repo = TempRepo::new("lifecycle");
+        let registry = registry_for(&repo);
+        let repo_locks = RepoLocks::new();
+        let (sink, rx) = test_sink();
+        let config = isolated_config(&repo, "Astray Agent");
+        let id = do_spawn_worker(&sink, &registry, &repo_locks, config, Provenance::default());
+        let id = id.unwrap();
+        let info = registry.get_worker(&id).unwrap();
+        let worktree = PathBuf::from(info.worktree_path.unwrap());
+        let led = is_led_away.then(|| lead_astray(&worktree));
+        if !is_led_away {
+            std::fs::remove_file(worktree.join(".git")).unwrap();
+        }
+
+        do_kill_worker(&sink, &registry, &repo_locks, id, Provenance::default()).unwrap();
+
+        let events = queued_events(&rx);
+        let removed = events.iter().find_map(|event| match event {
+            SwarmEvent::WorktreeRemoved(removed) => Some(removed),
+            _ => None,
+        });
+        let removed = removed.expect("worktree_removed is emitted");
+        assert_eq!(removed.disposition, "preserved_astray");
+        assert_eq!(removed.reason.as_deref(), Some(git::belongs::ASTRAY));
+        assert_eq!(removed.head_commit, None);
+        assert_matches!(events.last(), Some(SwarmEvent::WorkerKilled(_)));
+        assert!(worktree.join("README.md").exists());
+        assert!(git::repo::rev_parse(repo.root(), &info.branch.unwrap()).is_ok());
+        let listed = git_lines(repo.root(), &["worktree", "list", "--porcelain"]);
+        let is_locked = listed.iter().any(|line| line.starts_with("locked "));
+        assert!(is_locked, "a prune must not take the entry: {listed:?}");
+        let ran = led.is_some_and(|(_other, marker)| marker.exists());
+        assert!(!ran, "a program of the other repository ran");
+    }
+}
+
+/// A worktree that somebody deleted is told as git tells it.
+#[test]
+fn test_a_worktree_that_is_gone_is_not_called_changed() {
+    let repo = TempRepo::new("lifecycle-gone");
+    let worktree = repo.add_worktree("wt", "swarm/gone");
+    let (root, id) = (repo.root(), Uuid::new_v4());
+    git::worktree::lock(root, &worktree, "swarm worker").unwrap();
+    std::fs::remove_dir_all(&worktree).unwrap();
+    let locks = RepoLocks::new();
+    let (told, head, _) = remove_worktree(&locks, id, root, &worktree, "swarm/gone", None);
+    assert_ne!(told, WorktreeDisposition::PreservedAstray);
+    assert_eq!(head, None);
 }
 
 /// Preserve-on-dirty through the real kill path: a worktree with

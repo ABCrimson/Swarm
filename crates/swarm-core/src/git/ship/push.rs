@@ -9,7 +9,7 @@ use super::error::output_text;
 use super::{
     RepoLocks, ShipError, ShipErrorKind, ShipRemedy, ShipWorktreeInfo, guard_not_primary_checkout,
     is_protected_branch, mutate, preview_remote, push_urls, resolve_base_branch,
-    resolve_live_branch, run_mutation, worktree_info_for_worker,
+    resolve_live_branch, run_mutation, worktree_that_belongs,
 };
 use crate::error::AppError;
 use crate::git::cli::{PUSH_TIMEOUT, READ_TIMEOUT, args_in};
@@ -204,13 +204,15 @@ fn classify_push_error(raw_stderr: &str, surfaced_stderr: &str) -> ShipError {
 /// * [`ShipErrorKind::AuthExpired`] / [`ShipErrorKind::Timeout`] /
 ///   [`ShipErrorKind::Unknown`] — the push itself failed, or reading the
 ///   live branch or the `origin` remote did.
+/// * [`ShipErrorKind::Unknown`] — the worktree does not belong to its
+///   repository any more ([`crate::git::belongs`]).
 pub fn push(
     registry: &WorkerRegistry,
     repo_locks: &RepoLocks,
     id: WorkerId,
     expected: Expected<'_>,
 ) -> Result<PushOutcome, ShipError> {
-    let info = worktree_info_for_worker(registry, id)?;
+    let info = worktree_that_belongs(registry, id)?;
     let wt = info.worktree_path.as_path();
 
     guard_not_primary_checkout(wt)?;
@@ -399,6 +401,8 @@ pub fn recorded_push(registry: &WorkerRegistry, id: WorkerId) -> Option<PushReco
 ///   push URL.
 /// * [`ShipErrorKind::Timeout`] / [`ShipErrorKind::Unknown`] — reading the
 ///   live branch or the `origin` remote failed.
+/// * [`ShipErrorKind::Unknown`] — the worktree does not belong to its
+///   repository any more ([`crate::git::belongs`]).
 pub fn compare_url(
     registry: &WorkerRegistry,
     id: WorkerId,
@@ -419,7 +423,7 @@ pub fn compare_url_with_record(
     title: &str,
     body: &str,
 ) -> Result<(String, Option<PushRecord>), ShipError> {
-    let info = worktree_info_for_worker(registry, id)?;
+    let info = worktree_that_belongs(registry, id)?;
     let wt = info.worktree_path.as_path();
     // The branch that was pushed, when a push is on record (a rename
     // since then must not retarget the page); else the one checked out now.
