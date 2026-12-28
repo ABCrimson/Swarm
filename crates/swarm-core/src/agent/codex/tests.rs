@@ -6543,8 +6543,13 @@ async fn the_probe_asks_a_server_that_it_removes_again() {
     let started = &record[0];
     assert_eq!(started["codexHomeEntries"], json!(["config.toml"]));
     assert_eq!(started["config"], json!(["features.plugins=false"]));
-    let home = started["codexHome"].as_str().expect("a home");
-    assert_eq!(started["cwd"], home, "it runs in its home");
+    // The home is gone, and macOS has two names for the folder it was in.
+    let place = |key: &str| {
+        let path = Path::new(started[key].as_str().expect("a path"));
+        let above = path.parent().expect("a folder above it").canonicalize();
+        (above.expect("still there"), path.file_name())
+    };
+    assert_eq!(place("cwd"), place("codexHome"), "it runs in its home");
     assert_eq!(h.wire().len(), 1, "`initialize` and nothing else");
     assert_eq!(record.last(), Some(&json!({ "fake": "stdin-eof" })));
     assert_eq!(h.homes(), [] as [String; 0]);
