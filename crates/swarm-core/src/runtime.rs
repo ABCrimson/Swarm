@@ -535,6 +535,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::agent::WorkFolder;
     use crate::agent::adapter::{AgentAdapter, AgentSpawnSpec};
     use crate::commands::Ctx;
     use crate::commands::agent::{SESSION_STOPPED, agent_send_turn, agent_shutdown};
@@ -719,7 +720,7 @@ mod tests {
         let session = adapter
             .spawn(AgentSpawnSpec {
                 worker_id,
-                cwd: dir.display().to_string(),
+                folder: WorkFolder::worktree(dir.display().to_string()),
                 model: None,
                 resume: None,
                 permission_mode: None,
@@ -1060,7 +1061,7 @@ mod tests {
         ]));
         let spec = AgentSpawnSpec {
             worker_id: id,
-            cwd: dir.display().to_string(),
+            folder: WorkFolder::worktree(dir.display().to_string()),
             model: None,
             resume: None,
             permission_mode: None,

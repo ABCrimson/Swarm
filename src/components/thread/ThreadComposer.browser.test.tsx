@@ -37,6 +37,7 @@ const asks: ThreadRow = {
   repoRoot: null,
   worktreePath: "/home/dev/w",
   branch: null,
+  inHome: false,
   baseCommit: null,
   provider: "claude_code",
   model: null,

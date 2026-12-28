@@ -38,6 +38,8 @@ pub(super) struct SessionFacts {
     pub(super) model: String,
     pub(super) trust_tier: TrustTier,
     pub(super) cwd: String,
+    /// `cwd` is the user's home folder.
+    pub(super) in_home: bool,
     pub(super) capabilities: Capabilities,
     pub(super) started_at_ms: i64,
     /// The session continues an earlier conversation.
@@ -53,6 +55,7 @@ impl SessionFacts {
             session_key: self.session_key.clone(),
             model: self.model.clone(),
             cwd: self.cwd.clone(),
+            in_home: self.in_home.then_some(true),
             capabilities: self.capabilities.clone(),
             trust_tier: Some(self.trust_tier),
             resumed: self.resumed.then_some(true),
@@ -77,6 +80,7 @@ impl SessionFacts {
             model: model_now.unwrap_or(&self.model).to_owned(),
             trust_tier: self.trust_tier,
             cwd: self.cwd.clone(),
+            in_home: self.in_home.then_some(true),
             capabilities: self.capabilities.clone(),
             started_at_ms: self.started_at_ms,
             turn,
@@ -340,6 +344,7 @@ pub(crate) fn listed_session(worker_id: Uuid, started_at_ms: i64) -> AgentSessio
         model: "opus".to_owned(),
         trust_tier: TrustTier::Standard,
         cwd: "/work".to_owned(),
+        in_home: false,
         capabilities: Capabilities {
             partial_deltas: true,
             resume: true,
@@ -591,6 +596,7 @@ mod tests {
             model: "model-a".to_owned(),
             trust_tier: TrustTier::Restricted,
             cwd: "/work".to_owned(),
+            in_home: false,
             capabilities: listed_session(id, 5).capabilities,
             started_at_ms: 5,
             resumed: false,

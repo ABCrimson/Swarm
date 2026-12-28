@@ -317,7 +317,7 @@ export function RequestCard({
         <dl className="ask-facts">
           {thread.tier !== null && <Fact name="Trust Tier">{titled(thread.tier)}</Fact>}
           {place !== null && (
-            <Fact name="Worktree">
+            <Fact name={thread.inHome ? "Home Folder" : "Worktree"}>
               <code dir="ltr">
                 <PathText path={place} />
               </code>

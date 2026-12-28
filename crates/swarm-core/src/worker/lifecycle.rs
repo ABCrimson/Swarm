@@ -65,7 +65,8 @@ impl WorktreeIsolation {
     ///
     /// Resolves the repository's toplevel from `repo_root_input` and its
     /// `HEAD`, `git worktree add`s a new `swarm/<slug>-<id8>` branch at
-    /// `<worktrees_root>/<repo>-<hash8>/w-<id8>`, then `git worktree
+    /// `<worktrees_root>/<repo>-<hash8>/w-<id8>` (the page knows a
+    /// worktree of SWARM's by this form), then `git worktree
     /// lock`s it with the worker's id as the reason, so an orphan can be
     /// attributed. Every mutating git call is serialized per repository
     /// through `repo_locks`.
@@ -414,17 +415,15 @@ pub fn do_spawn_worker(
     let slot = registry.reserve()?;
     let worker_id = Uuid::new_v4();
 
-    let isolation = match &config.repo_root {
-        Some(repo_root) if config.isolation == WorkerIsolation::Worktree => {
-            Some(WorktreeIsolation::create(
-                repo_locks,
-                &worktrees_root(registry)?,
-                worker_id,
-                &config.name,
-                repo_root,
-            )?)
-        }
-        _ => None,
+    let isolation = match config.isolated_repo() {
+        Some(repo_root) => Some(WorktreeIsolation::create(
+            repo_locks,
+            &worktrees_root(registry)?,
+            worker_id,
+            &config.name,
+            repo_root,
+        )?),
+        None => None,
     };
 
     let cwd = isolation

@@ -666,7 +666,7 @@ impl ClaudeCodeAdapter {
         // An empty working directory would make the child inherit SWARM's
         // own (`/` for a macOS app opened from the Finder), and the
         // CLI's working-directory limits would then cover the whole disk.
-        let cwd = Path::new(&spec.cwd);
+        let cwd = Path::new(spec.folder.path());
         let cwd_ok = cwd.is_absolute()
             && tokio::fs::metadata(cwd)
                 .await
@@ -674,10 +674,11 @@ impl ClaudeCodeAdapter {
         if !cwd_ok {
             return Err(AppError::Ai(format!(
                 "Agent Session Needs An Absolute, Existing Working Directory (Got {:?})",
-                spec.cwd
+                spec.folder.path()
             )));
         }
         let tier = parse_trust_tier(spec.permission_mode.as_deref())?;
+        spec.folder.admits(tier)?;
         let requested_model = spec
             .model
             .clone()
@@ -706,7 +707,8 @@ impl ClaudeCodeAdapter {
         // Taken before the start is queued, so a kill that abandons this
         // future at any await waits for whatever child it started.
         let lease = self.children.lease(spec.worker_id);
-        let mut process = Process::start(&program.to_string_lossy(), &argv, &spec.cwd, Some(lease))
+        let program = program.to_string_lossy();
+        let mut process = Process::start(&program, &argv, spec.folder.path(), Some(lease))
             .await
             .map_err(|error| AppError::Ai(format!("Failed To Start Claude Code: {error:#}")))?;
 
@@ -776,7 +778,8 @@ impl ClaudeCodeAdapter {
                 .unwrap_or_else(|| spec.worker_id.to_string()),
             model: init.resolve_model(&requested_model),
             trust_tier: tier,
-            cwd: spec.cwd,
+            cwd: spec.folder.path().to_owned(),
+            in_home: spec.folder.is_home(),
             capabilities: claude_code_capabilities(),
             started_at_ms: clock::unix_millis(),
             resumed,

@@ -20,11 +20,11 @@ use super::wire::{
     StreamEventLine, System,
 };
 use super::*;
-use crate::agent::PROCESS_EXITED_WITHOUT_RECEIPT;
 use crate::agent::adapter::CancelGranularity;
 use crate::agent::adapter::{AgentSessionSnapshot, TrustTier, TurnOrigin};
 use crate::agent::honesty::{question_faults, turn_faults};
 use crate::agent::strip_ansi;
+use crate::agent::{PROCESS_EXITED_WITHOUT_RECEIPT, WorkFolder};
 use crate::orchestration::{EventLog, OrchestrationEngine};
 use crate::test_support::wait_for;
 
@@ -151,7 +151,7 @@ impl Harness {
     fn spec(&self) -> AgentSpawnSpec {
         AgentSpawnSpec {
             worker_id: Uuid::new_v4(),
-            cwd: self.cwd.display().to_string(),
+            folder: WorkFolder::worktree(self.cwd.display().to_string()),
             model: Some("sonnet".to_owned()),
             resume: None,
             permission_mode: None,
@@ -3035,6 +3035,31 @@ async fn every_tier_spawns() {
     }
 }
 
+/// Write-Enabled is refused in the home folder before the CLI is looked for;
+/// the tiers that ask are not.
+#[tokio::test]
+async fn write_enabled_is_refused_in_the_home_folder() {
+    let harness = Harness::new();
+    let in_home = async |tier: &str| {
+        let spec = harness.spec();
+        let home = Ok(harness.cwd.clone());
+        let folder = WorkFolder::compared(spec.folder.path().to_owned(), home).await;
+        let spec = AgentSpawnSpec {
+            folder,
+            permission_mode: Some(tier.to_owned()),
+            ..spec
+        };
+        harness.try_spawn("happy_turn.mjs", spec).await
+    };
+    let refusal = in_home("write_enabled").await.err().expect("refused");
+    assert_matches!(refusal, AppError::PermissionDenied(_), "{refusal:?}");
+    assert_eq!(harness.recorder.count("agent_session_started"), 0);
+    for tier in ["standard", "restricted"] {
+        let session = in_home(tier).await.expect(tier);
+        session.shutdown().await.expect("shutdown");
+    }
+}
+
 #[test]
 fn every_tier_denies_the_cli_worktree_tools() {
     for tier in TIERS {
@@ -3251,7 +3276,7 @@ async fn spawn_refuses_an_empty_or_relative_cwd() {
         missing.display().to_string(),
     ] {
         let spec = AgentSpawnSpec {
-            cwd: cwd.clone(),
+            folder: WorkFolder::worktree(cwd.clone()),
             ..harness.spec()
         };
         // `report_launch.mjs` exits at once, so a started CLI would fail

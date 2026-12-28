@@ -86,6 +86,7 @@ const threadOf = (request: PermissionRequest): ThreadRow => ({
   repoRoot: null,
   worktreePath: cwd,
   branch: null,
+  inHome: false,
   baseCommit: null,
   provider: "claude_code",
   model: null,

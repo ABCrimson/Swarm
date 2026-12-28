@@ -12,6 +12,7 @@ use super::CLAUDE_MODEL_ALIASES;
 use super::home::CODEX_HOME_ENV;
 use super::protocol::{AskForApproval, SandboxMode, ThreadOpened};
 
+use crate::agent::WorkFolder;
 use crate::agent::adapter::{CancelGranularity, Capabilities, TrustTier};
 use crate::error::AppError;
 
@@ -48,7 +49,48 @@ pub(super) fn child_env(home: &Path) -> anyhow::Result<HashMap<String, String>> 
 ///   `untrusted` approvals and `workspace-write`;
 /// - WriteEnabled: workspace writes, the model decides when to ask,
 ///   `on-request` approvals and `workspace-write`.
-pub(super) fn policy(tier: TrustTier) -> (AskForApproval, SandboxMode) {
+///
+/// Where `folder` is the home folder or contains it, nothing may be written
+/// without a question ([`WorkFolder`]). WriteEnabled never gets here for such a
+/// folder, and Standard runs under Restricted's policy, because `untrusted` with
+/// `workspace-write` does let a write pass unasked. What Codex does is not in the
+/// schema, which only names the values; it was read in the sources of 0.180.0 and
+/// 0.181.0-alpha.18 (`codex-rs` at
+/// <https://github.com/openai/codex/tree/rust-v0.181.0-alpha.18>, 2026-12-27):
+///
+/// - A patch is always asked about under `untrusted`, whatever the sandbox
+///   (`assess_patch_safety` in `core/src/safety.rs`), and so is a command, unless
+///   an exec-policy rule allows it (`core/src/exec_policy.rs`).
+/// - Such rules can come from the home folder itself. `thread/start` trusts the
+///   project of a `cwd` that its sandbox can write to
+///   (`app-server/src/request_processors/thread_processor.rs`), and a trusted
+///   project's `.codex/` is loaded. For the home folder that is the operator's own
+///   `~/.codex`, which the private `CODEX_HOME` (`super::home`) keeps out: a
+///   command that its `rules/` allow runs unasked and outside the sandbox.
+/// - One Allow for a command that reads its input (a shell, `python`) covers
+///   what the model types into it later, if it was not started outside the sandbox
+///   (`core/src/unified_exec/stdin_approval.rs`), so with a writable folder it
+///   writes there and nobody is asked.
+///
+/// Under `read-only` the project is not trusted. On Linux and macOS no command can
+/// write in that sandbox; one that has to is asked about again when the sandbox
+/// stopped it, and runs outside it after an Allow. On Windows Codex runs a command
+/// in a sandbox only if its configuration names one
+/// (`core/src/config/windows_sandbox_config.rs`), and the private one names none, so
+/// the question before a command is all that stands between it and a write. There
+/// what is typed into it later would not be asked about either, `read-only` or not.
+/// So no command gets a terminal in such a folder, on any platform: the private
+/// configuration turns `unified_exec_tty` off (`super::home`), which refuses a
+/// command that wants one (`core/src/tools/handlers/unified_exec/preparation.rs`),
+/// and the input of every other is closed
+/// (`core/src/unified_exec/process_manager.rs`).
+///
+/// A resume opens the thread with the policy of its folder too, and
+/// [`verify_effective_policy`] refuses a server that applies a wider one.
+pub(super) fn policy(tier: TrustTier, folder: &WorkFolder) -> (AskForApproval, SandboxMode) {
+    if folder.asks_first() {
+        return (AskForApproval::Untrusted, SandboxMode::ReadOnly);
+    }
     match tier {
         TrustTier::Restricted => (AskForApproval::Untrusted, SandboxMode::ReadOnly),
         TrustTier::Standard => (AskForApproval::Untrusted, SandboxMode::WorkspaceWrite),
@@ -60,15 +102,13 @@ pub(super) fn policy(tier: TrustTier) -> (AskForApproval, SandboxMode) {
 /// [`TrustTier::Standard`]; anything outside the three tokens —
 /// including Codex's own `"never"` — is refused rather than guessed at.
 pub(super) fn parse_trust_tier(raw: Option<&str>) -> Result<TrustTier, AppError> {
-    match raw {
-        None | Some("standard") => Ok(TrustTier::Standard),
-        Some("restricted") => Ok(TrustTier::Restricted),
-        Some("write_enabled") => Ok(TrustTier::WriteEnabled),
-        Some(other) => Err(AppError::PermissionDenied(format!(
-            "unrecognized codex trust tier {other:?} — refusing to spawn rather than guess an \
-             approval policy"
-        ))),
-    }
+    TrustTier::from_token(raw).ok_or_else(|| {
+        AppError::PermissionDenied(format!(
+            "unrecognized codex trust tier {:?} — refusing to spawn rather than guess an \
+             approval policy",
+            raw.unwrap_or_default()
+        ))
+    })
 }
 
 /// The model to request. `None`, a blank string and a Claude model name

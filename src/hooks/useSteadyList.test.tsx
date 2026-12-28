@@ -18,6 +18,7 @@ const rowOf = (id: string): ThreadRow => ({
   repoRoot: null,
   worktreePath: null,
   branch: null,
+  inHome: false,
   baseCommit: null,
   provider: null,
   model: null,

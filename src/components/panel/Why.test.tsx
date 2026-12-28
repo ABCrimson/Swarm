@@ -34,6 +34,7 @@ const thread: ThreadRow = {
   children: [],
   repoRoot: null,
   worktreePath: null,
+  inHome: false,
   branch: null,
   baseCommit: null,
   provider: "claude_code",

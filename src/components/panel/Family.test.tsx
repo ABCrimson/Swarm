@@ -21,6 +21,7 @@ const row = (id: string, more: Partial<ThreadRow> = {}): ThreadRow => ({
   children: [],
   repoRoot: null,
   worktreePath: null,
+  inHome: false,
   branch: null,
   baseCommit: null,
   provider: null,

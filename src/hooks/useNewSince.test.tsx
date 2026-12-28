@@ -16,6 +16,7 @@ const row = (seen: number, last: number, id = "a"): ThreadRow => ({
   children: [],
   repoRoot: null,
   worktreePath: null,
+  inHome: false,
   branch: null,
   baseCommit: null,
   provider: null,

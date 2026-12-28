@@ -82,6 +82,20 @@ pub(crate) fn test_ctx_with_codex(
     })
 }
 
+/// [`test_ctx_with_claude`] and [`test_ctx_with_codex`] in one.
+pub(crate) fn test_ctx_with_fakes(
+    claude_adapter: impl FnOnce(EventSink) -> ClaudeCodeAdapter,
+    codex_prefix_args: Vec<String>,
+) -> (
+    Ctx,
+    DropGuard<PathBuf, impl FnOnce(PathBuf)>,
+    Receiver<DomainEvent>,
+) {
+    test_ctx_with_adapters(claude_adapter, |codex| {
+        codex.driving_fake_for_test(codex_prefix_args)
+    })
+}
+
 /// The shared body of the constructors above: `codex_adapter` gets the
 /// runtime-shaped Codex adapter and returns the one the `Ctx` holds.
 fn test_ctx_with_adapters(

@@ -34,6 +34,28 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for SharedBuf {
     }
 }
 
+/// `path` with the 8.3 name of its last part; `None` where the volume makes none.
+#[cfg(windows)]
+#[expect(
+    unsafe_code,
+    reason = "calls the Win32 GetShortPathNameW, which has no safe std wrapper"
+)]
+pub(crate) fn short_name(path: &std::path::Path) -> Option<PathBuf> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+
+    unsafe extern "system" {
+        fn GetShortPathNameW(long: *const u16, short: *mut u16, len: u32) -> u32;
+    }
+
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut buf = vec![0u16; 1024];
+    // SAFETY: `wide` is NUL-terminated and `buf` is writable for its length.
+    let n = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
+    let short = buf.get(..n as usize).filter(|short| !short.is_empty())?;
+    let short = PathBuf::from(std::ffi::OsString::from_wide(short));
+    (short.file_name() != path.file_name()).then_some(short)
+}
+
 /// A registered dispatcher that lives for the whole process, so once a
 /// capture registers, tracing-core's dispatcher list never again holds
 /// just one live entry.

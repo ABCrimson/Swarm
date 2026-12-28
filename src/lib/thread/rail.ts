@@ -11,12 +11,24 @@ const LOUD: ReadonlySet<string> = new Set(["needs_you", "failed", "limited"]);
 /** So many sub-agents stand under their parent; one line stands for the others. */
 const SHOWN_UNDER = 3;
 
-/** The folder a thread belongs to: its repository, else where it runs. */
+/** A place in a worktree that the server made: `<repository>-<hash8>/w-<id8>` (`worker/lifecycle.rs`). */
+const SWARM_WORKTREE = /-[0-9a-f]{8}[/\\]w-[0-9a-f]{8}(?:[/\\]|$)/;
+
+/** `path`, unless Swarm made a worktree there: that one is never a project, or it would get worktrees of its own. */
+export const asProject = (path: string | null): string | null =>
+  path === null || SWARM_WORKTREE.test(path) ? null : path;
+
+/**
+ * The project of a thread: its repository, else the folder where it runs. The home folder is none, and
+ * of a worktree whose repository is not known yet, only its branch or its path says what it is.
+ */
 export function projectOf({
   repoRoot,
   worktreePath,
-}: Pick<ThreadRow, "repoRoot" | "worktreePath">): string | null {
-  return repoRoot ?? worktreePath;
+  inHome,
+  branch,
+}: Pick<ThreadRow, "repoRoot" | "worktreePath" | "inHome" | "branch">): string | null {
+  return asProject(repoRoot ?? (inHome || branch !== null ? null : worktreePath));
 }
 
 const segments = (path: string): string[] => path.split(/[/\\]/).filter((name) => name !== "");
@@ -315,7 +327,7 @@ function projectGroups(
   return [...by]
     .map(([path, of]) => ({
       key: `in:${path ?? ""}`,
-      name: path === null ? "No Folder Recorded" : (names.get(path) ?? path),
+      name: path === null ? "No Project" : (names.get(path) ?? path),
       last: path === null ? 1 : 0,
       of,
     }))

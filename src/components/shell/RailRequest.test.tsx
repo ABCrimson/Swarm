@@ -44,6 +44,7 @@ function rowFor(request: PermissionRequest): ThreadRow {
     repoRoot: null,
     worktreePath: PLACE,
     branch: null,
+    inHome: false,
     baseCommit: null,
     provider: "claude_code",
     model: null,

@@ -272,7 +272,7 @@ it("asks for them once, and again only after that failed", async () => {
     unmount();
     return words;
   };
-  expect(await visit()).toContain(me.slice(0, 8));
+  expect(await visit()).toContain("Older Thread");
   expect(typed()).toBe(1);
   fails = false;
   expect(await visit()).toContain("Tides 1Codex");

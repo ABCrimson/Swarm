@@ -759,13 +759,19 @@
       font-weight: 500;
     }
 
+    &:has(:disabled) {
+      color: var(--color-fg-muted);
+      text-decoration: line-through;
+      cursor: default;
+    }
+
     > input {
       position: absolute;
       z-index: -1;
       inset: 0;
       appearance: none;
       border-radius: 6px;
-      cursor: pointer;
+      cursor: inherit;
 
       &:checked {
         background-color: var(--color-surface-2);

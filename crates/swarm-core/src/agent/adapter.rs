@@ -78,6 +78,7 @@ use std::pin::Pin;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::work_folder::WorkFolder;
 use crate::error::AppError;
 use crate::events::Provenance;
 
@@ -180,8 +181,23 @@ pub enum TrustTier {
     Restricted,
     /// The default: reads run, anything with side effects is asked.
     Standard,
-    /// File edits in the working directory run unasked.
+    /// File edits in the working directory run unasked. Refused where that is
+    /// the home folder or contains it ([`WorkFolder`]).
     WriteEnabled,
+}
+
+impl TrustTier {
+    /// The tier that [`AgentSpawnSpec::permission_mode`] names, exactly as it
+    /// is spelled on the wire; `None` for any other token. Without a token it is
+    /// [`TrustTier::Standard`].
+    pub(crate) fn from_token(token: Option<&str>) -> Option<Self> {
+        match token {
+            None | Some("standard") => Some(Self::Standard),
+            Some("restricted") => Some(Self::Restricted),
+            Some("write_enabled") => Some(Self::WriteEnabled),
+            Some(_) => None,
+        }
+    }
 }
 
 /// What a provider adapter can honestly promise. See the module doc's
@@ -221,7 +237,7 @@ pub struct Capabilities {
     /// when `false`.
     pub interrupt_midturn: bool,
     /// The adapter runs the provider in an arbitrary worktree
-    /// ([`AgentSpawnSpec::cwd`] becomes the child's working directory)
+    /// ([`AgentSpawnSpec::folder`] becomes the child's working directory)
     /// rather than requiring the CLI's own ambient one.
     pub worktree_aware: bool,
     /// The provider's protocol supports a real `agent_permission_request`
@@ -318,6 +334,9 @@ pub struct AgentSessionSnapshot {
     pub trust_tier: TrustTier,
     /// Its working directory.
     pub cwd: String,
+    /// `true` when that is the user's home folder, which is no project.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub in_home: Option<bool>,
     /// What its provider can do.
     pub capabilities: Capabilities,
     /// When the session was announced, Unix ms.
@@ -334,28 +353,25 @@ pub struct AgentSessionSnapshot {
 /// (`--resume`/equivalent) and `None` to start fresh, in which case the
 /// adapter mints its own new [`SessionKey`] (for Claude Code, the
 /// worker's UUID itself becomes the `--session-id`).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct AgentSpawnSpec {
     /// UUID of the SWARM worker this session belongs to — the SUBJECT
     /// stamped on every `agent_*` event this session produces.
     pub worker_id: Uuid,
-    /// Working directory the provider process should run in — a
-    /// worker's worktree path when isolated, matching
-    /// [`Capabilities::worktree_aware`].
-    pub cwd: String,
+    /// The folder the provider process runs in: the worker's worktree when
+    /// isolated, matching [`Capabilities::worktree_aware`], else one that was
+    /// compared with the home folder. A resumed session is compared anew.
+    pub folder: WorkFolder,
     /// Model alias/id to request, when the provider supports selecting
     /// one. `None` defers to the provider's own default.
-    #[serde(default)]
     pub model: Option<String>,
     /// Resume an existing session by its provider-native key, instead
     /// of starting a fresh conversation.
-    #[serde(default)]
     pub resume: Option<SessionKey>,
     /// Trust tier to run under, one of [`Capabilities::permission_modes`].
     /// `None` selects the adapter's default tier; any value outside that
-    /// list fails the spawn closed.
-    #[serde(default)]
+    /// list fails the spawn closed, and so does one that the folder does not
+    /// admit ([`WorkFolder`]).
     pub permission_mode: Option<String>,
 }
 
@@ -740,7 +756,8 @@ mod tests {
                         .model
                         .clone()
                         .unwrap_or_else(|| "mock-model".to_string()),
-                    cwd: spec.cwd.clone(),
+                    cwd: spec.folder.path().to_owned(),
+                    in_home: spec.folder.is_home().then_some(true),
                     capabilities: self.capabilities(),
                     trust_tier: None,
                     resumed: None,
@@ -932,7 +949,7 @@ mod tests {
         let session = adapter
             .spawn(AgentSpawnSpec {
                 worker_id,
-                cwd: "/tmp/worktree".to_string(),
+                folder: WorkFolder::worktree("/tmp/worktree".to_string()),
                 model: Some("mock-model".to_string()),
                 resume: None,
                 permission_mode: None,

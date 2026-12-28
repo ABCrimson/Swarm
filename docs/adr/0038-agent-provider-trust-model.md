@@ -161,8 +161,9 @@ Every Codex child runs with `CODEX_HOME` at `<data dir>/codex-home/<worker id>`
 at every spawn, with no `[mcp_servers]` table, no plugins and no `[projects]` trust entries, and a
 `[features]` table that turns off eight features: `apps` (the built-in `codex_apps` connectors),
 `remote_plugin`, `computer_use`, `browser_use`, `browser_use_external`, `browser_use_full_cdp_access`,
-`in_app_browser` and `skill_mcp_dependency_install`. codex-cli 0.168.0-alpha.1, 0.172.0,
-0.174.0-alpha.15, 0.180.0 and 0.181.0-alpha.18 list all eight as `stable`, enabled by default. When the operator is signed in
+`in_app_browser` and `skill_mcp_dependency_install`. For a worker around the home folder a ninth line turns
+`unified_exec_tty` off ([ADR-0015](0015-trust-tiers-closed-vocabulary.md)). codex-cli 0.168.0-alpha.1, 0.172.0,
+0.174.0-alpha.15, 0.180.0 and 0.181.0-alpha.18 list the eight as `stable`, enabled by default. When the operator is signed in
 through a file, the home also holds a copy of the operator's `auth.json` (copied when missing or
 older than the source, kept when newer). Codex keeps its own state
 there, so `thread/resume` finds a worker's threads; `kill_worker` deletes the home once the worker is

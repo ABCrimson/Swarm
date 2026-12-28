@@ -17,6 +17,7 @@ const row: ThreadRow = {
   repoRoot: null,
   worktreePath: null,
   branch: "swarm/tides",
+  inHome: false,
   baseCommit: null,
   provider: "claude_code",
   model: "claude-opus-5-6",

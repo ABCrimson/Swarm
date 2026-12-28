@@ -37,6 +37,7 @@ function threadOf(request: PermissionRequest, provider: string): ThreadRow {
     repoRoot: null,
     worktreePath: PLACE,
     branch: null,
+    inHome: false,
     baseCommit: null,
     provider,
     model: null,

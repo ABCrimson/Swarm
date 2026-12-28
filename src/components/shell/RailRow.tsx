@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { StatusMark } from "#components/thread/StatusMark";
 import { useRecorderFeed } from "#hooks/useRecorderFeed";
 import { escapeForDisplay } from "#lib/display-escape";
@@ -36,6 +36,8 @@ export function ageOf(row: ThreadRow, now: number, heardAt: number | null, unrea
   if (row.unheard) return "Not Read";
   const status = lastHeard(row.status, heardAt);
   const { kind, since } = status;
+  // It ended before what is loaded.
+  if (since === 0) return "";
   // A length would read as work.
   if (kind === "silent" || (heardAt !== null && GOES_ON.has(kind))) return `Since ${clock(since)}`;
   return status.kind === "working" && !status.sinceKnown ? "" : elapsed(now - since);
@@ -56,8 +58,9 @@ export function TitleField({
   /** `typed` is null when nothing is to be changed. `stay`: a key ended it, and the focus goes back to the row. */
   readonly onDone: (typed: string | null, stay: boolean) => void;
 }): React.ReactElement {
-  // A field of one line drops the breaks, and that alone changes no title.
-  const line = title.replaceAll(/[\r\n]+/g, " ");
+  // What the field began with: its thread may get another name while it is open. A field of one
+  // line drops the breaks, and that alone changes no title.
+  const [line] = useState(() => title.replaceAll(/[\r\n]+/g, " "));
   const done = useRef(false);
   const end = (typed: string, stay: boolean): void => {
     // The field leaves when it is done, and a field that leaves is blurred once more.
@@ -142,6 +145,16 @@ function RowNote({
   );
 }
 
+/** Asks for the name of the thread `id` once its row `line` is in view, until the answer is called. */
+function askForName(id: string, line: Element, lastSeq: number): () => void {
+  const named = new AbortController();
+  import("#lib/thread/names").then(
+    ({ lookForName }) => lookForName(id, line, lastSeq, named.signal),
+    (error: unknown) => console.error("RailRow: could not load what names a thread", error),
+  );
+  return () => named.abort();
+}
+
 /**
  * One thread on one line: its mark, its title and its age. A list with room for it says under them what it
  * asks (`asks`), and the rail puts the question itself there (`children`), beside the button and not in it.
@@ -193,6 +206,14 @@ export function RailRow({
   readonly children?: React.ReactNode;
 }): React.ReactElement {
   const { id, status, unheard } = row;
+  const lineRef = useRef<HTMLLIElement>(null);
+  // It began before the loaded log, which would have named it.
+  const isInLog = row.titleFrom === "log";
+  const { lastSeq } = row;
+  useEffect(() => {
+    if (isInLog && lineRef.current !== null) return askForName(id, lineRef.current, lastSeq);
+    return undefined;
+  }, [id, isInLog, lastSeq]);
   const isAway = useLostAt() !== null;
   const family = heardKind(row.family, isAway);
   const own = heardKind(status.kind, isAway);
@@ -202,7 +223,7 @@ export function RailRow({
   const tab = tabbable ? 0 : -1;
   return (
     // The field of a title is no row, and the digits count it as one.
-    <li data-row={id}>
+    <li ref={lineRef} data-row={id}>
       {onRenamed !== undefined ? (
         <TitleField title={row.title} onDone={onRenamed} />
       ) : (

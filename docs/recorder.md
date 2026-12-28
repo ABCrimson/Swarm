@@ -122,6 +122,10 @@ inferred one.
   are.
 - **A hole in the seqs is not missing history.** Only a read that failed is, and the strip shows that stretch
   as "Not Loaded". Drawing it as quiet would claim that nothing happened.
+- **A read that failed is tried again after 1, 2, 4, 8, 16 and 32 seconds,** however many jumps are heard
+  meanwhile, and after that once a minute at most and only when a jump is heard. It is tried at once, and with
+  short pauses again, when the stream attaches anew and by "Read It Again". One read answers for all that is
+  missing, and what it brings goes to its place (`LogFold.mend`). Until then what is loaded stays, with its tear.
 - The live subscription and the event bus's cursor are taken in the same tick: what the cursor covers is
   read from the log, everything after it arrives live.
 - The feed starts with the first visit and follows the log until the app closes, so what is loaded grows with

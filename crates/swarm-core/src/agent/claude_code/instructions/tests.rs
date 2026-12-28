@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::*;
+use crate::agent::WorkFolder;
 use crate::agent::adapter::{AgentAdapter, AgentSpawnSpec, TrustTier};
 use crate::agent::claude_code::{ClaudeCodeAdapter, wire};
 use crate::events::EventSink;
@@ -480,7 +481,7 @@ async fn recorded_initialize(cwd: &Path, tier: &str) -> Value {
     let session = adapter
         .spawn(AgentSpawnSpec {
             worker_id: Uuid::new_v4(),
-            cwd: cwd.display().to_string(),
+            folder: WorkFolder::worktree(cwd.display().to_string()),
             model: Some("sonnet".to_owned()),
             resume: None,
             permission_mode: Some(tier.to_owned()),

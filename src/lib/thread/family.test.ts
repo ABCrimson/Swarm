@@ -20,6 +20,7 @@ const row = (
   children,
   repoRoot: null,
   worktreePath: null,
+  inHome: false,
   branch: null,
   baseCommit: null,
   provider: null,

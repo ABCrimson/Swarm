@@ -551,7 +551,7 @@ Two provider adapters implement one trait pair ([ADR-0013](adr/0013-provider-ada
 reserves `OpenCode`, `Gemini` and `WebviewAnthropic` (the TypeScript chat path) with no adapter.
 `agent_spawn` and `agent_probe` pick the adapter by provider; the commands that act on a live
 session reach its `Arc<dyn AgentSession>` through the
-`AgentSessionRegistry` by worker id. `AgentSpawnSpec` is `workerId, cwd, model, resume, permissionMode`.
+`AgentSessionRegistry` by worker id. `AgentSpawnSpec` is `workerId, cwd, inHome, model, resume, permissionMode`.
 
 | | Claude Code ([ADR-0016](adr/0016-claude-code-control-protocol.md)) | Codex ([ADR-0017](adr/0017-codex-app-server-protocol.md)) |
 | --- | --- | --- |
@@ -572,6 +572,18 @@ session reach its `Arc<dyn AgentSession>` through the
   working directory's `AGENTS.md` and `CLAUDE.md` as a counted system-prompt append,
   [ADR-0038](adr/0038-agent-provider-trust-model.md)), never as a
   file in the worktree; the Codex adapter refuses a session whose applied policy is looser than requested.
+- **In the home folder no agent writes without a question** (`agent/work_folder.rs`), nor in a folder that contains
+  it (a drive root, `/`, `/home`) or that cannot be compared with it. There Write-Enabled is refused for both providers
+  before anything is spawned, and never lowered in silence. Claude Code's Standard asks for every write anyway. Codex's
+  Standard gets the `read-only` sandbox, because `untrusted` with `workspace-write` would trust the home folder as a
+  project and load the `rules/` of your own `~/.codex`, and what the model types into an approved shell is not asked
+  about (`codex/tier.rs` names the sources). On Linux and macOS a command that has to write is then asked about twice:
+  before it runs, and before it runs outside the sandbox. On Windows Codex has no sandbox, because the private
+  `config.toml` names none, so `read-only` stops nothing and the first question is the only one. That is why the
+  `config.toml` of such a worker also turns `unified_exec_tty` off, on every platform: no command gets a terminal that
+  could be typed into after its Allow. The folders are compared as they are on disk, whatever they are called. An adapter
+  takes its folder only as a `WorkFolder`, so every session, a resumed one too, passes the same check. A worktree that
+  Swarm made is not touched by it, nor is a folder below the home folder.
 - **Exactly one `agent_turn_settled` for each message**, with its `requestId`. `send_turn` decides who writes
   it. `Ok` means that the session has written it or will, synthesised ("Process Exited Without A Receipt
   (<cause>)", the cause being the known teardown reason or the stderr tail) if the process ends first, or
@@ -652,7 +664,7 @@ The data directory is Tauri's app data directory for the bundle identifier
 | `sessions.json` | Rust | `{"sessions": [...]}`; saved after every create, delete and membership change. |
 | `swarm-config.json` | Rust | `max_workers`, `agent_concurrency`, `default_repo_root`, `shipCoAuthoredBy`, `thread_facts` (what a person did to each thread: title, pin, settled, snoozed, how far it was read), namespaced `<store>:<key>` entries (a key an older build left here is moved to the secret store at startup and on access). Owner-only on Unix. |
 | `swarm-secrets.json` | Rust | `anthropic_api_key`, written only by a process that found no OS keychain at its start; the next start that has one reads it back into the keychain's `swarm`/`anthropic_api_key` entry (one per OS user, [ADR-0026](adr/0026-rust-owns-config-and-sessions.md)) and deletes it from the file. Owner-only on Unix. |
-| `codex-home/<worker id>/` | Rust | Each Codex worker's private `CODEX_HOME` (Swarm `config.toml` with Codex's built-in apps, remote-plugin, computer-use, browser (four features) and skill MCP-install features off, a copy of `auth.json`, Codex state); kept for `thread/resume` while the worker exists; `kill_worker` deletes it once the worker is gone (`CodexAdapter::remove_worker_home`; a kill that fails with the worker still registered keeps it); the next start deletes the homes of workers that are gone (`CodexAdapter::sweep_homes`) ([ADR-0038](adr/0038-agent-provider-trust-model.md)). |
+| `codex-home/<worker id>/` | Rust | Each Codex worker's private `CODEX_HOME` (Swarm `config.toml` with Codex's built-in apps, remote-plugin, computer-use, browser (four features) and skill MCP-install features off, and the terminals of commands too around the home folder, a copy of `auth.json`, Codex state); kept for `thread/resume` while the worker exists; `kill_worker` deletes it once the worker is gone (`CodexAdapter::remove_worker_home`; a kill that fails with the worker still registered keeps it); the next start deletes the homes of workers that are gone (`CodexAdapter::sweep_homes`) ([ADR-0038](adr/0038-agent-provider-trust-model.md)). |
 | `daemon.lock`, `daemon.lock.json` | Rust | The single-instance lock and who holds it. |
 | `daemon-token` | `swarmd` | The bearer token (`0600`, or a current-user DACL on Windows). |
 | `swarm-settings.json`, `swarm-snapshots.json`, `swarm-templates.json` | webview, through the shell's `store_*` commands (swarm-core `stores`) | Preferences, session snapshots, templates. |

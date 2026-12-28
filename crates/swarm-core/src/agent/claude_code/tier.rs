@@ -9,7 +9,10 @@ use uuid::Uuid;
 #[cfg(doc)]
 use super::ClaudeCodeAdapter;
 #[cfg(doc)]
-use crate::agent::adapter::{AgentAdapter, AgentSpawnSpec};
+use crate::agent::{
+    WorkFolder,
+    adapter::{AgentAdapter, AgentSpawnSpec},
+};
 
 use super::{DISABLE_BACKGROUND_TASKS_ENV, DISABLE_CRON_ENV, MAX_TURNS_PER_TURN};
 use crate::agent::adapter::{CancelGranularity, Capabilities, TrustTier};
@@ -22,15 +25,13 @@ use crate::error::AppError;
 /// [`TrustTier::Standard`]; any string outside the exact
 /// three-token vocabulary is rejected rather than guessed at.
 pub(super) fn parse_trust_tier(raw: Option<&str>) -> Result<TrustTier, AppError> {
-    match raw {
-        None | Some("standard") => Ok(TrustTier::Standard),
-        Some("restricted") => Ok(TrustTier::Restricted),
-        Some("write_enabled") => Ok(TrustTier::WriteEnabled),
-        Some(other) => Err(AppError::PermissionDenied(format!(
-            "Unrecognized Claude Code Trust Tier {other:?}; Refusing To Spawn Rather Than \
-             Guess A Permission Mode (Never bypassPermissions)"
-        ))),
-    }
+    TrustTier::from_token(raw).ok_or_else(|| {
+        AppError::PermissionDenied(format!(
+            "Unrecognized Claude Code Trust Tier {:?}; Refusing To Spawn Rather Than \
+             Guess A Permission Mode (Never bypassPermissions)",
+            raw.unwrap_or_default()
+        ))
+    })
 }
 
 /// The `--permission-mode` value for `tier`. Every tier passes one, the
@@ -62,7 +63,9 @@ pub(super) fn parse_trust_tier(raw: Option<&str>) -> Result<TrustTier, AppError>
 ///   working directory run without asking; other commands are asked of the
 ///   human, and the same deny list as Standard applies. `mv` is asked from
 ///   Claude Code 2.1.340 on (its CHANGELOG); an older accepted CLI (2.1.318
-///   to 2.1.339) can still run it unasked.
+///   to 2.1.339) can still run it unasked. This tier never reaches here for
+///   the home folder or one that contains it: [`WorkFolder::admits`] refuses
+///   it. Standard asks for every write there as it does anywhere.
 pub(super) fn permission_mode_flag(tier: TrustTier) -> &'static str {
     match tier {
         TrustTier::Restricted => "dontAsk",

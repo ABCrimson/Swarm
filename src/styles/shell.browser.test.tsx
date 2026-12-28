@@ -377,6 +377,7 @@ describe("the head of a tile", () => {
     repoRoot: null,
     worktreePath: null,
     branch: "swarm/rewrite-the-old-segments-e6ca609c",
+    inHome: false,
     baseCommit: null,
     provider: "claude_code",
     model: "gateway-opus-56",

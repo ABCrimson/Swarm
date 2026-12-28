@@ -26,11 +26,10 @@ use super::reader::{handle_line, permission_id};
 use super::state::ApprovalKind;
 use super::tier::{NO_CWD_EXE_LOOKUP_ENV, child_env, policy, verify_effective_policy};
 use super::*;
-use crate::agent::AgentSessionRegistry;
-use crate::agent::PROCESS_EXITED_WITHOUT_RECEIPT;
 use crate::agent::adapter::{AgentTurnStatus, CancelGranularity, TrustTier};
 use crate::agent::honesty::{question_faults, turn_faults};
 use crate::agent::scheduler::{AgentTurnRequest, TurnPriority, execute_turn};
+use crate::agent::{AgentSessionRegistry, PROCESS_EXITED_WITHOUT_RECEIPT, WorkFolder};
 use crate::events::{
     AgentBlockPayload, AgentPermissionRequestPayload, AgentSessionExitedPayload,
     AgentTurnDeltaPayload, AgentTurnSettledPayload, Provenance, WriterMsg,
@@ -202,7 +201,7 @@ impl Harness {
     ) -> AgentSpawnSpec {
         AgentSpawnSpec {
             worker_id: self.worker_id,
-            cwd: self.scratch.path().display().to_string(),
+            folder: WorkFolder::worktree(self.scratch.path().display().to_string()),
             model: model.map(str::to_owned),
             resume: resume.map(str::to_owned),
             permission_mode: tier.map(str::to_owned),
@@ -412,7 +411,8 @@ fn trust_tiers_map_to_approval_policy_and_sandbox() {
     ];
     for (token, approval, sandbox) in cases {
         let tier = parse_trust_tier(token).expect("a SWARM tier token");
-        assert_eq!(policy(tier), (approval, sandbox), "{token:?}");
+        let folder = WorkFolder::worktree("/work".to_owned());
+        assert_eq!(policy(tier, &folder), (approval, sandbox), "{token:?}");
     }
 }
 
@@ -915,6 +915,39 @@ async fn resume_opens_the_thread_with_thread_resume() {
     );
 }
 
+/// In the home folder Standard has no writable folder and no terminal, in a new
+/// session and in one that goes on, and Write-Enabled is refused before Codex is
+/// started.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_in_the_home_folder_writes_nothing_unasked() {
+    let old_thread = "019a7c00-0000-7000-8000-000000000777";
+    for (script, resume) in [
+        ("handshake.script", None),
+        ("resume.script", Some(old_thread)),
+    ] {
+        let h = Harness::new(script);
+        let in_home = async |tier| {
+            let spec = h.spec(tier, None, resume);
+            let home = Ok(h.scratch.path().to_path_buf());
+            let folder = WorkFolder::compared(spec.folder.path().to_owned(), home).await;
+            h.adapter.spawn(AgentSpawnSpec { folder, ..spec }).await
+        };
+        let refusal = in_home(Some("write_enabled")).await.err().expect("refused");
+        assert_matches!(refusal, AppError::PermissionDenied(_));
+        assert_eq!(h.record(), [] as [Value; 0], "Codex was never started");
+
+        let session = in_home(None).await.expect("Standard is admitted");
+        session.shutdown().await.expect("shutdown");
+        let params = &h.wire()[2]["params"];
+        assert_eq!(params["sandbox"], "read-only", "{resume:?}");
+        assert_eq!(params["approvalPolicy"], "untrusted", "{resume:?}");
+        assert_eq!(params["approvalsReviewer"], "user", "{resume:?}");
+        let codex_home = h.adapter.homes.as_ref().expect("the harness has homes");
+        let config = config_of(&codex_home.home(h.worker_id));
+        assert!(turns_off(&config, "unified_exec_tty"), "{config}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_rejected_thread_start_fails_the_spawn_with_the_server_message() {
     let h = Harness::new("thread_start_not_initialized.script");
@@ -1104,7 +1137,7 @@ async fn a_spawn_dropped_while_its_child_starts_stops_the_child() {
         h.worker_id,
         "node".to_owned(),
         argv,
-        h.scratch.path().display().to_string(),
+        h.spec(None, None, None).folder,
     ));
 
     // One poll takes the lease and hands the start to the blocking pool.
@@ -1150,7 +1183,7 @@ async fn an_unclaimed_child_dropped_during_runtime_shutdown_is_still_killed() {
         h.worker_id,
         "node".to_owned(),
         argv,
-        h.scratch.path().display().to_string(),
+        h.spec(None, None, None).folder,
     )
     .await
     .expect("the fake starts");
@@ -1552,12 +1585,32 @@ fn child_env_points_codex_home_at_the_private_home() {
     assert_eq!(env[NO_CWD_EXE_LOOKUP_ENV], "1");
 }
 
+/// A folder that is not around the home folder.
+fn apart() -> WorkFolder {
+    WorkFolder::worktree("/work".to_owned())
+}
+
+fn config_of(codex_home: &Path) -> String {
+    std::fs::read_to_string(codex_home.join("config.toml")).expect("read config.toml")
+}
+
+/// Whether the `[features]` table of `config`, its last one, turns `feature` off.
+fn turns_off(config: &str, feature: &str) -> bool {
+    let (_, features) = config.split_once("\n[features]\n").expect("a table");
+    assert!(!features.contains('['), "{config}");
+    features
+        .lines()
+        .any(|line| line == format!("{feature} = false"))
+}
+
 #[test]
 fn a_private_home_holds_only_swarm_config_and_keeps_codex_state_across_spawns() {
     let scratch = Scratch::new();
     let homes = PrivateHomes::new(&scratch.data_dir(), None);
     let worker = Uuid::new_v4();
-    let home = homes.prepare(worker).expect("prepare the private home");
+    let home = homes
+        .prepare(worker, &apart())
+        .expect("prepare the private home");
     assert_eq!(
         home,
         scratch
@@ -1566,7 +1619,7 @@ fn a_private_home_holds_only_swarm_config_and_keeps_codex_state_across_spawns() 
             .join(worker.to_string())
     );
     assert_eq!(entries(&home), ["config.toml"], "no plugins, no auth.json");
-    let config = std::fs::read_to_string(home.join("config.toml")).expect("read config.toml");
+    let config = config_of(&home);
     assert!(
         !config
             .lines()
@@ -1574,10 +1627,6 @@ fn a_private_home_holds_only_swarm_config_and_keeps_codex_state_across_spawns() 
             .any(|line| line.contains("mcp_servers")),
         "the Swarm-written config has no [mcp_servers] table: {config}"
     );
-    let features = config
-        .lines()
-        .position(|line| line.trim() == "[features]")
-        .expect("a [features] table");
     for key in [
         "apps",
         "remote_plugin",
@@ -1588,14 +1637,9 @@ fn a_private_home_holds_only_swarm_config_and_keeps_codex_state_across_spawns() 
         "in_app_browser",
         "skill_mcp_dependency_install",
     ] {
-        assert!(
-            config
-                .lines()
-                .skip(features + 1)
-                .any(|line| line.trim() == format!("{key} = false")),
-            "[features] turns {key} off: {config}"
-        );
+        assert!(turns_off(&config, key), "{key}: {config}");
     }
+    assert!(!turns_off(&config, "unified_exec_tty"), "{config}");
 
     // Codex keeps threads in its home, so a later spawn (thread/resume)
     // must find them; a config.toml edited in between is reset.
@@ -1605,12 +1649,12 @@ fn a_private_home_holds_only_swarm_config_and_keeps_codex_state_across_spawns() 
         "[mcp_servers.github]\ncommand = \"gh\"\n",
     )
     .expect("tamper with config.toml");
-    assert_eq!(homes.prepare(worker).expect("prepare again"), home);
-    assert_eq!(entries(&home), ["config.toml", "sessions"]);
     assert_eq!(
-        std::fs::read_to_string(home.join("config.toml")).expect("read config.toml"),
-        config
+        homes.prepare(worker, &apart()).expect("prepare again"),
+        home
     );
+    assert_eq!(entries(&home), ["config.toml", "sessions"]);
+    assert_eq!(config_of(&home), config);
 }
 
 #[test]
@@ -1624,7 +1668,7 @@ fn the_operator_auth_is_copied_refreshed_when_newer_and_dropped_when_gone() {
     let homes = PrivateHomes::new(&scratch.data_dir(), Some(operator));
     let worker = Uuid::new_v4();
 
-    let home = homes.prepare(worker).expect("prepare");
+    let home = homes.prepare(worker, &apart()).expect("prepare");
     let copy = home.join("auth.json");
     assert_eq!(
         std::fs::read_to_string(&copy).unwrap(),
@@ -1636,7 +1680,7 @@ fn the_operator_auth_is_copied_refreshed_when_newer_and_dropped_when_gone() {
     // copy is kept.
     std::fs::write(&copy, r#"{"placeholder":2}"#).unwrap();
     set_modified(&copy, modified(&source) + Duration::from_mins(1));
-    homes.prepare(worker).expect("prepare");
+    homes.prepare(worker, &apart()).expect("prepare");
     assert_eq!(
         std::fs::read_to_string(&copy).unwrap(),
         r#"{"placeholder":2}"#
@@ -1645,7 +1689,7 @@ fn the_operator_auth_is_copied_refreshed_when_newer_and_dropped_when_gone() {
     // The operator signed in again: the newer source replaces the copy.
     std::fs::write(&source, r#"{"placeholder":3}"#).unwrap();
     set_modified(&source, modified(&copy) + Duration::from_mins(1));
-    homes.prepare(worker).expect("prepare");
+    homes.prepare(worker, &apart()).expect("prepare");
     assert_eq!(
         std::fs::read_to_string(&copy).unwrap(),
         r#"{"placeholder":3}"#
@@ -1653,7 +1697,7 @@ fn the_operator_auth_is_copied_refreshed_when_newer_and_dropped_when_gone() {
 
     // The operator signed out: the worker is signed out too.
     std::fs::remove_file(&source).unwrap();
-    homes.prepare(worker).expect("prepare");
+    homes.prepare(worker, &apart()).expect("prepare");
     assert_eq!(entries(&home), ["config.toml"]);
 }
 
@@ -1666,7 +1710,7 @@ fn removing_a_private_home_deletes_its_auth_copy_and_a_missing_home_is_ok() {
     std::fs::write(operator.join("auth.json"), r#"{"placeholder":1}"#).expect("write the source");
     let homes = PrivateHomes::new(&scratch.data_dir(), Some(operator));
     let worker = Uuid::new_v4();
-    let home = homes.prepare(worker).expect("prepare");
+    let home = homes.prepare(worker, &apart()).expect("prepare");
     std::fs::create_dir_all(home.join("sessions")).expect("create sessions/");
     assert_eq!(entries(&home), ["auth.json", "config.toml", "sessions"]);
 
@@ -6120,7 +6164,7 @@ async fn spawn_refuses_an_empty_or_relative_cwd() {
         missing.display().to_string(),
     ] {
         let spec = AgentSpawnSpec {
-            cwd: cwd.clone(),
+            folder: WorkFolder::worktree(cwd.clone()),
             ..h.spec(None, None, None)
         };
         let error = h.adapter.spawn(spec).await.err().expect("refused");

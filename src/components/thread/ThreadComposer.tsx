@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { PassingButton } from "#components/thread/PassingButton";
 import { QueuedMessages } from "#components/thread/QueuedMessages";
-import { focusTile } from "#hooks/useHandOff";
+import { focusTile, useLeaveToTranscript } from "#hooks/useHandOff";
 import { listAfterLoss } from "#lib/agent-attach";
 import { escapeForDisplay } from "#lib/display-escape";
 import { mayHaveArrived } from "#lib/lost-reply";
@@ -45,6 +45,7 @@ function MessageBox({
   readonly standing: ReadonlySet<string>;
 }): React.ReactElement {
   const { id, status } = thread;
+  const composerRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const reasonId = useId();
   const draft = useCompose((s) => s.drafts.get(`thread:${id}`)) ?? "";
@@ -67,6 +68,8 @@ function MessageBox({
     readonly fault: { readonly words: string; readonly lists: number | null } | null;
   } | null>(null);
   const lists = useAgentSessionStore((s) => s.lists);
+
+  useLeaveToTranscript(composerRef);
 
   const running = runningTurn(status, transcript);
   const busy = running !== null || transcript.pendingTurns > 0;
@@ -169,6 +172,7 @@ function MessageBox({
       )}
       {/* biome-ignore lint/a11y/noStaticElementInteractions: a press beside the text is a press on its box */}
       <div
+        ref={composerRef}
         className="composer"
         data-typed={draft === "" ? undefined : ""}
         onMouseDown={(event) => {
@@ -266,7 +270,7 @@ function Ended({
   );
   const unsent = stacked(...waited, draft);
 
-  // The message box had the focus when the thread ended.
+  // A field of the queue had the focus when the thread ended.
   useLayoutEffect(() => {
     if (document.activeElement === document.body) focusTile(ref.current);
   }, []);

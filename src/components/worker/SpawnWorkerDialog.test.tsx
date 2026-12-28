@@ -549,6 +549,21 @@ describe("SpawnWorkerDialog", () => {
     expect(onSpawned).not.toHaveBeenCalled();
   });
 
+  it("tells that the server refuses Write-Enabled in the home folder, and stays open", async () => {
+    const refusal =
+      "Permission Denied: Write-Enabled Changes Files Without Asking, So It Is Refused In The Home Folder. Choose Another Folder, Or The Standard Or Restricted Tier.";
+    vi.mocked(agentSpawn).mockRejectedValue(new AgentSpawnCommandError(null, refusal));
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    render(<SpawnWorkerDialog onClose={onClose} />);
+    await user.click(await screen.findByRole("radio", { name: "Codex" }));
+    await user.click(screen.getByRole("radio", { name: "Write-Enabled" }));
+    await user.click(screen.getByRole("button", { name: "Spawn Worker" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(refusal);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("radio", { name: "Write-Enabled" })).toBeChecked();
+  });
+
   it("hands over the surviving PTY worker when only the agent session failed to attach", async () => {
     vi.mocked(agentProbe).mockResolvedValue(AVAILABLE);
     vi.mocked(agentSpawn).mockRejectedValue(
