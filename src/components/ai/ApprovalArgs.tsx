@@ -15,7 +15,7 @@ import { escapeForDisplay } from "#lib/display-escape";
 // shared here. The permission row's own hold is `#hooks/useWholeRequest`: Allow
 // waits until the whole request is on this page.
 
-/** Keys in DM Sans, values in JetBrains Mono, one rule per row across both columns. */
+/** Keys in Hanken Grotesk, values in IBM Plex Mono, one rule per row across both columns. */
 const ARGS = "m-0 grid grid-cols-[fit-content(40%)_minmax(0,1fr)] text-[12px] leading-normal";
 
 /** The key's `pr-3` is the column gap: a `gap-x-3` would break the row's rule in two. */

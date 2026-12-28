@@ -267,7 +267,7 @@ function overflowTabStop(el: HTMLElement | null): (() => void) | undefined {
 /**
  * The failure notice: a Title Case heading for the error's `kind`; the lead
  * (the backend's `message`) in body type, escaped, with each
- * backticked run drawn as `<code>` (preflight's JetBrains Mono at the lead's
+ * backticked run drawn as `<code>` (preflight's IBM Plex Mono at the lead's
  * size and colour, no ground or border) and its backticks dropped; when the
  * error carries `output` (git's or a hook's own text, the failed call's error
  * text, or the paths a refusal names), that output as a Git Output code block

@@ -167,7 +167,7 @@ export function useTerminal({ workerId, containerRef }: UseTerminalOptions): voi
     if (!container) return;
 
     const term = new Terminal({
-      fontFamily: "'JetBrains Mono Variable', 'JetBrains Mono', monospace",
+      fontFamily: "'IBM Plex Mono', ui-monospace, monospace",
       fontSize: 13,
       lineHeight: 1.5,
       cursorBlink: cursorBlinks(),

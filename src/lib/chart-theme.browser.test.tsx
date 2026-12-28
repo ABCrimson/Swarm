@@ -1,10 +1,9 @@
 // The metrics charts' mono text in real Chromium and WebKit (vitest.config.ts,
 // project `browser`). CHART_THEME sets `fontFamily: "var(--font-mono)"` inline
-// on the tick text and the tooltip, where neither the `font-mono` utility nor
-// preflight reaches, so the calt-off token reaches them through the
-// `.recharts-wrapper` rule in tokens.css, inherited. This suite renders a real
+// on the tick text and the tooltip, and `font-variant-ligatures: none` reaches
+// them from the root (tokens.css), inherited. This suite renders a real
 // chart in ChartPanel (which installs CHART_THEME) with the app's stylesheets
-// (`#test/browser-styles`) and reads the computed `font-feature-settings` on an
+// (`#test/browser-styles`) and reads the computed `font-variant-ligatures` on an
 // axis tick and on the tooltip, which `defaultIndex` keeps open, and the
 // computed `fill` of every tick label, which Recharts writes inline in the axis
 // stroke and tokens.css overrides. It also reads a series' computed stroke,
@@ -69,19 +68,19 @@ function mount(chart: React.ReactElement = CPU_CHART): HTMLElement {
 }
 
 describe("chart mono text", () => {
-  it("turns calt off on an axis tick and in the tooltip", async () => {
+  it("joins no letters on an axis tick or in the tooltip", async () => {
     const chart = mount();
     await expect
       .poll(() => chart.querySelector(".recharts-cartesian-axis-tick-value"))
       .not.toBeNull();
     const tick = chart.querySelector(".recharts-cartesian-axis-tick-value");
-    expect(tick && getComputedStyle(tick).fontFamily).toContain("JetBrains Mono Variable");
-    expect(tick && getComputedStyle(tick).fontFeatureSettings).toContain('"calt" 0');
+    expect(tick && getComputedStyle(tick).fontFamily).toContain("IBM Plex Mono");
+    expect(tick && getComputedStyle(tick).fontVariantLigatures).toBe("none");
 
     await expect.poll(() => chart.querySelector(".recharts-default-tooltip")).not.toBeNull();
     const tooltip = chart.querySelector(".recharts-default-tooltip");
-    expect(tooltip && getComputedStyle(tooltip).fontFamily).toContain("JetBrains Mono Variable");
-    expect(tooltip && getComputedStyle(tooltip).fontFeatureSettings).toContain('"calt" 0');
+    expect(tooltip && getComputedStyle(tooltip).fontFamily).toContain("IBM Plex Mono");
+    expect(tooltip && getComputedStyle(tooltip).fontVariantLigatures).toBe("none");
   });
 
   it("paints the tick labels in fg-dim, not in the axis line colour", async () => {

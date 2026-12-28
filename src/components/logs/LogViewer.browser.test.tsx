@@ -50,7 +50,7 @@ async function renderRow(message: string): Promise<HTMLElement> {
   root = createRoot(host);
   const mounted = root;
   flushSync(() => mounted.render(<LogViewer />));
-  await document.fonts.load('13px "JetBrains Mono Variable"', "fatalx");
+  await document.fonts.load('13px "IBM Plex Mono"', "fatalx");
   const shown = host.querySelector<HTMLElement>(".log-row__message");
   if (shown === null) throw new Error("The viewer rendered no row");
   return shown;

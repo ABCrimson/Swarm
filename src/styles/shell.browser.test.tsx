@@ -3,10 +3,7 @@
 // then the marks and the controls as the page paints them (#test/contrast).
 
 import "#test/browser-styles";
-import "@fontsource-variable/hanken-grotesk/index.css";
 import "@fontsource-variable/hanken-grotesk/wght-italic.css";
-import "@fontsource/ibm-plex-mono/400.css";
-import "@fontsource/ibm-plex-mono/500.css";
 import "@fontsource/ibm-plex-sans-arabic/arabic-400.css";
 import "@fontsource/ibm-plex-sans-arabic/arabic-500.css";
 import "@fontsource/ibm-plex-sans-hebrew/hebrew-400.css";
@@ -32,7 +29,6 @@ let host: HTMLElement;
 let root: Root;
 
 beforeEach(() => {
-  html.setAttribute("data-theme", "dark");
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -175,8 +171,18 @@ describe("the faces", () => {
     expect(faces.map((face) => face.status)).toContain("loaded");
   });
 
-  it("asks Hanken Grotesk for no optical size, also outside the frame", () => {
-    expect(getComputedStyle(html).fontVariationSettings).toBe("normal");
+  // Hanken Grotesk draws an arrow for the two signs `->`.
+  it("join no signs in the frame, in words or in code", () => {
+    draw(
+      <div data-frame="threads">
+        <p>
+          a -&gt; b <code>a -&gt; b</code>
+        </p>
+      </div>,
+    );
+    for (const el of host.querySelectorAll("p, code")) {
+      expect(getComputedStyle(el).fontVariantLigatures).toBe("none");
+    }
   });
 });
 

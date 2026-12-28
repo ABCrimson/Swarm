@@ -11,20 +11,20 @@ export interface PaintToken {
 
 /**
  * A marked escape: amber text in the mono face and a 1 px dotted amber
- * underline 3 px below, kept on one line. `font-mono` sets the family and the
- * mono feature settings on every surface, so in chat prose and thinking text
- * the spelling `\u202E` never reads as `\u2O2E` in DM Sans; where the text is
- * already mono it changes nothing. The size is inherited. It adds no padding,
+ * underline 3 px below, kept on one line. `font-mono` sets the family on every
+ * surface, so in chat prose and thinking text the spelling `\u202E` never reads
+ * as `\u2O2E` in Hanken Grotesk; where the text is already mono it changes
+ * nothing. The size is inherited. It adds no padding,
  * margin or border, so a run takes exactly the cells of its spelling and the
  * columns after it stay aligned.
  *
- * `leading-0` keeps the mark from growing its line. JetBrains Mono's ascent
- * and descent are 1.02 and 0.3 em, DM Sans's 0.992 and 0.31, so at an equal
- * line height the run's inline box reaches 0.019 em above the prose's.
- * Chromium 161 and Playwright's WebKit 2416 round each face's ascent and
- * descent to whole pixels, which hides that at the chat's sizes; WebKit 2417
- * keeps the fractions, and there an inherited line height makes a 12 px line
- * at leading 1.5 measure 18.21875 px instead of 18. At zero the box has no
+ * `leading-0` keeps the mark from growing its line. IBM Plex Mono's ascent
+ * and descent are 1.025 and 0.275 em, Hanken Grotesk's 1 and 0.303, so at an
+ * equal line height the run's inline box reaches 0.027 em above the prose's.
+ * Chromium 161 rounds each face's ascent and descent to whole pixels, which
+ * hides that at the chat's sizes; Playwright's WebKit 27.2 keeps the fractions,
+ * and there an inherited line height makes a 12 px line at leading 1.5 measure
+ * 18.3125 px instead of 18. At zero the box has no
  * height and lies inside the line's own strut, so the surrounding text alone
  * sets the line's height and baseline in every engine, also when the run is
  * alone on its line; the glyphs and the underline hang from that baseline as

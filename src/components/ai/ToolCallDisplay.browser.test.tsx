@@ -145,7 +145,7 @@ async function inkOf(pre: HTMLElement): Promise<Ink> {
   return { at, row, width: image.width };
 }
 
-/** The 12 px JetBrains Mono advance, 0.6 em, rounded down to whole pixels. */
+/** The 12 px IBM Plex Mono advance, 0.6 em, rounded down to whole pixels. */
 const CELL = 7;
 
 /**

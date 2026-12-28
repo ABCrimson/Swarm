@@ -43,7 +43,7 @@ async function renderFile(
   );
   const pane = host;
   await expect.poll(() => pane.querySelector("section")).not.toBeNull();
-  await document.fonts.load('16px "JetBrains Mono Variable"', "0123456789");
+  await document.fonts.load('16px "IBM Plex Mono"', "0123456789");
   const section = pane.querySelector("section");
   const [gutter, code] = pane.querySelectorAll("pre");
   if (section === null || gutter === undefined || code === undefined) {

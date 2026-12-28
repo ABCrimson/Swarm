@@ -2,11 +2,10 @@
 // project `browser`). `#test/browser-styles` imports what src/main.tsx
 // imports, in the same order, and the browser project compiles it with the
 // Tailwind Vite plugin, so a suite that imports it first sees the tokens,
-// the utilities and the bundled variable fonts as the app does. This suite
-// proves that once per engine: a `bg-surface-1` element computes the colour
-// the `--color-surface-1` token holds, a `font-mono` element computes the
-// JetBrains Mono family, whose face loads, and a `font-sans` element draws DM
-// Sans at the optical size tokens.css sets.
+// the utilities and the bundled faces of the first screen as the app does. This
+// suite proves that once per engine: a `bg-surface-1` element computes the
+// colour the `--color-surface-1` token holds, and a `font-mono` element
+// computes the IBM Plex Mono family, whose face loads.
 
 import "#test/browser-styles";
 import { afterEach, describe, expect, it } from "vitest";
@@ -46,25 +45,13 @@ describe("browser styles", () => {
     expect(getComputedStyle(probe).backgroundColor).toBe(expected);
   });
 
-  it("computes the mono font utility to JetBrains Mono and loads its face", async () => {
+  it("computes the mono font utility to IBM Plex Mono and loads its face", async () => {
     const probe = mount("font-mono");
     // Chromium serializes the family name quoted, WebKit bare.
     const family = getComputedStyle(probe).fontFamily;
-    expect(family.split(",")[0]?.trim().replaceAll('"', "")).toBe("JetBrains Mono Variable");
+    expect(family.split(",")[0]?.trim().replaceAll('"', "")).toBe("IBM Plex Mono");
 
-    const faces = await document.fonts.load('16px "JetBrains Mono Variable"', "Probe");
+    const faces = await document.fonts.load('16px "IBM Plex Mono"', "Probe");
     expect(faces.length).toBeGreaterThan(0);
-  });
-
-  it("draws DM Sans at optical size 14 whatever the font size", async () => {
-    await document.fonts.load('1000px "DM Sans Variable"', "0");
-    const probe = mount("inline-block font-sans");
-    probe.style.fontSize = "1000px";
-    probe.textContent = "0";
-    // The zero advances 684 px at opsz 14, 656 at 9 (the weight-only files)
-    // and 669 at 40, which automatic optical sizing picks here. At 1000 px
-    // each of these is a whole pixel: Chromium on Linux rounds every advance
-    // to one, which would hide the difference from a smaller size's fraction.
-    expect(probe.getBoundingClientRect().width).toBeCloseTo(684, 0);
   });
 });

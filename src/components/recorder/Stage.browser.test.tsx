@@ -1,5 +1,7 @@
-// The words on the strip that depend on how much of it is in view.
+// The words on the strip that depend on how much of it is in view, and the
+// faces its canvas writes them in.
 
+import "#test/browser-styles";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Stage, useRuler } from "#components/recorder/Stage";
@@ -104,4 +106,11 @@ describe("the grip's value", () => {
     show(fold.snapshot(END, { earlier }));
     expect(value()).toMatch(words);
   });
+});
+
+it("writes on the canvas in the faces of the app", async () => {
+  show(foldLog([typed(1, END - HOUR), typed(2, END)]));
+  await document.fonts.ready;
+  const font = () => document.querySelector("canvas")?.getContext("2d")?.font ?? "";
+  await expect.poll(font).toMatch(/Hanken Grotesk Variable|IBM Plex Mono/);
 });

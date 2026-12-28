@@ -26,7 +26,6 @@ strictPeerDependencies: true
 minimumReleaseAgeExcludePrune: true
 minimumReleaseAgeExclude:
   - "@fontsource-variable/hanken-grotesk@6.0.1"
-  - "@fontsource-variable/jetbrains-mono@6.0.1"
   - "@fontsource/ibm-plex-mono@6.0.1"
   - "@playwright/test@1.67.0-alpha-2026-12-28"
   - "@radix-ui/react-accessible-icon@1.2.7"

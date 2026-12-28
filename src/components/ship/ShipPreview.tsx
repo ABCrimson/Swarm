@@ -59,7 +59,7 @@ const FILE_LIST_CLASS =
 const TEXTAREA_CLASS =
   "scroll-area h-auto min-h-[140px] resize-y px-3 py-2.5 font-mono text-[0.75rem] leading-normal";
 
-/** The summary field is prose, so it sets DM Sans; the commit message keeps mono (git wraps it at column width). */
+/** The summary field is prose, so it sets Hanken Grotesk; the commit message keeps mono (git wraps it at column width). */
 const PROSE_TEXTAREA_CLASS =
   "scroll-area h-auto min-h-[140px] resize-y px-3 py-2.5 font-body text-(length:--text-md) leading-normal";
 

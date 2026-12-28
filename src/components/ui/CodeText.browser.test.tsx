@@ -88,7 +88,7 @@ describe("CodeText in a real engine", () => {
   });
 
   it("takes exactly the cells of its spelling: no padding, margin or border", async () => {
-    await document.fonts.load('16px "JetBrains Mono Variable"', "u202E");
+    await document.fonts.load('16px "IBM Plex Mono"', "u202E");
     const container = render(
       <pre className="font-mono text-md">
         <CodeText text={spellInvisibleInCode(RLO)} />

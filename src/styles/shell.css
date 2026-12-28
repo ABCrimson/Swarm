@@ -24,6 +24,8 @@
     background: var(--color-void);
     color: var(--color-fg-bright);
     font: 400 14px / 23px var(--font-sans);
+    /* `font` sets both back: the root's `none` keeps `->` two signs (tokens.css). */
+    font-variant-ligatures: none;
     font-variant-numeric: tabular-nums;
     /* Arabic and Hebrew stop at weight 500, and the mono face has no italic: neither is faked. */
     font-synthesis: none;
@@ -36,7 +38,6 @@
 
     :where(code, pre, samp) {
       font-size: 12px;
-      font-variant-ligatures: none;
     }
 
     :where(kbd) {

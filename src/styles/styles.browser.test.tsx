@@ -18,9 +18,6 @@ import { page, userEvent } from "vitest/browser";
 import { Button } from "#components/ui/Button";
 import { Pill, type PillTone } from "#components/ui/Pill";
 
-/** The calt-off value the `--font-mono--font-feature-settings` token holds, as both engines serialize it. */
-const CALT_OFF = '"calt" 0';
-
 let host: HTMLElement | undefined;
 let root: Root | undefined;
 
@@ -74,41 +71,29 @@ function probe(tag: string, className = ""): HTMLElement {
   return el;
 }
 
-describe("mono ligatures (calt off)", () => {
-  it("turns calt off on a font-mono element", () => {
-    expect(getComputedStyle(probe("div", "font-mono")).fontFeatureSettings).toContain(CALT_OFF);
+describe("the faces of the first screen", () => {
+  it.for([
+    ["Hanken Grotesk Variable", "font-sans"],
+    ["Hanken Grotesk Variable", "font-display"],
+    ["IBM Plex Mono", "font-mono"],
+  ] as const)("%s is what .%s asks for, and it loads", async ([family, utility]) => {
+    render(<p className={utility}>Threads -&gt; 0 != 1</p>);
+    const p = document.querySelector(`p.${utility}`);
+    if (p === null) throw new Error("Not drawn");
+    expect(getComputedStyle(p).fontFamily).toContain(family);
+    expect(getComputedStyle(p).fontVariantLigatures).toBe("none");
+    const faces = await document.fonts.load(`500 13px "${family}"`, "Threads");
+    expect(faces.map(({ status }) => status)).toContain("loaded");
   });
 
-  it("turns calt off on a bare pre through preflight", () => {
-    expect(getComputedStyle(probe("pre")).fontFeatureSettings).toContain(CALT_OFF);
-  });
-
-  it("turns calt off on a log row", () => {
-    expect(getComputedStyle(probe("div", "log-row")).fontFeatureSettings).toContain(CALT_OFF);
-  });
-
-  it("turns calt off on the graph's mono labels", () => {
-    expect(getComputedStyle(probe("span", "provenance-edge__count")).fontFeatureSettings).toContain(
-      CALT_OFF,
-    );
-    expect(
-      getComputedStyle(probe("div", "graph-context-menu__title")).fontFeatureSettings,
-    ).toContain(CALT_OFF);
-  });
-
-  it("turns calt off on the log filter's level buttons", () => {
-    expect(getComputedStyle(probe("button", "log-filter__level")).fontFeatureSettings).toContain(
-      CALT_OFF,
-    );
-  });
-
-  it("leaves the sans body text alone", () => {
-    expect(getComputedStyle(probe("p")).fontFeatureSettings).toBe("normal");
+  it("leaves no face of the old look behind", () => {
+    const families = new Set([...document.fonts].map(({ family }) => family.replaceAll('"', "")));
+    expect([...families].filter((name) => /DM Sans|Syne|JetBrains/.test(name))).toEqual([]);
   });
 });
 
 describe("button face", () => {
-  it("draws every Button variant and size in DM Sans inside a mono or display container", () => {
+  it("draws every Button variant and size in the face of the controls inside a mono or display container", () => {
     const variants = ["primary", "secondary", "ghost", "danger"] as const;
     const sizes = ["sm", "md"] as const;
     const target = render(
@@ -126,7 +111,7 @@ describe("button face", () => {
     );
     const buttons = target.querySelectorAll(".swarm-btn");
     expect(buttons).toHaveLength(16);
-    for (const button of buttons) expect(firstFamily(button)).toBe("DM Sans Variable");
+    for (const button of buttons) expect(firstFamily(button)).toBe("Hanken Grotesk Variable");
   });
 });
 

@@ -43,10 +43,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "1.25.0",
     "@crimson_dev/use-resize-observer": "1.0.1",
-    "@fontsource-variable/dm-sans": "6.0.0",
     "@fontsource-variable/hanken-grotesk": "6.0.1",
-    "@fontsource-variable/jetbrains-mono": "6.0.1",
-    "@fontsource-variable/syne": "6.0.0",
     "@fontsource/ibm-plex-mono": "6.0.1",
     "@fontsource/ibm-plex-sans-arabic": "6.0.0",
     "@fontsource/ibm-plex-sans-hebrew": "6.0.0",

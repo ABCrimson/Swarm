@@ -10,21 +10,23 @@
  * (`bg-fg-bright/6`), `color-mix()`, or relative color syntax
  * (`oklch(from var(--color-strip) l c h / 0.88)`).
  *
- * Variable fonts come from @fontsource-variable packages imported in
- * src/main.tsx, bundled locally so the CSP can stay `'self'`.
+ * The faces come from the Fontsource packages: src/main.tsx imports those of
+ * the first screen, ThreadShell.tsx the rest. They are bundled, so the CSP can
+ * stay `'self'`.
  */
 
 @theme {
   /* ── Typography ──────────────────────────────── */
-  --font-sans: "DM Sans Variable", system-ui, sans-serif;
-  /* DM Sans's default optical size, as Google Fonts serves it. The files default to 9, the caption cut, whose wider text wraps the Workers header at 390px; without this line the browser picks a size per font size. Preflight sets it on the root and it inherits; the other faces have no `opsz` axis. */
-  --font-sans--font-variation-settings: "opsz" 14;
-  /* The body face by role: the `font-body` utility, and `var(--font-body)` where a rule or an inline style needs it. */
+  /* A person's words and the controls; Arabic and Hebrew have faces of their own (ThreadShell.tsx). */
+  --font-sans:
+    "Hanken Grotesk Variable", "IBM Plex Sans Arabic", "IBM Plex Sans Hebrew", ui-sans-serif,
+    system-ui, sans-serif;
+  /* The same face by role: the `font-body` and `font-display` utilities, and `var(--font-body)` where a rule or an inline style needs it. */
   --font-body: var(--font-sans);
-  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
-  /* JetBrains Mono's code ligatures live in `calt`: off, so `->`, `!=` and `<=` show the characters the text holds, never a glyph that reads as `→`, `≠` or `≤`. Tailwind applies it with `font-mono` and to preflight's code, kbd, samp and pre. It inherits, so a non-mono child of a mono element carries it too. */
-  --font-mono--font-feature-settings: "calt" 0;
-  --font-display: "Syne Variable", sans-serif;
+  --font-display: var(--font-sans);
+  /* Paths, commands, code, keys and counts. */
+  --font-mono:
+    "IBM Plex Mono", "IBM Plex Sans Arabic", "IBM Plex Sans Hebrew", ui-monospace, monospace;
 
   /* ── Type scale: size + line height per step ───── */
   --text-2xs: var(--text-xs); /* another name of the smallest step */
@@ -230,11 +232,6 @@
     min-width: 1rem;
   }
 
-  /* The metrics charts set `fontFamily: "var(--font-mono)"` inline (chart-theme.ts), where neither `font-mono` nor preflight reaches, so their wrapper carries the mono feature settings and the tick and tooltip text inherit them. */
-  .recharts-wrapper {
-    font-feature-settings: var(--font-mono--font-feature-settings);
-  }
-
   /* Recharts 3 paints an axis tick label in the axis stroke (CartesianAxis gives the tick `fill: stroke`, and Text writes it into the inline style over the theme's typography colour), 1.21:1 on the chart ground, and its theme has no tick colour apart from the axis line's. Only `!important` outranks an inline style. */
   .recharts-cartesian-axis-tick-value {
     /* biome-ignore lint/complexity/noImportantStyles: Recharts sets the tick's fill inline (see above) */
@@ -253,18 +250,6 @@
 @utility glass-panel {
   background: oklch(from var(--color-surface-1) l c h / 0.7);
   backdrop-filter: blur(12px) saturate(1.5);
-}
-
-/* The shell's own faces, while it is on screen. */
-:root[data-theme] {
-  --font-sans:
-    "Hanken Grotesk Variable", "IBM Plex Sans Arabic", "IBM Plex Sans Hebrew", ui-sans-serif,
-    system-ui, sans-serif;
-  /* DM Sans has an optical size to set; Hanken Grotesk has none. */
-  --font-sans--font-variation-settings: normal;
-  --font-display: var(--font-sans);
-  --font-mono:
-    "IBM Plex Mono", "IBM Plex Sans Arabic", "IBM Plex Sans Hebrew", ui-monospace, monospace;
 }
 
 /* By day. The threads' frame alone sets the attribute (ShellColors.tsx). */

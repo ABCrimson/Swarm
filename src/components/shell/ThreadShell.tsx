@@ -1,7 +1,4 @@
-import "@fontsource-variable/hanken-grotesk/index.css";
 import "@fontsource-variable/hanken-grotesk/wght-italic.css";
-import "@fontsource/ibm-plex-mono/400.css";
-import "@fontsource/ibm-plex-mono/500.css";
 import "@fontsource/ibm-plex-sans-arabic/arabic-400.css";
 import "@fontsource/ibm-plex-sans-arabic/arabic-500.css";
 import "@fontsource/ibm-plex-sans-hebrew/hebrew-400.css";

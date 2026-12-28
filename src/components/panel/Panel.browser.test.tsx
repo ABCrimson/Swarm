@@ -3,8 +3,6 @@
 // focus goes into it where it covers the thread, and back where it came from.
 
 import "#test/browser-styles";
-import "@fontsource-variable/hanken-grotesk/index.css";
-import "@fontsource/ibm-plex-mono/400.css";
 import "#styles/shell.css";
 import "#styles/rail.css";
 import "#styles/spine.css";

@@ -143,8 +143,8 @@ export function Stage({
           left,
           torn,
           ink,
-          sans: '"DM Sans Variable", system-ui, sans-serif',
-          mono: '"JetBrains Mono Variable", ui-monospace, monospace',
+          sans: '"Hanken Grotesk Variable", "IBM Plex Sans Arabic", "IBM Plex Sans Hebrew", ui-sans-serif, system-ui, sans-serif',
+          mono: '"IBM Plex Mono", "IBM Plex Sans Arabic", "IBM Plex Sans Hebrew", ui-monospace, monospace',
         };
 
   useLayoutEffect(() => {

@@ -89,7 +89,7 @@ const LONG_LINE = 1000;
  * measured. So a `<pre>` with a longer line is not measured:
  * `contain-inline-size` drops its content from its width, and the viewport's
  * width stands in, which every cap is under. 1,000 characters of 12 px
- * JetBrains Mono are over 6,500 px in both engines, so a card with such a line
+ * IBM Plex Mono are 7,200 px in both engines, so a card with such a line
  * reaches its cap either way, unless the line is mostly combining marks.
  */
 const LONG_LINE_BOX = "contain-inline-size [contain-intrinsic-inline-size:100vw]";

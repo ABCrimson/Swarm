@@ -1,10 +1,6 @@
-import "@fontsource-variable/jetbrains-mono/index.css";
-import "@fontsource-variable/syne/index.css";
-// DM Sans with its optical-size axis, which tokens.css sets: the package's
-// weight-only stylesheets (`index.css`, `wght-italic.css`) are cut at the
-// caption size, `opsz` 9.
-import "@fontsource-variable/dm-sans/opsz.css";
-import "@fontsource-variable/dm-sans/opsz-italic.css";
+import "@fontsource-variable/hanken-grotesk/index.css";
+import "@fontsource/ibm-plex-mono/400.css";
+import "@fontsource/ibm-plex-mono/500.css";
 // modern-cmdk base styles (dialog reveal animations via @property) —
 // must load before our OKLCH theming overrides in global.css.
 import "modern-cmdk/styles.css";
@@ -35,8 +31,8 @@ function SettingsGate({ children }: { readonly children: ReactNode }): ReactNode
 /** Full-screen loading indicator shown while persisted settings load. */
 function AppLoader(): React.ReactElement {
   return (
-    <div className="flex h-screen w-screen items-center justify-center bg-void font-mono text-[14px] text-plasma">
-      Initializing Swarm…
+    <div className="flex h-screen w-screen items-center justify-center bg-void font-sans text-md text-fg-muted">
+      Opening Swarm
     </div>
   );
 }
