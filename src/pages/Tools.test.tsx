@@ -17,6 +17,19 @@ async function createTool(user: ReturnType<typeof userEvent.setup>, name: string
 }
 
 describe("Tools page focus management", () => {
+  it("says whose tools these are, and has no way to a second draft while one is written", async () => {
+    const user = userEvent.setup();
+    render(<Tools />);
+    expect(
+      screen.getByText(
+        "What The Built-In Claude Chat May Call. Claude Code And Codex Bring Their Own",
+      ),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "New Tool" }));
+    expect(screen.getByRole("form", { name: "New Tool" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "New Tool" })).not.toBeInTheDocument();
+  });
+
   it("focuses the name field when New Tool opens the builder", async () => {
     const user = userEvent.setup();
     render(<Tools />);
@@ -54,7 +67,7 @@ describe("Tools page focus management", () => {
     const user = userEvent.setup();
     render(<Tools />);
 
-    await user.click(screen.getByRole("button", { name: `Delete ${name}` }));
+    await user.click(screen.getByRole("button", { name: String.raw`Delete my\u202Etool` }));
 
     await vi.waitFor(() =>
       expect(success).toHaveBeenCalledWith(

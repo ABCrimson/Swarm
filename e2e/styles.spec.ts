@@ -81,31 +81,24 @@ test.describe("Stylesheet cascade", () => {
     expect(withActions?.y).toBe(plain?.y);
   });
 
-  test("tools are rule-divided grid rows, and a 64-character name stays in its column", async ({
-    app,
-    page,
-  }) => {
-    // ToolList rows carry no glass card (no blur, no fill), are divided by
-    // a rule (`divide-y`: a bottom border on every row but the last) and
-    // keep the name in a fixed 200px first column.
-    await app.goTo("Tools");
-    const rows = app.main.getByRole("article");
-    await expect(rows.first()).toHaveCSS("display", "grid");
-    await expect(rows.first()).toHaveCSS("backdrop-filter", "none");
-    await expect(rows.first()).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-    await expect(rows.first()).toHaveCSS("border-bottom-width", "1px");
-    await expect(rows.first()).toHaveCSS("grid-template-columns", /^200px /);
-
-    // A custom name may run to 64 characters with no natural break point.
+  test("a 64-character name stays inside its line at 390 and at 1440", async ({ app, page }) => {
+    // A name has no break of its own: the signature breaks anywhere, and nothing runs out of the page.
     const name = `fetch_repository_documentation_index_${"x".repeat(27)}`;
     expect(name).toHaveLength(64);
+    await app.goTo("Tools");
     await app.main.getByRole("button", { name: "New Tool" }).click();
     await page.getByLabel("Tool Name").fill(name);
     await page.getByLabel("Description").fill("Fetches The Documentation Index");
     await page.getByRole("button", { name: "Save Tool" }).click();
-    const heading = app.main.getByRole("heading", { level: 3, name });
-    await expect(heading).toBeVisible();
-    await expect.poll(() => heading.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const signature = page.getByRole("heading", { level: 3, name: `${name}()` });
+    const body = app.main.locator(".page-body").filter({ has: signature });
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(signature).toBeVisible();
+      for (const box of [signature, body]) {
+        await expect.poll(() => box.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      }
+    }
   });
 
   test.describe("with a log entry present", () => {

@@ -421,14 +421,6 @@ predicate known_raw_oklch($color) {
       $color <: r"(?s)0\.88_0\.03_220\).*"
     },
     and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]tools[/\x5C]ToolBuilder\.tsx",
-      $color <: r"(?s)0\.09_0\.02_220/0\.5\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]tools[/\x5C]ToolBuilder\.tsx",
-      $color <: r"(?s)0\.55_0\.14_10\).*"
-    },
-    and {
       $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]worker[/\x5C]ProviderBadge\.tsx",
       $color <: r"(?s)0\.16_0\.06_290/0\.5\).*"
     },

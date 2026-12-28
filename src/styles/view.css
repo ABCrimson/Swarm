@@ -264,7 +264,7 @@
       > p {
         flex: 1 0 100%;
         order: 1;
-        margin-inline-start: calc(var(--axis) - 28px);
+        margin-inline-start: 0;
       }
     }
 
@@ -272,6 +272,10 @@
     .view .page-head {
       padding-block-end: 14px;
       padding-inline-start: 28px;
+
+      > p {
+        margin-inline-start: calc(var(--axis) - 28px);
+      }
     }
 
     /* A low or a narrow window gives that room away, as over a thread. */

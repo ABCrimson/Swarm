@@ -1,15 +1,19 @@
+import { useAtomValue } from "jotai";
 import { useId, useRef, useState } from "react";
 import { HighlightedJson } from "#components/ai/HighlightedJson";
 import { Button } from "#components/ui/Button";
 import { Input } from "#components/ui/Input";
 import {
   type CustomToolDef,
+  type CustomToolIssues,
   customToolIssues,
   customToolToAnthropic,
   hasNoIssues,
   PARAM_TYPES,
   type ToolParam,
 } from "#lib/custom-tools";
+import { escapeForDisplay } from "#lib/display-escape";
+import { oneColumnAtom } from "#store/ui";
 
 /** Props for the tool builder form. */
 interface ToolBuilderProps {
@@ -27,24 +31,26 @@ interface ToolBuilderProps {
   readonly onCancel: () => void;
 }
 
-const LABEL_TEXT = "block font-body text-[length:var(--text-sm)] font-semibold text-fg-muted";
-const LABEL = `mb-1 ${LABEL_TEXT}`;
-const ERROR_TEXT = "mt-1 block font-body text-[length:var(--text-xs)] text-rose";
-/** Not a token: a rose between `--color-rose` and the border ramp. */
-const INVALID_BORDER = "border-[oklch(0.55_0.14_10)]";
-const TEXTAREA = "h-auto resize-y px-3 py-2 field-sizing-content";
-const PANEL =
-  "rounded-lg border border-border bg-[oklch(0.09_0.02_220/0.5)] [backdrop-filter:blur(12px)_saturate(1.5)]";
+/** What keeps a tool from being saved, in one line beside the button that was pressed. */
+function whatIsMissing(name: string, issues: CustomToolIssues): string {
+  const wrong = issues.params.size;
+  return [
+    name === "" ? "The Tool Needs A Name" : issues.name && "The Name Cannot Be Used",
+    wrong > 0 && `${wrong} ${wrong === 1 ? "Parameter Needs" : "Parameters Need"} Another Name`,
+  ]
+    .filter(Boolean)
+    .join(". ");
+}
 
 /**
  * Form for creating or editing a custom tool definition: name,
  * description, a parameter builder (name, JSON type, description per
- * row), the execution script, and a live preview of the exact Anthropic
- * tool JSON `customToolToAnthropic` will send.
+ * row) and the execution script, beside the live JSON that
+ * `customToolToAnthropic` will send.
  *
- * Save stays disabled while the name or any named parameter would be
- * rejected by the API or shadowed by another tool; each problem is shown
- * inline next to its field (`aria-invalid` + `aria-describedby`).
+ * A name that the API would reject or another tool shadows is said in a
+ * sentence under its field (`aria-invalid` + `aria-describedby`). Saving with
+ * one saves nothing: it says what is missing and goes to the first such field.
  */
 export function ToolBuilder({
   initialTool,
@@ -57,6 +63,7 @@ export function ToolBuilder({
   const [params, setParams] = useState<readonly ToolParam[]>(initialTool?.params ?? []);
   const [script, setScript] = useState(initialTool?.script ?? "// Tool execution script\n");
   const idPrefix = useId();
+  const formRef = useRef<HTMLFormElement>(null);
   const paramsRef = useRef<HTMLDivElement>(null);
   const addRef = useRef<HTMLButtonElement>(null);
 
@@ -68,7 +75,9 @@ export function ToolBuilder({
     script,
   };
   const issues = customToolIssues(draft, takenNames);
-  const canSave = hasNoIssues(issues);
+  /** Whether it was saved while something was missing: only then is an empty name wrong. */
+  const [refused, setRefused] = useState(false);
+  const nameProblem = name !== "" || refused ? issues.name : undefined;
 
   const updateParam = (id: string, patch: Partial<Omit<ToolParam, "id">>) => {
     setParams((prev) => prev.map((param) => (param.id === id ? { ...param, ...patch } : param)));
@@ -81,57 +90,66 @@ export function ToolBuilder({
     setParams((prev) => prev.filter((param) => param.id !== id));
   };
 
-  const save = () => {
-    if (!canSave) return;
-    onSave({ ...draft, id: initialTool?.id ?? crypto.randomUUID() });
+  const save = (event: React.SubmitEvent): void => {
+    event.preventDefault();
+    if (hasNoIssues(issues)) {
+      onSave({ ...draft, id: initialTool?.id ?? crypto.randomUUID() });
+      return;
+    }
+    setRefused(true);
+    // An empty name is marked only by this render, so the field is found by what is wrong, not by its mark.
+    const wrongParam = params.findIndex(({ id }) => issues.params.has(id));
+    const fields = formRef.current?.querySelectorAll<HTMLElement>("input[data-names]");
+    fields?.[issues.name === undefined ? wrongParam + 1 : 0]?.focus();
   };
 
   const nameErrorId = `${idPrefix}-name-error`;
 
   return (
-    <div className="grid h-full grid-cols-[1fr_1fr] gap-4 overflow-hidden">
+    <div className="tool-builder">
       <form
-        action={save}
-        aria-label={initialTool ? `Edit ${initialTool.name}` : "New Tool"}
-        className={`${PANEL} flex flex-col gap-4 overflow-auto p-4`}
+        ref={formRef}
+        onSubmit={save}
+        aria-labelledby={`${idPrefix}-title`}
+        className="tool-form"
       >
+        <h2 id={`${idPrefix}-title`}>
+          {initialTool ? `Edit ${escapeForDisplay(initialTool.name)}` : "New Tool"}
+        </h2>
         <div>
-          <label htmlFor={`${idPrefix}-name`} className={LABEL}>
-            Tool Name
-          </label>
+          <label htmlFor={`${idPrefix}-name`}>Tool Name</label>
           <Input
             id={`${idPrefix}-name`}
+            data-names="tool"
             placeholder="E.g. search_docs"
+            autoComplete="off"
+            spellCheck={false}
             value={name}
             onChange={(e) => setName(e.target.value)}
-            aria-invalid={name !== "" && issues.name !== undefined}
-            aria-describedby={name !== "" && issues.name ? nameErrorId : undefined}
-            className={name !== "" && issues.name ? INVALID_BORDER : undefined}
+            aria-invalid={nameProblem !== undefined}
+            aria-describedby={nameProblem === undefined ? undefined : nameErrorId}
           />
-          {name !== "" && issues.name && (
-            <span id={nameErrorId} className={ERROR_TEXT}>
-              {issues.name}
-            </span>
+          {nameProblem !== undefined && (
+            <p id={nameErrorId} className="tool-problem">
+              {nameProblem}
+            </p>
           )}
         </div>
 
         <div>
-          <label htmlFor={`${idPrefix}-desc`} className={LABEL}>
-            Description
-          </label>
+          <label htmlFor={`${idPrefix}-desc`}>Description</label>
           <textarea
             id={`${idPrefix}-desc`}
             placeholder="What Does This Tool Do?"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            className={`swarm-input ${TEXTAREA}`}
-            rows={3}
+            className="swarm-input"
           />
         </div>
 
         <fieldset aria-labelledby={`${idPrefix}-params`} className="m-0 min-w-0 border-none p-0">
-          <div className="mb-2 flex items-center justify-between">
-            <span id={`${idPrefix}-params`} className={LABEL_TEXT}>
+          <div className="tool-params-head">
+            <span id={`${idPrefix}-params`} className="tool-label">
               Parameters
             </span>
             <Button
@@ -149,72 +167,60 @@ export function ToolBuilder({
             </Button>
           </div>
 
-          <div ref={paramsRef} className="flex flex-col gap-2">
+          <div ref={paramsRef} className="tool-params">
             {params.map((param, index) => {
               const error = issues.params.get(param.id);
               const errorId = `${idPrefix}-param-${param.id}-error`;
-              const rowLabel = param.name || `Parameter ${index + 1}`;
+              const rowLabel = escapeForDisplay(param.name) || `Parameter ${index + 1}`;
               return (
-                <div key={param.id} className="rounded-md border border-border bg-surface-1/50 p-2">
-                  <div className="grid grid-cols-[1fr_auto_1fr_auto] items-center gap-1.5">
-                    <Input
-                      placeholder="Name"
-                      aria-label={`Parameter ${index + 1} Name`}
-                      value={param.name}
-                      onChange={(e) => updateParam(param.id, { name: e.target.value })}
-                      aria-invalid={error !== undefined}
-                      aria-describedby={error ? errorId : undefined}
-                      className={error ? `h-7 ${INVALID_BORDER}` : "h-7"}
-                    />
-                    <select
-                      value={param.type}
-                      onChange={(e) =>
-                        updateParam(param.id, {
-                          type: PARAM_TYPES.find((t) => t === e.target.value) ?? "string",
-                        })
-                      }
-                      aria-label={`${rowLabel} Type`}
-                      className="swarm-input h-7 w-auto cursor-pointer px-1.5 font-mono text-[length:var(--text-xs)]"
-                    >
-                      {PARAM_TYPES.map((type) => (
-                        <option key={type} value={type}>
-                          {type}
-                        </option>
-                      ))}
-                    </select>
-                    <Input
-                      placeholder="Description"
-                      aria-label={`${rowLabel} Description`}
-                      value={param.description}
-                      onChange={(e) => updateParam(param.id, { description: e.target.value })}
-                      className="h-7"
-                    />
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => removeParam(param.id, index)}
-                      aria-label={`Remove ${rowLabel}`}
-                    >
-                      <svg
-                        width={12}
-                        height={12}
-                        viewBox="0 0 12 12"
-                        fill="none"
-                        aria-hidden="true"
-                      >
-                        <path
-                          d="M2 2l8 8M10 2l-8 8"
-                          stroke="currentColor"
-                          strokeWidth={1.5}
-                          strokeLinecap="round"
-                        />
-                      </svg>
-                    </Button>
-                  </div>
+                <div key={param.id} className="tool-param">
+                  <Input
+                    data-names="param"
+                    placeholder="Name"
+                    autoComplete="off"
+                    spellCheck={false}
+                    aria-label={`Parameter ${index + 1} Name`}
+                    value={param.name}
+                    onChange={(e) => updateParam(param.id, { name: e.target.value })}
+                    aria-invalid={error !== undefined}
+                    aria-describedby={error ? errorId : undefined}
+                  />
+                  <select
+                    value={param.type}
+                    onChange={(e) =>
+                      updateParam(param.id, {
+                        type: PARAM_TYPES.find((t) => t === e.target.value) ?? "string",
+                      })
+                    }
+                    aria-label={`${rowLabel} Type`}
+                    className="swarm-input cursor-pointer"
+                  >
+                    {PARAM_TYPES.map((type) => (
+                      <option key={type} value={type}>
+                        {type}
+                      </option>
+                    ))}
+                  </select>
+                  <Input
+                    placeholder="Description"
+                    aria-label={`${rowLabel} Description`}
+                    value={param.description}
+                    onChange={(e) => updateParam(param.id, { description: e.target.value })}
+                  />
+                  <button
+                    type="button"
+                    className="tool-remove"
+                    onClick={() => removeParam(param.id, index)}
+                    aria-label={`Remove ${rowLabel}`}
+                  >
+                    <svg viewBox="0 0 12 12" aria-hidden="true">
+                      <path d="M2 2l8 8M10 2l-8 8" />
+                    </svg>
+                  </button>
                   {error && (
-                    <span id={errorId} className={ERROR_TEXT}>
+                    <p id={errorId} className="tool-problem">
                       {error}
-                    </span>
+                    </p>
                   )}
                 </div>
               );
@@ -222,46 +228,56 @@ export function ToolBuilder({
           </div>
         </fieldset>
 
-        <div className="flex-1">
-          <label htmlFor={`${idPrefix}-script`} className={LABEL}>
-            Execution Script
-          </label>
+        <div>
+          <label htmlFor={`${idPrefix}-script`}>Execution Script</label>
           <textarea
             id={`${idPrefix}-script`}
-            className={`swarm-input ${TEXTAREA} font-mono text-[length:var(--text-sm)] leading-[1.6]`}
+            className="swarm-input tool-script"
             placeholder="// JavaScript That Runs In A Sandboxed Worker; `input` Holds The Arguments"
             value={script}
             onChange={(e) => setScript(e.target.value)}
-            rows={8}
             spellCheck={false}
           />
         </div>
 
-        <div className="flex justify-end gap-2">
+        <div className="tool-form-acts">
+          {refused && !hasNoIssues(issues) && (
+            <p role="alert" className="tool-problem">
+              {whatIsMissing(name, issues)}
+            </p>
+          )}
           <Button variant="ghost" onClick={onCancel}>
             Cancel
           </Button>
-          <Button type="submit" variant="primary" disabled={!canSave}>
+          <Button type="submit" variant="primary">
             Save Tool
           </Button>
         </div>
       </form>
 
-      <section
-        aria-labelledby={`${idPrefix}-preview`}
-        className={`${PANEL} flex flex-col overflow-hidden`}
-      >
-        <h2
-          id={`${idPrefix}-preview`}
-          className="m-0 border-b border-border px-4 py-2.5 font-display text-[length:var(--text-md)] font-semibold tracking-[-0.01em] text-fg-muted"
-        >
-          Anthropic Tool Preview
-        </h2>
-        <HighlightedJson
-          data={customToolToAnthropic(draft)}
-          className="flex-1 overflow-auto p-4 text-[0.75rem] leading-[1.6]"
-        />
-      </section>
+      <WhatClaudeIsTold draft={draft} />
     </div>
+  );
+}
+
+/** The JSON of `draft` as it is sent, beside or under the form; a phone folds it away. */
+function WhatClaudeIsTold({ draft }: { readonly draft: CustomToolDef }): React.ReactElement {
+  const titleId = useId();
+  const title = <h2 id={titleId}>What Claude Is Told</h2>;
+  const json = <HighlightedJson data={customToolToAnthropic(draft)} className="well" />;
+  return (
+    <section aria-labelledby={titleId} className="tool-told">
+      {useAtomValue(oneColumnAtom) ? (
+        <details>
+          <summary>{title}</summary>
+          {json}
+        </details>
+      ) : (
+        <>
+          {title}
+          {json}
+        </>
+      )}
+    </section>
   );
 }
