@@ -5,8 +5,8 @@
 ---
 
 The Recorder page (`src/pages/Recorder.tsx`) draws the persisted event log as one strip of time with a
-lane per worker. It is read-only: it calls `events_since`, listens to live events, and sends no command
-that changes anything.
+lane per worker, which the screen calls a thread. It is read-only: it calls `events_since`, listens to live
+events, and sends no command that changes anything.
 
 | Where | What it owns |
 | --- | --- |
@@ -86,8 +86,8 @@ inferred one.
   chat until its turn settles or a newer session list leaves it out, but not here (`ranOut`): a chat that has it
   from the session list asks the server again past its deadline, and then shows it as No Longer Open. That
   daemon never records the denial of a Claude Code sub-agent's request, so that one goes on counting here too,
-  as asking in its chat, for as long as the chat counts it. Open Worker goes to the chat only when the chat
-  holds the request.
+  as asking in its chat, for as long as the chat counts it. The button "Open" with a thread's name leads to that
+  thread; in the classic view it opens the worker, and its chat only when the chat holds the request.
 - **A shell that exits does not end the worker's agent session.** `worker_state: error` says only that the
   worker's terminal is gone. An agent's turns and requests go on after it, until `agent_session_exited` or
   `worker_killed`. The exit can also come first: a shell can die while its agent is still starting, and the
@@ -174,14 +174,22 @@ more is an absence. Do not reduce this to `visibilitychange`.
   transition of 0.01 ms (`animations.css`), so a probe that reads several colours has to turn its own off, or each
   read returns the colour before it.
 - **Shape carries the meaning, colour repeats it.** With protanopia the failed and the interrupted colour
-  look alike, so a new mark needs its own glyph in `marks.ts`, not only a new token.
+  look alike, so a new mark needs its own glyph in `src/lib/recorder/marks.ts`, not only a new token.
+- **A turn that the provider's limit ended did not fail.** Its mark is an hourglass in the colour of what
+  waits, because time mends it. `isLimit` in `src/lib/thread/status.ts` decides it, for the thread and the list too.
+- **By night the strip is a sheet a little lighter than the page and its folds are cut by shadow; by day it is
+  paper.** Every ink of it has a value for each (`--color-strip*` and the marks' in `tokens.css`), and its words and
+  marks are measured on both grounds of the strip in both themes (`tokens.browser.test.tsx`).
 
 ## Mounting It Elsewhere
 
 `Recorder` (`src/components/recorder/Recorder.tsx`) measures its own box, so it works beside something else.
 Under 640 pixels of its own width it is `slim`: no gutter, a dock at the foot, a page that scrolls. It is so,
 too, wherever the window has one column (`oneColumnAtom`), because what a finger presses needs 44 pixels and
-lanes that share a height are too low for that. From 880 on there are three columns under the strip; below 1000 the last one gives width to the middle one, and
+lanes that share a height are too low for that. In a recorder of 800 pixels and more the lanes are at least 24
+high, the least a pointer needs, for up to seven tenths of its height; in a lower one they share what there is, down
+to 14, and the List has the same marks in higher rows.
+From 880 on there are three columns under the strip; below 1000 the last one gives width to the middle one, and
 below 1180 the buttons of the details stand under their title.
 `workers` narrows it to some workers, `names` names those whose spawn is not loaded, `asking` and `asks` bring
 what the chats know, and `source` gives it another log. Its box needs a height: the container is sized by its parent, not by its content.

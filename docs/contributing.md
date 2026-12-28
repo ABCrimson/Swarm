@@ -161,7 +161,9 @@ color: rgb(59, 130, 246);
 color: hsl(217, 91%, 60%);
 ```
 
-The raw-OKLCH gate is two Biome GritQL plugins, `biome-plugins/no-raw-oklch.grit` (TS/TSX) and `no-raw-oklch-css.grit` (CSS), wired in `biome.json` `plugins`. They skip tests, `tokens.css`, the consumers that need concrete colors (`useTerminal.ts`, `particles.ts`, `postprocess.ts`) and `chart-theme.ts`, for the chart colors no token matches. The literals that predate the gate are known exceptions keyed on file and value, not line: delete an entry when its literal becomes a token, and never add one for new code. `pnpm check:raw-oklch` proves that the fixtures in `biome-plugins/fixtures/` still fail and that every exception still matches a literal; CI runs it.
+The raw-OKLCH gate is two Biome GritQL plugins, `biome-plugins/no-raw-oklch.grit` (TS/TSX) and `no-raw-oklch-css.grit` (CSS), wired in `biome.json` `plugins`. They skip tests, `tokens.css`, and the consumers that need concrete colors (`useTerminal.ts`, `particles.ts`, `postprocess.ts`). CSS has no exception. In TSX the classic view's literals are known exceptions keyed on file and value, not line: delete an entry when its literal becomes a token, and never add one for new code. `pnpm check:raw-oklch` proves that the fixtures in `biome-plugins/fixtures/` still fail and that every exception still matches a literal; CI runs it.
+
+A new color needs three things in the same change: its night value in the `@theme` of `tokens.css`, its day value under `:root[data-theme="light"]`, and a line in `PAIRS` of `src/styles/tokens.browser.test.tsx` for each ground it stands on, with the least contrast it needs there (4.5 for words, 3 for the edge of a control or a mark). The suite fails a color without a day side by itself, but not one without a pair. No color says a state alone: a word or a shape says it too.
 
 Every user-facing UI string is Title Case.
 
@@ -409,7 +411,7 @@ docs(api): document the ship_context causal record
 - [ ] No `rgb()`, `hsl()`, or hex colors (OKLCH only)
 - [ ] No `forwardRef` or manual `useMemo`/`useCallback`
 - [ ] Hash imports used (no relative paths)
-- [ ] `isAnimationActive={false}` on new Recharts components
+- [ ] A page or control that changed was looked at by day and by night, at 1440, 1024 and 390 px
 - [ ] Docs touched by the change state the code as it is now
 
 ---
@@ -460,7 +462,7 @@ Tests are **colocated**: `X.test.ts(x)` sits next to the `X.ts(x)` it covers, an
 |----------|-------|
 | `src/assets/mark.test.ts` | The icon files against the source of the mark: sizes, threads on whole pixels, the unbroken rim, the one live thread, the two inks |
 | `src/boot.test.ts`, `src/App.test.tsx` | The entry point (zod runs jitless before the app module loads) and the root component's event-bus failure toast (a refused token's stays up, on the first connect or on a reconnect) |
-| `src/components/**/*.test.{ts,tsx}` | UI primitives, the graph and causality surfaces, layout, logs, metrics charts, sessions, and the agent/ship surfaces |
+| `src/components/**/*.test.{ts,tsx}` | UI primitives, the graph and causality surfaces, layout, logs, the lines of Diagnostics, sessions, and the agent/ship surfaces |
 | `src/hooks/*.test.tsx` | `useWorker`, `useElkLayout`, `useTerminal`, `useWebGPU`, `useSettingsBridge`, `useShip`, and the event-stream hooks |
 | `src/lib/*.test.{ts,tsx}` | `anthropic`, `context-menu`, `event-bus`, `export`, `keybindings`, `lineage`, `models`, `settings-sync`, `time`, the `tools*` suites, `transport` (the `wsTransport` client), `webgpu`, `worker-spawn`, ... |
 | `src/pages/*.test.tsx` | The pages with their own control surface (`Sessions`, `Settings`, `Tools`, `Workers`) |
