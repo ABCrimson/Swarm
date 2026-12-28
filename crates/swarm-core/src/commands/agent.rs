@@ -1613,12 +1613,37 @@ mod tests {
 
     /// A provider session standing in for an adapter's: its creator emits
     /// `agent_session_started` as an adapter's `spawn` does, and each
-    /// `shutdown` emits `agent_session_exited` and waits for its seq.
+    /// `shutdown` or `kill` is recorded, emits `agent_session_exited` and waits
+    /// for its seq.
     struct AnnouncedSession {
         key: crate::agent::SessionKey,
         worker_id: Uuid,
         sink: EventSink,
-        shutdowns: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        ended: std::sync::Arc<parking_lot::Mutex<Vec<&'static str>>>,
+    }
+
+    impl AnnouncedSession {
+        fn end(
+            &self,
+            how: &'static str,
+        ) -> crate::agent::BoxFuture<'_, Result<crate::agent::ExitSummary, AppError>> {
+            self.ended.lock().push(how);
+            let persisted = self.sink.emit_awaiting_seq(
+                SwarmEvent::AgentSessionExited(crate::events::AgentSessionExitedPayload {
+                    worker_id: self.worker_id,
+                    exit_code: Some(0),
+                    signal: None,
+                }),
+                Provenance::default(),
+            );
+            Box::pin(async move {
+                let _ = persisted.await;
+                Ok(crate::agent::ExitSummary {
+                    exit_code: Some(0),
+                    signal: None,
+                })
+            })
+        }
     }
 
     impl AgentSession for AnnouncedSession {
@@ -1659,23 +1684,10 @@ mod tests {
         fn shutdown(
             &self,
         ) -> crate::agent::BoxFuture<'_, Result<crate::agent::ExitSummary, AppError>> {
-            self.shutdowns
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            let persisted = self.sink.emit_awaiting_seq(
-                SwarmEvent::AgentSessionExited(crate::events::AgentSessionExitedPayload {
-                    worker_id: self.worker_id,
-                    exit_code: Some(0),
-                    signal: None,
-                }),
-                Provenance::default(),
-            );
-            Box::pin(async move {
-                let _ = persisted.await;
-                Ok(crate::agent::ExitSummary {
-                    exit_code: Some(0),
-                    signal: None,
-                })
-            })
+            self.end("shutdown")
+        }
+        fn kill(&self) -> crate::agent::BoxFuture<'_, Result<crate::agent::ExitSummary, AppError>> {
+            self.end("kill")
         }
     }
 
@@ -1694,7 +1706,7 @@ mod tests {
             .await
             .unwrap();
         let id: Uuid = id.as_str().unwrap().parse().unwrap();
-        let shutdowns = std::sync::Arc::default();
+        let ended = std::sync::Arc::default();
         let permit = ctx.agent_session_registry.begin_attach(id).unwrap();
 
         let (spawned, kill) = permit
@@ -1719,7 +1731,7 @@ mod tests {
                     key: "same-instant".to_owned(),
                     worker_id: id,
                     sink: ctx.sink.clone(),
-                    shutdowns: std::sync::Arc::clone(&shutdowns),
+                    ended: std::sync::Arc::clone(&ended),
                 });
                 (Ok(session), kill)
             })
@@ -1731,7 +1743,11 @@ mod tests {
         kill.await.unwrap().unwrap();
 
         assert_cancelled(&ctx, id, attached);
-        assert_eq!(shutdowns.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            *ended.lock(),
+            ["kill"],
+            "with what the session left running"
+        );
         let log = emitted(&ctx, &events).await;
         assert_eq!(started_for(&log, id), 1);
         let exits = log
@@ -1746,6 +1762,29 @@ mod tests {
             exited.is_some() && exited < killed,
             "the session exits before the worker is killed: exited at {exited:?}, killed at {killed:?}"
         );
+    }
+
+    /// A session whose worker is gone when its handshake ends, by whatever took
+    /// it, is ended with what it left running, and stays in no registry.
+    #[tokio::test]
+    async fn test_a_session_whose_worker_vanished_during_its_handshake_is_killed() {
+        let (ctx, _dir, _events) = test_ctx();
+        let id = Uuid::new_v4();
+        let ended = std::sync::Arc::default();
+        let session: Box<dyn AgentSession> = Box::new(AnnouncedSession {
+            key: "vanished".to_owned(),
+            worker_id: id,
+            sink: ctx.sink.clone(),
+            ended: std::sync::Arc::clone(&ended),
+        });
+        let permit = ctx.agent_session_registry.begin_attach(id).unwrap();
+
+        let refused = register_attached(&ctx, &permit, id, Ok(Ok(session))).await;
+
+        let gone = AppError::WorkerNotFound { id: id.to_string() }.to_string();
+        assert_eq!(refused.unwrap_err()["message"], gone);
+        assert_eq!(*ended.lock(), ["kill"]);
+        assert!(ctx.agent_session_registry.get(&id).is_err());
     }
 
     /// A Codex session that attached before the kill began is stopped by
