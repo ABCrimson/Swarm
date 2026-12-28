@@ -1133,31 +1133,27 @@ async fn a_spawn_dropped_while_its_child_starts_stops_the_child() {
     }
 }
 
-/// An unclaimed child dropped where the runtime is shutting down, whose
-/// blocking pool drops the queued stop unrun, is still killed, and its
-/// lease is released at once.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_unclaimed_child_dropped_during_runtime_shutdown_is_still_killed() {
-    let h = Harness::new("handshake_hang.script");
+/// A started app-server, hung beneath its npm shim, that no session took over,
+/// and the `node` that runs beneath the shim. The fake outlives its stdin, so
+/// only a kill of the tree ends it.
+async fn hung_unclaimed(h: &Harness) -> (super::process::StartedChild, Met) {
     let homes = h.adapter.homes.clone().expect("the harness has homes");
     let argv = [
         h.adapter.extra_prefix_args.clone(),
         vec!["app-server".to_owned()],
     ]
     .concat();
-    let started = super::process::start_child(
-        homes.clone(),
+    let mut started = super::process::start_child(
+        homes,
         h.worker_id,
-        "node".to_owned(),
+        h.adapter.binary.clone(),
         argv,
         h.scratch.path().display().to_string(),
     )
     .await
     .expect("the fake starts");
-    let mut started = started;
-    let pid = recorded_pid(&h).await;
-    // Once it has read `initialize` the fake hangs and outlives its stdin,
-    // so only a kill ends it.
+    let node = recorded_pid(h).await;
+    // Once it has read `initialize` the fake hangs.
     let stdin = &mut started.0.stdin;
     std::io::Write::write_all(
         stdin,
@@ -1165,15 +1161,39 @@ async fn an_unclaimed_child_dropped_during_runtime_shutdown_is_still_killed() {
     )
     .and_then(|()| std::io::Write::flush(stdin))
     .unwrap();
-    let deadline = Instant::now() + WAIT;
-    while !h
-        .record()
-        .iter()
-        .any(|entry| entry["method"] == "initialize")
-    {
-        assert!(Instant::now() < deadline, "the fake never read initialize");
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    wait_for("the fake to read initialize", || {
+        let record = h.record();
+        let read = record.iter().any(|entry| entry["method"] == "initialize");
+        read.then_some(())
+    })
+    .await;
+    assert_ne!(started.0.child.id(), node.pid, "the child is the shim");
+    (started, node)
+}
+
+/// An unclaimed child that is dropped takes the app-server beneath its npm shim
+/// along, and its lease is released once it is reaped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unclaimed_child_that_is_dropped_ends_with_its_tree() {
+    let h = Harness::through_npm_shim("../codex/handshake_hang.script", test_timeouts());
+    let homes = h.adapter.homes.clone().expect("the harness has homes");
+    let (started, node) = hung_unclaimed(&h).await;
+
+    drop(started);
+
+    tokio::time::timeout(WAIT, homes.children.wait_released(h.worker_id))
+        .await
+        .expect("the unclaimed child is reaped and its lease released");
+    crate::test_support::assert_gone(node, "the app-server beneath the shim").await;
+}
+
+/// The same where the runtime is shutting down, whose blocking pool drops the
+/// queued stop unrun; the lease is released at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unclaimed_child_dropped_during_runtime_shutdown_is_still_killed() {
+    let h = Harness::through_npm_shim("../codex/handshake_hang.script", test_timeouts());
+    let homes = h.adapter.homes.clone().expect("the harness has homes");
+    let (started, node) = hung_unclaimed(&h).await;
 
     let stopping = tokio::runtime::Runtime::new().unwrap();
     let handle = stopping.handle().clone();
@@ -1188,7 +1208,7 @@ async fn an_unclaimed_child_dropped_during_runtime_shutdown_is_still_killed() {
         0,
         "the dropped stop released the lease"
     );
-    crate::test_support::assert_gone(pid, "the unclaimed child").await;
+    crate::test_support::assert_gone(node, "the app-server beneath the shim").await;
 }
 
 /// A hung app-server behind npm's `codex.cmd` shim (here its fixture twin)
