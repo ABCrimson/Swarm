@@ -222,3 +222,8 @@ it.each([
 ])("a line of a megabyte %s does not hold the page up", async (_, line) => {
   expect(await longestFrame(`@@ -0,0 +1 @@\n+${line}\n`, 1)).toBeLessThan(500);
 });
+
+it("a line of 2,000 letters that turn round does not hold the page up", async () => {
+  const line = "\u05d0b".repeat(1000);
+  expect(await longestFrame(`@@ -0,0 +1 @@\n+${line}\n`, 1)).toBeLessThan(500);
+});

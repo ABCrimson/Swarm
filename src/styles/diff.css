@@ -28,7 +28,8 @@
     font-size: 12px;
     font-variant-ligatures: none;
     line-height: 20px;
-    tab-size: 8;
+    /* As a length: of a number WebKit makes one by a space that is not always of this face. */
+    tab-size: 8ch;
   }
 
   .diff-page {

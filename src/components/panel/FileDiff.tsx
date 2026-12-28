@@ -19,6 +19,10 @@ const PAGE_LETTERS = 20_000;
  * million that changes its direction with each of them. Words are only marked in shorter ones (`patch.ts`).
  */
 const PIECE = 2000;
+/** WebKit paints one of 2,000 such letters in two seconds, and four of 500 in no time. */
+const TURNING_PIECE = 500;
+/** A letter that is written from right to left. */
+const TURNS = /[\u05BE-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
 /** Drawn at once, and with each further step while the page stays quick. */
 const FIRST_LINES = 400;
 const NEXT_LINES = 800;
@@ -75,12 +79,13 @@ interface Piece {
 /** A line as it is drawn, in one piece, or a long one in several. */
 function piecesOf(line: PatchLine, budget: number): readonly Piece[] {
   const [spelled, tokens] = painted(line);
-  if (line.text.length <= PIECE) return [{ from: 0, spelled, tokens, budget }];
+  const size = TURNS.test(line.text) ? TURNING_PIECE : PIECE;
+  if (line.text.length <= size) return [{ from: 0, spelled, tokens, budget }];
   const { text, runs } = spelled;
   const pieces: Piece[] = [];
   let run = 0;
   for (let from = 0; from < text.length; ) {
-    let to = Math.min(from + PIECE, text.length);
+    let to = Math.min(from + size, text.length);
     for (
       let back = 0;
       back < 64 && to < text.length && LEANS.test(text.slice(to, to + 2));
