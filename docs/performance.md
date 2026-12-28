@@ -1,6 +1,6 @@
 # Performance Architecture
 
-> Performance targets, budgets, and implementation details for the SWARM Orchestrator.
+> Performance targets, budgets, and implementation details for Swarm.
 
 ---
 

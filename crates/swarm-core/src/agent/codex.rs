@@ -40,7 +40,7 @@
 //! directory refuses to spawn rather than fall back to the operator's
 //! home. `kill_worker` deletes a worker's home
 //! (`CodexAdapter::remove_worker_home`) once the worker is gone and every
-//! child started in that home has been reaped, and the next start of SWARM
+//! child started in that home has been reaped, and the next start of Swarm
 //! deletes what is left (`CodexAdapter::sweep_homes`).
 //!
 //! ## Session lifecycle
@@ -104,7 +104,7 @@
 //!    names only the item, so the changes of the call that runs under it join
 //!    the question's `input` as `changes`. A model service can give one id to
 //!    two calls: where an answer could reach the wrong one, or the patches that
-//!    run under the id differ, SWARM declines by itself and says so.
+//!    run under the id differ, Swarm declines by itself and says so.
 //! 5. **Cancel** sends `turn/interrupt`; the turn settles `interrupted`
 //!    and the thread stays open for the next turn. A refusal
 //!    (`no active turn to interrupt`) races a turn finishing on its own,
@@ -140,7 +140,7 @@
 //! Claude Code's `bypassPermissions`. `protocol::AskForApproval` and
 //! `protocol::SandboxMode` have no variants for them, so no code path
 //! can put them on the wire, and `parse_trust_tier` fails closed on
-//! every token outside SWARM's three tiers.
+//! every token outside Swarm's three tiers.
 
 pub(crate) mod home;
 mod process;
@@ -196,7 +196,7 @@ const TURN_INTERRUPTED: &str = "Turn Interrupted";
 const TURN_REPLACED: &str = "Codex Began Another Turn Before This One Ended";
 /// Settlement error for a failed turn that carries no message.
 const TURN_FAILED: &str = "Codex Reported A Failed Turn";
-/// Why SWARM declined a question by itself: another one waits under its item id,
+/// Why Swarm declined a question by itself: another one waits under its item id,
 /// or it could be about either of two patches.
 const ONE_ID_FOR_TWO: &str = "Two Calls Share One Id, So An Answer Could Reach The Wrong One";
 
@@ -349,7 +349,7 @@ impl CodexAdapter {
     }
 
     /// Deletes the homes of an earlier run: those whose removal failed, and
-    /// those of workers that ended with SWARM itself. No worker outlives the
+    /// those of workers that ended with Swarm itself. No worker outlives the
     /// run it belongs to, so before the first one is spawned every home there
     /// is has no owner, and that is when to call this. It lists them at once
     /// and deletes them on a thread of its own, so a home made later is safe
@@ -561,8 +561,8 @@ impl AgentAdapter for CodexAdapter {
         let timeouts = self.timeouts;
         let homes = self.homes.clone();
         // An empty working directory would make the child inherit
-        // SWARM's own, and the sandbox's workspace would then be
-        // wherever SWARM happens to run.
+        // Swarm's own, and the sandbox's workspace would then be
+        // wherever Swarm happens to run.
         let cwd_ok = std::path::Path::new(&spec.cwd).is_absolute()
             && tokio::fs::metadata(&spec.cwd)
                 .await

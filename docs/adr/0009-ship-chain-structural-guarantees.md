@@ -33,7 +33,7 @@ hold because the code cannot express the unsafe thing:
   key, keystore and credential-file names, listed in the API reference under `SkippedFile`, or
   `secret` anywhere in the path), a file over 5 MiB, an untracked nested git repository (`git add`
   would commit it as a gitlink with no `.gitmodules`), or an
-  untracked `.claude/settings.json` never reaches a commit SWARM makes. The size limit is measured on
+  untracked `.claude/settings.json` never reaches a commit Swarm makes. The size limit is measured on
   the bytes the commit would contain: the index blob in `staged` mode, the working-tree file `all`
   mode is about to stage, and the index blob again in the final pre-commit check in both modes. In
   `staged` mode a denied path already in the index is unstaged with `git restore --staged`, and if that
@@ -63,7 +63,7 @@ hold because the code cannot express the unsafe thing:
 
 - `last_shipped_*` is in memory only; after a restart the seq range falls back to the worker's
   `worktree_created` row.
-- The deny list governs what SWARM commits. Commits the agent made itself are pushed as they are, and
+- The deny list governs what Swarm commits. Commits the agent made itself are pushed as they are, and
   a process that stages a file between the final check and `git commit` is not seen.
 - The frontend waits 30 s for the receipt (`SHIP_SETTLED_TIMEOUT_MS`), counted from when the final call
   resolves, so the wait never competes with the backend's 600 s commit and push budgets. When it expires
@@ -76,5 +76,5 @@ See [Ship Chain](../architecture.md#ship-chain).
 
 The 5 MiB size guard is not absolute. The final check measures the index before `git commit` runs, and
 a pre-commit hook runs inside `git commit`, so a hook can `git add` a file the guard never measured.
-The guard holds for what SWARM stages, before hooks run. The statement above that a process staging a
+The guard holds for what Swarm stages, before hooks run. The statement above that a process staging a
 file between the final check and `git commit` is not seen includes such hooks.

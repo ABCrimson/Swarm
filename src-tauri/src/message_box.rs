@@ -144,7 +144,7 @@ mod tests {
         let given = Rc::new(RefCell::new(Vec::new()));
         let record = Rc::clone(&given);
         let dialog = MessageBox {
-            title: "Quit SWARM Orchestrator?",
+            title: "Quit Swarm?",
             text: "2 Workers Will Be Stopped".to_owned(),
             buttons,
         }

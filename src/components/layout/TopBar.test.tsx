@@ -43,7 +43,7 @@ describe("TopBar", () => {
     renderBar();
 
     const banner = screen.getByRole("banner");
-    expect(banner).toHaveTextContent(/^SWARM Orchestrator/);
+    expect(banner).toHaveTextContent(/^Swarm/);
     expect(screen.queryByRole("heading")).not.toBeInTheDocument();
   });
 

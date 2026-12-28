@@ -1,6 +1,6 @@
 // A turn the CLI starts on its own (a background task's completion
-// notice, say) runs while SWARM's prompt waits in the CLI's queue. Its
-// frames carry no user-message echo and must not be pinned on the SWARM
+// notice, say) runs while Swarm's prompt waits in the CLI's queue. Its
+// frames carry no user-message echo and must not be pinned on the Swarm
 // turn; its `result` still moves the session's running cost total.
 // Synthetic sequence in 2.1.281 frame shapes.
 export default async function foreignTurn(cli) {
@@ -20,10 +20,10 @@ export default async function foreignTurn(cli) {
     f.init(),
     f.status(),
     f.messageStart({ turn }),
-    f.textBlock(0, "SWARM answer.", { turn }),
+    f.textBlock(0, "Swarm answer.", { turn }),
     f.messageDelta("end_turn"),
     f.messageStop(),
-    f.result({ turn, result: "SWARM answer.", costUsd: 0.03, durationMs: 800 }),
+    f.result({ turn, result: "Swarm answer.", costUsd: 0.03, durationMs: 800 }),
   );
   cli.lifecycle(turn, "completed");
 }

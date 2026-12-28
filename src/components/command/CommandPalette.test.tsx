@@ -57,7 +57,7 @@ beforeEach(() => {
 });
 
 function palette() {
-  return screen.findByRole("dialog", { name: "SWARM Command Palette" });
+  return screen.findByRole("dialog", { name: "Swarm Command Palette" });
 }
 
 function addWorker(id: string, name: string): void {

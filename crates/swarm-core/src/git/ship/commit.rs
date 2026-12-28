@@ -1,5 +1,5 @@
 //! [`stage_and_commit`]: deny-list enforcement, staging, and the commit
-//! itself, with SWARM's trailers.
+//! itself, with Swarm's trailers.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -148,7 +148,7 @@ fn restore_staged_args(worktree: &Path) -> Vec<String> {
 }
 
 /// Argv for `git commit --file=- --cleanup=whitespace --trailer=…` — the
-/// message arrives on stdin; `--trailer` merges SWARM's trailers into any
+/// message arrives on stdin; `--trailer` merges Swarm's trailers into any
 /// trailer block the message already ends with (and honors `trailer.*`
 /// config) instead of starting a second one. `--cleanup=whitespace` is
 /// what git already uses for a message it does not open in an editor;
@@ -166,7 +166,7 @@ fn commit_args(worktree: &Path, trailers: &[String]) -> Vec<String> {
     args
 }
 
-/// SWARM's trailers for `request`: `Swarm-Seq-Range: <from>..<to>` and
+/// Swarm's trailers for `request`: `Swarm-Seq-Range: <from>..<to>` and
 /// `Co-Authored-By: <identity>`.
 fn trailers(request: &CommitRequest) -> Vec<String> {
     let mut trailers = Vec::with_capacity(2);
@@ -279,7 +279,7 @@ fn still_staged(paths: &[&str]) -> ShipError {
     ShipError::new(ShipErrorKind::Unknown, lead).with_output(Some(listed))
 }
 
-/// Stages (per `request.mode`) and commits, with SWARM's trailers (see
+/// Stages (per `request.mode`) and commits, with Swarm's trailers (see
 /// `trailers`). In order:
 ///
 /// 1. The primary-checkout guard — before anything touches the tree —

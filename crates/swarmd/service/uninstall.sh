@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # Removes the per-user service installed by install.sh, stopping the daemon.
 # Leaves the binary in place unless --purge-binary is given ($SWARMD_BIN_DEST
-# names it, as for install.sh). Never touches your SWARM data directory or
+# names it, as for install.sh). Never touches your Swarm data directory or
 # event log.
 set -eu
 
@@ -75,4 +75,4 @@ if [ "$purge_binary" -eq 1 ]; then
     rm -f -- "$BIN_DEST"
     echo "Removed binary: $BIN_DEST"
 fi
-echo "Your SWARM data directory and event log were left untouched."
+echo "Your Swarm data directory and event log were left untouched."

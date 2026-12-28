@@ -85,7 +85,7 @@ fn is_claude_settings_json(rel_path: &str) -> bool {
 ///
 /// # The untracked `.claude/settings.json` rule
 ///
-/// SWARM never writes a `.claude/settings.json` into a worktree (the
+/// Swarm never writes a `.claude/settings.json` into a worktree (the
 /// Claude Code adapter passes its settings inline), so an untracked
 /// copy is an out-of-band write, never something anyone meant to
 /// ship. A **tracked** copy is
@@ -99,7 +99,7 @@ fn name_cause(rel_path: &str, is_untracked: bool) -> Option<&'static str> {
         return Some("Nested Git Repository");
     }
     if is_untracked && is_claude_settings_json(rel_path) {
-        return Some("SWARM Configuration File");
+        return Some("Swarm Configuration File");
     }
 
     let path = rel_path.to_ascii_lowercase();
@@ -346,7 +346,7 @@ mod tests {
                 ".claude/settings.json",
                 true,
                 None,
-                Some("SWARM Configuration File"),
+                Some("Swarm Configuration File"),
             ),
             (".claude/settings.json", false, None, None),
             ("sub/", true, None, Some("Nested Git Repository")),
@@ -527,7 +527,7 @@ mod tests {
         for path in [".claude/settings.json", "worker/.claude/settings.json"] {
             assert_eq!(
                 name_deny_reason(path, true).as_deref(),
-                Some("Skipped — SWARM Configuration File")
+                Some("Skipped — Swarm Configuration File")
             );
         }
         // The same path tracked or staged is the user's own file.

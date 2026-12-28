@@ -30,5 +30,9 @@
     // loads it by name when NAPI_RS_FORCE_WASI=true (`pnpm check:compiler`
     // in CI) or when the native binding cannot load; no source imports it.
     "@oxc-transform-react/binding-wasm32-wasip1"
-  ]
+  ],
+
+  // ImageMagick, which writes the site's pictures (`pnpm pictures`). A
+  // maintainer runs that by hand; no gate and no build does.
+  "ignoreBinaries": ["magick"]
 }

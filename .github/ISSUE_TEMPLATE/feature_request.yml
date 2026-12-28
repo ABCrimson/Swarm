@@ -1,5 +1,5 @@
 name: Feature Request
-description: Propose a new feature for SWARM Orchestrator
+description: Propose a new feature for Swarm
 labels: ["enhancement"]
 body:
   - type: textarea

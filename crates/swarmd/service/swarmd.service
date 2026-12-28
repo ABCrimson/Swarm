@@ -1,4 +1,4 @@
-# SWARM Orchestrator headless daemon — systemd USER unit.
+# Swarm headless daemon — systemd USER unit.
 #
 # A USER service, not a system one: swarmd runs worker agents as you, reads
 # and writes your app-data directory under $HOME, and runs git against your
@@ -19,7 +19,7 @@
 # Logs:        journalctl --user -u swarmd -f
 
 [Unit]
-Description=SWARM Orchestrator headless daemon (swarmd)
+Description=Swarm headless daemon (swarmd)
 Documentation=https://github.com/ABCrimson/Swarm/blob/main/docs/daemon.md
 # At most 5 starts per 5 minutes, then systemd gives up instead of looping.
 StartLimitIntervalSec=300
@@ -33,7 +33,7 @@ Type=exec
 ExecStart=%h/.local/bin/swarmd
 Restart=on-failure
 RestartSec=5
-# 75 (EX_TEMPFAIL): another SWARM instance (usually the desktop app) holds
+# 75 (EX_TEMPFAIL): another Swarm instance (usually the desktop app) holds
 # the data directory. Retrying cannot help until it exits.
 RestartPreventExitStatus=75
 # swarmd shuts down gracefully on SIGTERM: clients are closed, workers are

@@ -1,6 +1,6 @@
 # Updater Keys
 
-> How SWARM Orchestrator's in-app updater is signed: the Ed25519 keypair, the CI signing flow, signed-version enforcement, and how each Linux bundle would update.
+> How Swarm's in-app updater is signed: the Ed25519 keypair, the CI signing flow, signed-version enforcement, and how each Linux bundle would update.
 
 ---
 
