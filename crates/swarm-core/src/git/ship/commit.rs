@@ -231,14 +231,7 @@ fn made(
 ) -> Made {
     let compare = || -> Result<Made, AppError> {
         let format = "--format=%T%x20%P%n%B";
-        let args = [
-            "show",
-            "-s",
-            "--no-show-signature",
-            "--encoding=UTF-8",
-            format,
-            sha,
-        ];
+        let args = ["show", "-s", "--encoding=UTF-8", format, sha];
         let made = answer(git(worktree, &args, READ_TIMEOUT)?)?;
         let (stands_on, message) = made.split_once('\n').unwrap_or((&made, ""));
         let (shown, asked) = composed(worktree, request)?;

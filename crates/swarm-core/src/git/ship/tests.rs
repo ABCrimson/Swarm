@@ -3432,3 +3432,155 @@ fn test_preflight_fetches_nothing_to_look_into_a_commit() {
     assert_eq!(told[0], ("known", Some(1)));
     assert_eq!(told.last(), Some(&("feat: work", None)));
 }
+
+/// Git tells a hook of each change of the index, so one stands for an agent that
+/// stages a file just then. Nothing on disk differs from what was shown.
+#[test]
+fn test_a_file_that_is_staged_meanwhile_stops_the_commit() {
+    let (repo, worktree, registry, id) = fixture("seal-index", "swarm/seal-index");
+    write_file(&worktree, "new.txt", "new\n");
+    let (_, request) = sealed(&registry, id, StagingMode::All);
+    install_hook(
+        &repo,
+        "post-index-change",
+        "#!/bin/sh\n[ -e ../done ] && exit\ngit ls-files --error-unmatch new.txt || exit\necho > ../done\ngit update-index --add --cacheinfo \"100644,$(git rev-parse HEAD:README.md),more.txt\"\n",
+    );
+    let refused = commit(&registry, id, &request).unwrap_err();
+    assert_eq!(refused.kind, ShipErrorKind::Changed);
+    let staged = git_in(&worktree, &["diff", "--cached", "--name-only"]);
+    assert_eq!(staged.stdout_trimmed(), "more.txt\nnew.txt");
+}
+
+/// A page shows a staged file as it is on disk, so that counts when it changes
+/// while the index is put right, although the commit would not take it.
+#[test]
+fn test_a_staged_file_that_is_written_meanwhile_stops_the_commit() {
+    let (repo, worktree, registry, id) = fixture("seal-disk", "swarm/seal-disk");
+    write_file(&worktree, "README.md", "changed\n");
+    write_file(&worktree, ".env", "KEY=1\n");
+    git_in(&worktree, &["add", "-f", "README.md", ".env"]);
+    let (_, request) = sealed(&registry, id, StagingMode::Staged);
+    install_hook(
+        &repo,
+        "post-index-change",
+        "#!/bin/sh\ngit ls-files --error-unmatch .env || echo late >> README.md\n",
+    );
+    let refused = commit(&registry, id, &request).unwrap_err();
+    assert_eq!(refused.kind, ShipErrorKind::Changed);
+    let written = std::fs::read_to_string(worktree.join("README.md")).unwrap();
+    assert!(written.starts_with("changed\nlate\n"), "{written}");
+}
+
+/// The files, the branch and the message are those that were shown, and the
+/// commit stands on one that nobody saw.
+#[test]
+fn test_a_commit_on_another_one_is_not_as_shown() {
+    let (repo, worktree, registry, id) = fixture("seal-parent", "swarm/seal-parent");
+    write_file(&worktree, "README.md", "changed\n");
+    let (_, request) = sealed(&registry, id, StagingMode::All);
+    install_hook(
+        &repo,
+        "post-commit",
+        "#!/bin/sh\n[ -e ../done ] && exit\necho > ../done\ngit commit -q --allow-empty -C HEAD\n",
+    );
+    let outcome = commit(&registry, id, &request).unwrap();
+    let message = outcome.message.unwrap();
+    assert!(message.starts_with("feat: as shown\n"), "{message}");
+    assert_eq!(outcome.as_shown, Some(false));
+}
+
+/// It has no parent to be compared with.
+#[test]
+fn test_preflight_looks_into_the_first_commit_of_a_branch() {
+    let (_repo, worktree, _bare, registry, id) = push_fixture("seal-root", "swarm/seal-root");
+    git_in(&worktree, &["checkout", "-q", "--orphan", "swarm/first"]);
+    commit_a_key_and_clean_up(&worktree);
+    let shown = preflight(&registry, id, StagingMode::All).unwrap();
+    assert_eq!(
+        waiting(&shown),
+        [("clean", vec![]), ("holds a key", vec![".env"])]
+    );
+}
+
+/// `ignore = all` keeps a submodule out of what git calls changed, and not out of
+/// the commit.
+#[test]
+fn test_preflight_counts_a_submodule_that_git_is_told_to_ignore() {
+    let (_repo, worktree, _bare, registry, id) = push_fixture("seal-ignore", "swarm/seal-ignore");
+    let lib = with_submodule(&worktree);
+    commit_in_submodule(&lib);
+    let modules = "[submodule \"lib\"]\n\tpath = lib\n\turl = ./lib\n\tignore = all\n";
+    write_file(&worktree, ".gitmodules", modules);
+    git_in(&worktree, &["add", "-f", ".gitmodules", "lib"]);
+    git_in(&worktree, &["commit", "-qm", "both"]);
+    let shown = preflight(&registry, id, StagingMode::All).unwrap();
+    let both = &shown.unpushed[0];
+    assert_eq!((both.subject.as_str(), both.files), ("both", Some(2)));
+}
+
+/// With `log.showSignature` git has the signature checked and prints what the
+/// program says between the fields that are read here.
+#[test]
+fn test_a_signature_stands_in_no_field() {
+    let (repo, worktree, _bare, registry, id) = push_fixture("seal-sign", "swarm/seal-sign");
+    let program = install_hook(
+        &repo,
+        "gpg",
+        "#!/bin/sh\necho \"$*\" >> ../asked\ncase \"$*\" in *--verify*) echo 'gpg: good' >&2; echo '[GNUPG:] GOODSIG 1 A';; *) cat > /dev/null; echo '[GNUPG:] SIG_CREATED ' >&2; echo signature;; esac\n",
+    );
+    let program = program.display().to_string().replace('\\', "/");
+    for (key, value) in [
+        ("gpg.program", program.as_str()),
+        ("commit.gpgsign", "true"),
+        ("log.showSignature", "true"),
+    ] {
+        git_in(&worktree, &["config", key, value]);
+    }
+    write_file(&worktree, "README.md", "changed\n");
+    let (_, request) = sealed(&registry, id, StagingMode::All);
+    let outcome = commit(&registry, id, &request).unwrap();
+    assert_eq!(outcome.as_shown, Some(true));
+    let raw = git_in(&worktree, &["cat-file", "commit", &outcome.sha]);
+    assert!(raw.stdout_trimmed().contains("gpgsig signature"));
+
+    let shown = preflight(&registry, id, StagingMode::All).unwrap();
+    assert_eq!(shown.unpushed[0].sha, outcome.sha);
+    assert_eq!(shown.unpushed[0].files, Some(1));
+    let asked = std::fs::read_to_string(repo.base().join("asked")).unwrap();
+    assert!(!asked.contains("--verify"), "{asked}");
+}
+
+/// A message can quote what an agent printed.
+#[test]
+fn test_a_token_in_a_message_is_not_shown() {
+    let (_repo, worktree, _bare, registry, id) = push_fixture("seal-token", "swarm/seal-token");
+    let token = "ghp_abcdefghijklmnopqrstuvwxyz0123";
+    write_file(&worktree, "README.md", "changed\n");
+    let (_, request) = sealed(&registry, id, StagingMode::All);
+    let request = CommitRequest {
+        message: format!("fix: {token} is out\n\nIt was {token}."),
+        ..request
+    };
+    let outcome = commit(&registry, id, &request).unwrap();
+    assert_eq!(outcome.as_shown, Some(true));
+    let kept = "fix: [REDACTED] is out\n\nIt was [REDACTED].\n\n";
+    assert!(outcome.message.unwrap().starts_with(kept));
+    let shown = preflight(&registry, id, StagingMode::All).unwrap();
+    assert_eq!(shown.unpushed[0].subject, "fix: [REDACTED] is out");
+    assert!(shown.unpushed[0].message.starts_with(kept));
+}
+
+/// The bytes that are lost to a letter are not compared, so nobody knows whether
+/// the link is still the one that was shown.
+#[cfg(unix)]
+#[test]
+fn test_a_link_whose_target_is_no_text_is_not_committed() {
+    use std::os::unix::ffi::OsStrExt;
+    let (_repo, worktree, registry, id) = fixture("seal-target", "swarm/seal-target");
+    let target = std::ffi::OsStr::from_bytes(b"gone\xff");
+    std::os::unix::fs::symlink(target, worktree.join("link")).unwrap();
+    let (_, request) = sealed(&registry, id, StagingMode::All);
+    let refused = commit(&registry, id, &request).unwrap_err();
+    assert_eq!(refused.kind, ShipErrorKind::Unknown);
+    assert!(refused.message.starts_with("`link` Could Not Be Read"));
+}
