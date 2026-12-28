@@ -199,7 +199,14 @@ describe("Turn", () => {
   ] as const)("says what became of a message with no turn: %s, %s, %s", (...one) => {
     const [unstarted, ended, error, words] = one;
     const turn = { ...done.turn, outcome: "open" as const, end: null, error };
-    const row = { ...done, unstarted, items: [], files: [], turn, receipt: receiptOf(turn, []) };
+    const row = {
+      ...done,
+      unstarted,
+      items: [],
+      files: [],
+      turn,
+      receipt: receiptOf(turn, [], null),
+    };
     const { container } = show(row, { ended });
     expect(container.querySelector(".ending")).toHaveTextContent(words);
     expect(container).not.toHaveTextContent("Nothing Was Changed.");
@@ -240,7 +247,7 @@ describe("Turn", () => {
         ...done,
         items,
         turn,
-        receipt: { ...receiptOf(turn, items), durationMs: null, dollars: null, tokens: null },
+        receipt: { ...receiptOf(turn, items, null), durationMs: null, dollars: null, tokens: null },
       });
       if (head === null) expect(container.querySelector(".fold")).toBeNull();
       else expect(container.querySelector(".fold")).toHaveTextContent(new RegExp(`^${head}$`));
@@ -377,7 +384,7 @@ describe("Turn", () => {
   });
 
   it("says nothing of the steps when a part of the turn is not loaded and none is here", () => {
-    const bare = { ...done, items: [], receipt: receiptOf(done.turn, []) };
+    const bare = { ...done, items: [], receipt: receiptOf(done.turn, [], null) };
     const lineOf = (partial: boolean, turn: ThreadTurn = bare) => {
       const { container, unmount } = show(turn, { partial });
       const line = container.querySelector(".fold")?.textContent;

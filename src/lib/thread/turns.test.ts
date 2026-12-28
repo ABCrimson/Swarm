@@ -166,6 +166,21 @@ describe("a receipt", () => {
     expect(turn?.files).toEqual(["/w/c.ts"]);
   });
 
+  it("calls a file by one name, however its path was written", () => {
+    const spawn = (type: string, path: string) =>
+      [type, { worktreePath: path, branch: "b", repoRoot: "C:\\r", baseCommit: "0" }] as const;
+    const paths = ["C:\\w\\src\\a.ts", "C:/w/src/a.ts", "src\\a.ts", "./src/a.ts", "src/b/../a.ts"];
+    const events = lone(
+      spawn("worktree_created", "C:\\w"),
+      ...paths.flatMap((path, i) => [call(`${i}`, "Edit", edit(path)), result(`${i}`)]),
+      ...paths.flatMap((path, i) => [call(`r${i}`, "Read", { file_path: path }), result(`r${i}`)]),
+      settled,
+    );
+    const [turn] = turnsOf(foldLog(events, NOW), LONE, null);
+    expect(turn?.files).toEqual(["src/a.ts"]);
+    expect(turn?.receipt).toMatchObject({ edited: 1, read: 1 });
+  });
+
   it("counts a subagent that was asked, though nothing came back from it yet", () => {
     const task = call("1", "Task", { description: "Look", prompt: "Look" });
     const events = lone(task, call("2", "Task", { description: "Look", prompt: "Look" }));

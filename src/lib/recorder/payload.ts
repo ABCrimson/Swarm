@@ -360,11 +360,24 @@ export function relativePath(path: string, root: string | null = null): string {
   return path.replace(WORKTREE, "");
 }
 
-/** `path` from `root` as git spells it: with slashes also on Windows, and one outside of it whole. */
+/**
+ * The one name of a file, however a call wrote its path: from `root` as git spells it, with slashes
+ * also on Windows, and one outside of it whole.
+ */
 export function gitPath(path: string, root: string | null): string {
-  const short = relativePath(path, root);
   const windows = WINDOWS_PATH.test(path) || WINDOWS_PATH.test(root ?? "");
-  return windows && !WINDOWS_PATH.test(short) ? short.replaceAll("\\", "/") : short;
+  if (root === null) {
+    const short = relativePath(path);
+    const isWhole = WINDOWS_PATH.test(short) || /^\.\.[\\/]/.test(short);
+    return isWhole ? short : wholePath(short, null, windows);
+  }
+  const whole = wholePath(path, root, windows);
+  const at = `${wholePath(root, null, windows)}/`;
+  if (whole.startsWith(at)) return whole.slice(at.length);
+  if (!windows) return whole;
+  return /^[a-z]:/.test(whole)
+    ? whole.charAt(0).toUpperCase() + whole.slice(1).replaceAll("/", "\\")
+    : path;
 }
 
 const WRITERS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit", "fileChange"]);

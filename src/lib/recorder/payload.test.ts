@@ -64,6 +64,22 @@ describe("gitPath", () => {
     // On POSIX a backslash is a letter of a name.
     ["/w/a\\b.py", "/w", "a\\b.py"],
     ["a\\b.py", null, "a\\b.py"],
+    ["./a/b.py", "/w", "a/b.py"],
+    ["./a/b.py", null, "a/b.py"],
+    ["a/../b.py", "/w", "b.py"],
+    ["/w/a/../b.py", "/w", "b.py"],
+    ["c:/W/a/b.py", "C:\\W", "a/b.py"],
+    ["C:\\w\\.\\a\\b.py", "C:/w", "a/b.py"],
+    // What lies outside of it is no file of git's, and has one name, too.
+    ["../b.py", "/x/w", "/x/b.py"],
+    ["c:/x/b.py", "C:\\w", "C:\\x\\b.py"],
+    ["\\\\host\\x\\b.py", "C:\\w", "\\\\host\\x\\b.py"],
+    ["\\\\host\\w\\b.py", "\\\\host\\w", "b.py"],
+    ["~/b.py", "/w", "~/b.py"],
+    [`${ROOT}-other/a.ts`, ROOT, `${ROOT}-other/a.ts`],
+    [`${ROOT}/src/a.ts`, null, "src/a.ts"],
+    // From where, nobody knows.
+    ["../b.py", null, "../b.py"],
   ])("spells %s from %s as %s", (path, root, spelled) => {
     expect(gitPath(path, root)).toBe(spelled);
   });

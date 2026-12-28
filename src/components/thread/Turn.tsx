@@ -677,7 +677,9 @@ export function Turn({
 
   const early = pluralize("Earlier Step", folded.length);
   const ending = endingOf(turn, over);
-  const did = live ? receiptLine(receiptOf(turn.turn, itemsOf(folded))) : (didLine(turn) ?? "");
+  const did = live
+    ? receiptLine(receiptOf(turn.turn, itemsOf(folded), root))
+    : (didLine(turn) ?? "");
   // A message that was not sent took no time and cost nothing.
   const costs = live
     ? did === ""
