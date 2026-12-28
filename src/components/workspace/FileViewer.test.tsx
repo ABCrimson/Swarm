@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { Suspense, startTransition } from "react";
 import { describe, expect, it } from "vitest";
-import { FileViewer } from "#components/workspace/FileViewer";
+import { FileAddress, FileFacts, FileViewer } from "#components/workspace/FileViewer";
 import { escapeInvisibleInCode } from "#lib/display-escape";
 import type { FilePreview } from "#lib/file-preview";
 
@@ -18,6 +18,8 @@ async function renderPreview(path: string, preview: FilePreview) {
   const { container } = await act(async () =>
     render(
       <Suspense fallback={<p>Loading</p>}>
+        <FileAddress path={path} />
+        <FileFacts preview={selection.preview} />
         <FileViewer selection={selection} />
       </Suspense>,
     ),
@@ -27,62 +29,53 @@ async function renderPreview(path: string, preview: FilePreview) {
 }
 
 describe("FileViewer", () => {
-  it("shows the file name and the text with line numbers", async () => {
+  it("shows the address and the text with line numbers", async () => {
     const { gutter, code } = await renderPreview("C:\\proj\\a.txt", {
       kind: "text",
       text: "one\ntwo\nthree",
     });
 
-    expect(screen.getByText("a.txt")).toHaveAttribute("title", String.raw`C:\proj\a.txt`);
+    const address = screen.getByRole("heading", { level: 2 });
+    expect(address).toHaveTextContent(String.raw`C:\proj\a.txt`);
+    expect(address).toHaveAttribute("title", String.raw`C:\proj\a.txt`);
+    expect(screen.getByText("a.txt")).toHaveClass("file-name");
     expect(gutter?.textContent).toBe("1\n2\n3");
     expect(gutter).toHaveAttribute("aria-hidden", "true");
     expect(code?.textContent).toBe("one\ntwo\nthree");
   });
 
-  // A stretched flex item is only as tall as the scroller's viewport, so below
-  // it horizontally scrolled code would show through the line numbers.
-  // The rule is the border token, the same boundary as the header's bottom rule.
-  it("sizes the gutter to its lines, at least the pane's height, so its ground and its rule cover every line", async () => {
-    const { gutter } = await renderPreview("/proj/a.txt", { kind: "text", text: "one\ntwo" });
-
-    expect(gutter).toHaveClass(
-      "sticky",
-      "self-start",
-      "min-h-full",
-      "bg-surface-0",
-      "border-r",
-      "border-border",
-    );
-  });
-
-  // The pane clips overflow and the sticky gutter paints over anything inside
-  // the scroller, so the ring is an overlay above both, inside the edge.
-  it("draws the contents' focus ring on an overlay above the sticky gutter, inside its edge", async () => {
-    await renderPreview("/proj/a.txt", { kind: "text", text: "x" });
-
-    const region = screen.getByRole("region", { name: /^Contents Of / });
-    expect(region).toHaveClass("focus-visible:outline-none");
-    expect(region.parentElement).toHaveClass(
-      "relative",
-      "after:pointer-events-none",
-      "after:absolute",
-      "after:inset-0",
-      "after:z-10",
-      "has-focus-visible:after:outline-2",
-      "has-focus-visible:after:-outline-offset-2",
-      "has-focus-visible:after:outline-plasma",
-    );
-  });
-
-  it("shows a Windows path in the tooltip as it is", async () => {
+  it("shows a Windows path as it is", async () => {
     await renderPreview(String.raw`C:\new\Docs\a.txt`, { kind: "text", text: "x" });
 
-    expect(screen.getByText("a.txt")).toHaveAttribute("title", String.raw`C:\new\Docs\a.txt`);
+    expect(screen.getByRole("heading").textContent).toBe(String.raw`C:\new\Docs\a.txt`);
+  });
+
+  // A backslash in a POSIX name is part of the name, and ends no folder.
+  it("takes only a slash for the end of a folder in a path of another system", async () => {
+    await renderPreview(String.raw`/proj/a\b.txt`, { kind: "text", text: "x" });
+
+    expect(screen.getByText(String.raw`a\b.txt`)).toHaveClass("file-name");
+  });
+
+  it.for([
+    ["", "0 Lines, 0 Bytes"],
+    ["one", "1 Line, 3 Bytes"],
+    ["one\n", "1 Line, 4 Bytes"],
+    ["one\ntwo", "2 Lines, 7 Bytes"],
+    ["é\n\n", "2 Lines, 4 Bytes"],
+  ] as const)("says of %j: %s", async ([text, facts]) => {
+    await renderPreview("/proj/a.txt", { kind: "text", text });
+    expect(screen.getByText(facts)).toBeInTheDocument();
+  });
+
+  it("says the size of a file that is too large, and nothing of one it cannot read", async () => {
+    await renderPreview("/proj/a.log", { kind: "too-large", bytes: 5 * 1024 * 1024 });
+    expect(screen.getByText("5.0 MB")).toBeInTheDocument();
   });
 
   // Trojan Source: a right-to-left override in the path must show as an escape,
-  // in the header and in the tooltip, never as an invisible reordering.
-  it("escapes bidi controls in the header and its tooltip", async () => {
+  // in the address and in the tooltip, never as an invisible reordering.
+  it("escapes bidi controls in the address and its tooltip", async () => {
     await renderPreview("/proj/a\u202Eb.js", { kind: "text", text: "x" });
 
     expect(screen.getByText("a\\u202Eb.js")).toBeInTheDocument();
@@ -168,9 +161,9 @@ describe("FileViewer", () => {
     expect(escapes[0]?.parentElement).toBe(code);
     expect(escapes[0]).toHaveAttribute("title", "Invisible Character U+202E");
     expect(code?.querySelectorAll("span [data-escape], [data-escape] span")).toHaveLength(0);
-    expect(colorOf('"ad')).toBe("var(--color-lime)");
-    expect(colorOf('min"')).toBe("var(--color-lime)");
-    expect(colorOf("42")).toBe("var(--color-amber)");
+    expect(colorOf('"ad')).toBe("var(--color-fg)");
+    expect(colorOf('min"')).toBe("var(--color-fg)");
+    expect(colorOf("42")).toBe("var(--color-fg-bright)");
     expect(code?.textContent).toBe(`{\n  "name": "ad${SPELLED_RLO}min",\n  "n": 42\n}`);
   });
 

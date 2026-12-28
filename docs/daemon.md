@@ -87,7 +87,7 @@ The page `--serve-ui` serves talks to the daemon over the WebSocket (`wsTranspor
 
 | Control | Desktop app | `--serve-ui` browser build |
 | --- | --- | --- |
-| Workspace page, Open Project (folder picker, file tree, file viewer) | Works | Button disabled, "Available In The Desktop App Only" |
+| Workspace page, Open Project (folder picker, file tree, file viewer) | Works | No button; the page says "Files Of A Project Can Be Read In The Desktop App Only" |
 | Graph Export / Import Workflow | Works | Hidden |
 | Sessions: export (JSON, Markdown, metrics CSV), the card menu's Export As JSON, and Import | Work (native save and open dialogs) | Disabled, with "Available In The Desktop App Only" beside or under them |
 | Sessions: delete | Asks in a dialog of the page | The same |

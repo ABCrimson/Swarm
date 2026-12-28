@@ -5,11 +5,12 @@
 // code with 12 px on each side.
 
 import "#test/browser-styles";
+import "#styles/workspace.css";
 import { Suspense } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
-import { FileViewer } from "#components/workspace/FileViewer";
+import { FileAddress, FileViewer } from "#components/workspace/FileViewer";
 import type { FilePreview } from "#lib/file-preview";
 
 let host: HTMLElement | undefined;
@@ -90,5 +91,52 @@ describe("FileViewer in a real engine", () => {
     const { gutter, code } = await renderFile("one\ntwo\nthree");
 
     expect(textRect(code).left - textRect(gutter).right).toBeCloseTo(25, 0);
+  });
+
+  it("covers with the gutter what is scrolled under it", async () => {
+    const { section, gutter } = await renderFile(`${"wide ".repeat(400)}\n`.repeat(60));
+    section.scrollTo(300, 200);
+
+    expect(getComputedStyle(gutter).position).toBe("sticky");
+    expect(gutter.getBoundingClientRect().left).toBeCloseTo(
+      section.getBoundingClientRect().left,
+      0,
+    );
+    expect(getComputedStyle(gutter).backgroundColor).toBe(tokenColor("--color-void"));
+    expect(gutter.getBoundingClientRect().height).toBeCloseTo(section.scrollHeight, 0);
+  });
+
+  // The pane clips overflow and the sticky gutter paints over anything inside
+  // the scroller, so the ring is an overlay above both, inside the edge.
+  it("draws the contents' focus ring over the gutter, inside its edge", async () => {
+    const { section } = await renderFile("one");
+    section.focus({ focusVisible: true });
+
+    const pane = section.parentElement;
+    if (pane === null) throw new Error("The contents stand in no pane");
+    const ring = getComputedStyle(pane, "::after");
+    expect(ring.outlineWidth).toBe("2px");
+    expect(ring.outlineOffset).toBe("-2px");
+    expect(ring.outlineColor).toBe(tokenColor("--color-fg-bright"));
+    expect(ring.pointerEvents).toBe("none");
+    expect(Number(ring.zIndex)).toBeGreaterThan(0);
+    expect(getComputedStyle(section).outlineStyle).toBe("none");
+  });
+
+  it("cuts an address that is too long at its start, never at its name", async () => {
+    host = document.createElement("div");
+    host.style.cssText = "inline-size: 240px; display: flex";
+    document.body.append(host);
+    root = createRoot(host);
+    const mounted = root;
+    flushSync(() => mounted.render(<FileAddress path={`/home/${"folder/".repeat(30)}name.ts`} />));
+    const box = host.getBoundingClientRect();
+    const name = host.querySelector(".file-name");
+    const words = name === null ? null : textRect(name);
+
+    expect(words?.right).toBeLessThanOrEqual(box.right + 1);
+    expect(words?.left).toBeGreaterThanOrEqual(box.left);
+    expect(name?.textContent).toBe("name.ts");
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
   });
 });

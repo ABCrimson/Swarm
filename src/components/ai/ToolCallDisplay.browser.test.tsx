@@ -200,7 +200,7 @@ describe("ToolCallDisplay in a real engine", () => {
       .toBe(tokenColor("--color-surface-2"));
   });
 
-  it("draws an input string lime on both sides of a marked escape, which is dotted and has no colour of its own", () => {
+  it("draws an input string in one ink on both sides of a marked escape, which is dotted and has no colour of its own", () => {
     const rlo = String.fromCodePoint(0x202e);
     const { details } = card(
       render(
@@ -216,18 +216,18 @@ describe("ToolCallDisplay in a real engine", () => {
     const before = run?.previousElementSibling;
     const after = run?.nextElementSibling;
     if (!run || !before || !after) throw new Error("No marked escape between two pieces");
-    const lime = tokenColor("--color-lime");
-    const amber = tokenColor("--color-amber");
+    const quiet = tokenColor("--color-fg");
+    const bright = tokenColor("--color-fg-bright");
 
-    expect([before.textContent, getComputedStyle(before).color]).toEqual(['"user', lime]);
-    expect([after.textContent, getComputedStyle(after).color]).toEqual([' admin"', lime]);
+    expect([before.textContent, getComputedStyle(before).color]).toEqual(['"user', quiet]);
+    expect([after.textContent, getComputedStyle(after).color]).toEqual([' admin"', quiet]);
     const well = run.closest("pre");
     expect(getComputedStyle(run).color).toBe(well && getComputedStyle(well).color);
     expect(getComputedStyle(run).textDecorationStyle).toBe("dotted");
     const number = [...details.querySelectorAll("pre span")].find(
       (span) => span.textContent === "42",
     );
-    expect(number && getComputedStyle(number).color).toBe(amber);
+    expect(number && getComputedStyle(number).color).toBe(bright);
     expect(number && getComputedStyle(number).textDecorationLine).toBe("none");
   });
 

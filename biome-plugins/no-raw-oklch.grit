@@ -6,9 +6,9 @@
 // (`oklch(from var(--color-plasma) l c h / 0.15)`).
 //
 // biome.json scopes it: src/**/*.{ts,tsx}, without the colocated tests (they
-// assert rendered values), and without the canvas, xterm, WebGPU and syntax
-// highlighter consumers, which need concrete colors (useTerminal.ts,
-// particles.ts, postprocess.ts, syntax-highlight.ts).
+// assert rendered values), and without the canvas, xterm and WebGPU
+// consumers, which need concrete colors (useTerminal.ts, particles.ts,
+// postprocess.ts).
 //
 // Known exceptions are keyed on file path plus literal value, not line, so
 // moving code never breaks them: the literals the stage-1 token sweep left

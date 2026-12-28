@@ -27,7 +27,7 @@
     /* `font` sets both back: the root's `none` keeps `->` two signs (tokens.css). */
     font-variant-ligatures: none;
     font-variant-numeric: tabular-nums;
-    /* Arabic and Hebrew stop at weight 500, and the mono face has no italic: neither is faked. */
+    /* Arabic and Hebrew stop at weight 500, and no italic of the mono face comes with the threads: neither is faked. */
     font-synthesis: none;
   }
 

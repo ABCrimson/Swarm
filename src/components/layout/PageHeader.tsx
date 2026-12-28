@@ -53,20 +53,23 @@ function PageTitle({ title }: { readonly title: string }): React.ReactElement {
   );
 }
 
-/** The one head of a page: its title and what can be done on it. */
+/** The one head of a page: its title, a line on it or whatever `children` say of what is open, and what can be done on it. */
 export function PageHeader({
   title,
   subtitle,
+  children,
   actions,
 }: {
   readonly title: string;
   readonly subtitle?: string;
+  readonly children?: React.ReactNode;
   readonly actions?: React.ReactNode;
 }): React.ReactElement {
   return (
     <header className="page-head">
       <PageTitle title={title} />
       {subtitle !== undefined && <p>{subtitle}</p>}
+      {children}
       {actions !== undefined && <div className="page-acts">{actions}</div>}
     </header>
   );

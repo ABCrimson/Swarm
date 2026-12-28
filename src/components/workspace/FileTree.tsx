@@ -1,13 +1,17 @@
 import { useResizeObserver } from "@crimson_dev/use-resize-observer";
 import { type DirEntry, readDir } from "@tauri-apps/plugin-fs";
-import { use, useId, useRef, useState } from "react";
+import { useAtomValue } from "jotai";
+import { use, useId, useLayoutEffect, useRef, useState } from "react";
 import { Reveal } from "#components/ui/Reveal";
 import { escapeForDisplay } from "#lib/display-escape";
 import { childPath } from "#lib/file-preview";
 import { errorMessage } from "#lib/is-error";
+import { oneColumnAtom } from "#store/ui";
 
 /** Row height in CSS pixels; rows are absolutely positioned at index × this. */
 export const ROW_HEIGHT = 28;
+/** The same in one column, where a finger presses them. */
+const TALL_ROW_HEIGHT = 44;
 /** Extra rows rendered above and below the visible window. */
 const OVERSCAN = 10;
 
@@ -42,26 +46,6 @@ interface FlatRow {
   readonly parentPath: string | null;
   readonly setSize: number;
   readonly posInSet: number;
-}
-
-/** Emoji icon for an entry (decorative: hidden from assistive technology). */
-function fileIcon(node: TreeNode): string {
-  if (node.kind === "dir") return "\u{1F4C1}";
-  if (node.kind === "link") return "\u{1F517}";
-  const ext = node.name.split(".").pop()?.toLowerCase() ?? "";
-  const icons: Record<string, string> = {
-    ts: "\u{1F535}",
-    tsx: "\u{1F535}",
-    js: "\u{1F7E1}",
-    jsx: "\u{1F7E1}",
-    json: "\u{1F7E2}",
-    md: "\u{1F4DD}",
-    css: "\u{1F7E3}",
-    html: "\u{1F7E0}",
-    rs: "\u{1F9E1}",
-    toml: "\u{1F527}",
-  };
-  return icons[ext] ?? "\u{1F4C4}";
 }
 
 /** Directory entries as nodes: directories first, then by name. */
@@ -158,6 +142,7 @@ function listRoot(rootPath: string): Promise<RootListing> {
 interface Viewport {
   readonly containerRef: React.RefObject<HTMLDivElement | null>;
   readonly height: number;
+  readonly rowHeight: number;
   readonly firstRow: number;
   readonly setFirstRow: (row: number) => void;
 }
@@ -189,23 +174,28 @@ export function FileTree({
   const [listing] = useState(() => listRoot(rootPath));
   const [firstRow, setFirstRow] = useState(0);
   const { ref: containerRef, height = 0 } = useResizeObserver<HTMLDivElement>();
+  const rowHeight = useAtomValue(oneColumnAtom) ? TALL_ROW_HEIGHT : ROW_HEIGHT;
+  // Rows of another height put another one at the same scroll place.
+  useLayoutEffect(() => {
+    setFirstRow(Math.floor((containerRef.current?.scrollTop ?? 0) / rowHeight));
+  }, [containerRef, rowHeight]);
 
   return (
     <div
       ref={containerRef}
-      className="scroll-area h-full overflow-y-auto px-1 py-2"
-      onScroll={(e) => setFirstRow(Math.floor(e.currentTarget.scrollTop / ROW_HEIGHT))}
+      className="scroll-area files-scroll"
+      onScroll={(e) => setFirstRow(Math.floor(e.currentTarget.scrollTop / rowHeight))}
     >
       <Reveal
         fallback={
-          <p role="status" className="p-4 text-fg-muted text-md">
+          <p role="status" className="files-note">
             Loading…
           </p>
         }
       >
         <ListedTree
           listing={listing}
-          viewport={{ containerRef, height, firstRow, setFirstRow }}
+          viewport={{ containerRef, height, rowHeight, firstRow, setFirstRow }}
           onSelectFile={onSelectFile}
           selectedPath={selectedPath}
         />
@@ -228,7 +218,7 @@ function ListedTree({
   const root = use(listing);
   if (root.status === "error") {
     return (
-      <p role="alert" className="p-4 text-md text-rose">
+      <p role="alert" className="files-note files-problem">
         Could Not Read This Folder: {escapeForDisplay(root.message)}
       </p>
     );
@@ -247,7 +237,7 @@ function Tree({
   /** Directories with a listing in flight, so a double click never lists twice. */
   const inFlightRef = useRef(new Set<string>());
   const idPrefix = useId();
-  const { containerRef, height: viewportHeight, firstRow, setFirstRow } = viewport;
+  const { containerRef, height: viewportHeight, rowHeight, firstRow, setFirstRow } = viewport;
 
   const rows = flatten(nodes);
   const activeIndex = Math.max(
@@ -316,12 +306,12 @@ function Tree({
     const container = containerRef.current;
     if (!row || !container) return;
     setActivePath(row.node.path);
-    const top = index * ROW_HEIGHT;
+    const top = index * rowHeight;
     if (top < container.scrollTop) container.scrollTop = top;
-    else if (top + ROW_HEIGHT > container.scrollTop + container.clientHeight) {
-      container.scrollTop = top + ROW_HEIGHT - container.clientHeight;
+    else if (top + rowHeight > container.scrollTop + container.clientHeight) {
+      container.scrollTop = top + rowHeight - container.clientHeight;
     }
-    setFirstRow(Math.floor(container.scrollTop / ROW_HEIGHT));
+    setFirstRow(Math.floor(container.scrollTop / rowHeight));
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
@@ -364,7 +354,7 @@ function Tree({
   const startIndex = Math.max(0, firstRow - OVERSCAN);
   const endIndex = Math.min(
     rows.length,
-    firstRow + Math.ceil(viewportHeight / ROW_HEIGHT) + 1 + OVERSCAN,
+    firstRow + Math.ceil(viewportHeight / rowHeight) + 1 + OVERSCAN,
   );
   const rowId = (index: number): string => `${idPrefix}-row-${index}`;
   // The window, plus the active row wherever it is: aria-activedescendant
@@ -374,7 +364,7 @@ function Tree({
     rendered.push(activeIndex);
   }
 
-  if (rows.length === 0) return <p className="p-4 text-fg-dim text-md">Empty Directory</p>;
+  if (rows.length === 0) return <p className="files-note">Empty Directory</p>;
 
   return (
     <div
@@ -383,10 +373,10 @@ function Tree({
       tabIndex={0}
       aria-activedescendant={rowId(activeIndex)}
       onKeyDown={handleKeyDown}
-      className="group relative h-(--tree-height) outline-hidden"
+      className="files-tree"
       style={{
-        "--row-height": `${ROW_HEIGHT}px`,
-        "--tree-height": `${rows.length * ROW_HEIGHT}px`,
+        "--row-height": `${rowHeight}px`,
+        "--tree-height": `${rows.length * rowHeight}px`,
       }}
     >
       {rendered.map((index) => {
@@ -413,24 +403,19 @@ function Tree({
               setActivePath(node.path);
               open(node);
             }}
-            className="absolute inset-x-0 top-(--row-top) h-(--row-height) pl-(--row-indent) flex cursor-pointer items-center gap-1.5 truncate rounded pr-2 text-fg-muted text-md hover:bg-surface-2/50 aria-selected:bg-plasma/15 aria-selected:text-fg-bright group-focus-visible:data-active:outline-2 group-focus-visible:data-active:outline-plasma group-focus-visible:data-active:-outline-offset-2"
+            className="files-row"
             style={{
-              "--row-top": `${index * ROW_HEIGHT}px`,
+              "--row-top": `${index * rowHeight}px`,
               "--row-indent": `${12 + depth * 16}px`,
             }}
           >
-            <span
-              aria-hidden="true"
-              className={`inline-block w-3 text-2xs text-fg-dim transition-transform duration-150 ${node.expanded ? "rotate-90" : ""}`}
-            >
-              {node.kind === "dir" ? "▶" : ""}
-            </span>
-            <span aria-hidden="true" className="text-sm">
-              {fileIcon(node)}
-            </span>
+            {/* A folder has a chevron; a file has its place, so that names stand in one column. */}
+            <svg viewBox="0 0 12 12" aria-hidden="true">
+              {node.kind === "dir" && <path d="m4.5 2.5 3.5 3.5-3.5 3.5" />}
+            </svg>
             <span className="truncate">{escapeForDisplay(node.name)}</span>
             {node.error && (
-              <span className="truncate text-rose text-sm" title={escapeForDisplay(node.error)}>
+              <span className="truncate files-problem" title={escapeForDisplay(node.error)}>
                 — Could Not Read Folder
               </span>
             )}

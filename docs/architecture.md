@@ -902,8 +902,8 @@ design direction, and the Biome GritQL plugins `biome-plugins/no-raw-oklch.grit`
 `no-raw-oklch-css.grit` (CSS) fail `biome ci` on any new one. Their known exceptions are keyed on file and
 value; `pnpm check:raw-oklch` prints how many there are and proves the fixtures still fail and no exception
 is stale.
-The canvas, xterm, WebGPU and syntax-highlight consumers (`useTerminal.ts`, `particles.ts`,
-`postprocess.ts`, `syntax-highlight.ts`) are outside the gate, because they need concrete colours;
+The canvas, xterm and WebGPU consumers (`useTerminal.ts`, `particles.ts`, `postprocess.ts`)
+are outside the gate, because they need concrete colours;
 `chart-theme.ts` is, for the chart colours no token matches; and `tokens.css` itself is too.
 
 The bundle targets `esnext` and calls recent APIs (iterator helpers, `Error.isError`, `RegExp.escape`,
@@ -1023,7 +1023,7 @@ zod-validated functions on top; `isTauri()` means the Tauri bridge specifically,
 some backend is reachable, and `hasCapability(feature)` reads the transport's capability flags
 (`workspaceBrowsing`, `nativeNotifications`, `autoUpdate`, `localAiChat`, `localStores`; all on for `tauriTransport`, all off for
 `wsTransport`). Desktop-only controls gate on it: the remote build hides Graph Export / Import Workflow and
-disables Open Project, session file export and import, the snapshot and template controls (the local
+Open Project (the Workspace page says where files can be read), and disables session file export and import, the snapshot and template controls (the local
 store files), the update check and native-notification toggles, the
 Settings API key field and Save API Key, the Ship preview's summary Generate / Regenerate (its text area stays
 editable), and the spawn dialog's Webview Anthropic provider (the dialog starts on Claude Code) and folder picker, each showing

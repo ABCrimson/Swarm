@@ -2,8 +2,10 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { readDir, readTextFile, stat } from "@tauri-apps/plugin-fs";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { getDefaultStore } from "jotai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkspacePanel } from "#components/workspace/WorkspacePanel";
+import { oneColumnAtom } from "#store/ui";
 
 /** `true` makes the active transport report no workspace browsing (the `build:web` page). */
 const web = vi.hoisted(() => ({ on: false }));
@@ -20,6 +22,7 @@ vi.mock("@tauri-apps/plugin-fs", () => ({
 
 beforeEach(() => {
   web.on = false;
+  getDefaultStore().set(oneColumnAtom, false);
   vi.mocked(open).mockResolvedValue("D:\\code\\app");
   vi.mocked(readDir).mockResolvedValue([
     { name: "README.md", isFile: true, isDirectory: false, isSymlink: false },
@@ -46,16 +49,22 @@ async function openProject(): Promise<void> {
 }
 
 describe("WorkspacePanel", () => {
-  it("disables Open Project and says why when the transport cannot browse files", async () => {
+  it("says in a browser where the files of a project can be read, and offers nothing", () => {
     web.on = true;
-    const user = userEvent.setup();
     render(<WorkspacePanel />);
 
-    const button = screen.getByRole("button", { name: "Open Project" });
-    expect(button).toBeDisabled();
-    expect(button).toHaveAccessibleDescription("Available In The Desktop App Only");
-    await user.click(button);
-    expect(open).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Files Of A Project Can Be Read In The Desktop App Only"),
+    ).toBeVisible();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("names the page, and says what a project is opened for", () => {
+    render(<WorkspacePanel />);
+
+    expect(screen.getByRole("heading", { level: 1, name: "Workspace" })).toBeVisible();
+    expect(screen.getByText("No Project Open")).toBeVisible();
+    expect(screen.getByText("Open A Folder To Read Its Files")).toBeVisible();
   });
 
   // Regression: without `recursive`, only the picked folder entered the fs
@@ -145,5 +154,36 @@ describe("WorkspacePanel", () => {
     fireEvent.lostPointerCapture(handle, { pointerId: 1 });
     fireEvent.pointerMove(handle, { pointerId: 1, clientX: 400 });
     expect(handle).toHaveAttribute("aria-valuenow", "180");
+  });
+
+  it("says where the open file is, how long and how large", async () => {
+    vi.mocked(stat).mockResolvedValue({ size: 6 } as Awaited<ReturnType<typeof stat>>);
+    await openProject();
+    await act(async () => fireEvent.click(screen.getByRole("treeitem", { name: /README\.md/ })));
+    const head = await screen.findByRole("heading", { level: 2 });
+    expect(head).toHaveTextContent("D:\\code\\app\\README.md");
+    expect(screen.getByText("1 Line, 6 Bytes")).toBeInTheDocument();
+  });
+
+  it("shows the file over the tree in one column, and goes back to its row", async () => {
+    getDefaultStore().set(oneColumnAtom, true);
+    await openProject();
+    act(() => getDefaultStore().set(oneColumnAtom, true));
+    expect(screen.queryByRole("separator")).toBeNull();
+    screen.getByRole("tree").focus();
+    await act(async () => fireEvent.click(screen.getByRole("treeitem", { name: /README\.md/ })));
+    expect(screen.queryByRole("tree")).toBeNull();
+    // The row that had the focus is gone from the screen with its tree.
+    expect(await screen.findByRole("button", { name: "Files" })).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Files" }));
+    expect(screen.getByRole("tree", { name: "Project Files" })).toHaveFocus();
+    expect(screen.getByRole("treeitem", { name: /README\.md/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+
+    // The same file once more is that file, not a press without an answer.
+    await act(async () => fireEvent.click(screen.getByRole("treeitem", { name: /README\.md/ })));
+    expect(await screen.findByText("# App")).toBeVisible();
   });
 });

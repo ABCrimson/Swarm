@@ -96,6 +96,11 @@
     overscroll-behavior: contain;
   }
 
+  /* The body has the axis already, in both frames. */
+  .page-body .empty {
+    padding-inline: 0;
+  }
+
   .part,
   .lines,
   .well {
