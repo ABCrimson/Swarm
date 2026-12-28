@@ -46,6 +46,7 @@ function rowFor(request: PermissionRequest): ThreadRow {
     repoRoot: null,
     worktreePath: "/home/dev/.swarm/worktrees/tern/w-1",
     branch: null,
+    inHome: false,
     baseCommit: null,
     provider: request.worker === THREADS.backfill.id ? "claude_code" : "codex",
     model: null,
@@ -676,6 +677,17 @@ describe("RequestCard", () => {
     expect(screen.getByText("Worktree").nextElementSibling).toHaveTextContent(
       "/home/dev/.swarm/worktrees/tern/w-1",
     );
+  });
+
+  it("calls the home folder by its name, and no worktree", () => {
+    render(
+      <RequestCard
+        thread={{ ...rowFor(long), worktreePath: "/home/ada", inHome: true }}
+        request={long}
+      />,
+    );
+    expect(screen.getByText("Home Folder").nextElementSibling).toHaveTextContent("/home/ada");
+    expect(screen.queryByText("Worktree")).toBeNull();
   });
 
   it("says why Codex asks, also for a question that only the server's list names", async () => {

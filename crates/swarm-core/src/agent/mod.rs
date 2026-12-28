@@ -19,6 +19,8 @@
 //!   substrate
 //! - `child_leases` — per-worker counts of provider children not yet
 //!   reaped, which a kill waits on before it removes the worktree
+//! - `work_folder` — the folder a session works in, compared with the home
+//!   folder, in which no agent writes without a question
 //! - `delivery` — how far one line to a provider's stdin got, so an answer
 //!   counts as sent for every reader of it or for none
 //! - [`scheduler`] — priority + concurrency gating for agent turns
@@ -61,6 +63,7 @@ pub mod registry;
 pub mod scheduler;
 mod snapshot;
 mod unfinished;
+mod work_folder;
 
 pub use adapter::{
     AgentAdapter, AgentSession, AgentSessionSnapshot, AgentSpawnSpec, AgentTurnStatus, BoxFuture,
@@ -76,6 +79,7 @@ pub use scheduler::{
 };
 #[cfg(test)]
 pub(crate) use snapshot::listed_session;
+pub use work_folder::WorkFolder;
 
 /// Prefix of the synthesized settlement error for every ungraceful exit of
 /// a provider child (killed, crashed, or an NDJSON framer failure) —

@@ -96,8 +96,14 @@ which Tauri never serves, so the desktop app draws none of this. `src/store/link
 - **What an agent was writing when its server died is in no log.** The window that heard those words keeps them, and the
   turn says there and in every other window that they were not saved. After any other ending, a stop, a crash of the
   agent or an orderly end of the server, they are saved as a partial block.
+- **A thread stays in the list and on the screen when the server that is back has nothing of it** (`keepLeavers` in
+  `beginnings.ts`). A server that was started again runs none of its workers, and what the loaded log holds can begin
+  after the thread's last event. Its row says that it ended, and no time, because nobody can say when. Its tile keeps
+  its turns and its place, what was typed is there under "Not Sent", and the message box hands its focus to the transcript
+  before it leaves (`useLeaveToTranscript`), or the rail would take it.
 - **What could not be read meanwhile is read once more** when the stream attaches (`onAttached`): the list of the
-  sessions, what a person did to the threads, and on New Thread the agent's program and the folder.
+  sessions, what a person did to the threads, the part of the shared log that a read failed for
+  ([Reading The Log](recorder.md#reading-the-log)), and on New Thread the agent's program and the folder.
 
 ## When A Question May Be Answered
 
@@ -205,9 +211,10 @@ A press counts only when all that applies to it holds. The cases named here are 
 - **What a request does not say cannot be allowed** (`unsaidOf`, for the card and the classic chat). Codex may leave the
   command out, or blank, which is right only where it names a host to reach instead, and a question about a patch may
   have no changes (below). Such a card asks "For Permission", Allow is held for good, and Deny works.
-- **The card names the thread's worktree, and claims no more of the place.** Claude Code's requests name none, and its
-  shell stays where the command before it went: after `cd sub` the next one runs in `sub`. A place that a request names
-  and that is another is a line, so where there is none the command runs in that worktree or the request does not say.
+- **The card names the thread's own folder, "Worktree" or "Home Folder", and claims no more of the place.** Claude Code's
+  requests name none, and its shell stays where the command before it went: after `cd sub` the next one runs in `sub`. A
+  place that a request names and that is another is a line, so where there is none the command runs in that folder or the
+  request does not say.
 - **The card opens at its top, always.** WebKit scrolls to what was focused a moment later, and to whatever has the
   focus by then, so a thread that is opened by two quick keys would show its question without who asks, the deadline and
   the reason. For the first 500 ms only a person scrolls what is asked (`useOpensAtTop`).
@@ -429,17 +436,26 @@ own (`ThreadHistory` in `history.ts`), which pages back through `worker_events` 
 - **What a thread does now is told by the shared log alone.** A row whose state that log cannot tell says "Not Read"
   (`unheard` in `threads.ts`), also while its thread is open and was read whole by its own reader.
 - **What a thread is, its own reader may know better** (`beginning.ts`): its name, whether it is a plain terminal, its
-  worktree, repository, branch and first commit, its agent, model and tier, and who started it. The shared log lacks all
+  folder, repository, branch and first commit, its agent, model and tier, and who started it. The shared log lacks all
   of that when the thread began before it, and the list of workers forgets a worker that has ended. So what the reader
   learned is a source of the rows, and the head, the list, the palette and the page that starts a thread say the same.
   It never outweighs a title that a person gave, the listed worker, the live session or a later model, and it says
   nothing of the state.
 - **Nobody has to load every turn for that** (`tell` in `history.ts`). A thread that is open and read only in part has
   the few events that say it asked for by their types, once, and again at the next visit or the next page when that read
-  failed. Without them the thread would turn into its id when its worker is killed. They fill no gap and show no turn.
+  failed. Without them the thread would lose its name when its worker is killed. They fill no gap and show no turn.
 - **What was learned is kept for as long as the window lives** (`beginnings.ts`), also when the pages of the thread were
-  let go, for the 1,000 threads that were open last. A thread that was never open since the window began, or whose
-  beginning could not be read, has it only from the shared log, its worker and the live session.
+  let go, for the 1,000 threads that were open last or whose worker left the list last. A thread whose beginning could
+  not be read has it only from the shared log, its worker and the live session.
+- **A row whose thread was named before the loaded log asks for the name once it is in view** (`names.ts`): the one
+  `worker_spawned`, which the server finds by its type. One row asks at a time, while the page is idle, the newest first,
+  at most 200 in the life of a window, and never again after an answer, also one without a name. None asks while the
+  shared log still reads, earlier events or what a tear lacks, because that may bring the name. A read that failed is
+  tried once more when the stream attaches anew, and a server that does not know the command is asked no more.
+- **Only the name is taken from it** (`noteName`). The repository and the parent of the thread would move its row to
+  another group while somebody aims at it; they come when the thread is opened. Until the name is here the row says
+  what the thread was asked first of what is loaded (`nameOf`, which names a new thread), or "Older Thread". A worker
+  that was started without a name is an "Unnamed Thread" where nothing says what it was asked.
 
 ## Who Sends What Waits
 
@@ -485,13 +501,39 @@ that was done twice cannot.
 - **What a person did to a thread is the server's.** Titles, pins, and what is settled, snoozed or seen rest under
   `thread_facts` in `swarm-config.json`, and not in a browser. A window reads them when Threads first opens in it and
   each time it is shown again or its stream attaches anew, so another one that stays in view does not follow at once.
-  It writes only the fields that it changed, over what the server holds then. A write whose reply was lost may be saved
-  already: the list says that, and writes the same fields once more at the next read.
-- **What the server has not taken yet this browser keeps** (`swarm.facts.<window>`), with what the server held in those
-  fields before. A window that is closed while the server is away saves nothing more, so the next window that reads the
-  facts does it, field by field, and leaves out each one whose value there is no longer the one from before
-  (`takeOver`). It compares values and not times: a settle that another browser made and undid meanwhile is made again.
-  Only where the storage takes nothing does a change last as long as its window, and the list says that.
+  A write whose reply was lost may be saved already: the list says that, and sends the same acts once more at the next
+  read, where one that the server has is known by its mark in the row.
+- **What the server has not taken yet this browser keeps** (`swarm.facts.<window>`), each act with all that it is judged
+  by: what the press changed, what the window showed before it, the row that the window knew, and the time. A window
+  that is closed while the server is away saves nothing more, so the next window that reads the facts does it, and tells
+  what that one could not. Only where the storage takes nothing does a change last as long as its window, and the list
+  says that. Over plain http there are no Web Locks, and no window can tell whether another one still lives. There it
+  saves what each of them keeps, and marks that before it sends it: the window whose act it is sees by the mark that an
+  undo has something to take back.
+- **Pinned, settled and snoozed are one kind of act, and a name is another.** A row says when the last act of each kind
+  was done and in which browser (`placedAt` and `placedBy`, `namedAt` and `namedBy`; a browser names itself once, under
+  `swarm.browser`), and in `placedAs` what it did. `placedOver` and `namedOver` say the same of the last act of each
+  other browser, the newest first, so that a browser knows its own act again whose reply was lost, whoever did more
+  since. They end after `MOST_BROWSERS`: an act under more of them than that is taken for one that was not saved. How far
+  a thread was read is no act: it only moves forward, but for the undo of a snooze in a window that is open.
+- **One function decides what becomes of an act** (`judge`), when it is sent, by the row that it meets:
+  - *Done now, it stands.* It writes the fields that the press changed over whatever anybody did before, and leaves the
+    others as the server has them.
+  - *Of the acts of one browser the last stands,* whichever window is back first, was closed or tried again. Their times
+    follow each other also where the clock was put back (`swarm.last.<kind>`). One that is sent more than `WAITED_MS`
+    after its press has waited, and goes whole: all fields of its kind, as the person saw them after the press.
+  - *One that waited gives way* to an act from another browser that its window did not know at the press, whatever the
+    two clocks say.
+- **An act that gave way is told, and no other one.** The notice names what the other browser did last (`sayWhatGaveWay`),
+  once, when somebody sees the window, and after a notice that can still be undone. Nothing is said where the thread
+  stands as the person saw it after the press, with what they did later in this browser on top: a pin that gave way is
+  told also when the snooze after it stands. A second press does it after all. One case stays silent: the server saved
+  that later act, and its reply was lost.
+- **An undo is an act too,** and is judged like any other. It gives back what stood there before the press, in the
+  fields that this press changed and nobody changed since. What was never sent leaves nothing to send. An undo in a
+  window that is closed before it is saved does not take back how far the thread was read.
+- **What an earlier version wrote has no time,** in a row or in what a window kept: there the values tell whether
+  somebody changed the thread, and what was kept has waited.
 - **Settling ends no process.** It changes where a row stands. A thread that works, asks or has a message in its queue
   cannot be settled, and the notice says why. A turn that begins or ends later in it, or in one that it started, brings
   it back. A snoozed thread wakes for less: a question, or a turn that failed since, and else when its time comes.
@@ -540,10 +582,23 @@ digit types a character, so in a text field Alt+N and the digits are the text's.
 - **The home folder never stands in for a folder that could not be read.** The page begins with the folder of the
   thread that was heard last, or else with the saved project root. Where neither is known because the log or the
   settings could not be read, it says why, and Start waits until a person chooses a folder; Home Folder is one of them.
-- **The saved root and the home folder give way only to a thread that was there before the page.** A thread says where it
-  works a moment after it began, so a page that was opened in that moment takes the folder once it is known, within 5 s
-  (`FOLDER_WAIT_MS`) and before anybody did anything on the page. Any other thread that is heard changes nothing: the
-  agent would run in a folder that nobody chose.
+- **The home folder is no project.** An agent whose start names no folder works there: `agent_spawn` resolves it before
+  anything is spawned, for the shell and the session alike, or refuses. The session says so (`inHome`), and the row with
+  it, so the details, the card of a request and a thread that goes on from this one name that folder, while the folder
+  menu and the list by project have no such project (`projectOf`): it stands there under "No Project".
+- **In the home folder every change asks first, so Write-Enabled is off there.** The server refuses it
+  ([architecture](architecture.md#adapter-layer)), so with Home Folder, chosen or stood in, the page does not offer it
+  and says why. A thread that would have it, by choice or from the one it goes on from, falls to Standard on the page,
+  before Start, and has it back in another folder, unless a person pressed a tier meanwhile, the one that already shows
+  as chosen included. The page knows only Home Folder for the home folder: a path that
+  leads to it or around it, typed or picked, is refused at Start, and the page says what the server said.
+- **A worktree that Swarm made is no project either** (`asProject`): an agent that was started in it would get a
+  worktree of a worktree. A row that names one and no repository has not said its folder yet.
+- **What the page begins with gives way only to a thread that was there before it.** A thread says where it works a
+  moment after it began. So a page that was opened in that moment shows the folder of the thread heard before that one,
+  the saved root or the home folder, and takes the right one once it is known, within 5 s (`FOLDER_WAIT_MS`) and before
+  anybody did anything on the page. Any other thread that is heard changes nothing: the agent would run in a folder
+  that nobody chose.
 - **A thread that goes on from an ended one has not read it.** The page says so. It puts the last message, what was
   never sent and the name of the branch into the box, where all of it can be read and changed first.
 

@@ -647,6 +647,9 @@ pub struct AgentSessionStartedPayload {
     pub model: String,
     /// Working directory the provider process is running in.
     pub cwd: String,
+    /// `true` when that is the user's home folder, which is no project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_home: Option<bool>,
     /// What this adapter can honestly promise for this session.
     pub capabilities: Capabilities,
     /// The tier the session runs under. Absent on rows of older builds.
@@ -1930,6 +1933,7 @@ mod tests {
             session_key: "sess-abc".to_string(),
             model: "claude-sonnet-5".to_string(),
             cwd: "/repo/worktree".to_string(),
+            in_home: None,
             capabilities: Capabilities {
                 partial_deltas: true,
                 resume: true,
@@ -1958,13 +1962,16 @@ mod tests {
         }
     }
 
-    /// A row written before `trustTier` and `resumed` existed reads back, and
-    /// serializes to itself.
+    /// A row written before `inHome`, `trustTier` and `resumed` existed reads back,
+    /// and serializes to itself.
     #[test]
-    fn test_agent_session_started_serializes_identically_without_tier_and_resumed() {
+    fn test_agent_session_started_serializes_identically_without_the_later_fields() {
         let started = r#"{"workerId":"00000000-0000-0000-0000-000000000000","provider":"codex","sessionKey":"k","model":"m","cwd":"/","capabilities":{"partialDeltas":true,"resume":true,"nativeCost":false,"permissionModes":[],"cancelGranularity":"graceful","interruptMidturn":false,"worktreeAware":true,"interactivePermissions":true}}"#;
         let read: AgentSessionStartedPayload = serde_json::from_str(started).unwrap();
-        assert_eq!((read.trust_tier, read.resumed), (None, None));
+        assert_eq!(
+            (read.in_home, read.trust_tier, read.resumed),
+            (None, None, None)
+        );
         assert_eq!(serde_json::to_string(&read).unwrap(), started);
     }
 
@@ -2334,6 +2341,7 @@ mod tests {
                 session_key: "k".to_string(),
                 model: "m".to_string(),
                 cwd: "/".to_string(),
+                in_home: None,
                 capabilities: Capabilities {
                     partial_deltas: false,
                     resume: false,

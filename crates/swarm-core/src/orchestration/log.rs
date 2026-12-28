@@ -2021,6 +2021,14 @@ mod tests {
                 }
             }
         });
+        print("the spawn alone of an old thread", &|| {
+            let types = ["worker_spawned".to_owned()];
+            let page = log
+                .worker_events_page(OLD, 0..ROWS, Some(&types), 5000, PAGE_BYTES)
+                .unwrap();
+            let first = page.events.first().map(|e| e.seq);
+            format!("first={first:?} next_before={:?}", page.next_before)
+        });
         print("one call for an unknown id", &|| {
             format!(
                 "next_before={:?}",

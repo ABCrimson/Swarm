@@ -53,6 +53,11 @@ pub(crate) fn runtime(label: &str) -> (Runtime, DropGuard<PathBuf, impl FnOnce(P
     (Runtime::start(config, |_| {}).unwrap(), cleanup)
 }
 
+/// What a fake CLI's handshake may take: longer than a test that kills it
+/// meanwhile waits for the kill, so that a kill which waits the handshake out
+/// does not come to its end.
+pub(crate) const HANDSHAKE: Duration = Duration::from_mins(10);
+
 /// [`test_ctx`] whose Claude Code adapter is built by `claude_adapter`
 /// from the engine's sink, e.g. a [`ClaudeCodeAdapter::with_test_binary`]
 /// stand-in for the CLI.
@@ -68,7 +73,7 @@ pub(crate) fn test_ctx_with_claude(
 
 /// [`test_ctx`] whose Codex adapter drives `node prefix_args...` (a fake
 /// app-server) through [`CodexAdapter::driving_fake_for_test`], with the
-/// production timeouts and each worker's private home under the temp data
+/// production timeouts, but for [`HANDSHAKE`], and each worker's private home under the temp data
 /// directory.
 pub(crate) fn test_ctx_with_codex(
     prefix_args: Vec<String>,
@@ -78,7 +83,23 @@ pub(crate) fn test_ctx_with_codex(
     Receiver<DomainEvent>,
 ) {
     test_ctx_with_adapters(ClaudeCodeAdapter::new, |codex| {
-        codex.driving_fake_for_test(prefix_args)
+        codex
+            .driving_fake_for_test(prefix_args)
+            .with_handshake_timeout(HANDSHAKE)
+    })
+}
+
+/// [`test_ctx_with_claude`] and [`test_ctx_with_codex`] in one.
+pub(crate) fn test_ctx_with_fakes(
+    claude_adapter: impl FnOnce(EventSink) -> ClaudeCodeAdapter,
+    codex_prefix_args: Vec<String>,
+) -> (
+    Ctx,
+    DropGuard<PathBuf, impl FnOnce(PathBuf)>,
+    Receiver<DomainEvent>,
+) {
+    test_ctx_with_adapters(claude_adapter, |codex| {
+        codex.driving_fake_for_test(codex_prefix_args)
     })
 }
 

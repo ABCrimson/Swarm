@@ -140,7 +140,7 @@ pub struct WorkerConfig {
     pub shell: String,
     /// Initial working directory. Ignored when a worktree is created
     /// (`repo_root` present and `isolation` is `worktree`): the shell
-    /// then starts in the new worktree.
+    /// then starts in the new worktree. Empty is the user's home folder.
     #[serde(default)]
     pub cwd: String,
     /// Environment variables added to the shell's inherited
@@ -161,6 +161,16 @@ pub struct WorkerConfig {
     /// Isolation mode, effective only when `repo_root` is present.
     #[serde(default)]
     pub isolation: WorkerIsolation,
+}
+
+impl WorkerConfig {
+    /// The repository to make this worker's worktree from; `None` for a
+    /// worker that gets none and starts at `cwd`.
+    pub(crate) fn isolated_repo(&self) -> Option<&str> {
+        self.repo_root
+            .as_deref()
+            .filter(|_| self.isolation == WorkerIsolation::Worktree)
+    }
 }
 
 impl Default for WorkerConfig {

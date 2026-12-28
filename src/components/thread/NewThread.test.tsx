@@ -276,6 +276,62 @@ describe("NewThread", () => {
     },
   );
 
+  const TREE = "/home/ada/.swarm/worktrees/other-0a1b2c3d/w-4e5f6071";
+  /** `threads`, of which the one `id` has a worktree and has not said yet of which repository. */
+  const inTree = (threads: Threads, id: string): Threads => {
+    const row = threads.rows.get(id);
+    if (row === undefined) throw new Error("There is no such thread");
+    return { ...threads, rows: new Map(threads.rows).set(id, { ...row, worktreePath: TREE }) };
+  };
+
+  it.each([
+    ["the home folder", [null], ["/dev/other"], "Home Folder"],
+    ["the project before it", ["/dev/atlas", null], ["/dev/atlas", "/dev/other"], "atlas"],
+  ])(
+    "never takes the worktree of a thread that had just begun: %s stands until it names its repository",
+    async (_, begun, told, before) => {
+      const id = begun.length === 1 ? "one" : "two";
+      const { rerender } = await show(inTree(working(...begun), id));
+      expect(folder()).toHaveDisplayValue(before);
+      rerender(page(inTree(working(...told), id)));
+      expect(folder()).toHaveDisplayValue("other");
+      expect(folder().querySelector(`[value="${TREE}"]`)).toBeNull();
+    },
+  );
+
+  it("does not open with a worktree that an earlier version took for a project", async () => {
+    await show(working("/dev/atlas"), { ...PLACE, project: TREE });
+    expect(folder()).toHaveDisplayValue("atlas");
+  });
+
+  /** The thread that was heard last stands in the home folder, and the one before it in a project. */
+  const withHome = (): Threads => {
+    const threads = working("/dev/atlas", null);
+    const two = threads.rows.get("two");
+    if (two === undefined) throw new Error("There are two threads");
+    const home = { ...two, worktreePath: "/home/ada", inHome: true };
+    return { ...threads, rows: new Map(threads.rows).set("two", home) };
+  };
+
+  it("does not take the home folder for a project because a thread stands in it", async () => {
+    await show(withHome());
+    expect(folder()).toHaveDisplayValue("atlas");
+    expect([...folder().querySelectorAll("option")].map(({ text }) => text)).toEqual([
+      "atlas",
+      "Home Folder",
+      "Another Folder…",
+    ]);
+  });
+
+  it("goes on in the home folder from a thread that stood there", async () => {
+    const user = userEvent.setup();
+    await show(withHome(), { ...PLACE, from: "two" });
+    expect(folder()).toHaveDisplayValue("Home Folder");
+    await user.type(box(), "Go On{Enter}");
+    await waitFor(() => expect(spawned()).toHaveLength(1));
+    expect(spawned()[0]?.[0]).toEqual({ name: "Go On" });
+  });
+
   it("keeps the folder that stands there when a thread begins elsewhere, whatever was typed", async () => {
     const { rerender } = await show();
     expect(folder()).toHaveDisplayValue("Home Folder");
@@ -456,6 +512,77 @@ describe("NewThread", () => {
     expect(screen.getByText(/^Goes On From/)).toHaveTextContent(
       "Branch: Not Recorded. Model: Not Recorded, The Default Is Used",
     );
+  });
+
+  const trust = (name: string) => screen.getByRole("radio", { name });
+  const OFF = "In The Home Folder Every Change Asks You First, So Write-Enabled Is Off";
+
+  it("does not offer the tier that writes unasked in the home folder, and says why", async () => {
+    const user = userEvent.setup();
+    await show(some, { ...PLACE, project: "/dev/tern" });
+    expect(trust("Write-Enabled")).toBeEnabled();
+    expect(screen.queryByText(OFF)).toBeNull();
+
+    await user.selectOptions(folder(), "Home Folder");
+    expect(trust("Write-Enabled")).toBeDisabled();
+    expect(trust("Write-Enabled")).toHaveAccessibleDescription(OFF);
+    expect(screen.getByText(OFF)).toBeVisible();
+    await user.click(trust("Write-Enabled"));
+    expect(trust("Standard")).toBeChecked();
+    await user.click(trust("Restricted"));
+    expect(trust("Restricted")).toBeChecked();
+  });
+
+  it("falls to Standard in the home folder before Start, and gives the tier back in another", async () => {
+    const user = userEvent.setup();
+    await show(working("/dev/atlas"));
+    await user.click(trust("Write-Enabled"));
+    await user.selectOptions(folder(), "Home Folder");
+    expect(trust("Standard")).toBeChecked();
+    expect(screen.getByText(/^Reads Run; /)).toBeVisible();
+
+    await user.selectOptions(folder(), "atlas");
+    expect(trust("Write-Enabled")).toBeChecked();
+    expect(screen.queryByText(OFF)).toBeNull();
+
+    await user.selectOptions(folder(), "Home Folder");
+    await user.type(box(), "Go{Enter}");
+    await waitFor(() => expect(spawned()).toHaveLength(1));
+    expect(spawned()[0]).toEqual([{ name: "Go" }, "claude_code", "sonnet", "standard"]);
+  });
+
+  it("keeps the tier that was pressed while it stood there as chosen", async () => {
+    const user = userEvent.setup();
+    await show(working("/dev/atlas"));
+    await user.click(trust("Write-Enabled"));
+    await user.selectOptions(folder(), "Home Folder");
+    await user.click(trust("Standard"));
+    await user.selectOptions(folder(), "atlas");
+    expect(trust("Standard")).toBeChecked();
+  });
+
+  it("does not carry that tier into the home folder from the thread it goes on from", async () => {
+    const threads = withHome();
+    const two = threads.rows.get("two");
+    if (two === undefined) throw new Error("There are two threads");
+    const all = new Map(threads.rows).set("two", { ...two, tier: "write_enabled" });
+    await show({ ...threads, rows: all }, { ...PLACE, from: "two" });
+    expect(folder()).toHaveDisplayValue("Home Folder");
+    expect(trust("Standard")).toBeChecked();
+    expect(screen.getByText(OFF)).toBeVisible();
+  });
+
+  it("keeps the focus among the tiers when the home folder stands in while one is chosen", async () => {
+    const saved = Promise.withResolvers<string | null>();
+    vi.mocked(readConfig).mockReturnValue(saved.promise);
+    const user = userEvent.setup();
+    await show();
+    await user.click(trust("Write-Enabled"));
+    expect(trust("Write-Enabled")).toHaveFocus();
+    await act(async () => saved.resolve(null));
+    expect(folder()).toHaveDisplayValue("Home Folder");
+    expect(trust("Standard")).toBeChecked();
+    expect(trust("Standard")).toHaveFocus();
   });
 
   it("takes a typed path with Enter, and starts nothing by it", async () => {

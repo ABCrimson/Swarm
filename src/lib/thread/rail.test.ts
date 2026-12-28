@@ -62,6 +62,7 @@ function rowOf(
     repoRoot: "/dev/tern",
     worktreePath: null,
     branch: null,
+    inHome: false,
     baseCommit: null,
     provider: null,
     model: null,
@@ -212,8 +213,40 @@ describe("railGroups", () => {
     ).toEqual([
       ["atlas", "checkout"],
       ["harbor", "w", "q"],
-      ["No Folder Recorded", "none"],
+      ["No Project", "none"],
       ["Snoozed, 1", "asleep"],
+    ]);
+  });
+
+  it("counts the home folder as no project", () => {
+    const home = { repoRoot: null, worktreePath: "/home/ada", inHome: true };
+    const all = [rowOf("h", "idle", home), rowOf("z", "idle", { repoRoot: "/z" })];
+    expect(drawn(all, { byProject: true })).toEqual([
+      ["z", "z"],
+      ["No Project", "h"],
+    ]);
+  });
+
+  it("counts a worktree that Swarm made as no project, whoever names it", () => {
+    const tree = "/home/ada/.swarm/worktrees/tide-tables-0a1b2c3d/w-4e5f6071";
+    const inTree = { repoRoot: null, worktreePath: tree };
+    const windows = "C:\\Users\\ada\\.swarm\\worktrees\\tide-0a1b2c3d\\w-4e5f6071\\docs";
+    expect(
+      drawn(
+        [
+          rowOf("alone", "idle", inTree),
+          rowOf("below", "idle", { ...inTree, worktreePath: windows }),
+          rowOf("of-a-worktree", "idle", { ...inTree, repoRoot: tree }),
+          rowOf("elsewhere", "idle", { ...inTree, worktreePath: "/trees/a", branch: "swarm/a" }),
+          rowOf("like-one", "idle", { ...inTree, worktreePath: "/dev/w-4e5f6071" }),
+          rowOf("repo", "idle", { ...inTree, repoRoot: "/dev/tide-tables" }),
+        ],
+        { byProject: true },
+      ),
+    ).toEqual([
+      ["tide-tables", "repo"],
+      ["w-4e5f6071", "like-one"],
+      ["No Project", "alone", "below", "of-a-worktree", "elsewhere"],
     ]);
   });
 
@@ -221,7 +254,7 @@ describe("railGroups", () => {
     const all = [rowOf("none", "idle", { repoRoot: null }), rowOf("z", "idle", { repoRoot: "/z" })];
     expect(drawn(all, { byProject: true })).toEqual([
       ["z", "z"],
-      ["No Folder Recorded", "none"],
+      ["No Project", "none"],
     ]);
   });
 });

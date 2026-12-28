@@ -4,7 +4,6 @@
 //! in git.
 
 use std::path::Path;
-use std::time::Duration;
 
 use uuid::Uuid;
 
@@ -1007,7 +1006,7 @@ fn test_co_authored_by_with_embedded_newline_is_dropped_not_injected() {
 // ── Lock contention ──────────────────────────────────────────────────
 
 /// A mutation failing on `index.lock` is an `Err`, so `RepoLocks`
-/// retries it once, and a lock released within the backoff is survived.
+/// retries it once, and a lock that is gone by then is survived.
 #[test]
 fn test_index_lock_contention_is_retried() {
     let repo = TempRepo::new("contention");
@@ -1028,20 +1027,19 @@ fn test_index_lock_contention_is_retried() {
     .unwrap_err();
     assert!(err.to_string().contains("index.lock"), "{err}");
 
-    // Released well inside the retry backoff: the retry succeeds.
-    let releaser = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(50));
-        std::fs::remove_file(index_lock).unwrap();
-    });
+    // Released as soon as the first try has failed: the retry succeeds.
+    let release = format!(
+        "alias.try=!git add a.txt || {{ rm '{}'; exit 1; }}",
+        index_lock.display()
+    );
     let output = mutate(
         &RepoLocks::new(),
         repo.root(),
-        &add,
+        &args_in(&worktree, &["-c", &release, "try"]),
         None,
         cli::MUTATE_TIMEOUT,
     )
     .unwrap();
-    releaser.join().unwrap();
     assert!(output.success(), "{}", output.stderr);
 }
 

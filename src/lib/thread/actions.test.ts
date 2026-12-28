@@ -4,10 +4,10 @@ import { AgentSpawnCommandError, agentSendTurn, agentSpawn } from "#lib/tauri";
 import {
   goOnText,
   type NewThread,
-  nameOf,
   pin,
   rename,
   StartUnknownError,
+  sayWhatGaveWay,
   settle,
   snooze,
   startThread,
@@ -48,6 +48,7 @@ const row = (family: StatusKind = "idle"): ThreadRow => ({
   repoRoot: null,
   worktreePath: null,
   branch: null,
+  inHome: false,
   baseCommit: null,
   provider: null,
   model: null,
@@ -83,6 +84,58 @@ beforeEach(() => {
   useNotices.getState().dismiss();
   vi.mocked(agentSpawn).mockReset().mockResolvedValue(thread);
   vi.mocked(agentSendTurn).mockReset().mockResolvedValue(null);
+});
+
+describe("sayWhatGaveWay", () => {
+  const waiting = () => useThreadFacts.getState().gaveWay;
+  const other = (id: string, title: string): ThreadRow => ({ ...row(), id, title });
+
+  it("names the thread and what was done to it, once", () => {
+    sayWhatGaveWay(all());
+    expect(said()).toBeUndefined();
+    useThreadFacts.setState({ gaveWay: new Map([[thread, "Pinned"]]) });
+    sayWhatGaveWay(all());
+    expect(said()).toBe("Tides Was Pinned Elsewhere Meanwhile, So What You Did Was Not Kept");
+    expect(waiting().size).toBe(0);
+    // There is nothing to take back, and Ctrl+Z leaves it.
+    expect(undoLast()).toBe(false);
+  });
+
+  it("names several in one line, and waits with one that is in no list yet", () => {
+    const gaveWay = new Map([thread, CHILD, UNDER].map((id) => [id, "Settled"] as const));
+    useThreadFacts.setState({ gaveWay });
+    sayWhatGaveWay(all(other(CHILD, "Buoys")));
+    const words = "Were Changed Elsewhere Meanwhile, So What You Did Was Not Kept";
+    expect(said()).toBe(`Tides And Buoys ${words}`);
+    expect([...waiting().keys()]).toEqual([UNDER]);
+    const many = ["Buoys", "Locks", "Weirs"].map((title) => other(crypto.randomUUID(), title));
+    const ids = [thread, ...many.map(({ id }) => id)];
+    useThreadFacts.setState({ gaveWay: new Map(ids.map((id) => [id, "Settled"])) });
+    sayWhatGaveWay(all(...many));
+    expect(said()).toBe(`Tides, Buoys And 2 More ${words}`);
+  });
+
+  it("leaves the notice of something that was kept, and its undo", () => {
+    pin(row());
+    useThreadFacts.setState({ gaveWay: new Map([[CHILD, "Settled"]]) });
+    const rows = all(other(CHILD, "Buoys"));
+    sayWhatGaveWay(rows);
+    expect(said()).toBe("Pinned: Tides");
+    expect(undoLast()).toBe(true);
+    expect(waiting().size).toBe(1);
+    sayWhatGaveWay(rows);
+    expect(said()).toMatch(/^Buoys Was Settled Elsewhere/);
+  });
+
+  it("waits while nobody sees the window", () => {
+    useThreadFacts.setState({ gaveWay: new Map([[thread, "Renamed"]]) });
+    const state = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    sayWhatGaveWay(all());
+    expect(said()).toBeUndefined();
+    state.mockRestore();
+    sayWhatGaveWay(all());
+    expect(said()).toMatch(/^Tides Was Renamed Elsewhere/);
+  });
 });
 
 describe("settle", () => {
@@ -305,23 +358,6 @@ describe("startThread", () => {
       expect(useCompose.getState().drafts.get(`thread:${thread}`)).toBe(request.prompt);
     });
     expect(useCompose.getState().refusals.get(thread)?.reason).toBe("The Queue Is Full");
-  });
-});
-
-describe("nameOf", () => {
-  it.each([
-    ["  Check the tides \nmore", "Check the tides"],
-    [`${"tide ".repeat(20)}`, `${"tide ".repeat(12).trim()}`],
-    ["x".repeat(500), "x".repeat(60)],
-    ["\u{1F468}‍\u{1F469}‍\u{1F467}".repeat(80), "\u{1F468}‍\u{1F469}‍\u{1F467}".repeat(60)],
-  ])("takes the first line and never cuts a letter: %j", (prompt, name) => {
-    expect(nameOf(prompt)).toBe(name);
-  });
-
-  it("stays short where a few letters are very long", () => {
-    const marks = `a${"\u0301".repeat(90)}`;
-    expect(nameOf(marks.repeat(200))).toBe(marks.repeat(5));
-    expect(nameOf(`a${"\u0301".repeat(9000)}`).length).toBeLessThanOrEqual(500);
   });
 });
 

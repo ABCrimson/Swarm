@@ -41,6 +41,11 @@ in that window was accepted.
   `agent_send_turn` admission, turn dispatch, `agent_cancel` and `agent_permission_respond` are
   refused. An attach whose registration is refused shuts its own session down while still holding
   its permit, so its `agent_session_exited` precedes `worker_killed`.
+- **A kill ends what the provider leaves running.** `kill_worker` ends the session with `AgentSession::kill`,
+  not `shutdown`: an idle CLI exits by itself when its stdin closes, and a command that it put behind would write
+  on in a checkout that is being removed. A `swarmd` that stops takes its workers away the same way, through
+  `stop_worker`, but shuts their sessions down: an editor that a command opened is not the daemon's to end
+  ([ADR-0014](0014-piped-stdio-for-json-providers.md)).
 - **`Runtime::shutdown`** marks every worker closing first and keeps the marks until the event engine has
   drained, then stops each worker's session the same way (drain, end what waits, remove, shut down) inside its
   existing timeout, without killing the worker.
@@ -70,8 +75,9 @@ Pinned by `test_kill_worker_stops_the_provider_session_before_removing_the_workt
 - A kill waits for session teardowns, never for a handshake (the amendment of 2026-12-01), and at most 250 ms
   for a message that a slow log has not taken yet (the amendment of 2026-12-25): a Claude Code session gets a 3 s stdin-EOF grace before its CLI is
   killed, a Codex session 1 s plus its process-tree kill, and a kill of a Codex worker then waits up
-  to 10 s for the worker's home to be released and tries up to 5 s to delete it. `swarmd`'s `STOP_WORKERS_TIMEOUT` (40 s) covers that; a daemon
-  stop that outlasts it gives up on the kill and leaves that worker and its worktree unreconciled.
+  to 10 s for the worker's home to be released and tries up to 5 s to delete it (200 ms when the daemon
+  stops). `swarmd`'s `STOP_WORKERS_TIMEOUT` (40 s) covers that; a daemon stop that outlasts it gives up on
+  the kill and leaves that worker and its worktree unreconciled.
 - A kill dropped mid-shutdown (its future cancelled, as a `swarmd` stop that times out does) releases
   its `SessionStop` at once, while the Claude Code teardown may still be reaping the process, so a
   second kill's `wait_stopped` can return before that process is gone. The amendment of 2026-12-01
@@ -118,8 +124,8 @@ cannot express, and because the count is already the single source of truth that
 
 Both providers' `spawn` futures are drop-safe at every point. The child is started on the blocking
 pool and guarded on the blocking thread before it is sent, so a dropped caller's child is stopped there.
-Claude Code's guard kills the CLI process itself (no tool call has run before the handshake ends); from
-the handshake on, a dropped Codex spawn arms a teardown with no grace that kills the process tree at
+Claude Code's guard kills the CLI's process tree (no tool call has run before the handshake ends, but a
+hook of its own can); from the handshake on, a dropped Codex spawn arms a teardown with no grace that kills the process tree at
 once rather than after the 3 s stdin-EOF grace a shutdown grants. Nothing is emitted. Either way the
 child is reaped in the background.
 
@@ -140,11 +146,9 @@ while the Claude Code teardown may be reaping.
 Accepted limits at runtime shutdown, which drops a queued blocking task unrun:
 
 - A Codex child abandoned while it is still being started (`stop_unclaimed`) is still killed: its stop
-  is armed with a fallback that sends `SIGKILL` to the child's process group on Unix (a non-blocking
-  syscall) and kills only the child itself on Windows, whose tree kill waits on `taskkill`. A Codex
-  app-server behind npm's `codex.cmd` shim on Windows can therefore outlive its killed shim. Claude
-  Code's guard kills the CLI before it queues the reap. Either child stays a zombie until the process
-  exits.
+  is armed with a fallback that kills the child's process tree by a system call that waits for nothing, so
+  the app-server behind npm's `codex.cmd` shim goes with it. Claude Code's guard kills the CLI's tree
+  before it queues the reap. Either child stays a zombie until the process exits.
 - A Codex child abandoned after its handshake started is torn down by a task `abandon_on_drop` spawns on
   the runtime, and that teardown stops the child's tree, reaps the child and only then releases its
   lease, all in one `spawn_blocking` task. Shutdown waits for that task once it runs; when it drops the

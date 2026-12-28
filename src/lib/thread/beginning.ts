@@ -4,7 +4,7 @@
 
 import { type Lane, modelAt } from "#lib/recorder/recording";
 
-type Told = "name" | "kind" | "provider" | "models" | "tier" | "root" | "branch";
+type Told = "name" | "kind" | "provider" | "models" | "tier" | "root" | "inHome" | "branch";
 
 export interface Beginning extends Pick<Lane, Told | "repoRoot" | "baseCommit"> {
   /** The worker that started it, by the recorded cause. */
@@ -13,13 +13,15 @@ export interface Beginning extends Pick<Lane, Told | "repoRoot" | "baseCommit"> 
   readonly turn: string | null;
 }
 
-const NOTHING: Beginning = {
+/** Of a thread that nothing is known of. */
+export const NOTHING: Beginning = {
   name: null,
   kind: "unknown",
   provider: null,
   models: [],
   tier: null,
   root: null,
+  inHome: false,
   branch: null,
   repoRoot: null,
   baseCommit: null,
@@ -48,6 +50,9 @@ export function beginningOf(
   const turn = lane?.turns.at(-1)?.id ?? kept.turn;
   const models = [...older.models, ...newer.models];
   const lasting = models.findLast((use) => use.turn === null);
+  // A lane without its spawn may have only the folder that an agent was started in later.
+  const { root, inHome } =
+    (lane !== null && lane.spawn !== null) || kept.root === null ? now : kept;
   const once = models.findLast((use) => use.turn !== null && use.turn === turn);
   return {
     name: now.name ?? kept.name,
@@ -58,8 +63,8 @@ export function beginningOf(
     provider,
     models: models.filter((use) => use === lasting || use === once),
     tier,
-    // A lane without its spawn may have only the folder that an agent was started in later.
-    root: lane !== null && lane.spawn !== null ? lane.root : (kept.root ?? now.root),
+    root,
+    inHome,
     branch: now.branch ?? kept.branch,
     repoRoot: now.repoRoot ?? kept.repoRoot,
     baseCommit: now.baseCommit ?? kept.baseCommit,
