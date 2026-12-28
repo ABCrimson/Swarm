@@ -14,6 +14,7 @@ import "@fontsource/ibm-plex-sans-arabic/arabic-500.css";
 import "@fontsource/ibm-plex-sans-hebrew/hebrew-400.css";
 import "@fontsource/ibm-plex-sans-hebrew/hebrew-500.css";
 import "#styles/shell.css";
+import "#styles/spine.css";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { toast } from "sonner";
@@ -22,7 +23,7 @@ import { page } from "vitest/browser";
 import { Home } from "#components/home/Home";
 import { Markdown } from "#components/thread/Markdown";
 import { StatusMark } from "#components/thread/StatusMark";
-import { ThreadHeader } from "#components/thread/ThreadHeader";
+import { type HeaderChanges, ThreadHeader } from "#components/thread/ThreadHeader";
 import { SwarmToaster } from "#components/ui/Toast";
 import { URGENCY } from "#lib/thread/status";
 import { NO_FACTS, railOrder, type ThreadRow } from "#lib/thread/threads";
@@ -388,14 +389,22 @@ describe("the head of a tile", () => {
     facts: NO_FACTS,
   };
   /** The head in a tile of `width` px: what of it is on screen, and how wide the title stands. */
-  function head(width: number, title = thread.title, branch = thread.branch, model = thread.model) {
+  function head(
+    width: number,
+    title = thread.title,
+    branch = thread.branch,
+    model = thread.model,
+    changes?: HeaderChanges,
+  ) {
     draw(
       <div data-frame="threads" style={{ width }}>
         <main className="tile">
           <ThreadHeader
             panelOpen={false}
             onPanel={() => {}}
-            thread={{ ...thread, title, branch, model }}
+            onChanges={() => {}}
+            thread={{ ...thread, title, branch, model, worktreePath: "/r/w" }}
+            changes={changes}
             rows={new Map()}
             onBack={() => {}}
             onAct={() => {}}
@@ -462,6 +471,50 @@ describe("the head of a tile", () => {
       const [start] = [...host.querySelectorAll("code span")];
       expect(start?.scrollWidth, branch).toBe(start?.clientWidth);
     }
+  });
+
+  it("leaves the title its 12 letters beside what changed and how the ship stands, however wide", async () => {
+    const ships = [
+      null,
+      "offer",
+      "shipped",
+      "rejected",
+      "failed",
+      "awaiting",
+      "committed",
+    ] as const;
+    const counts = { files: 128, partly: true };
+    const longest = { ...counts, added: 12_345, removed: 12_345 };
+    const shown = (selector: string) =>
+      (host.querySelector(selector)?.getBoundingClientRect().width ?? 0) > 0;
+    // The window of a tile that wide, with the rail beside it from 760 px on.
+    for (const [window, widths] of [
+      [1440, [340, 390, 460, 500, 570, 600, 760, 1176]],
+      [390, [390]],
+      [340, [340]],
+    ] as const) {
+      await page.viewport(window, 900);
+      await document.fonts.ready;
+      for (const width of widths)
+        for (const ship of ships) {
+          const { title } = head(width, undefined, undefined, undefined, { ...longest, ship });
+          const where = `${ship} at ${width} px in ${window} px`;
+          expect(title, where).toBeGreaterThanOrEqual(88);
+          const bar = host.querySelector(".tile-head");
+          expect(bar?.scrollWidth, where).toBe(bar?.clientWidth);
+          expect(shown(".tile-counts"), where).toBe(width >= 390);
+          if (ship !== null) {
+            const from = ship === "offer" ? 470 : 570;
+            expect(shown(".tile-ship"), where).toBe(width >= from);
+          }
+        }
+    }
+    // Where they have no room the menu has them, in the same figures.
+    head(340, undefined, undefined, undefined, { ...longest, ship: null });
+    await page.getByRole("button", { name: "Thread Menu" }).click();
+    await expect
+      .element(page.getByRole("menuitem", { name: "Changes, +12,345 \u221212,345" }))
+      .toBeVisible();
   });
 
   it("ends 16 px before the edge of its tile, however wide", async () => {

@@ -322,6 +322,8 @@ it("leaves the way back to the threads over the spine, on a phone", async () => 
 const tab = page.getByRole("tab", { selected: true });
 
 /** Whether a control has a ground of its own, which none of the words at rest in a head has. */
+/** The button of the panel: the last of the head, after the counts and the ship. */
+const PANEL = ".tile-head > .button:last-child";
 const isFilled = (part: Element): boolean => {
   const { backgroundColor } = getComputedStyle(part);
   return !/^(transparent|rgba\(0, 0, 0, 0\)|.*\/ 0\))$/.test(backgroundColor);
@@ -329,7 +331,7 @@ const isFilled = (part: Element): boolean => {
 
 it("fills the selected tab and nothing else at the head of a thread", async () => {
   await page.viewport(1440, 900);
-  const button = find(".tile-head > .button");
+  const button = find(PANEL);
   await userEvent.unhover(button);
   const { color: closed } = getComputedStyle(button);
   expect(isFilled(button)).toBe(false);
@@ -340,6 +342,13 @@ it("fills the selected tab and nothing else at the head of a thread", async () =
   expect(isFilled(button)).toBe(false);
   expect(getComputedStyle(button).color).not.toBe(closed);
   expect([...document.querySelectorAll('[role="tab"]')].filter(isFilled)).toEqual([tab.element()]);
+  // Nor are the counts, which open one tab of it.
+  const counts = find(".tile-counts");
+  flushSync(() => counts.click());
+  await userEvent.unhover(counts);
+  await frames(20);
+  expect(counts).toHaveAttribute("aria-expanded", "true");
+  expect(isFilled(counts)).toBe(false);
 });
 
 it.each([390, 1440])("keeps the ring of an entry clear of its words, at %i px", async (width) => {
@@ -348,7 +357,7 @@ it.each([390, 1440])("keeps the ring of an entry clear of its words, at %i px", 
   await frames(20);
   find(".step .step-line").click();
   await frames(3);
-  if (!panelIsOpen()) flushSync(() => find(".tile-head > .button").click());
+  if (!panelIsOpen()) flushSync(() => find(PANEL).click());
   await expect.element(tab).toBeInTheDocument();
   const [entry] = document.querySelectorAll(".panel button.chain");
   if (entry === undefined) throw new Error("Why has no entry");
@@ -378,14 +387,14 @@ it("takes no focus from a question, and none beside a thread that is in sight", 
   await open(asking);
   const command = find("[data-ask] .exact");
   expect(document.activeElement).toBe(command);
-  flushSync(() => find(".tile-head > .button").click());
+  flushSync(() => find(PANEL).click());
   expect(panelIsOpen()).toBe(true);
   expect(document.activeElement).toBe(command);
   await page.viewport(1440, 900);
   await open(id);
   const box = find("textarea");
   box.focus();
-  flushSync(() => find(".tile-head > .button").click());
+  flushSync(() => find(PANEL).click());
   expect(panelIsOpen()).toBe(true);
   expect(document.activeElement).toBe(box);
 });
@@ -431,7 +440,7 @@ it("tells another event from its beginning, wherever the one before was read", a
   await frames(20);
   const steps = tile().querySelectorAll<HTMLElement>(".step .step-line");
   flushSync(() => steps[0]?.click());
-  flushSync(() => find(".tile-head > .button").click());
+  flushSync(() => find(PANEL).click());
   await expect.element(tab).toBeInTheDocument();
   const body = find('.panel-body[data-tab="why"]');
   body.scrollTop = 40;

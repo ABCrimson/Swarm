@@ -1,3 +1,5 @@
+// ResizeObserver, for Git Output.
+import "#test/top-layer-shim";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createStore, Provider } from "jotai";
@@ -7,7 +9,10 @@ import { loadPanel } from "#components/panel/PanelPart";
 import { ThreadTile } from "#components/thread/ThreadTile";
 import { usePanel } from "#hooks/usePanel";
 import type { FeedState } from "#lib/recorder/feed";
+import { gitShipPreflight, shipContext } from "#lib/tauri";
+import { type WorkerChanges, workerChanges } from "#lib/thread/changes";
 import { bringTo } from "#lib/thread/hold";
+import { longestStep, type ShipRecord } from "#lib/thread/ship";
 import { NO_FACTS, type ThreadRow, threadsOf } from "#lib/thread/threads";
 import { turnsOf } from "#lib/thread/turns";
 import { useAgentSessionStore } from "#store/agent-sessions";
@@ -15,6 +20,7 @@ import { frameAtom } from "#store/places";
 import { selectedEventAtom } from "#store/selection";
 import { useThreadFacts } from "#store/thread-facts";
 import { installIntersectionObserver } from "#test/intersection-observer";
+import { at, CLEAN, listOf, makeContext, PUSH_REJECTED } from "#test/ship-fixture";
 import { NOW, THREADS, threadRecording } from "#test/threads-fixture";
 
 const recording = threadRecording();
@@ -28,6 +34,25 @@ vi.mock("#hooks/useRecorderFeed", () => ({ useRecorderFeed: () => feed }));
 vi.mock("#lib/thread/hold", async (original) => ({
   ...(await original<typeof import("#lib/thread/hold")>()),
   bringTo: vi.fn(),
+}));
+
+/** While set, the code of the panel is still on its way. */
+const held = vi.hoisted(() => ({ back: false }));
+vi.mock(import("#components/panel/PanelPart"), async (original) => {
+  const real = await original();
+  return {
+    ...real,
+    PanelPart: (props) => (held.back ? <i /> : <real.PanelPart {...props} />),
+  };
+});
+vi.mock(import("#lib/tauri"), async (original) => ({
+  ...(await original()),
+  gitShipPreflight: vi.fn<typeof gitShipPreflight>(),
+  shipContext: vi.fn<typeof shipContext>(),
+}));
+vi.mock(import("#lib/thread/changes"), async (original) => ({
+  ...(await original()),
+  workerChanges: vi.fn<typeof workerChanges>(),
 }));
 
 const rows = threadsOf({
@@ -109,6 +134,9 @@ beforeEach(() => {
     earlierError: null,
   };
   vi.mocked(bringTo).mockReset();
+  vi.mocked(shipContext).mockImplementation(async (worker) => makeContext(worker));
+  vi.mocked(gitShipPreflight).mockReturnValue(new Promise(() => {}));
+  vi.mocked(workerChanges).mockReturnValue(new Promise(() => {}));
   useAgentSessionStore.setState({ transcripts: new Map() });
   useThreadFacts.setState({ status: "ready", facts: new Map() });
 });
@@ -320,5 +348,213 @@ describe("the panel of a thread", () => {
       </Provider>,
     );
     expect(within(panel()).getByRole("tab", { selected: true })).toHaveFocus();
+  });
+});
+
+describe("how far the thread is on its way out", () => {
+  const SHA = "c0ffee";
+  const here = { ...thread, worktreePath: "/r/w" };
+  const asks = ((): ThreadRow => {
+    const row = rows.get(THREADS.backfill.id);
+    if (row === undefined) throw new Error("No row");
+    return { ...row, worktreePath: "/r/w" };
+  })();
+  const LIST = listOf("fit.py", "nodal.py");
+
+  /** What git says from now on: the files that are not committed, and the newest commit. */
+  const git = (unstaged: readonly string[], list: WorkerChanges = LIST): void => {
+    const over = { unstaged: [...unstaged], headSha: SHA };
+    vi.mocked(gitShipPreflight).mockImplementation(async () => at("s1", over).preflight as never);
+    vi.mocked(workerChanges).mockResolvedValue(list);
+  };
+  const ship = (over: Partial<ShipRecord>): ShipRecord => ({
+    id: "one",
+    worker: here.id,
+    seq: 9_000_000,
+    at: NOW,
+    end: NOW,
+    endSeq: 9_000_001,
+    ok: true,
+    sha: SHA,
+    step: null,
+    pushedRef: "origin/x",
+    url: null,
+    error: null,
+    ...over,
+  });
+  /** The log holds this ship. */
+  const logged = (record: ShipRecord): void => {
+    if (feed.state === null) throw new Error("No state");
+    const ships = new Map([[record.id, record as never]]);
+    feed.state = { ...feed.state, recording: { ...recording, ships } };
+  };
+  const failedOf = (error: ShipRecord["error"]) => ship({ ok: false, pushedRef: null, error });
+  const again = ({ rerender }: ReturnType<typeof show>, of: ThreadRow): void =>
+    rerender(
+      <Provider store={store}>
+        <Open of={of} />
+      </Provider>,
+    );
+  const button = (name: string | RegExp) => screen.queryByRole("button", { name });
+  const banner = () => within(screen.getAllByRole("banner")[0] ?? document.body);
+
+  it("counts what changed, opens it by the counts, and closes it again", async () => {
+    const user = userEvent.setup();
+    git(["fit.py"]);
+    show(here);
+    const counts = await screen.findByRole("button", {
+      name: "Changes: 2 Files, 30 Added, 12 Removed",
+    });
+    expect(counts).toHaveTextContent("+30 \u221212");
+    await user.click(counts);
+    expect(within(panel()).getByRole("tab", { name: "Changes", selected: true })).toBeVisible();
+    await user.click(counts);
+    expect(noPanel()).toBe(true);
+    expect(counts).toHaveFocus();
+  });
+
+  it("Ship is gone while a turn runs and while a question is open, and comes back", async () => {
+    git(["fit.py"]);
+    const shown = show(here);
+    expect(await screen.findByRole("button", { name: "Ship" })).toBeVisible();
+    // A question, and then its answer.
+    again(shown, { ...here, status: asks.status });
+    expect(button("Ship")).toBeNull();
+    again(shown, here);
+    expect(button("Ship")).toBeVisible();
+    // The last turn of the log runs on.
+    const { state } = feed;
+    const lane = recording.lanes.get(here.id);
+    if (state === null || lane === undefined) throw new Error("No lane");
+    const turns = lane.turns.map((turn, i) =>
+      i < lane.turns.length - 1 ? turn : { ...turn, end: null, endSeq: null, outcome: "open" },
+    );
+    const lanes = new Map(recording.lanes).set(here.id, { ...lane, turns } as never);
+    feed.state = { ...state, recording: { ...recording, lanes } };
+    again(shown, here);
+    expect(button("Ship")).toBeNull();
+    expect(button(/^Changes:/)).toBeVisible();
+    feed.state = state;
+    again(shown, here);
+    expect(await screen.findByRole("button", { name: "Ship" })).toBeVisible();
+  });
+
+  it("Ship opens the panel at the foot, with the focus on it", async () => {
+    const user = userEvent.setup();
+    git(["fit.py"]);
+    show(here);
+    await user.click(await screen.findByRole("button", { name: "Ship" }));
+    const heading = within(panel()).getByRole("heading", { name: "Ready To Ship" });
+    await waitFor(() => expect(heading).toHaveFocus());
+    // Once for a press: what the tab does later moves nobody.
+    act(() => slider().focus());
+    await user.click(within(panel()).getByRole("tab", { name: "Why" }));
+    await user.click(within(panel()).getByRole("tab", { name: "Changes" }));
+    expect(heading).not.toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Ship" }));
+    await waitFor(() => expect(heading).toHaveFocus());
+  });
+
+  it("takes the focus to no foot that comes after its thread was left", async () => {
+    const user = userEvent.setup();
+    git(["fit.py"]);
+    held.back = true;
+    try {
+      const shown = show(here);
+      await user.click(await screen.findByRole("button", { name: "Ship" }));
+      const other = { ...here, id: asks.id };
+      again(shown, other);
+      // Its page is read before the panel comes, so that its foot has a heading at once.
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      held.back = false;
+      again(shown, { ...other });
+      const foot = await screen.findByRole("region", { name: "Ship" });
+      expect(within(foot).getByRole("heading", { level: 3 })).toBeVisible();
+      await act(() => vi.advanceTimersByTimeAsync(200));
+      expect(foot.contains(document.activeElement)).toBe(false);
+    } finally {
+      held.back = false;
+    }
+  });
+
+  it("Shipped becomes Ship again with the next change", async () => {
+    git([]);
+    logged(ship({}));
+    show(here);
+    expect(await banner().findByText("Shipped")).toBeVisible();
+    expect(button("Ship")).toBeNull();
+    git(["fit.py"]);
+    await act(() => vi.advanceTimersByTimeAsync(11_000));
+    act(() => void window.dispatchEvent(new Event("focus")));
+    expect(await screen.findByRole("button", { name: "Ship" })).toBeVisible();
+    expect(banner().queryByText("Shipped")).toBeNull();
+  });
+
+  it("a hook that failed says Not Shipped, a push that was refused says Push Rejected", async () => {
+    git(["fit.py"]);
+    logged(failedOf({ ...PUSH_REJECTED, kind: "hookFailed", remedy: null }));
+    const shown = show(here);
+    expect(await screen.findByRole("button", { name: "Not Shipped" })).toBeVisible();
+    logged({ ...failedOf(PUSH_REJECTED), id: "two" });
+    again(shown, here);
+    const rejected = await screen.findByRole("button", { name: "Push Rejected" });
+    await userEvent.setup().click(rejected);
+    const notice = within(panel()).getByRole("group", { name: "Push Rejected" });
+    await waitFor(() => expect(notice).toHaveFocus());
+  });
+
+  it("a push that is unknown after its longest time reads a new preflight before a button is there", async () => {
+    // The commit is made, and nobody knows whether `origin` has it.
+    const waits = {
+      unstaged: ["fit.py"],
+      headSha: SHA,
+      ahead: 1,
+      unpushed: [{ ...CLEAN, sha: SHA }],
+    };
+    vi.mocked(gitShipPreflight).mockResolvedValue(at("s1", waits).preflight as never);
+    vi.mocked(workerChanges).mockResolvedValue(LIST);
+    const step = { name: "push", status: "running", at: Date.now() } as const;
+    logged(ship({ end: null, endSeq: null, ok: null, pushedRef: null, step, at: Date.now() }));
+    show(here);
+    expect(await banner().findByText("Awaiting Confirmation")).toBeVisible();
+    await userEvent.setup().click(screen.getByRole("button", { name: /^Changes:/ }));
+    expect(within(panel()).getByRole("heading", { name: "Awaiting Confirmation" })).toBeVisible();
+    expect(button(/^(?:Commit|Push) /)).toBeNull();
+    expect(button("Ship")).toBeNull();
+    const { promise, resolve } = Promise.withResolvers<never>();
+    vi.mocked(gitShipPreflight).mockClear().mockReturnValue(promise);
+    await act(() => vi.advanceTimersByTimeAsync(longestStep("push") + 5000));
+    expect(gitShipPreflight).toHaveBeenCalledOnce();
+    expect(button(/^Commit 1 File And Push/)).toBeDisabled();
+    await act(async () => resolve(at("s2", waits).preflight as never));
+    expect(button(/^Commit 1 File And Push/)).toBeEnabled();
+    expect(within(panel()).getByText(/^Nobody Recorded How The Last Push Ended/)).toBeVisible();
+    expect(gitShipPreflight).toHaveBeenCalledOnce();
+  });
+
+  it("goes to the message box with the way out of a refused push", async () => {
+    const user = userEvent.setup();
+    git(["fit.py"]);
+    logged(failedOf(PUSH_REJECTED));
+    show(here);
+    await user.click(await screen.findByRole("button", { name: "Push Rejected" }));
+    await user.click(screen.getByRole("button", { name: "Put This In The Message Box" }));
+    const box = document.querySelector<HTMLTextAreaElement>(".composer textarea");
+    expect(box).toHaveFocus();
+    expect(box?.value).toMatch(/Do not push\.$/);
+  });
+
+  it("draws no turn again when the clock goes on", async () => {
+    git(["fit.py"]);
+    show(here);
+    await screen.findByRole("button", { name: "Ship" });
+    const [turn] = document.querySelectorAll(".turn");
+    if (turn === undefined) throw new Error("No turn");
+    const changed = vi.fn();
+    const observer = new MutationObserver(changed);
+    observer.observe(turn, { subtree: true, childList: true, attributes: true });
+    await act(() => vi.advanceTimersByTimeAsync(11_000));
+    expect(changed).not.toHaveBeenCalled();
+    observer.disconnect();
   });
 });

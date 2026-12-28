@@ -97,6 +97,8 @@ const props = (over: Partial<Props> = {}): React.ReactElement => (
     stand={{ kind: "none" }}
     busy={null}
     onDraft={onDraft}
+    toShip={false}
+    onShip={() => {}}
     {...over}
   />
 );

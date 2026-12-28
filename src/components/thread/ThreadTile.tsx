@@ -18,13 +18,14 @@ import { Quote } from "#components/thread/Quote";
 import { askTitle, RequestCard } from "#components/thread/RequestCard";
 import { NewSince, Quiet } from "#components/thread/Steps";
 import { ThreadComposer } from "#components/thread/ThreadComposer";
-import { ThreadHeader } from "#components/thread/ThreadHeader";
+import { type HeaderChanges, ThreadHeader } from "#components/thread/ThreadHeader";
 import { ToLatest } from "#components/thread/ToLatest";
 import { Turn, type TurnProps } from "#components/thread/Turn";
 import { useBeyond } from "#hooks/useBeyond";
-import { useChanges } from "#hooks/useChanges";
+import { type Changes, useChanges } from "#hooks/useChanges";
 import { coverOf, enterTile, focusTile } from "#hooks/useHandOff";
 import { useNewSince } from "#hooks/useNewSince";
+import { useNow } from "#hooks/useNow";
 import { useRecorderFeed } from "#hooks/useRecorderFeed";
 import { newestIn, type ThreadTurns, useThreadTurns } from "#hooks/useThreadTurns";
 import type { PermissionDecision } from "#lib/agent-events";
@@ -35,10 +36,12 @@ import { neverRan, type Recording } from "#lib/recorder/recording";
 import { spoken, tell } from "#lib/recorder/words";
 import type { LeftOver } from "#lib/thread/actions";
 import { drawnAhead } from "#lib/thread/ahead";
+import { linesOf } from "#lib/thread/changes";
 import { bringTo, holdLine, inSight } from "#lib/thread/hold";
 import { rowKey } from "#lib/thread/keys";
 import { pagesOf, type TurnPage } from "#lib/thread/pages";
 import { rowIn } from "#lib/thread/places";
+import { longestStep, type ShipStand, shipStand, shipWord } from "#lib/thread/ship";
 import { type Boundary, marksOf, newIn, rowAt } from "#lib/thread/spine";
 import type { ThreadStatus } from "#lib/thread/status";
 import { eventWords, overIn } from "#lib/thread/step-words";
@@ -520,6 +523,32 @@ function WhySaid({
   );
 }
 
+/** How often it is asked whether a ship may still be under way. */
+const STAND_MS = 5000;
+
+/** What the header says of the thread's changes; undefined until they were read, but for a ship on its way. */
+function headerOf(
+  { list, preflight }: Changes,
+  stand: ShipStand,
+  mayShip: boolean,
+): HeaderChanges | undefined {
+  const ship = shipWord(stand, preflight, mayShip);
+  if (list === null) {
+    return ship === "awaiting"
+      ? { added: null, removed: null, files: 0, partly: false, ship }
+      : undefined;
+  }
+  const { files, truncated, notCompared } = list;
+  const { insertions, deletions, known } = linesOf(files);
+  return {
+    added: known === 0 ? null : insertions,
+    removed: known === 0 ? null : deletions,
+    files: files.length,
+    partly: truncated || notCompared.length > 0 || known < files.length,
+    ship,
+  };
+}
+
 /** The selections that a tile has shown. A thread that is opened again goes back to none of them. */
 const shownBefore = new WeakSet<Selected>();
 
@@ -667,12 +696,22 @@ export function ThreadTile({
   // It is read here and not in the panel, which may be closed.
   const begun = known.turns.findLast(({ unstarted }) => unstarted === null);
   const turn = begun?.turn.outcome === "open" ? begun.id : null;
+  const now = useNow(STAND_MS);
+  const stand = shipStand(recording?.ships.values() ?? [], id, now, longestStep);
   const changes = useChanges(thread, {
     turn,
-    ship: "none",
+    // The clock ends a ship of which nobody will say any more, and then all is read again.
+    ship: "ship" in stand ? `${stand.kind}:${stand.ship.id}` : stand.kind,
     wrote: recording?.files.findLast(({ worker }) => worker === id)?.seq ?? null,
     seen: panel.open && panel.tab === "changes",
   });
+
+  /** The thread whose Ship was pressed, until the foot of Changes is there to take the focus. */
+  const [toShip, setToShip] = useState<string | null>(null);
+  // It may come late, with the code of the panel: who has gone elsewhere by then stays there.
+  if (toShip !== null && (toShip !== id || !panel.open || panel.tab !== "changes")) {
+    setToShip(null);
+  }
 
   /** While Why is open: the way from the selected event back to the message of its turn. */
   const isWhy = panel.open && panel.tab === "why";
@@ -710,6 +749,13 @@ export function ThreadTile({
         {...{ thread, rows, waiting, onBack, onAct }}
         panelOpen={panel.open}
         onPanel={() => onPanel({ ...panel, open: !panel.open })}
+        changes={headerOf(changes, stand, turn === null && !asks)}
+        changesOpen={panel.open && panel.tab === "changes"}
+        onChanges={(ship) => {
+          onPanel({ ...panel, open: true, tab: "changes" });
+          // After the panel, which takes the focus where it covers the thread.
+          setToShip(ship ? id : null);
+        }}
       />
       {/* A question that comes while the thread is open takes no focus, so it is said, and so is
           the answer, with which the card goes. A line that stands before its words come is read
@@ -796,7 +842,7 @@ export function ThreadTile({
           {...{ thread, rows, recording, log, swarm, changes }}
           turns={log.turns}
           tab={panel.tab}
-          stand={{ kind: "none" }}
+          stand={stand}
           busy={asks ? "question" : turn === null ? null : "turn"}
           selected={own?.seq ?? null}
           wide={panel.wide === true}
@@ -806,6 +852,8 @@ export function ThreadTile({
             if (to !== id) onGo(to, seq);
             else if (seq !== null) select(seq);
           }}
+          toShip={toShip === id}
+          onShip={() => setToShip(null)}
           onDraft={() => {
             if (coverOf(tileRef.current) !== null) onPanel({ ...panel, open: false });
             focusTile(tileRef.current);

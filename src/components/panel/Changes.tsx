@@ -7,7 +7,7 @@ import type { OpenFile, Changes as ThreadChanges } from "#hooks/useChanges";
 import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
 import { clock, day } from "#lib/recorder/clock";
 import type { FileWrite, Recording } from "#lib/recorder/recording";
-import type { ChangedFile, WorkerChanges } from "#lib/thread/changes";
+import { type ChangedFile, linesOf, type WorkerChanges } from "#lib/thread/changes";
 import { commitPaths, type ShipStand } from "#lib/thread/ship";
 import type { ThreadRow } from "#lib/thread/threads";
 
@@ -62,13 +62,7 @@ function Sum({
   readonly list: WorkerChanges;
   readonly reading: boolean;
 }): React.ReactElement {
-  const known = files.filter(
-    ({ insertions, deletions }) => insertions !== null && deletions !== null,
-  );
-  const sum = {
-    insertions: known.reduce((all, one) => all + (one.insertions ?? 0), 0),
-    deletions: known.reduce((all, one) => all + (one.deletions ?? 0), 0),
-  };
+  const { known, ...sum } = linesOf(files);
   const hasSum = files.length > 0 && !truncated;
   return (
     <>
@@ -78,8 +72,8 @@ function Sum({
           {hasSum && (
             <>
               {`${NUMBER.format(files.length)} ${files.length === 1 ? "File" : "Files"}`}
-              {known.length === files.length ? " " : known.length === 0 ? ", " : ", At Least "}
-              {known.length === 0 ? "Not Counted" : <Counts {...sum} />}
+              {known === files.length ? " " : known === 0 ? ", " : ", At Least "}
+              {known === 0 ? "Not Counted" : <Counts {...sum} />}
             </>
           )}
           {reading && (hasSum ? ", Reading Again" : "Reading Again")}
@@ -290,6 +284,8 @@ export function Changes({
   stand,
   busy,
   onDraft,
+  toShip,
+  onShip,
 }: {
   readonly thread: ThreadRow;
   readonly changes: ThreadChanges;
@@ -305,6 +301,9 @@ export function Changes({
   readonly busy: "turn" | "question" | null;
   /** To its message box. */
   readonly onDraft: () => void;
+  /** Somebody asked for its foot, and has not been brought there. */
+  readonly toShip: boolean;
+  readonly onShip: () => void;
 }): React.ReactElement {
   const { list, open, toggle, reading, error, offered, read } = changes;
   if (!offered) return <p className="hollow">This Server Does Not Show Changes Yet</p>;
@@ -313,7 +312,7 @@ export function Changes({
   );
   // One element in both, so that a ship outlives the first reading.
   const foot = thread.worktreePath !== null && (
-    <ShipFoot key={thread.id} {...{ thread, changes, stand, busy, onDraft }} />
+    <ShipFoot key={thread.id} {...{ thread, changes, stand, busy, onDraft, toShip, onShip }} />
   );
   if (list === null) {
     return (

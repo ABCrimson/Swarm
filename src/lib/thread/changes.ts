@@ -21,6 +21,22 @@ export interface ChangedFile {
   readonly withheld: string | null;
 }
 
+/** The lines of `files` that were counted together, and of how many files they are. */
+export function linesOf(files: readonly ChangedFile[]): {
+  readonly insertions: number;
+  readonly deletions: number;
+  readonly known: number;
+} {
+  const sum = { insertions: 0, deletions: 0, known: 0 };
+  for (const { insertions, deletions } of files) {
+    if (insertions === null || deletions === null) continue;
+    sum.insertions += insertions;
+    sum.deletions += deletions;
+    sum.known += 1;
+  }
+  return sum;
+}
+
 /** A path of the worktree that was not compared with anything (Rust's `NotCompared`). */
 interface NotCompared {
   readonly path: string;

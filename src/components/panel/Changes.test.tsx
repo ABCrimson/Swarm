@@ -78,7 +78,13 @@ const recordingOf = (...files: readonly FileWrite[]): Recording => ({
 });
 
 const read = vi.fn(async () => {});
-const QUIET = { stand: { kind: "none" }, busy: null, onDraft: () => {} } as const;
+const QUIET = {
+  stand: { kind: "none" },
+  busy: null,
+  onDraft: () => {},
+  toShip: false,
+  onShip: () => {},
+} as const;
 const onStep = vi.fn();
 const NOTHING: ThreadChanges = {
   list: null,

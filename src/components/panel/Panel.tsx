@@ -81,6 +81,8 @@ export function Panel({
   onWide,
   onGo,
   onDraft,
+  toShip,
+  onShip,
   onClose,
 }: {
   readonly thread: ThreadRow;
@@ -107,6 +109,9 @@ export function Panel({
   readonly onGo: (thread: string, seq: number | null) => void;
   /** To the message box, where words now wait. */
   readonly onDraft: () => void;
+  /** Somebody asked for the foot of Changes; `onShip` once it is there. */
+  readonly toShip: boolean;
+  readonly onShip: () => void;
   readonly onClose: () => void;
 }): React.ReactElement {
   const id = useId();
@@ -154,7 +159,7 @@ export function Panel({
           <ErrorBoundary>
             <Suspense fallback={<p className="hollow">Reading The Changes</p>}>
               <Changes
-                {...{ thread, changes, recording, wide, stand, busy, onDraft }}
+                {...{ thread, changes, recording, wide, stand, busy, onDraft, toShip, onShip }}
                 isPart={log.earlier || log.torn}
                 onStep={(seq) => onGo(thread.id, seq)}
               />

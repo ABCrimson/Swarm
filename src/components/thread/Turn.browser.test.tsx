@@ -122,6 +122,7 @@ it("says the day beside the column from 1,120 px on, under the time where a pane
           <ThreadHeader
             panelOpen={false}
             onPanel={() => {}}
+            onChanges={() => {}}
             thread={row}
             rows={new Map()}
             onBack={() => {}}
@@ -282,6 +283,7 @@ it("begins every title on one axis, and the facts beside it on another, whoever 
         <ThreadHeader
           panelOpen={false}
           onPanel={() => {}}
+          onChanges={() => {}}
           thread={{ ...row, ...more }}
           rows={new Map()}
           onBack={() => {}}

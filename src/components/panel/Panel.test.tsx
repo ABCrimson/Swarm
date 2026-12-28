@@ -98,6 +98,8 @@ function Open({ in: One = Panel }: { readonly in?: typeof Panel }) {
       stand={{ kind: "none" }}
       busy={null}
       onDraft={() => {}}
+      toShip={false}
+      onShip={() => {}}
       onWide={setWide}
       swarm={{ state, ...read }}
       rows={new Map([["a", thread]])}

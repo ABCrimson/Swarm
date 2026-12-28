@@ -485,6 +485,80 @@
     }
   }
 
+  /* ── On its way out ────────────────────────────── */
+  /* In the head of a tile, before its menu: the lines that came and went, and the last word on the ship. */
+  .tile-counts {
+    font-variant-numeric: tabular-nums;
+
+    > [data-kind="add"] {
+      margin-inline-end: 0.5ch;
+      color: var(--color-diff-add-ink);
+    }
+
+    > [data-kind="del"] {
+      color: var(--color-diff-del-ink);
+    }
+  }
+
+  .tile-ship {
+    flex: none;
+    color: var(--color-fg);
+    font-size: 12px;
+    white-space: nowrap;
+
+    &:not(.button) {
+      margin-inline: 8px;
+    }
+
+    &.button {
+      color: var(--color-fg-bright);
+      font-size: 13px;
+
+      &:is([data-ship="rejected"], [data-ship="failed"]) {
+        color: var(--color-rose);
+      }
+    }
+  }
+
+  .tile-head > .button.plain {
+    padding-inline: 8px;
+  }
+
+  /* Open, the counts are a word like "Panel" beside them: only the selected tab is filled. */
+  .tile-head > .tile-counts[aria-expanded="true"]:not(:hover) {
+    --tint: 0%;
+  }
+
+  /* The one of them that begins something is drawn as a button (shell.css draws those of a head as words). */
+  .tile-head > .tile-ship[data-ship="offer"] {
+    --tint: 9%;
+    margin-inline: 4px;
+
+    &:hover {
+      --tint: 15%;
+    }
+  }
+
+  /* The title keeps 88 px (shell.css), so they leave before it has less: the ship first, by its longest
+     words, then the lines, by "+12,345 −12,345". The menu has both ways. */
+  @container tile (width < 570px) {
+    .tile-head > .tile-ship:not([data-ship="offer"]) {
+      display: none;
+    }
+  }
+
+  @container tile (width < 470px) {
+    .tile-head > .tile-ship {
+      display: none;
+    }
+  }
+
+  @container tile (width < 390px) {
+    .tile-head > .tile-counts {
+      display: none;
+    }
+  }
+
   /* ── The panel ─────────────────────────────────── */
   .panel {
     display: flex;

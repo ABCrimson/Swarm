@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { NUMBER } from "#components/panel/Counts";
 import { TitleField } from "#components/shell/RailRow";
 import { type MenuAct, type ThreadAct, ThreadMenu } from "#components/shell/ThreadMenu";
 import { escapeForDisplay } from "#lib/display-escape";
@@ -15,6 +16,100 @@ const BRANCH_LEAST = 12;
 /** Letters that are all one `ch` wide: the cut then falls between two of them (shell.css). */
 const EVEN = /^[ -~]*$/;
 
+/** What the thread changed, and how it stands on its way out. */
+export interface HeaderChanges {
+  /** Lines; null where none of its files was counted. */
+  readonly added: number | null;
+  readonly removed: number | null;
+  readonly files: number;
+  /** There are more files or lines than were counted. */
+  readonly partly: boolean;
+  readonly ship: "offer" | "shipped" | "rejected" | "failed" | "awaiting" | "committed" | null;
+}
+
+/** `leads`: a button to the foot. What nobody can do anything about is a word. */
+const SHIP: Readonly<
+  Record<NonNullable<HeaderChanges["ship"]>, { readonly words: string; readonly leads: boolean }>
+> = {
+  offer: { words: "Ship", leads: true },
+  shipped: { words: "Shipped", leads: false },
+  rejected: { words: "Push Rejected", leads: true },
+  failed: { words: "Not Shipped", leads: true },
+  awaiting: { words: "Awaiting Confirmation", leads: false },
+  committed: { words: "Committed, Not Pushed", leads: true },
+};
+
+/** The lines as they are drawn, and as they are said; without any the files. */
+function figuresOf({ added, removed, files, partly }: HeaderChanges): {
+  readonly plus: string | null;
+  readonly minus: string | null;
+  readonly shown: string;
+  readonly said: string;
+} {
+  const count = `${NUMBER.format(files)} ${files === 1 ? "File" : "Files"}`;
+  const plus = added ? NUMBER.format(added) : null;
+  const minus = removed ? NUMBER.format(removed) : null;
+  const drawn = [plus && `+${plus}`, minus && `\u2212${minus}`].filter((one) => one !== null);
+  const lines = [plus && `${plus} Added`, minus && `${minus} Removed`].filter(Boolean).join(", ");
+  const counted = lines === "" ? "" : `, ${partly ? "At Least " : ""}${lines}`;
+  return {
+    plus,
+    minus,
+    shown: drawn.length === 0 ? count : drawn.join(" "),
+    said: `Changes: ${count}${added === null ? ", Lines Not Counted" : counted}`,
+  };
+}
+
+/** The lines that came and went, which open Changes and close them, and the last word on the ship. */
+function OnItsWay({
+  changes,
+  isOpen,
+  onChanges,
+  onClose,
+}: {
+  readonly changes: HeaderChanges;
+  readonly isOpen: boolean;
+  readonly onChanges: (ship: boolean) => void;
+  readonly onClose: () => void;
+}): React.ReactElement {
+  const { plus, minus, shown, said } = figuresOf(changes);
+  const ship = changes.ship === null ? null : SHIP[changes.ship];
+  return (
+    <>
+      {changes.files > 0 && (
+        <button
+          type="button"
+          className="button plain tile-counts"
+          aria-label={said}
+          aria-expanded={isOpen}
+          onClick={() => (isOpen ? onClose() : onChanges(false))}
+        >
+          {plus === null && minus === null ? (
+            shown
+          ) : (
+            <>
+              {plus !== null && <span data-kind="add">{`+${plus}`}</span>}
+              {plus !== null && minus !== null && " "}
+              {minus !== null && <span data-kind="del">{`\u2212${minus}`}</span>}
+            </>
+          )}
+        </button>
+      )}
+      {ship?.leads === false && <span className="tile-ship">{ship.words}</span>}
+      {ship?.leads === true && (
+        <button
+          type="button"
+          className={changes.ship === "offer" ? "button tile-ship" : "button plain tile-ship"}
+          data-ship={changes.ship}
+          onClick={() => onChanges(true)}
+        >
+          {ship.words}
+        </button>
+      )}
+    </>
+  );
+}
+
 /**
  * What a tile is known by. How it fits is shell.css's: the branch gives its
  * letters first, then what stands beside the title leaves, and the title last.
@@ -24,9 +119,12 @@ export function ThreadHeader({
   rows,
   waiting = 0,
   panelOpen,
+  changes,
+  changesOpen = false,
   onBack,
   onAct,
   onPanel,
+  onChanges,
 }: {
   readonly thread: ThreadRow;
   /** All threads, for the menu (`ThreadMenu`). */
@@ -34,10 +132,16 @@ export function ThreadHeader({
   /** How many other threads need you: where one column hides the rail, the way back to it says so. */
   readonly waiting?: number;
   readonly panelOpen: boolean;
+  /** Absent until they were read. */
+  readonly changes?: HeaderChanges | undefined;
+  /** Whether they are what the panel shows. */
+  readonly changesOpen?: boolean;
   readonly onBack: () => void;
   readonly onAct: (thread: ThreadRow, act: ThreadAct) => void;
   /** Opens the panel, or closes it. */
   readonly onPanel: () => void;
+  /** Opens Changes; `ship`: at the foot, where they are sent. */
+  readonly onChanges: (ship: boolean) => void;
 }): React.ReactElement {
   const menuRef = useRef<HTMLButtonElement>(null);
   /** The button that its menu hangs on, while that is open. */
@@ -98,6 +202,7 @@ export function ThreadHeader({
           </span>
         )}
       </div>
+      {changes && <OnItsWay {...{ changes, onChanges }} isOpen={changesOpen} onClose={onPanel} />}
       <button
         ref={menuRef}
         type="button"
@@ -122,6 +227,14 @@ export function ThreadHeader({
           rows={rows}
           source={source}
           onRow={false}
+          changes={
+            thread.worktreePath === null
+              ? undefined
+              : {
+                  label: changes?.files ? `Changes, ${figuresOf(changes).shown}` : "Changes",
+                  run: () => onChanges(false),
+                }
+          }
           onAct={act}
           onClose={() => setSource(null)}
         />

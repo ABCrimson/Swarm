@@ -5,7 +5,15 @@
 // begun it; what this window did is known here first (`ownStand`). Nothing here retries by itself.
 
 import "#styles/ship.css";
-import { type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  type RefObject,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Counts, NUMBER } from "#components/panel/Counts";
 import { CausalRecord } from "#components/ship/CausalRecord";
 import { ShipLead } from "#components/ship/ShipLead";
@@ -1261,6 +1269,9 @@ interface Told {
   readonly busy: "turn" | "question" | null;
   /** To the message box, where words now wait. */
   readonly onDraft: () => void;
+  /** Somebody asked for the foot elsewhere, and has not been brought to it; `onShip` once they are. */
+  readonly toShip: boolean;
+  readonly onShip: () => void;
 }
 
 /** What this window sent last, and the one way to send something. */
@@ -1295,6 +1306,8 @@ export function ShipFoot({
   stand,
   busy,
   onDraft,
+  toShip,
+  onShip,
 }: Told): React.ReactElement | null {
   const ship = useShip(thread.id, { shown: changes });
   const { sent, isEnding, send } = useSending(ship, busy);
@@ -1304,6 +1317,19 @@ export function ShipFoot({
   const own = ownStand(ship, sent);
   const left = leftBy(own, stand, preflight, isEnding || preflight === sent?.preflight);
   const face = faceOf({ changes, stand, busy }, ship, sent, left);
+  const bring = useEffectEvent(() => {
+    const head = headRef.current;
+    const room = head?.parentElement;
+    // To what the header named: how the last ship failed or stopped, else what would be sent.
+    const said = left.kind === "failed" || left.kind === "stopped";
+    const notice = said ? room?.querySelector<HTMLElement>(".ship-notice") : null;
+    (notice ?? head)?.focus({ preventScroll: true });
+    room?.scrollIntoView({ block: "start" });
+    onShip();
+  });
+  useEffect(() => {
+    if (toShip) bring();
+  }, [toShip]);
   if (face === null) return null;
 
   const isOwn = left.kind !== "none" && left.ship.id === ship.shipId;

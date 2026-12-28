@@ -178,6 +178,30 @@ export function stillTrue(stand: ShipStand, preflight: ShipPreflight): ShipStand
   return holds ? stand : { kind: "none" };
 }
 
+/**
+ * What a header can say of it in a word: what is left of the last ship; else, where nothing is in
+ * the way, that there is something to send. `mayShip`: no turn runs, and no question is open.
+ */
+export function shipWord(
+  stand: ShipStand,
+  preflight: ShipPreflight | null,
+  mayShip: boolean,
+): "offer" | "shipped" | "rejected" | "failed" | "awaiting" | "committed" | null {
+  if (stand.kind === "awaiting") return "awaiting";
+  if (preflight === null) return null;
+  const left = stillTrue(stand, preflight);
+  switch (left.kind) {
+    case "shipped":
+      return "shipped";
+    case "failed":
+      return left.ship.error?.kind === "pushRejected" ? "rejected" : "failed";
+    case "stopped":
+      return "committed";
+    default:
+      return mayShip && hasMore(preflight) ? "offer" : null;
+  }
+}
+
 /** What is on screen, by the seal that was taken before it was read. */
 export interface OnScreen {
   readonly list: string | null;

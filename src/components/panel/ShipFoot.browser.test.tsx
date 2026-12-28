@@ -53,6 +53,8 @@ function show(over: Partial<Props> = {}, width = 420): void {
               stand={{ kind: "none" }}
               busy={null}
               onDraft={() => {}}
+              toShip={false}
+              onShip={() => {}}
               {...over}
             />
           </div>
