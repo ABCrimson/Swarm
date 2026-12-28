@@ -20,7 +20,7 @@ export function ToLatest({
 }): React.ReactElement {
   const [away, setAway] = useState(false);
   useEffect(
-    () => onReach(scrollerRef.current, ({ scrollTop }) => setAway(scrollTop <= -AWAY_PX)),
+    () => onReach(scrollerRef.current, ({ scrollTop }) => setAway(scrollTop <= -AWAY_PX))?.stop,
     [scrollerRef],
   );
   return (

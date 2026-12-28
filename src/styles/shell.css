@@ -898,9 +898,30 @@
 
     > div {
       min-height: 0;
-      margin-inline: -20px;
-      padding-inline: 20px;
+      margin-inline: calc(0px - var(--axis)) -20px;
+      padding-inline: var(--axis) 20px;
       overflow: hidden;
+    }
+  }
+
+  /* A page of steps. Off the screen it is not laid out, as a turn is not, and so it is as wide as what it
+     cuts: from the marks at the tile's edge to the ring of a row. The ring of its first and of its last
+     row reaches 4 px past them, on room that moves nothing and takes no press. */
+  .steps {
+    --step: 28px;
+    position: relative;
+    margin: -4px -20px -4px calc(0px - var(--axis));
+    padding: 4px 20px 4px var(--axis);
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto calc(var(--steps) * var(--step));
+    pointer-events: none;
+
+    &[data-picks] {
+      content-visibility: visible;
+    }
+
+    > * {
+      pointer-events: auto;
     }
   }
 
@@ -2257,6 +2278,10 @@
 
     .ask-hold {
       text-align: start;
+    }
+
+    .steps {
+      --step: 44px;
     }
 
     .fold,

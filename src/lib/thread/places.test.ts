@@ -123,6 +123,56 @@ describe("placesIn", () => {
   });
 });
 
+describe("an open fold", () => {
+  /** A turn whose fold holds `count` pages of 40 steps, 1,120 px each, the one before the last at the transcript's top. */
+  const fold = (count: number): readonly SpineMark[] => {
+    const top = 148 - (count - 2) * 1120;
+    const turn = put(child(log, "turn", { turn: "t" }), top - 60, count * 1120 + 60);
+    put(child(turn, "fold"), top - 40, 28);
+    const body = put(child(turn, "body", { open: "" }), top, count * 1120);
+    return Array.from({ length: count }, (_, at) => {
+      const from = at * 40;
+      const y = top + at * 1120;
+      const page = put(child(body, "steps", { from: `${from}`, to: `${from + 39}` }), y, 1120);
+      return Array.from({ length: 40 }, (__, step) => {
+        put(child(page, "step", { seq: `${from + step}` }), y + step * 28, 28);
+        return mark(from + step, "t");
+      });
+    }).flat();
+  };
+  const reads = () => vi.mocked(Element.prototype.getBoundingClientRect).mock;
+
+  it("has a mark beside every row in sight, and the rest in their order over and under them", () => {
+    const { places, top, bottom } = placesIn(tile, fold(10));
+    expect(places.map((place) => place.mark.seq)).toEqual(Array.from({ length: 400 }, (_, i) => i));
+    const ys = places.map(({ y }) => y);
+    expect(ys).toEqual(ys.toSorted((a, b) => a - b));
+    expect(places.filter(({ y }) => y < top)).toHaveLength(320);
+    const here = places.filter(({ row }) => row !== null);
+    expect(here.map(({ row }) => Number(row?.dataset["seq"]))).toEqual(
+      here.map((place) => place.mark.seq),
+    );
+    expect(here.map(({ y }) => y)).toEqual(here.map((_, i) => top + 14 + i * 28));
+    expect(places.filter(({ y }) => y > bottom)).toHaveLength(80 - here.length);
+  });
+
+  it("asks no row of a page that is not drawn for its place, and hardly more for ten times as many", () => {
+    const count = (pages: number): number => {
+      log.replaceChildren();
+      const marks = fold(pages);
+      reads().contexts.length = 0;
+      reads().calls.length = 0;
+      placesIn(tile, marks);
+      const asked = reads().contexts.map((one) => (one instanceof HTMLElement ? one : log));
+      const rows = asked.filter((one) => one.matches(".step"));
+      expect(new Set(rows.map((row) => row.parentElement)).size).toBeLessThanOrEqual(1);
+      return asked.length;
+    };
+    const few = count(5);
+    expect(count(50) - few).toBeLessThanOrEqual(10);
+  });
+});
+
 describe("nearest", () => {
   it("is the closest mark, and none in an empty thread", () => {
     const { places } = placesIn(tile, turns(3, 200));

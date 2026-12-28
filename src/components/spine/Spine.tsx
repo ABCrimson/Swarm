@@ -120,7 +120,7 @@ export function Spine({
   });
   const isShown = shown !== null;
   useEffect(
-    () => (isShown ? onReach(transcriptOf(tileRef.current), () => again()) : undefined),
+    () => (isShown ? onReach(transcriptOf(tileRef.current), () => again())?.stop : undefined),
     [isShown, tileRef],
   );
   useEffect(() => () => clearTimeout(staysRef.current), []);

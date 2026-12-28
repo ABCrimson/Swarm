@@ -3,7 +3,7 @@
 // its end it is held by its last line, so whatever opens there grows upward and
 // takes the line that was pressed away from under the pointer.
 
-import { standsIn } from "#lib/thread/places";
+import { crosses, rowsNear, topOf } from "#lib/thread/places";
 
 /** Frames without a transition after which nothing moves any more: the first may come before the change does. */
 const REST_FRAMES = 3;
@@ -81,15 +81,6 @@ export function holdLine(line: HTMLElement, place?: number): void {
   });
 }
 
-const crosses = ({ top, bottom }: DOMRect, view: DOMRect): boolean =>
-  bottom > view.top && top < view.bottom;
-
-/** Where `row` begins. In a turn that is not drawn nobody knows it, and the place of that turn's box stands for it. */
-function topOf(row: HTMLElement, view: DOMRect): number {
-  const box = standsIn(row);
-  return crosses(box, view) ? row.getBoundingClientRect().top : box.top;
-}
-
 /** Whether the first line of `row` is on screen. */
 export function inSight(row: HTMLElement): boolean {
   const view = row.closest('[role="log"]')?.getBoundingClientRect();
@@ -110,10 +101,11 @@ function readIn(tile: HTMLElement | null): HTMLElement | null {
   const view = log.getBoundingClientRect();
   for (const turn of log.querySelectorAll<HTMLElement>(".turn-row")) {
     if (!crosses(turn.getBoundingClientRect(), view)) continue;
-    const line = [...turn.querySelectorAll<HTMLElement>("[data-seq], .fold")].find((row) =>
-      crosses(row.getBoundingClientRect(), view),
-    );
-    if (line) return line;
+    const lines = rowsNear(turn, view)
+      .map((row) => ({ row, box: row.getBoundingClientRect() }))
+      .filter(({ box }) => crosses(box, view));
+    const [first] = lines.sort((a, b) => a.box.top - b.box.top);
+    if (first !== undefined) return first.row;
   }
   return null;
 }

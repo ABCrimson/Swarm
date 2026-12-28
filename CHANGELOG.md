@@ -295,7 +295,7 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 - **A finger answers only the request that it was put on.** One that was still down when another request took that place answered the new one as it lifted, in the agent chat and in the webview chat's approval prompt.
 - **A thread shows a long reason whole.** A page that attached late showed only the first 4 KiB of why Claude Code asks, also once the whole request was there.
 - **A reason in Codex's request is not told as Codex's own.** It can be the agent's, and the request does not say which. The Recorder and Threads call it Reason Given and say so.
-- **The window keeps up with an agent that works fast.** Events that come in a burst are drawn together, once a frame. Each was drawn by itself, so in a thread with a long turn at 50 steps a second the page fell behind by 12 to 77 s and stood still that long.
+- **The window keeps up with an agent that works fast.** Events that come in a burst are drawn together, once a frame. Each was drawn by itself, so in a thread with a long turn at 50 steps a second the page fell behind by 12 to 77 s and stood still that long. A turn also lays out only those of its steps that are on the screen, and a new step has no other one read, measured or styled again.
 - **The browser build starts over plain http from another machine.** Such a page has no `crypto.randomUUID`, so writing to the log and sending a message failed there. The app now brings its own.
 
 ### Security

@@ -1,17 +1,17 @@
 import { useSetAtom } from "jotai";
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
-import { Markdown } from "#components/thread/Markdown";
 import { Output } from "#components/thread/Output";
 import { PassingButton } from "#components/thread/PassingButton";
 import { StatusMark } from "#components/thread/StatusMark";
 import { StepRow } from "#components/thread/StepRow";
+import { FoldedSteps, NewSince, Says, StandingSteps, type Step } from "#components/thread/Steps";
 import { TurnMargin } from "#components/thread/TurnMargin";
 import { CodeText } from "#components/ui/CodeText";
 import { focusTile } from "#hooks/useHandOff";
 import { useNow } from "#hooks/useNow";
 import { settledStreamText, spellInvisibleInCode } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
-import { clock, clockSeconds, day as dayOf, elapsed } from "#lib/recorder/clock";
+import { clock, clockSeconds, elapsed } from "#lib/recorder/clock";
 import { askedOf } from "#lib/recorder/evidence";
 import { spokenLabel } from "#lib/recorder/marks";
 import { isRetry } from "#lib/recorder/payload";
@@ -21,11 +21,13 @@ import { holdLine } from "#lib/thread/hold";
 import {
   endingMark,
   foldLine,
+  markOf,
   markProps,
   marksOf,
   onLines,
   type RowMark,
   rowMarks,
+  stoodIn,
 } from "#lib/thread/spine";
 import { lastHeard, type ThreadStatus } from "#lib/thread/status";
 import { endingOf, type Over, type TurnEnd } from "#lib/thread/step-words";
@@ -74,38 +76,10 @@ export interface TurnProps {
   readonly ended?: boolean;
 }
 
-/** Nothing recorded for longer than this is worth a line. */
-const QUIET_AFTER_MS = 5 * 60_000;
-
-/** How long nothing was recorded, where that was long. */
-export function Quiet({ from, to }: { readonly from: number; readonly to: number }) {
-  if (to - from <= QUIET_AFTER_MS) return null;
-  return <p className="hush">{`${elapsed(to - from)} Of Quiet`}</p>;
-}
-
-/** Where the part begins that came since the thread was last left, at `at`. `of`: when its first event was. */
-export function NewSince({
-  at,
-  of,
-}: {
-  readonly at: number;
-  readonly of: number;
-}): React.ReactElement {
-  // A time alone would be read as one of the day on which it stands.
-  const when = dayOf(at) === dayOf(of) ? clock(at) : `${dayOf(at)}, ${clock(at)}`;
-  return <p className="new-since">{`New Since ${when}`}</p>;
-}
-
 /** A step of a running turn stands in one of the last places, or folds. */
 const STANDING = 4;
 
-interface Entry {
-  readonly item: TurnItem;
-  /** Text keeps its key from its first letter to the recording, though its seq changes on the way. */
-  readonly key: string;
-  /** When everything before it was over. */
-  readonly after: number;
-}
+type Entry = Pick<Step, "item" | "key" | "after">;
 
 const isSaid = ({ item }: Entry): boolean => item.kind === "say";
 
@@ -427,40 +401,6 @@ function Ending({
   );
 }
 
-/** What the agent said, where words of it may be missing, and that it was stopped in the middle of it. */
-function Says({
-  item,
-  ended,
-}: {
-  readonly item: Extract<TurnItem, { kind: "say" | "think" }>;
-  /** Whether nothing completes it any more. */
-  readonly ended: boolean;
-}): React.ReactElement {
-  const { text, breaks = [] } = item;
-  return (
-    <>
-      {breaks[0] !== 0 && <Markdown text={text.slice(0, breaks[0])} />}
-      {breaks.map((from, i) => (
-        <Fragment key={from}>
-          {i < breaks.length - 1 ? (
-            // On a line that comes and goes the last place says it for all of them.
-            <p className="said">
-              <span aria-hidden="true">… </span>
-              <span className="sr-only">Words May Be Missing Here.</span>
-            </p>
-          ) : (
-            <p className="said">
-              Words May Be Missing Here.{!ended && " The Whole Text Comes When This Part Is Done."}
-            </p>
-          )}
-          <Markdown text={text.slice(from, breaks[i + 1])} />
-        </Fragment>
-      ))}
-      {item.cut === true && <p className="said">Cut Off Here</p>}
-    </>
-  );
-}
-
 /** The marks of a closed fold, on as many lines as its text is high; what fails or waits is drawn over the rest. */
 function Packed({
   turn,
@@ -678,33 +618,25 @@ export function Turn({
     else focusTile(article);
   }, [live]);
 
-  const ledger = (entries: readonly Entry[], stands: boolean): React.ReactNode =>
-    entries.map(({ item, key, after }) => (
-      <Fragment key={key}>
-        {!partial && <Quiet from={after} to={item.at} />}
-        {newAt(item.seq)}
-        {item.kind === "say" ? (
-          <div {...markAt(item.seq)} className="says" data-seq={item.seq} data-kind="say">
-            <Says item={item} ended={ended} />
-          </div>
-        ) : (
-          <StepRow
-            item={item}
-            mark={markAt(item.seq)}
-            root={root}
-            provider={provider}
-            live={live && !ended && !away}
-            next={next.some((one) => one.item === item)}
-            wasOpen={opened.has(item.seq)}
-            onOpen={(seq, isOpen) => {
-              select(seq);
-              setOpened((was) => changed(was, seq, isOpen));
-              if (stands) setReading((was) => changed(was, seq, isOpen));
-            }}
-          />
-        )}
-      </Fragment>
-    ));
+  const stood = stoodIn(turn);
+  const stepsOf = (entries: readonly Entry[]): readonly Step[] =>
+    entries.map(({ item, key, after }) => ({
+      item,
+      key,
+      after,
+      mark: markOf(item, turn, over),
+      stood: stood(item),
+      isPicked: item.seq === picked,
+      since: firstNew?.seq === item.seq ? since : null,
+      isNext: next.some((one) => one.item === item),
+      wasOpen: opened.has(item.seq),
+    }));
+  const runs = live && !ended && !away;
+  const all = { root, provider, partial, seen, runs, ended };
+  const onOpen = (seq: number, isOpen: boolean): void => {
+    select(seq);
+    setOpened((was) => changed(was, seq, isOpen));
+  };
 
   const early = pluralize("Earlier Step", folded.length);
   const ending = endingOf(turn, over);
@@ -765,7 +697,7 @@ export function Turn({
           moves={chosen !== null}
           onToggle={() => setChosen(!open)}
         >
-          {ledger(folded, false)}
+          <FoldedSteps {...all} steps={stepsOf(folded)} onOpen={onOpen} />
         </Fold>
       ) : (
         !live &&
@@ -784,7 +716,14 @@ export function Turn({
             if (!currentTarget.contains(relatedTarget)) setTouched(null);
           }}
         >
-          {ledger(standing, true)}
+          <StandingSteps
+            {...all}
+            steps={stepsOf(standing)}
+            onOpen={(seq, isOpen) => {
+              onOpen(seq, isOpen);
+              setReading((was) => changed(was, seq, isOpen));
+            }}
+          />
         </div>
       )}
       {answer.length > 0 && (

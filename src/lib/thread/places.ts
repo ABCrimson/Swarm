@@ -2,7 +2,9 @@
 // level with that row, by measure. What is out of sight has no height to go by:
 // a turn that was never drawn answers with an estimate. So those marks stand by
 // their order, one after another from the window's edge, and only that edge is
-// measured.
+// measured. To ask a row that is not drawn for its place lays out all that is
+// drawn with it, so none is asked: the work grows with what is on the screen, and
+// not with what the thread has.
 
 import { foldLine, onLines, pressed, type SpineMark } from "#lib/thread/spine";
 
@@ -49,14 +51,63 @@ function firstOf(rows: readonly HTMLElement[], is: (row: HTMLElement) => boolean
 }
 
 /** The box that keeps its place while the turn in it is not drawn: the turn itself would answer with its real height. */
-export const standsIn = (row: HTMLElement): DOMRect =>
-  (row.closest(".turn-row") ?? row).getBoundingClientRect();
+const standsIn = (turn: HTMLElement): DOMRect =>
+  (turn.closest(".turn-row") ?? turn).getBoundingClientRect();
 
-/** The middle of a row's first line, on which its mark is drawn (`--level`, spine.css). */
-function levelOf(row: HTMLElement): number {
+export const crosses = ({ top, bottom }: DOMRect, view: DOMRect): boolean =>
+  bottom > view.top && top < view.bottom;
+
+/**
+ * Where `row` begins. In a turn, or a page of steps, that is not drawn nobody
+ * knows it, and the place of that box stands for it. The page with the selected
+ * row always is drawn.
+ */
+export function topOf(row: HTMLElement, view: DOMRect): number {
+  for (const box of [row.closest(".turn-row"), row.closest(".steps:not([data-picks])")]) {
+    const rect = box?.getBoundingClientRect();
+    if (rect !== undefined && !crosses(rect, view)) return rect.top;
+  }
+  return row.getBoundingClientRect().top;
+}
+
+/** The pages of steps of an open fold in `turn`: those over `view`, those in it, and those under it. */
+function pagesAround(
+  turn: HTMLElement,
+  view: DOMRect,
+): Record<"over" | "near" | "under", readonly HTMLElement[]> {
+  const pages = [...turn.querySelectorAll<HTMLElement>(".body[data-open] .steps")];
+  const from = firstOf(pages, (page) => page.getBoundingClientRect().bottom > view.top);
+  const to = firstOf(pages, (page) => page.getBoundingClientRect().top >= view.bottom);
+  return { over: pages.slice(0, from), near: pages.slice(from, to), under: pages.slice(to) };
+}
+
+/** What stands in `turn` besides its pages of steps. The steps of a fold that is closing are on their way out. */
+const LOOSE = "[data-seq]:not(.steps [data-seq], .body:not([data-open]) [data-seq])";
+
+/** The rows of `turn` that may be in `view`, and the lines of its folds. */
+export function rowsNear(turn: HTMLElement, view: DOMRect): readonly HTMLElement[] {
+  const paged = pagesAround(turn, view).near.flatMap((page) => [
+    ...page.querySelectorAll<HTMLElement>("[data-seq]"),
+  ]);
+  return [...turn.querySelectorAll<HTMLElement>(`${LOOSE}, .fold`), ...paged];
+}
+
+/**
+ * The middle of a row's first line, on which its mark is drawn (`--level`,
+ * spine.css). `levels`: of each kind of row, once one of them was asked.
+ */
+function levelOf(row: HTMLElement, levels: Map<string, number>): number {
   const { top, height } = row.getBoundingClientRect();
-  const level = Number.parseFloat(getComputedStyle(row).getPropertyValue("--level"));
+  const { className } = row;
+  const level =
+    levels.get(className) ?? Number.parseFloat(getComputedStyle(row).getPropertyValue("--level"));
+  levels.set(className, level);
   return top + (Number.isNaN(level) ? height / 2 : level);
+}
+
+/** The first and the last event of a page of steps. */
+function endsOf({ dataset: { from, to } }: HTMLElement): readonly [number, number] {
+  return [Number(from), Number(to)];
 }
 
 /** The row of an event (`rowAt`); the line of the fold while that is closed; null without its turn on the page. */
@@ -70,22 +121,46 @@ export function rowIn(
   return article?.querySelector<HTMLElement>(":scope > .fold") ?? article;
 }
 
-/** The heights of the marks of one turn that is in sight. */
-function placesOf(turn: HTMLElement, marks: readonly SpineMark[], frame: number): readonly Place[] {
+/** The heights of the marks of one turn that is in sight; of one in a page of steps that is not, only on which side. */
+function placesOf(
+  turn: HTMLElement,
+  marks: readonly SpineMark[],
+  frame: number,
+  view: DOMRect,
+  levels: Map<string, number>,
+): readonly Place[] {
+  const { over, near, under } = pagesAround(turn, view);
   const rows = new Map<string | undefined, HTMLElement>();
-  for (const row of turn.querySelectorAll<HTMLElement>("[data-seq]")) {
-    // The steps of a fold that is closing are on their way out.
-    const { seq } = row.dataset;
-    if (row.closest(".body:not([data-open])") === null) rows.set(seq, row);
+  for (const row of [
+    ...turn.querySelectorAll<HTMLElement>(LOOSE),
+    ...near.flatMap((page) => [...page.querySelectorAll<HTMLElement>("[data-seq]")]),
+  ]) {
+    rows.set(row.dataset["seq"], row);
   }
+  const out = [
+    ...over.map((page) => ({ ends: endsOf(page), y: Number.NEGATIVE_INFINITY })),
+    ...under.map((page) => ({ ends: endsOf(page), y: Number.POSITIVE_INFINITY })),
+  ];
+  // Both are in the order of the transcript.
+  let next = 0;
+  const away = marks.map(({ seq }) => {
+    while ((out[next]?.ends[1] ?? seq) < seq) next += 1;
+    const page = out[next];
+    // What stands between two pages is neither's: a call that waits, which the fold does not hold.
+    return page !== undefined && page.ends[0] <= seq ? page.y : null;
+  });
   const fold = turn.querySelector<HTMLElement>(":scope > .fold");
-  const packed = marks.filter(({ seq }) => !rows.has(`${seq}`)).length;
+  const packed = marks.filter(({ seq }, index) => away[index] === null && !rows.has(`${seq}`));
+  const line = fold ?? turn;
+  const level = packed.length === 0 ? 0 : levelOf(line, levels) - frame;
   let before = 0;
-  return marks.map((mark): Place => {
-    const own = rows.get(`${mark.seq}`);
-    const row = own ?? fold ?? turn;
-    const line = own === undefined ? foldLine(before++, packed) * LINE : 0;
-    return { mark, row, y: levelOf(row) - frame + line };
+  return marks.map((mark, index): Place => {
+    const y = away[index] ?? null;
+    if (y !== null) return { mark, row: null, y };
+    const row = rows.get(`${mark.seq}`);
+    return row === undefined
+      ? { mark, row: line, y: level + foldLine(before++, packed.length) * LINE }
+      : { mark, row, y: levelOf(row, levels) - frame };
   });
 }
 
@@ -101,6 +176,7 @@ export function placesIn(tile: HTMLElement, marks: readonly SpineMark[]): Spread
   const from = firstOf(turns, (turn) => standsIn(turn).bottom > view.top);
   const to = firstOf(turns, (turn) => standsIn(turn).top >= view.bottom);
   const byTurn = Map.groupBy(marks, ({ turn }) => turn);
+  const levels = new Map<string, number>();
 
   const above: SpineMark[] = [];
   const here: Place[] = [];
@@ -111,7 +187,7 @@ export function placesIn(tile: HTMLElement, marks: readonly SpineMark[]): Spread
     if (index < from) above.push(...own);
     else if (index >= to) below.push(...own);
     else {
-      for (const place of placesOf(turn, own, frame)) {
+      for (const place of placesOf(turn, own, frame, view, levels)) {
         if (place.y < top) above.push(place.mark);
         else if (place.y > bottom) below.push(place.mark);
         else here.push(place);

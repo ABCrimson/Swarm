@@ -58,18 +58,34 @@ const waitEnd = (request: PermissionRequest): number | null =>
 const rowsOf = ({ items, later }: ThreadTurn): readonly TurnItem[] =>
   later.length === 0 ? items : [...items, ...later];
 
+/** A row that did not change is the same object (`turnsOf`), and so is its mark. */
+const marked = new WeakMap<
+  TurnItem,
+  { readonly turn: string; readonly runs: boolean; readonly mark: SpineMark | null }
+>();
+
 /** The mark of one row; null where nothing was recorded, and where nobody knows that anything was done. */
 export function markOf(
   item: TurnItem,
-  turn: ThreadTurn,
+  { id: turn, turn: { outcome } }: ThreadTurn,
   { ended, away }: Over = NOT_OVER,
 ): SpineMark | null {
+  const runs = outcome === "open" && !ended && !away;
+  const was = marked.get(item);
+  if (was?.turn === turn && was.runs === runs) return was.mark;
+  const mark = newMark(item, turn, runs);
+  marked.set(item, { turn, runs, mark });
+  return mark;
+}
+
+/** `runs`: whether what began in the turn and has no end still runs. */
+function newMark(item: TurnItem, turn: string, runs: boolean): SpineMark | null {
   const { seq, at, kind } = item;
   if (!isRecorded(seq)) return null;
   const mark = {
     seq,
     at,
-    turn: turn.id,
+    turn,
     length: MOMENT,
     end: null,
     open: false,
@@ -97,7 +113,7 @@ export function markOf(
       const { end } = call;
       const length = end === null ? MOMENT : lengthOf(end - at);
       if (call.failed) return { ...mark, kind: "failure", length: Math.max(12, length), end };
-      const open = end === null && turn.turn.outcome === "open" && !ended && !away;
+      const open = end === null && runs;
       if (step === "read" || step === "search" || step === "tasks") {
         return { ...mark, kind: "read", end, open };
       }
@@ -314,6 +330,26 @@ function waitsIn(turn: ThreadTurn): readonly { readonly seq: number; readonly en
   });
 }
 
+/** The attributes of one row. */
+export const rowMark = (
+  mark: SpineMark | null,
+  seen: number | null,
+  stood: boolean,
+  isPicked: boolean,
+): RowMark => ({
+  ...markProps(mark, seen),
+  ...(stood && { "data-waits": "" }),
+  ...(isPicked && { "data-picked": "" }),
+});
+
+/** Whether a question of `turn` waited while `row` was done. */
+export function stoodIn(
+  turn: ThreadTurn,
+): (row: { readonly seq: number; readonly at: number }) => boolean {
+  const waits = waitsIn(turn);
+  return ({ seq, at }) => waits.some((wait) => wait.seq < seq && at < wait.end);
+}
+
 /** The attributes of the rows of one turn, by seq. */
 export function rowMarks(
   turn: ThreadTurn,
@@ -321,17 +357,11 @@ export function rowMarks(
   picked: number | null,
   over: Over = NOT_OVER,
 ): (seq: number) => RowMark {
-  const marks = new Map(marksIn(turn, over).map((mark) => [mark.seq, mark]));
-  const times = new Map(rowsOf(turn).map(({ seq, at }) => [seq, at]));
-  const waits = waitsIn(turn);
+  const stood = stoodIn(turn);
   return (seq) => {
-    const at = times.get(seq);
-    const stood = at !== undefined && waits.some((wait) => wait.seq < seq && at < wait.end);
-    return {
-      ...markProps(marks.get(seq) ?? null, seen),
-      ...(stood && { "data-waits": "" }),
-      ...(seq === picked && { "data-picked": "" }),
-    };
+    const mark = marksIn(turn, over).find((one) => one.seq === seq) ?? null;
+    const row = rowsOf(turn).find((one) => one.seq === seq);
+    return rowMark(mark, seen, row !== undefined && stood(row), seq === picked);
   };
 }
 

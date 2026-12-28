@@ -18,7 +18,7 @@ import { ThreadTile } from "#components/thread/ThreadTile";
 import type { FeedState } from "#lib/recorder/feed";
 import { foldLog } from "#lib/recorder/recording";
 import { bringTo } from "#lib/thread/hold";
-import { placesIn } from "#lib/thread/places";
+import { placesIn, rowIn } from "#lib/thread/places";
 import { marksOf, type SpineMark } from "#lib/thread/spine";
 import { NO_FACTS, type ThreadRow, threadsOf } from "#lib/thread/threads";
 import { turnsOf } from "#lib/thread/turns";
@@ -98,8 +98,8 @@ const below = (element: Element): number =>
 const isInSight = (element: Element): boolean =>
   below(element) >= 0 && below(element) < log().clientHeight - 20;
 
-/** Draws `thread` in the tile that is there, and waits until its rows have their heights. */
-async function open(thread: ThreadRow, mode: "visible" | "hidden" = "visible"): Promise<void> {
+/** Draws `thread` in the tile that is there. */
+const draw = (thread: ThreadRow, mode: "visible" | "hidden" = "visible"): void =>
   flushSync(() =>
     root.render(
       <Provider store={store}>
@@ -121,6 +121,9 @@ async function open(thread: ThreadRow, mode: "visible" | "hidden" = "visible"): 
       </Provider>,
     ),
   );
+/** Draws it, and waits until its rows have their heights. */
+async function open(...what: Parameters<typeof draw>): Promise<void> {
+  draw(...what);
   // Its first frame asks for the faces it is set in.
   await frames(2);
   await document.fonts.ready;
@@ -901,6 +904,107 @@ describe("the rules of a tile", () => {
         Number.parseFloat(way.height);
       const to = markOf(picked) + tile().getBoundingClientRect().top;
       expect(Math.abs(foot - to), `event ${seq}`).toBeLessThanOrEqual(1.5);
+    }
+  });
+});
+
+describe("a turn of many steps, whose fold is open", () => {
+  const { id: tides } = THREADS.tides;
+  const turn = turnsOf(recording, tides, null).at(-1)?.id ?? "";
+  const newest = recording.log.seqAt(Number.POSITIVE_INFINITY);
+  const seqOf = (step: number): number => newest + 1 + 2 * step;
+  /** The log with `count` more steps of the turn that runs. */
+  const grown = (count: number): void => {
+    const more = Array.from({ length: count }, (_, step) => {
+      const toolUseId = `step-${step}`;
+      const payload = { workerId: tides, turnId: turn, toolUseId };
+      const at = { ts: NOW + step };
+      const input = { command: `pnpm test ${step}` };
+      return [
+        {
+          ...at,
+          seq: seqOf(step),
+          type: "agent_tool_call",
+          payload: { ...payload, name: "Bash", input },
+        },
+        {
+          ...at,
+          seq: seqOf(step) + 1,
+          type: "agent_tool_result",
+          payload: { ...payload, isError: false, content: "ok" },
+        },
+      ];
+    }).flat();
+    const known = feed.state;
+    if (known !== null) feed.state = { ...known, recording: threadRecording(more, NOW + count) };
+  };
+  const opened = async (count: number): Promise<void> => {
+    grown(count);
+    await open(rowOf("tides"));
+    select({ thread: tides, seq: seqOf(count - 10) });
+    await frames(12);
+    expect(tile().querySelectorAll(".step").length).toBeGreaterThanOrEqual(count);
+  };
+
+  it("has its places read once a frame, after the layout, and of what is on the screen alone", async () => {
+    const readsOf = async (count: number): Promise<number> => {
+      await opened(count);
+      const boxes = vi.spyOn(Element.prototype, "getBoundingClientRect");
+      const styles = vi.spyOn(window, "getComputedStyle");
+      const reads = (): number => boxes.mock.calls.length + styles.mock.calls.length;
+      for (let more = 1; more <= 4; more += 1) {
+        grown(count + more);
+        draw(rowOf("tides"));
+      }
+      const early = reads();
+      await frames(2);
+      const all = reads();
+      boxes.mockRestore();
+      styles.mockRestore();
+      expect(early).toBe(0);
+      expect(all).toBeGreaterThan(0);
+      return all;
+    };
+    const few = await readsOf(200);
+    root.unmount();
+    root = createRoot(host);
+    // The pages of its fold are looked through by halves: the rows on the screen are as many.
+    expect((await readsOf(1000)) - few).toBeLessThan(40);
+  });
+
+  it("lays out none of the pages that are off the screen, and leads to a step in one", async () => {
+    await opened(600);
+    const pages = [...tile().querySelectorAll<HTMLElement>(".steps")];
+    expect(pages.length).toBeGreaterThan(14);
+    expect(pages.reduce((sum, page) => sum + page.children.length, 0)).toBeGreaterThan(590);
+    const height = (page: HTMLElement): number => page.getBoundingClientRect().height;
+    // Its rows are of one line, as was guessed for them: nothing moves when it is laid out.
+    const before = pages.map(height);
+    const drawnIn = tile();
+    bringTo(() => rowIn(drawnIn, { turn, seq: seqOf(120) }));
+    const row = find(`[data-seq="${seqOf(120)}"]`);
+    await expect.poll(() => isInSight(row)).toBe(true);
+    await frames(12);
+    expect(isInSight(row)).toBe(true);
+    expect(pages.slice(2, -2).map(height)).toEqual(before.slice(2, -2));
+    const drawn = marksOf(turnsOf(feed.state?.recording ?? recording, tides, null));
+    const place = placesIn(tile(), drawn).places.find(({ mark }) => mark.seq === seqOf(120));
+    expect(place?.row).toBe(row);
+    expect(Math.abs(markOf(row) - (place?.y ?? 0))).toBeLessThanOrEqual(1.5);
+  });
+
+  it("keeps the line that is read where it is while more steps come", async () => {
+    await opened(400);
+    log().scrollTop = -4000;
+    await frames(12);
+    const row = [...tile().querySelectorAll(".step")].find((one) => below(one) > 40);
+    if (row === undefined) throw new Error("No step is in sight");
+    const at = below(row);
+    for (let more = 1; more <= 50; more += 7) {
+      grown(400 + more);
+      draw(rowOf("tides"));
+      await frames(1);
+      expect(Math.abs(below(row) - at)).toBeLessThan(1);
     }
   });
 });

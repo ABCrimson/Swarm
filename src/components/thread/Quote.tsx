@@ -67,10 +67,10 @@ export function Quote({
     const look = (): void => setPicked(pickedIn(tile));
     document.addEventListener("selectionchange", look);
     // What is selected moves with the transcript, which also grows while an answer is written.
-    const stop = onReach(viewOf(tile), look);
+    const reach = onReach(viewOf(tile), look);
     return () => {
       document.removeEventListener("selectionchange", look);
-      stop?.();
+      reach?.stop();
       setPicked(null);
     };
   }, [tileRef]);

@@ -15,6 +15,11 @@
     --edge: calc(4px - var(--axis));
   }
 
+  /* A page of steps begins at the tile's edge. */
+  .steps {
+    --edge: 4px;
+  }
+
   /* The middle of a row's first line. `placesIn` reads it, so that a pointer finds the mark where it is drawn. */
   .prompt {
     --level: 13px;

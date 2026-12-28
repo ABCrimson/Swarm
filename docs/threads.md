@@ -460,6 +460,15 @@ a slider, "What Was Recorded" (`Spine.tsx`), that says what a mark is and leads 
   (`standsIn`), and what lies above or below the window is pressed into the ends one after another, on a canvas
   (`SpineEnds.tsx`). `--color-spine-faint` is used there alone, because every event of the ends is also said in words. A
   question or a failure that nobody has seen keeps its colour.
+- **The steps of an open fold stand in pages of 40** (`FoldedSteps` in `Steps.tsx`), and off the screen the browser lays
+  out none of them. `data-from` and `data-to` on a page say which steps it holds, so `places.ts` finds the few that are
+  in sight and asks no other row for its box: a box asked of a row in a page that is not drawn lays that whole page out.
+  A page cuts what reaches past it, so it is as wide as the line at the left and the ring of a row are.
+- **Where things stand is read once a frame,** after the browser has laid the page out: `onReach` in `useBeyond.ts` tells
+  of it from a `ResizeObserver`. A read in a layout effect lays out the whole transcript once for each event.
+- **No rule may look through all of a tile** (`.tile:has(.x)`) **or style whatever follows a sibling** (`* + *`): for
+  either one the browser matches every row again when one row comes. Name each step of the way (`:has(> .dock > .x)`),
+  or set an attribute. "The rules of a tile" in `Spine.browser.test.tsx` fails on both.
 - **A press selects, and opens no panel.** One that is open shows the new event. A finger that stays for 250 ms reads,
   and one that lifts before that has tapped.
 - **A pull goes by how far the thread went,** not by the hand: a scroll position holds whole pixels, and what is left

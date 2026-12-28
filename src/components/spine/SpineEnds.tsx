@@ -1,5 +1,5 @@
 import { type RefObject, useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
-import { onReach } from "#hooks/useBeyond";
+import { onReach, type Reach } from "#hooks/useBeyond";
 import { drawnOf, placesIn, type Spread } from "#lib/thread/places";
 import type { SpineMark } from "#lib/thread/spine";
 
@@ -87,28 +87,22 @@ export function SpineEnds({
     const tile = tileRef.current;
     if (canvas && pen && tile) paint(pen, canvas, placesIn(tile, marks), seen, way);
   });
-  // With every render of the tile: an event that came, one that was selected.
-  useLayoutEffect(() => draw());
+  const reachRef = useRef<Reach | undefined>(undefined);
   useEffect(() => {
-    const tile = tileRef.current;
-    if (tile === null || typeof ResizeObserver !== "function") return;
-    let frame = 0;
-    const soon = (): void => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => draw());
-    };
-    const leave = onReach(tile.querySelector<HTMLElement>('[role="log"]'), soon);
-    const size = new ResizeObserver(soon);
-    size.observe(tile);
+    const log = tileRef.current?.querySelector<HTMLElement>('[role="log"]') ?? null;
+    const reach = onReach(log, () => draw());
+    reachRef.current = reach;
+    if (reach === undefined) return;
     // Its colours are its own computed ones, so another theme is another picture.
-    const theme = new MutationObserver(soon);
+    const theme = new MutationObserver(reach.again);
     theme.observe(document.documentElement, { attributeFilter: ["data-theme", "style"] });
     return () => {
-      cancelAnimationFrame(frame);
-      leave?.();
-      size.disconnect();
+      reachRef.current = undefined;
+      reach.stop();
       theme.disconnect();
     };
   }, [tileRef]);
+  // With every render of the tile: an event that came, one that was selected. On the first one it is told anyway.
+  useLayoutEffect(() => reachRef.current?.again());
   return <canvas ref={canvasRef} className="spine-ends" />;
 }
