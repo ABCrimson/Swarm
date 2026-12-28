@@ -120,6 +120,8 @@ impl<'a> Address<'a> {
             None => (None, authority),
         };
         let (host, port) = match host.split_once(':') {
+            // Rust takes a sign before a number, and no program that gets this does.
+            Some((_, port)) if !port.bytes().all(|byte| byte.is_ascii_digit()) => return None,
             Some((host, port)) => (host, Some(port.parse::<u16>().ok()?)),
             None => (host, None),
         };
@@ -492,6 +494,9 @@ mod tests {
             ("https://github.com/o/r", "https://github.com/fork/r"),
             ("https://github.com/o/r", "https://github.com/o/r//"),
             ("https://github.com/o/r", "git@github.com:x/o/r"),
+            ("https://gitlab.com/a/../c", "git@gitlab.com:a/../c"),
+            ("https://gitlab.com/a//c", "git@gitlab.com:a//c"),
+            ("https://github.com/o/r/x", "git@github.com:o/r/x"),
             // No service that is named here, or none of its published addresses.
             ("https://git.corp/o/r.git", "git@git.corp:o/r.git"),
             (
@@ -518,6 +523,10 @@ mod tests {
             ("https://github.com/o/r", "https://github.com/o/%72"),
             ("https://github.com/o/r", "https://github.com:x/o/r"),
             ("https://github.com/o/r", "https://github.com:/o/r"),
+            ("https://git.corp/o/r", "https://git.corp:+443/o/r"),
+            ("ssh://git.corp/o/r", "ssh://git.corp:+22/o/r"),
+            ("ssh://a:b@git.corp/r", "ssh://a:b@git.corp:22/r"),
+            ("ssh://@git.corp/r", "ssh://@git.corp:22/r"),
             ("https://github.com/o/r", "https://github.com/o/r?a"),
             (
                 "ssh://git@github.com/o/r",
