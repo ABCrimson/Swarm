@@ -1037,6 +1037,35 @@ describe("an act on the list", () => {
     expect(await play([...lost, ...back])).toMatchObject({ pinned: true, said: [] });
   });
 
+  it("is told by what an undo elsewhere gave back, and not by all that it was to give back", async () => {
+    const both: Op[] = [
+      [2, "pin"],
+      ["pass", 1000],
+      [2, "snooze"],
+      ["pass", 1000],
+      [3, "read"],
+    ];
+    // The undo of the settle finds the thread snoozed again, so that only the pin comes back.
+    const settled: Op[] = [
+      [2, "settle"],
+      ["pass", 1000],
+      [3, "snooze"],
+      ["pass", 1000],
+    ];
+    const ours: Op[] = [
+      [0, "cut"],
+      [0, "settle"],
+      ["pass", 6000],
+      [2, "undo", 0],
+      ["pass", 1000],
+    ];
+    expect(await play([...both, ...settled, ...ours, [0, "join"]])).toMatchObject({
+      pinned: true,
+      snoozedUntil: TOMORROW,
+      said: ["Pinned"],
+    });
+  });
+
   it("stands where another window acted while the clock was ahead", async () => {
     const ops: Op[] = [
       ["clock", 0, 600_000],
