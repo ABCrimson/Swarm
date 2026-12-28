@@ -8,6 +8,7 @@ import {
   wordsOf,
   writtenBy,
 } from "#lib/recorder/payload";
+import { within } from "#test/quick";
 
 const ROOT = "/home/dev/.swarm/worktrees/harbor-5c1e90fa/w-00000001";
 
@@ -167,9 +168,7 @@ describe("bareCommand", () => {
     (piece) => {
       const many = piece.repeat(200_000 / piece.length);
       for (const line of [`/bin/bash -lc ${many};`, `${PWSH} -Command ${many};`, `${many};`]) {
-        const began = performance.now();
-        expect(bareCommand("commandExecution", line)).toBe(line);
-        expect(performance.now() - began).toBeLessThan(250);
+        expect(within(250, () => bareCommand("commandExecution", line))).toBe(line);
       }
     },
   );

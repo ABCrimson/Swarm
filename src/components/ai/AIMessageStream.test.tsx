@@ -2,6 +2,7 @@ import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { AIMessageStream, parseContent } from "#components/ai/AIMessageStream";
 import { MAX_MARKED_RUNS } from "#components/ui/CodeText";
+import { within } from "#test/quick";
 
 /** Invisible characters built from code points, so no line of this file holds one raw. */
 const RLO = String.fromCodePoint(0x202e);
@@ -101,13 +102,10 @@ describe("AIMessageStream", () => {
 
   it("highlights a long line of escaped quotes with no closing quote in linear time", () => {
     const line = `"${'\\"'.repeat(100_000)}`;
-    const started = performance.now();
-    const { container } = render(
-      <AIMessageStream content={`\`\`\`js\n${line}\n\`\`\``} isStreaming={false} />,
+    const { container } = within(1000, () =>
+      render(<AIMessageStream content={`\`\`\`js\n${line}\n\`\`\``} isStreaming={false} />),
     );
-    const elapsed = performance.now() - started;
     expect(container.querySelector("code")?.textContent).toBe(`${line}\n`);
-    expect(elapsed).toBeLessThan(1000);
   });
 
   it("marks a code block as a house scroller that the keyboard can reach", () => {

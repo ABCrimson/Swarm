@@ -3172,13 +3172,18 @@ async fn approvals_round_trip_on_the_wire_with_type_exact_ids() {
     );
 
     h.flush().await;
+    let resolved = h.resolved();
+    // Codex withdrew 10 while the answer to 9 was still on its way into the log.
+    let (withdrawn, answered): (Vec<_>, Vec<_>) = endings(&resolved)
+        .into_iter()
+        .partition(|&(id, ..)| id == "10");
+    assert_eq!(withdrawn, [("10", "provider", None)]);
     assert_eq!(
-        endings(&h.resolved()),
+        answered,
         [
             ("7", "user", Some("allow")),
             ("\"7\"", "user", Some("allow")),
             ("9", "user", Some("allow")),
-            ("10", "provider", None),
         ]
     );
 }
