@@ -21,16 +21,18 @@
 //! `SIGKILL` for the child itself: `ChildExt::send_signal` and
 //! `ChildExt::send_process_group_signal` (rust-lang/rust#141975) and
 //! `ChildExt::kill_process_group` (rust-lang/rust#156537) are unstable in
-//! the pinned nightly, and the workspace uses no `#![feature]`. It also
-//! denies `unsafe_code`, so the safe `rustix` call is the route.
+//! the pinned nightly, and the safe `rustix` call does the same without one.
 //!
 //! On Windows the numbers of parents do not hold a tree together: Git Bash
 //! puts a short-lived process between a shell and each program that it
 //! starts, and `taskkill /T` stops where a parent has gone. A job holds
-//! whatever was started in it. The `process-wrap` crate makes it, without
-//! `unsafe` here: the child is started suspended, put in the job and then
-//! resumed. A job inside a job is ordinary, so it does not matter that Swarm
-//! runs in one (a CI runner's, a terminal's) or that a CLI makes its own.
+//! whatever was started in it, and Windows puts the child in as it makes the
+//! process: the job is an attribute of the start, which std passes on under one
+//! unstable feature (ADR-0014). A child that is started suspended, put in the job
+//! and then resumed would be left suspended for ever, with all that it inherited,
+//! if Swarm's process ended in between. A job inside a job is ordinary, so it does
+//! not matter that Swarm runs in one (a CI runner's, a terminal's) or that a CLI
+//! makes its own.
 //! There is no graceful request to a tree of windowless console programs, so a
 //! caller's graceful step is closing the child's stdin.
 //!
@@ -77,8 +79,8 @@ pub use windows::TreeChild;
 ///
 /// # Errors
 ///
-/// As [`Command::spawn`]. On Windows also if the child could not be put in its
-/// job; it was ended then before it ran.
+/// As [`Command::spawn`]. On Windows also if the job for the child could not be
+/// made; nothing was started then.
 pub(crate) fn spawn(command: Command) -> io::Result<TreeChild> {
     TreeChild::start(command)
 }

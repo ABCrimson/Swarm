@@ -28,10 +28,21 @@ keeps the last 4 KiB of stderr so a provider's fatal startup message is recovera
 
 A job, and not `taskkill /T`, because the numbers of parents do not hold a tree together on Windows: Git
 Bash, in which both providers run their commands, puts a short-lived process between a shell and each
-program it starts, and a walk stops where a parent has gone. The `process-wrap` crate makes the job, for
-Windows only and without `unsafe` here: the child starts suspended and runs once it is in the job, so
-nothing that it starts is outside. The job has no limit that kills when its last handle closes, so the tree
-ends only when Swarm ends it.
+program it starts, and a walk stops where a parent has gone. Windows makes
+the child in its job: the job stands in the attributes of the start (`PROC_THREAD_ATTRIBUTE_JOB_LIST`), so
+nothing that the child starts is outside. No child is started suspended, put in the job and then resumed,
+because a daemon that is killed between those steps would leave it suspended for ever, with the pipes and the
+folder that it holds. The job has no limit that kills when its last handle closes, so the tree ends only when
+Swarm ends it.
+
+std passes such attributes on in `CommandExt::spawn_with_attributes` alone, behind the unstable feature
+`windows_process_extensions_raw_attribute` (rust-lang/rust#114854). `swarm-core` enables it for Windows
+only, because the alternative is a `CreateProcessW` of our own: std's search for the program, its quoting for
+batch files, its environment block and its pipes, all in `unsafe`. The toolchain is a dated nightly, so the
+feature can change its form only in a commit that moves the pin, where the build for Windows fails: adapt
+`Job::spawn` in `worker/tree_kill/windows/job.rs`, its one use, or keep the older nightly until that is
+possible. The two calls that make and end a job, for which std has nothing, are in the same file and hold the
+only `unsafe` outside tests.
 
 ## Consequences
 

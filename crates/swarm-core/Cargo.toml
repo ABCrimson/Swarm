@@ -33,7 +33,7 @@ sha2          = { workspace = true }
 rustix        = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-process-wrap  = { workspace = true }
+windows-sys   = { workspace = true }
 
 [dev-dependencies]
 # The formatting subscriber behind `test_support::capture_logs`, the one
