@@ -1410,6 +1410,8 @@ describe("Shipped", () => {
         expect(heading()).toHaveTextContent("Shipped");
         rerender(props({ stand, changes: later(over) }));
         isOut();
+        // Whoever does not see it hears what stands there now, too.
+        expect(screen.getByText(`Shipping: ${heading().textContent}`)).toBeInTheDocument();
       });
 
       it("not while a turn runs, nor before what it left was read", () => {

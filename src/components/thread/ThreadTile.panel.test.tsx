@@ -660,6 +660,11 @@ describe("how far the thread is on its way out", () => {
     page(from(longestStep("push") + 1000));
     await waitFor(() => expect(toShip()).toBeEnabled());
     expect(button("Ship")).toBeVisible();
+    // Nothing is shipped from a thread without a worktree, however short its log is.
+    feed.loadEarlier.mockClear();
+    feed.state = from(1000);
+    again(shown, { ...here, worktreePath: null });
+    expect(feed.loadEarlier).not.toHaveBeenCalled();
   });
 
   it("offers nothing in the header that the foot does not let go", async () => {
