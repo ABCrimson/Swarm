@@ -15,7 +15,7 @@
 //!   the module doc), and their stop ([`proc::PipedHandle::stop`])
 //! - `tree_kill` — ending a child and every process it started: a
 //!   process-group signal through `rustix` on Unix (std's group-signal
-//!   APIs are unstable), `taskkill /T /F` on Windows
+//!   APIs are unstable), a job object on Windows
 
 use uuid::Uuid;
 

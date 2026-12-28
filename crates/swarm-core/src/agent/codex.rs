@@ -256,8 +256,7 @@ impl Timeouts {
         request: Duration::from_secs(10),
         interrupt_settle: Duration::from_secs(10),
         // 0.181.0-alpha.18 is gone 0.06 to 0.62 s after its stdin closes
-        // (2026-12-25), and `taskkill` takes 0.7 to 1.3 s on a busy Windows
-        // host (2026-12-26).
+        // (2026-12-25).
         graceful_exit: Duration::from_secs(1),
         probe: Duration::from_secs(5),
         probe_handshake: Duration::from_secs(15),
@@ -338,15 +337,20 @@ impl CodexAdapter {
     /// every Codex child started in the home has been reaped: a spawn a kill
     /// abandoned mid-handshake is stopped in the background. A missing
     /// home, or an adapter without a data directory, has nothing to remove.
-    /// The file I/O runs on the blocking pool, and is tried again for a few
-    /// seconds while something holds the home (`PrivateHomes::remove`).
+    /// The file I/O runs on the blocking pool, and is tried again for `limit`
+    /// while something holds the home.
     ///
     /// # Errors
     ///
     /// [`AppError::Ai`] when a child still runs after the wait (the home is
     /// kept), [`AppError::Io`] when the removal fails to the end. Either way
+    /// the login in it is deleted (`PrivateHomes::remove_login`), and
     /// [`Self::sweep_homes`] deletes the home at the next start.
-    pub(crate) async fn remove_worker_home(&self, worker_id: Uuid) -> Result<(), AppError> {
+    pub(crate) async fn remove_worker_home(
+        &self,
+        worker_id: Uuid,
+        limit: Duration,
+    ) -> Result<(), AppError> {
         let Some(homes) = self.homes.clone() else {
             return Ok(());
         };
@@ -354,15 +358,16 @@ impl CodexAdapter {
             .await
             .is_err()
         {
+            let kept = match on_blocking_pool(move || homes.remove_login(worker_id)).await {
+                Ok(()) => "without the login".to_owned(),
+                Err(error) => format!("and the login may be in it: {error}"),
+            };
             return Err(AppError::Ai(format!(
                 "a codex child of worker {worker_id} still runs after {HOME_RELEASE_WAIT:?}; \
-                 its private CODEX_HOME is kept"
+                 its private CODEX_HOME is kept, {kept}"
             )));
         }
-        tokio::task::spawn_blocking(move || homes.remove(worker_id))
-            .await
-            .map_err(|e| AppError::Ai(format!("the codex home removal task failed: {e}")))??;
-        Ok(())
+        on_blocking_pool(move || homes.remove_within(worker_id, limit)).await
     }
 
     /// Deletes the homes of an earlier run: those whose removal failed, and
@@ -478,7 +483,7 @@ impl CodexAdapter {
         let asked = tokio::spawn(async move {
             let id = Uuid::new_v4();
             let stated = adapter.ask_version(program, id).await;
-            if let Err(error) = adapter.remove_worker_home(id).await {
+            if let Err(error) = adapter.remove_worker_home(id, home::REMOVE_LIMIT).await {
                 tracing::warn!(%error, "could not delete the home of a Codex probe; the next start tries again");
             }
             stated
@@ -516,6 +521,13 @@ impl CodexAdapter {
             timeouts: self.timeouts,
             homes: self.homes.clone().map(PrivateHomes::without_login),
         }
+    }
+
+    /// Gives the handshake `limit`.
+    #[cfg(test)]
+    pub(crate) fn with_handshake_timeout(mut self, limit: Duration) -> Self {
+        self.timeouts.handshake = limit;
+        self
     }
 
     /// Gives a message `limit` to be acknowledged.
@@ -796,6 +808,16 @@ impl AgentAdapter for CodexAdapter {
 pub struct CodexSession {
     shared: Arc<Shared>,
     thread_id: SessionKey,
+}
+
+/// Runs `removal`, blocking file I/O in a private home, off the async threads.
+async fn on_blocking_pool(
+    removal: impl FnOnce() -> std::io::Result<()> + Send + 'static,
+) -> Result<(), AppError> {
+    tokio::task::spawn_blocking(removal)
+        .await
+        .map_err(|e| AppError::Ai(format!("the codex home removal task failed: {e}")))??;
+    Ok(())
 }
 
 /// Writes one answer to the approval `req` and emits the row that tells of
@@ -1118,6 +1140,11 @@ impl AgentSession for CodexSession {
             shared.state.lock().close_for_a_person();
             Ok(teardown(&shared).await)
         })
+    }
+
+    fn kill(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
+        self.shared.state.lock().killed = true;
+        self.shutdown()
     }
 
     fn end_in_log(&self) {

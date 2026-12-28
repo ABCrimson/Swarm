@@ -159,14 +159,69 @@ pub(crate) fn is_running(pid: u32) -> bool {
     }
 }
 
+/// A process that a test met: its number, and a time (Unix seconds) at which it
+/// had begun. A busy machine soon gives the number of one that ended to another,
+/// which begins later.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Met {
+    pub(crate) pid: u32,
+    begun_by: u64,
+}
+
+impl Met {
+    /// The process that runs as `pid` now.
+    pub(crate) fn at(pid: u32) -> Self {
+        Self::by(pid, std::time::SystemTime::now())
+    }
+
+    /// The process that wrote its number, `pid`, to `file`.
+    pub(crate) fn wrote(pid: u32, file: &std::path::Path) -> Self {
+        let written = std::fs::metadata(file).and_then(|file| file.modified());
+        Self::by(pid, written.expect("the file has a time"))
+    }
+
+    fn by(pid: u32, time: std::time::SystemTime) -> Self {
+        let since = time.duration_since(std::time::UNIX_EPOCH);
+        Self {
+            pid,
+            begun_by: since.expect("a time after 1970").as_secs(),
+        }
+    }
+
+    /// Whether that one still runs.
+    pub(crate) fn is_running(self) -> bool {
+        let pid = sysinfo::Pid::from_u32(self.pid);
+        let mut system = sysinfo::System::new().expect("the processes can be read");
+        system.refresh_processes_specifics(
+            sysinfo::ProcessesToUpdate::Some(&[pid]),
+            true,
+            sysinfo::ProcessRefreshKind::nothing(),
+        );
+        // Linux counts the start in ticks from a boot time in whole seconds.
+        let begun = system.process(pid).map(sysinfo::Process::start_time);
+        begun.is_some_and(|begun| begun <= self.begun_by + 1) && is_running(self.pid)
+    }
+}
+
+impl From<u32> for Met {
+    fn from(pid: u32) -> Self {
+        Self::at(pid)
+    }
+}
+
+/// When a wait for something that a test needs gives up. It judges nothing: the
+/// wait ends as soon as the thing is there, and on a machine that runs a dozen
+/// suites a node or a terminal can take a good part of this to start.
+pub(crate) const GIVE_UP: std::time::Duration = std::time::Duration::from_mins(1);
+
 /// Polls `probe` every 10 ms on Tokio's clock until it yields a value, and
-/// panics naming `what` after 10 s of that clock. Under `start_paused` the
+/// panics naming `what` after [`GIVE_UP`] of that clock. Under `start_paused` the
 /// clock jumps ahead whenever the runtime is idle, so use it there only for
 /// progress made by tasks on the same runtime; a condition another OS
 /// thread or a child process brings about (a file, a pid, a reader thread)
 /// needs an unpaused runtime.
 pub(crate) async fn wait_for<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = tokio::time::Instant::now() + GIVE_UP;
     loop {
         if let Some(value) = probe() {
             return value;
@@ -179,16 +234,114 @@ pub(crate) async fn wait_for<T>(what: &str, mut probe: impl FnMut() -> Option<T>
     }
 }
 
-/// Polls until `pid` is gone, or panics after 30 s.
-pub(crate) async fn assert_gone(pid: u32, what: &str) {
+/// `tests/fixtures/proc/shell.mjs`, with slashes: Git Bash gets it.
+fn shell_fixture() -> String {
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/proc/shell.mjs").replace('\\', "/")
+}
+
+/// A command for a shell that writes its pid to `pidfile` and sleeps until it is
+/// ended.
+pub(crate) fn sleeper_command(pidfile: &std::path::Path) -> String {
+    format!("node '{}' sleep '{}'", shell_fixture(), pidfile.display())
+}
+
+/// The start of a line for a shell: a command behind it that holds the shell's
+/// pipes until [`assert_held_on`], or for two minutes.
+pub(crate) fn holds_on(dir: &std::path::Path) -> String {
+    let dir = dir.display().to_string().replace('\\', "/");
+    format!(
+        "(i=0; while [ ! -e '{dir}/let-go' ] && [ $i -lt 120 ]; do sleep 1; i=$((i+1)); done;          echo > '{dir}/ended') &"
+    )
+}
+
+/// Asserts that what [`holds_on`] started still ran until now, so nobody waited
+/// for it, and ends it.
+pub(crate) fn assert_held_on(dir: &std::path::Path) {
+    assert!(!dir.join("ended").exists(), "it was waited for");
+    std::fs::write(dir.join("let-go"), "").expect("it is let go");
+}
+
+/// Arguments for a git whose alias starts a program in a shell of a shell, which
+/// writes its pid to `pidfile` and sleeps until it is ended
+/// (`tests/fixtures/proc/shell.mjs`, which says what is special in it). `tail`
+/// ends the outer shell's line: `; :` keeps that waiting, ` & :` lets it, and git,
+/// go.
+pub(crate) fn git_args_of_a_sleeper(pidfile: &std::path::Path, tail: &str) -> Vec<String> {
+    let inner = "sh -c '\"$@\"; :' sh \"$@\"";
+    // Not in the directory of the test, whose repository git may not know (WSL).
+    let dir = pidfile.parent().expect("a file in a directory");
+    vec![
+        "-C".to_owned(),
+        dir.display().to_string(),
+        "-c".to_owned(),
+        format!("alias.run=!f() {{ {inner}{tail}; }}; f"),
+        "run".to_owned(),
+        "node".to_owned(),
+        shell_fixture(),
+        "sleep".to_owned(),
+        pidfile.display().to_string(),
+    ]
+}
+
+/// The sleeper that `run` starts and that the end of its budget ends.
+/// A budget in which it did not come to run on a busy machine shows nothing, so
+/// `run` is called with a longer one then.
+pub(crate) fn pid_of_a_timed_out(
+    pidfile: &std::path::Path,
+    mut run: impl FnMut(std::time::Duration),
+) -> Met {
+    for budget in [1, 4, 16, 64] {
+        run(std::time::Duration::from_secs(budget));
+        if let Ok(pid) = std::fs::read_to_string(pidfile) {
+            return Met::wrote(pid.trim().parse().expect("a pid"), pidfile);
+        }
+    }
+    panic!("nothing ever ran");
+}
+
+/// The sleeper that wrote its pid to `pidfile`, once it has.
+pub(crate) fn pid_in(pidfile: &std::path::Path) -> Met {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_mins(2);
+    loop {
+        if let Ok(pid) = std::fs::read_to_string(pidfile) {
+            return Met::wrote(pid.parse().expect("a pid"), pidfile);
+        }
+        assert!(std::time::Instant::now() < deadline, "nothing ever ran");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// Ends a process that a test left on purpose, by its number.
+pub(crate) fn end(left: Met) {
+    let pid = left.pid.to_string();
+    let (program, args) = if cfg!(windows) {
+        ("taskkill", ["/F", "/PID", &pid])
+    } else {
+        ("kill", ["-s", "KILL", &pid])
+    };
+    let _ = std::process::Command::new(program).args(args).output();
+}
+
+/// Polls until `met` is gone, or panics after 30 s.
+pub(crate) async fn assert_gone(met: impl Into<Met>, what: &str) {
+    let met = met.into();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while is_running(pid) {
+    while met.is_running() {
         assert!(
             std::time::Instant::now() < deadline,
-            "{what} (pid {pid}) still runs after the stop"
+            "{what} ({met:?}) still runs after the stop"
         );
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
+}
+
+/// [`assert_gone`] without a runtime.
+pub(crate) fn assert_gone_blocking(met: Met, what: &str) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .expect("a runtime");
+    runtime.block_on(assert_gone(met, what));
 }
 
 #[cfg(test)]

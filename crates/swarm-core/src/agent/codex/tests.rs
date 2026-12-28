@@ -15,7 +15,7 @@ use std::time::Instant;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::home::{CODEX_HOME_ENV, HOMES_DIR, PrivateHomes};
+use super::home::{CODEX_HOME_ENV, HOMES_DIR, PrivateHomes, REMOVE_LIMIT};
 use super::process::{WriteJob, find_program, first_line, resolve_program, resolve_with_pathext};
 use super::protocol::{
     ApprovalsReviewer, AskForApproval, INVALID_PARAMS, Incoming, METHOD_NOT_FOUND,
@@ -23,7 +23,7 @@ use super::protocol::{
     VERIFIED_CODEX_VERSION,
 };
 use super::reader::{handle_line, permission_id};
-use super::state::ApprovalKind;
+use super::state::{ApprovalKind, Deed, Inner, RunningCall, Unasked};
 #[cfg(windows)]
 use super::tier::verify_folder;
 use super::tier::{NO_CWD_EXE_LOOKUP_ENV, child_env, policy, verify_effective_policy};
@@ -37,7 +37,7 @@ use crate::events::{
     AgentTurnDeltaPayload, AgentTurnSettledPayload, Provenance, WriterMsg,
 };
 use crate::orchestration::{EventLog, OrchestrationEngine};
-use crate::test_support::wait_for;
+use crate::test_support::{Met, wait_for};
 
 /// The thread id every fixture's `thread/start` answers with.
 const THREAD: &str = "019a7c00-0000-7000-8000-000000000001";
@@ -208,6 +208,12 @@ impl Harness {
             worker_id: Uuid::new_v4(),
             scratch,
         }
+    }
+
+    /// The worker's private `CODEX_HOME`.
+    fn home(&self) -> PathBuf {
+        let homes = self.scratch.data_dir().join(HOMES_DIR);
+        homes.join(self.worker_id.to_string())
     }
 
     fn spec(
@@ -1090,32 +1096,35 @@ async fn the_refusal_of_a_network_folder_says_to_give_it_a_drive_letter() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_handshake_timeout_kills_and_reaps_the_child() {
-    let h = Harness::with_timeouts(
-        "handshake_hang.script",
-        Timeouts {
-            handshake: Duration::from_millis(1500),
-            graceful_exit: Duration::from_millis(200),
-            ..test_timeouts()
-        },
+    // The first limit that the fake comes to run in: on a busy machine node
+    // takes longer to start.
+    let mut limits = [1, 4, 16, 64].into_iter();
+    let (h, pid) = loop {
+        let limit = limits.next().expect("the fake never ran");
+        let h = Harness::with_timeouts(
+            "handshake_hang.script",
+            Timeouts {
+                handshake: Duration::from_secs(limit),
+                graceful_exit: Duration::from_millis(200),
+                ..test_timeouts()
+            },
+        );
+        let spawned = h.adapter.spawn(h.spec(None, None, None)).await;
+        let error = spawned.err().expect("spawn must time out");
+        assert_matches!(&error, AppError::Ai(m) if m.contains("handshake"));
+        if let Some(started) = h.record().first() {
+            let pid = started["pid"].as_u64().expect("the fake records its pid");
+            break (h, u32::try_from(pid).expect("a pid fits u32"));
+        }
+    };
+    assert!(
+        !Met::wrote(pid, &h.scratch.path().join("wire.jsonl")).is_running(),
+        "the hung child {pid} must be killed and reaped before spawn returns"
     );
-    let error = h
-        .adapter
-        .spawn(h.spec(None, None, None))
-        .await
-        .err()
-        .expect("spawn must time out");
-    assert_matches!(&error, AppError::Ai(m) if m.contains("handshake"));
-    #[cfg_attr(
-        not(target_os = "linux"),
-        expect(unused_variables, reason = "read only by the Linux /proc reap check")
-    )]
-    let pid = h.record()[0]["pid"]
-        .as_u64()
-        .expect("the fake records its pid");
     #[cfg(target_os = "linux")]
     assert!(
         !Path::new(&format!("/proc/{pid}")).exists(),
-        "the hung child {pid} must be killed and reaped before spawn returns"
+        "the hung child {pid} must not be left a zombie"
     );
     h.flush().await;
     assert!(h.events().is_empty());
@@ -1160,8 +1169,17 @@ async fn a_server_death_during_initialize_reports_its_stderr() {
     );
 }
 
-/// The fake's pid, once its `{"fake":"started"}` entry is recorded.
-async fn recorded_pid(h: &Harness) -> u32 {
+/// What the fake left running and wrote its pid to `pidfile`, once it has.
+async fn left_running(pidfile: &Path) -> Met {
+    let pid = wait_for("what the fake leaves", || {
+        std::fs::read_to_string(pidfile).ok()?.parse().ok()
+    })
+    .await;
+    Met::wrote(pid, pidfile)
+}
+
+/// The fake, once its `{"fake":"started"}` entry is recorded.
+async fn recorded_pid(h: &Harness) -> Met {
     let deadline = Instant::now() + WAIT;
     loop {
         if let Some(pid) = h
@@ -1169,7 +1187,7 @@ async fn recorded_pid(h: &Harness) -> u32 {
             .first()
             .and_then(|started| started["pid"].as_u64())
         {
-            return u32::try_from(pid).expect("a pid fits u32");
+            return Met::at(u32::try_from(pid).expect("a pid fits u32"));
         }
         assert!(Instant::now() < deadline, "the fake never recorded its pid");
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1206,10 +1224,7 @@ async fn a_spawn_dropped_mid_handshake_kills_the_child_at_once() {
         "the abandoned child got no graceful exit: {:?}",
         dropped.elapsed()
     );
-    assert!(
-        !crate::test_support::is_running(pid),
-        "the child {pid} is reaped"
-    );
+    assert!(!pid.is_running(), "the child {pid:?} is reaped");
     h.flush().await;
     assert!(h.events().is_empty(), "an abandoned spawn emits nothing");
 }
@@ -1261,32 +1276,28 @@ async fn a_spawn_dropped_while_its_child_starts_stops_the_child() {
     }
 }
 
-/// An unclaimed child dropped where the runtime is shutting down, whose
-/// blocking pool drops the queued stop unrun, is still killed, and its
-/// lease is released at once.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_unclaimed_child_dropped_during_runtime_shutdown_is_still_killed() {
-    let h = Harness::new("handshake_hang.script");
+/// A started app-server, hung beneath its npm shim, that no session took over,
+/// and the `node` that runs beneath the shim. The fake outlives its stdin, so
+/// only a kill of the tree ends it.
+async fn hung_unclaimed(h: &Harness) -> (super::process::StartedChild, Met) {
     let homes = h.adapter.homes.clone().expect("the harness has homes");
     let argv = [
         h.adapter.extra_prefix_args.clone(),
         vec!["app-server".to_owned()],
     ]
     .concat();
-    let started = super::process::start_child(
-        homes.clone(),
+    let mut started = super::process::start_child(
+        homes,
         h.worker_id,
-        "node".to_owned(),
+        h.adapter.binary.clone(),
         argv,
         Some(h.scratch.path().display().to_string()),
         AskForApproval::Untrusted,
     )
     .await
     .expect("the fake starts");
-    let mut started = started;
-    let pid = recorded_pid(&h).await;
-    // Once it has read `initialize` the fake hangs and outlives its stdin,
-    // so only a kill ends it.
+    let node = recorded_pid(h).await;
+    // Once it has read `initialize` the fake hangs.
     let stdin = &mut started.0.stdin;
     std::io::Write::write_all(
         stdin,
@@ -1294,15 +1305,39 @@ async fn an_unclaimed_child_dropped_during_runtime_shutdown_is_still_killed() {
     )
     .and_then(|()| std::io::Write::flush(stdin))
     .unwrap();
-    let deadline = Instant::now() + WAIT;
-    while !h
-        .record()
-        .iter()
-        .any(|entry| entry["method"] == "initialize")
-    {
-        assert!(Instant::now() < deadline, "the fake never read initialize");
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    wait_for("the fake to read initialize", || {
+        let record = h.record();
+        let read = record.iter().any(|entry| entry["method"] == "initialize");
+        read.then_some(())
+    })
+    .await;
+    assert_ne!(started.0.child.id(), node.pid, "the child is the shim");
+    (started, node)
+}
+
+/// An unclaimed child that is dropped takes the app-server beneath its npm shim
+/// along, and its lease is released once it is reaped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unclaimed_child_that_is_dropped_ends_with_its_tree() {
+    let h = Harness::through_npm_shim("../codex/handshake_hang.script", test_timeouts());
+    let homes = h.adapter.homes.clone().expect("the harness has homes");
+    let (started, node) = hung_unclaimed(&h).await;
+
+    drop(started);
+
+    tokio::time::timeout(WAIT, homes.children.wait_released(h.worker_id))
+        .await
+        .expect("the unclaimed child is reaped and its lease released");
+    crate::test_support::assert_gone(node, "the app-server beneath the shim").await;
+}
+
+/// The same where the runtime is shutting down, whose blocking pool drops the
+/// queued stop unrun; the lease is released at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unclaimed_child_dropped_during_runtime_shutdown_is_still_killed() {
+    let h = Harness::through_npm_shim("../codex/handshake_hang.script", test_timeouts());
+    let homes = h.adapter.homes.clone().expect("the harness has homes");
+    let (started, node) = hung_unclaimed(&h).await;
 
     let stopping = tokio::runtime::Runtime::new().unwrap();
     let handle = stopping.handle().clone();
@@ -1317,7 +1352,7 @@ async fn an_unclaimed_child_dropped_during_runtime_shutdown_is_still_killed() {
         0,
         "the dropped stop released the lease"
     );
-    crate::test_support::assert_gone(pid, "the unclaimed child").await;
+    crate::test_support::assert_gone(node, "the app-server beneath the shim").await;
 }
 
 /// A hung app-server behind npm's `codex.cmd` shim (here its fixture twin)
@@ -1459,10 +1494,7 @@ async fn a_teardown_whose_stop_panics_ends_the_app_server_beneath_its_npm_shim()
             .expect("the fake records its ppid"),
     )
     .expect("a pid fits u32");
-    assert!(
-        crate::test_support::is_running(node),
-        "the app-server runs beneath its shim"
-    );
+    assert!(node.is_running(), "the app-server runs beneath its shim");
     *super::teardown::PANIC_STOP_FOR.lock() = Some(h.worker_id);
     let since = super::process::TREE_KILLS.lock().len();
 
@@ -1482,8 +1514,7 @@ async fn a_teardown_whose_stop_panics_ends_the_app_server_beneath_its_npm_shim()
 
 /// The reap after a stop that ran to its end kills only the child: the
 /// stop already killed the tree when it had to, so the reap never
-/// signals the child's group (or runs `taskkill /T`) a second time. A
-/// child that still runs is ended, and a grandchild in its group is left
+/// signals the child's group a second time. A child that still runs is ended, and a grandchild in its group is left
 /// alone.
 #[cfg(unix)]
 #[test]
@@ -1496,10 +1527,9 @@ fn the_reap_after_a_completed_stop_kills_only_the_child() {
         .args(["-c", "sleep 600 & echo $!; wait"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped());
-    crate::worker::tree_kill::lead_own_group(&mut command);
-    let mut child = command.spawn().expect("sh spawns");
+    let mut child = crate::worker::tree_kill::spawn(command).expect("sh spawns");
     let mut line = String::new();
-    std::io::BufReader::new(child.stdout.take().expect("piped stdout"))
+    std::io::BufReader::new(child.take_stdout().expect("piped stdout"))
         .read_line(&mut line)
         .expect("sh prints the grandchild's pid");
     let grandchild: u32 = line.trim().parse().expect("a pid");
@@ -1870,6 +1900,62 @@ fn a_home_that_is_held_is_removed_once_it_is_free() {
     });
 }
 
+/// A home with a login in it, and the start of a clone of Codex's plugin catalog.
+fn home_with_a_login(homes: &PrivateHomes, worker: Uuid) -> PathBuf {
+    let home = homes
+        .prepare(worker, AskForApproval::OnRequest)
+        .expect("prepare");
+    for login in ["auth.json", "auth.json.swarm-staging"] {
+        // A placeholder, never a credential.
+        std::fs::write(home.join(login), r#"{"placeholder":1}"#).expect("write a login");
+    }
+    std::fs::create_dir_all(home.join(".tmp").join("clone")).expect("create the clone");
+    home
+}
+
+/// What holds a home keeps its own files there, not the login beside them.
+#[cfg(windows)]
+#[test]
+fn a_home_that_is_held_keeps_no_login() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let scratch = Scratch::new();
+    let homes = PrivateHomes::new(&scratch.data_dir(), None);
+    let worker = Uuid::new_v4();
+    let home = home_with_a_login(&homes, worker);
+    // The first that a removal of the whole home comes to, and stops at.
+    let held = std::fs::File::options()
+        .write(true)
+        .create_new(true)
+        .share_mode(0)
+        .open(home.join(".held"))
+        .expect("hold a file of the home");
+
+    homes
+        .remove_within(worker, Duration::ZERO)
+        .expect_err("a file is held");
+    assert_eq!(entries(&home), [".held", ".tmp"]);
+    drop(held);
+    homes.remove(worker).expect("it is free");
+    assert!(!home.exists());
+}
+
+/// A home whose Codex is not known to have ended is kept, but not the login.
+#[tokio::test(start_paused = true)]
+async fn a_home_whose_codex_does_not_end_keeps_no_login() {
+    let h = Harness::new("handshake.script");
+    let homes = h.adapter.homes.clone().expect("the harness has homes");
+    let home = home_with_a_login(&homes, h.worker_id);
+    let _running = homes.children.lease(h.worker_id);
+
+    let kept = h
+        .adapter
+        .remove_worker_home(h.worker_id, REMOVE_LIMIT)
+        .await;
+    assert_matches!(kept, Err(AppError::Ai(_)));
+    assert_eq!(entries(&home), [".tmp"]);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_adapter_removes_an_ended_workers_home() {
     let h = Harness::new("handshake.script");
@@ -1883,43 +1969,156 @@ async fn the_adapter_removes_an_ended_workers_home() {
     assert!(home.is_dir(), "the spawn created the home");
 
     h.adapter
-        .remove_worker_home(h.worker_id)
+        .remove_worker_home(h.worker_id, REMOVE_LIMIT)
         .await
         .expect("remove the home");
     assert!(!home.exists());
 
     CodexAdapter::new(h.sink.clone())
-        .remove_worker_home(h.worker_id)
+        .remove_worker_home(h.worker_id, REMOVE_LIMIT)
         .await
         .expect("an adapter without a data directory has no home to remove");
 }
 
-/// Codex leaves the clone of its plugin catalog running when it exits. The
-/// stop ends that too, so the home, and every message in it, is deleted.
+/// Codex leaves the clone of its plugin catalog running when it exits, or a
+/// command of its agent's. A kill ends that too, so the home, and every
+/// message in it, is deleted.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn what_codex_leaves_running_ends_with_it_and_frees_the_home() {
+async fn what_codex_leaves_running_ends_with_a_kill_and_frees_the_home() {
     for h in [
         Harness::new("leaves_a_clone.script"),
         Harness::through_npm_shim("../codex/leaves_a_clone.script", test_timeouts()),
+        Harness::new("leaves_a_command.script"),
+        Harness::through_npm_shim("../codex/leaves_a_command.script", test_timeouts()),
     ] {
         let session = h.spawn().await;
-        let home = h
-            .scratch
-            .data_dir()
-            .join(HOMES_DIR)
-            .join(h.worker_id.to_string());
-        let clone: u32 = wait_for("the clone", || {
-            let pid = std::fs::read_to_string(home.join("clone.pid")).ok()?;
-            pid.parse().ok()
-        })
-        .await;
-        let exit = session.shutdown().await.expect("shutdown");
+        let home = h.home();
+        let clone = left_running(&home.join("clone.pid")).await;
+        let exit = session.kill().await.expect("kill");
         assert_eq!(exit.exit_code, Some(0), "Codex exits by itself");
+        // Before the home goes, whose loss would end it too.
+        crate::test_support::assert_gone(clone, "the clone").await;
 
-        let removed = h.adapter.remove_worker_home(h.worker_id).await;
+        let removed = h
+            .adapter
+            .remove_worker_home(h.worker_id, REMOVE_LIMIT)
+            .await;
         assert!(removed.is_ok(), "{removed:?}");
         assert!(!home.exists());
-        crate::test_support::assert_gone(clone, "the clone").await;
+    }
+}
+
+/// A turn that still runs at a shutdown is stopped with the command it runs,
+/// though Codex exits by itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shutdown_mid_turn_ends_the_command_though_codex_exits_by_itself() {
+    let h = Harness::new("leaves_a_command_mid_turn.script");
+    let session = h.spawn().await;
+    let command = left_running(&h.home().join("clone.pid")).await;
+    session.send_turn("run".into()).await.expect("accepted");
+
+    let exit = session.shutdown().await.expect("shutdown");
+    assert_eq!(exit.exit_code, Some(0), "Codex exits by itself");
+    crate::test_support::assert_gone(command, "the command").await;
+}
+
+/// Codex can end a command long after its turn. One that still runs then ends
+/// with a shutdown too, though no turn runs any more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shutdown_ends_a_command_that_outlived_its_turn() {
+    let h = Harness::new("leaves_a_command_after_its_turn.script");
+    let session = h.spawn().await;
+    let command = left_running(&h.home().join("clone.pid")).await;
+    let turn = session.send_turn("run".into()).await.expect("accepted");
+    tokio::time::timeout(WAIT, session.await_turn_completion(turn))
+        .await
+        .expect("the turn settles")
+        .expect("await");
+
+    let exit = session.shutdown().await.expect("shutdown");
+    assert_eq!(exit.exit_code, Some(0), "Codex exits by itself");
+    crate::test_support::assert_gone(command, "the command").await;
+}
+
+/// On Windows only a session that is idle, and whose worker nobody killed,
+/// leaves running what Codex left. On Unix no session does.
+#[test]
+fn each_sign_of_work_or_a_kill_takes_what_codex_left() {
+    type Show = fn(&mut Inner);
+
+    let idle = || {
+        let mut inner = Inner::new(None, None);
+        inner.announced = true;
+        inner
+    };
+    assert!(idle().leaves_programs());
+    assert_eq!(idle().takes_leftovers(), cfg!(unix), "an idle session");
+    let signs: [(&str, Show); 5] = [
+        ("a kill", |inner| inner.killed = true),
+        ("no announcement", |inner| inner.announced = false),
+        ("a message's turn", |inner| inner.turn = TurnSlot::Starting),
+        ("a turn of Codex's own", |inner| {
+            inner.unasked = Some(Unasked {
+                id: "t".to_owned(),
+                started_at_ms: 0,
+                cancelling: false,
+            });
+        }),
+        ("a call that runs", |inner| {
+            inner.running_calls.push(RunningCall {
+                turn_id: "t".to_owned(),
+                item_id: "c".to_owned(),
+                deed: Deed::Other,
+                from: Provenance::default(),
+            });
+        }),
+    ];
+    for (sign, show) in signs {
+        let mut inner = idle();
+        show(&mut inner);
+        assert!(!inner.leaves_programs(), "{sign}");
+        assert!(inner.takes_leftovers(), "{sign}");
+    }
+}
+
+/// An editor or a server that a command detached outlives an idle Codex that
+/// exits by itself. A kill ends it where nothing leaves the tree: on Windows.
+/// That it holds Codex's stdout after a shutdown is nothing to warn of.
+#[tokio::test]
+async fn a_detached_program_outlives_a_codex_that_was_only_shut_down() {
+    let logged = crate::test_support::capture_logs(
+        tracing::Level::DEBUG,
+        tracing_subscriber::fmt::format::FmtSpan::NONE,
+    );
+    for killed in [false, true] {
+        for h in [
+            Harness::new("leaves_a_program.script"),
+            Harness::through_npm_shim("../codex/leaves_a_program.script", test_timeouts()),
+        ] {
+            let session = h.spawn().await;
+            let program = left_running(&h.home().join("program.pid")).await;
+            let exit = if killed {
+                session.kill().await
+            } else {
+                session.shutdown().await
+            };
+            let runs_on = program.is_running();
+            if killed && cfg!(windows) {
+                crate::test_support::assert_gone(program, "the program").await;
+            } else {
+                crate::test_support::end(program);
+                assert!(runs_on, "the program ended with Codex (killed: {killed})");
+            }
+            assert_eq!(exit.expect("an exit").exit_code, Some(0));
+        }
+        if !killed {
+            let logged = logged.text();
+            assert!(logged.contains("left running holds its stdout"), "{logged}");
+            assert!(
+                !logged.contains("holds the dead Codex's stdout"),
+                "{logged}"
+            );
+        }
     }
 }
 

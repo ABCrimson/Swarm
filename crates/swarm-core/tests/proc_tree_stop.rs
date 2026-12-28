@@ -8,13 +8,11 @@
 //!   is `cmd.exe` and the `node` beneath it survives a kill of the child.
 //!   `codex.cmd` runs the fake Codex app-server the same way; on Unix its
 //!   twin `codex.sh` is a shell that runs node as its child.
-//! - **A grandchild.** `grandchild.mjs` starts a sleeping process the way
-//!   a Bash tool call does. It outlives a plain kill on Unix only: on
-//!   Windows node's libuv job object already ends a non-detached child
-//!   with its parent, so there the shim test
-//!   (`test_stop_ends_a_hung_app_server_beneath_its_shim`) is the red one.
+//! - **A grandchild.** `grandchild.mjs` starts a sleeping process in a shell,
+//!   the way a Bash tool call does (`shell.mjs` says why no number of a
+//!   parent leads to it on Windows).
 //!
-//! Every test needs `node` on `PATH`, as the adapter tests do.
+//! Every test needs `node` and `git` on `PATH`, as the adapter tests do.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -142,6 +140,17 @@ fn is_running(pid: u32) -> bool {
     }
 }
 
+/// Ends a process that a provider left on purpose, by its number.
+fn end(pid: u32) {
+    let pid = pid.to_string();
+    let (program, args) = if cfg!(windows) {
+        ("taskkill", ["/F", "/PID", &pid])
+    } else {
+        ("kill", ["-s", "KILL", &pid])
+    };
+    let _ = std::process::Command::new(program).args(args).output();
+}
+
 /// Polls until `pid` is gone, or panics after [`WAIT`].
 async fn assert_gone(pid: u32, what: &str) {
     let deadline = Instant::now() + WAIT;
@@ -227,6 +236,28 @@ async fn test_stop_ends_a_sleeping_grandchild() {
     assert_gone(grandchild, "the grandchild").await;
 }
 
+/// A provider that ends by itself takes nothing along: an editor or a server
+/// that a command of its agent opened runs on.
+#[tokio::test]
+async fn test_stop_leaves_what_a_provider_that_exited_by_itself_left() {
+    let scratch = Scratch::new();
+    let pidfile = scratch.file("pids.json");
+    let args = [
+        fixture("proc", "grandchild.mjs"),
+        pidfile.clone(),
+        "clean".to_owned(),
+    ];
+    let handle = spawn_piped("node", &args, "", &HashMap::new()).expect("node spawns");
+    let (_, grandchild) = grandchild_pids(&pidfile).await;
+
+    let (status, _) = stop(handle, ExitSequence::CloseStdinThenWait, WAIT).await;
+
+    let runs_on = is_running(grandchild);
+    end(grandchild);
+    assert!(status.success(), "the provider exits by itself: {status}");
+    assert!(runs_on, "the stop ended what the provider left");
+}
+
 /// `SignalThenCloseStdin` asks the whole group to terminate first, so a
 /// provider that ignores stdin EOF but honours SIGTERM ends long before
 /// the grace runs out, by that signal, with its grandchild. Unix only: on
@@ -286,34 +317,29 @@ async fn test_stop_after_the_child_exited_returns_its_status() {
 /// stop that runs on a loaded runner, where the kill can land late.
 #[test]
 fn test_a_zero_grace_kills_the_tree_before_closing_stdin() {
-    use std::io::{BufRead, BufReader};
-    use std::process::{Command, Stdio};
-
     use swarm_core::worker::proc::stop_tree;
 
-    let mut command = Command::new("node");
-    command
-        .args([
-            "-e",
-            "process.stdin.on('end', () => process.exit(0)).resume(); console.log('ready');",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let mut child = command.spawn().expect("node spawns");
-    let stdin = child.stdin.take().expect("piped stdin");
-    let mut stdout = BufReader::new(child.stdout.take().expect("piped stdout"));
-    let mut ready = String::new();
-    stdout.read_line(&mut ready).expect("node reports ready");
-    assert_eq!(ready.trim_end(), "ready");
+    let ready = "process.stdin.on('end', () => process.exit(0)).resume(); console.log('{}');";
+    let handle = spawn_piped(
+        "node",
+        &["-e".to_owned(), ready.to_owned()],
+        "",
+        &HashMap::new(),
+    )
+    .expect("node spawns");
+    let PipedHandle {
+        stdin,
+        mut child,
+        mut lines,
+        ..
+    } = handle;
+    assert!(lines.blocking_recv().is_some(), "node reports ready");
 
     stop_tree(
         &mut child,
         || {
             drop(stdin);
-            std::io::copy(&mut stdout, &mut std::io::sink()).expect("stdout drains to EOF");
+            while lines.blocking_recv().is_some() {}
         },
         ExitSequence::CloseStdinThenWait,
         Duration::ZERO,

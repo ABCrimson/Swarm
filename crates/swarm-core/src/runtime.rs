@@ -467,8 +467,8 @@ fn sessions_notice(loaded: &Result<LoadReport, AppError>) -> Option<SystemLogPay
 /// subscribes and then pulls `startup_notices` gets it from at least one of
 /// the two. A concurrent spawn is
 /// safe: `git worktree add` locks a new worktree against `prune` while
-/// it initializes it. An add killed before git can clean up (`taskkill /F`
-/// on Windows, or the `SIGKILL` after the grace on Unix) leaves that lock
+/// it initializes it. An add killed before git can clean up (the end of its
+/// job on Windows, or the `SIGKILL` after the grace on Unix) leaves that lock
 /// behind, which no `prune` clears; `git::worktree::add` unlocks and
 /// prunes its own timed-out entry.
 fn spawn_git_startup(

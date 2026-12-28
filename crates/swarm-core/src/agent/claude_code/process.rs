@@ -5,7 +5,7 @@ use std::ffi::OsStr;
 use std::io::Write;
 use std::mem::DropGuard;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ExitStatus};
+use std::process::ExitStatus;
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -19,7 +19,7 @@ use crate::agent::child_leases::ChildLease;
 use crate::agent::delivery::{self, Delivery};
 use crate::agent::is_executable_file;
 use crate::error::AppError;
-use crate::worker::proc::{PipedHandle, StderrTail, spawn_piped, write_to_piped};
+use crate::worker::proc::{PipedHandle, StderrTail, TreeChild, spawn_piped, write_to_piped};
 
 // ── Binary resolution ────────────────────────────────────────────────
 
@@ -195,12 +195,12 @@ impl StdinWriter {
 /// the child has been reaped, so a kill waiting on the worker's leases
 /// waits for the child.
 pub(super) struct LeasedChild {
-    pub(super) child: Child,
+    pub(super) child: TreeChild,
     lease: Option<ChildLease>,
 }
 
 /// A [`LeasedChild`] that is killed and reaped if it is dropped while
-/// still armed. `std::process::Child` does not kill on drop, so a
+/// still armed. A [`TreeChild`] does not kill on drop, so a
 /// future dropped mid-handshake would otherwise leave the CLI running.
 /// [`DropGuard::dismiss`] hands the child on once its owner takes over.
 pub(super) type GuardedChild = DropGuard<LeasedChild, fn(LeasedChild)>;
@@ -210,17 +210,18 @@ fn guard_child(child: LeasedChild) -> GuardedChild {
     DropGuard::new(child, kill_and_reap_detached as fn(LeasedChild))
 }
 
-/// The guard's drop action: kills the child at once and waits for it on
-/// the blocking pool, so no Tokio worker thread waits inside `Drop`, then
-/// releases its lease. The kill is a non-blocking syscall, and a child
-/// that already exited makes it a no-op. With no runtime on the dropping
+/// The guard's drop action: kills the child's tree at once, a hook that the
+/// CLI runs at its start included, and waits for the child on the blocking
+/// pool, so no Tokio worker thread waits inside `Drop`, then releases its
+/// lease. The kill waits for nothing, and a child that already exited makes
+/// it a no-op. With no runtime on the dropping
 /// thread (it is not a Tokio worker either) the wait runs inline. A
 /// runtime that is shutting down drops the queued wait unrun, which
 /// releases the lease; the child is already killed and stays a zombie
 /// only until this process exits.
 fn kill_and_reap_detached(leased: LeasedChild) {
     let LeasedChild { mut child, lease } = leased;
-    child.kill().ok();
+    crate::worker::tree_kill::kill(&mut child);
     let wait = move || {
         child.wait().ok();
         drop(lease);
@@ -291,13 +292,14 @@ impl Process {
         }
     }
 
-    /// Closes stdin and stops the child — a clean exit when `graceful`
-    /// and the CLI takes it, a kill otherwise — and returns the last
-    /// stderr it wrote.
+    /// Stops the child and returns the last stderr it wrote. When `graceful`
+    /// its stdin closes first and it gets time to exit. Otherwise it is killed
+    /// while its stdin is open: a CLI that exits at the end of it would leave
+    /// what a hook of its own still runs.
     pub(super) async fn finish(self, graceful: bool) -> String {
-        self.stdin.close();
         let mut child = self.child;
         if graceful {
+            self.stdin.close();
             // The child stays guarded while it is given time to exit, so a
             // dropped `finish` still kills it.
             let deadline = tokio::time::Instant::now() + SHUTDOWN_GRACE;
@@ -308,6 +310,7 @@ impl Process {
             }
         }
         reap(DropGuard::dismiss(child)).await;
+        self.stdin.close();
         crate::agent::drained_stderr_snippet(&self.stderr_tail).await
     }
 }
@@ -330,11 +333,10 @@ pub(super) async fn reap(leased: LeasedChild) -> Option<ExitStatus> {
 /// Kills `child`'s process tree if the child still runs
 /// ([`crate::worker::tree_kill::kill`]), waits for the child, and only then
 /// releases its lease. [`reap`] runs it, and so does the session teardown
-/// after a [`crate::worker::proc::stop_tree`] that panicked, so a Bash tool
-/// call's processes under the CLI are killed here. The tree kill polls the
-/// child first and signals nothing once it has exited, so a reaped pid is
-/// never signalled. Blocking (on Windows it waits for `taskkill`): call it
-/// on the blocking pool.
+/// after a stop that panicked, so a Bash tool call's processes under the CLI are
+/// killed here. The tree kill polls the child first and signals nothing once it
+/// has exited, so a reaped pid is never signalled. Blocking: call it on the
+/// blocking pool.
 pub(super) fn kill_tree_and_reap(leased: LeasedChild) -> Option<ExitStatus> {
     let LeasedChild { mut child, lease } = leased;
     #[cfg(test)]
@@ -344,11 +346,11 @@ pub(super) fn kill_tree_and_reap(leased: LeasedChild) -> Option<ExitStatus> {
 }
 
 /// Kills `child` itself, not its tree, waits for it, and only then
-/// releases its lease. The session teardown calls it in the task whose
-/// [`crate::worker::proc::stop_tree`] ran to its end: that stop already
-/// killed the tree if anything still ran, and the child it killed may not
-/// be reaped yet, so a second tree kill would signal its group (or run
-/// `taskkill /T /F`) again. Blocking: call it on the blocking pool.
+/// releases its lease. The session teardown calls it in the task whose stop ran
+/// to its end: that stop already killed the tree if anything still ran, and the
+/// child it killed may not be reaped yet, so a second tree kill would signal its
+/// group again.
+/// Blocking: call it on the blocking pool.
 pub(super) fn reap_after_stop(leased: LeasedChild) -> Option<ExitStatus> {
     let LeasedChild { mut child, lease } = leased;
     // Killing a process that already exited is not an error worth
@@ -358,7 +360,7 @@ pub(super) fn reap_after_stop(leased: LeasedChild) -> Option<ExitStatus> {
 }
 
 /// Waits for `child`, then releases `lease`.
-fn wait_and_release(mut child: Child, lease: Option<ChildLease>) -> Option<ExitStatus> {
+fn wait_and_release(mut child: TreeChild, lease: Option<ChildLease>) -> Option<ExitStatus> {
     let status = child.wait().ok();
     drop(lease);
     #[cfg(test)]

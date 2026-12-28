@@ -51,6 +51,8 @@ targets    = [
 ]
 ```
 
+On Windows the compiler has to be a nightly, whatever `rust-version` says: `swarm-core` uses one unstable library feature there ([ADR-0014](adr/0014-piped-stdio-for-json-providers.md)).
+
 The repo is one virtual Cargo workspace: run `cargo` from the repository root, not from `src-tauri`.
 
 > [!WARNING]
@@ -209,7 +211,7 @@ Take them again when the thread view changes in a way they show, and look at the
 
 **Formatter:** `cargo fmt`
 
-**Linter:** `cargo clippy` with warnings denied (zero tolerance). The workspace lint tables in the root `Cargo.toml` and `clippy.toml` are part of the standard: `unsafe_code` is denied, `allow_attributes` is denied (suppress only with `#[expect(lint, reason = "...")]`), `must_use_without_reason` is denied (write `#[must_use = "why"]`), and `std::sync::Mutex`/`RwLock` are banned types. Also denied: `assert_is_empty` (write `assert_ne!(x, "")`, or `assert_eq!(v, [] as [T; 0])` when `T` is not inferable, so a failure prints the value), `redundant_clone`, `format_collect`, `needless_pass_by_ref_mut`, `duration_suboptimal_units` (`Duration::from_mins(2)`, not `from_secs(120)`), `mem_forget` (teardown rides on `DropGuard`s, so a forgotten guard leaks what it should clean up) and `exit` (`std::process::exit` only in `main`, since it skips every destructor).
+**Linter:** `cargo clippy` with warnings denied (zero tolerance). The workspace lint tables in the root `Cargo.toml` and `clippy.toml` are part of the standard: `unsafe_code` is denied (outside tests one file has it, with an `#[expect]` and a `SAFETY` comment on each block: the Windows job object in `worker/tree_kill/windows/job.rs`), `allow_attributes` is denied (suppress only with `#[expect(lint, reason = "...")]`), `must_use_without_reason` is denied (write `#[must_use = "why"]`), and `std::sync::Mutex`/`RwLock` are banned types. Also denied: `assert_is_empty` (write `assert_ne!(x, "")`, or `assert_eq!(v, [] as [T; 0])` when `T` is not inferable, so a failure prints the value), `redundant_clone`, `format_collect`, `needless_pass_by_ref_mut`, `duration_suboptimal_units` (`Duration::from_mins(2)`, not `from_secs(120)`), `mem_forget` (teardown rides on `DropGuard`s, so a forgotten guard leaks what it should clean up) and `exit` (`std::process::exit` only in `main`, since it skips every destructor).
 
 ```bash
 # From the repository root
