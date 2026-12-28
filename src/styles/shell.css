@@ -966,6 +966,13 @@
     min-height: 28px;
     cursor: pointer;
 
+    /* The words make the line as high as it is. Another font on their baseline, with a line as high as
+       theirs, reaches a part of a pixel past it in WebKit, for each row of a page. */
+    > :is(time, .lasted),
+    .target > code {
+      line-height: 1;
+    }
+
     > time {
       flex: none;
       width: 56px;
