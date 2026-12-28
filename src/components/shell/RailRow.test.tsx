@@ -73,6 +73,8 @@ describe("RailRow", () => {
         onOpen={vi.fn()}
       />
     );
+    // The row loads it, and a busy machine takes its time for that.
+    await import("#lib/thread/names");
     render(<ul>{[row("told", "worker"), row("old", "log")].map(line)}</ul>);
     await waitFor(() => expect(useBeginnings.getState().threads.get("old")?.name).toBe("Tides"));
     expect(invoke.mock.calls).toEqual([
