@@ -79,40 +79,6 @@ export function viewOf(boxes: readonly Box[], first: Box, { width, height, pad }
   };
 }
 
-/** Where a line leaves one box and meets the other: from rank to rank, from side to side, or over what stands between. */
-export interface Way {
-  readonly by: "rank" | "side" | "over";
-  readonly from: XYPosition;
-  readonly to: XYPosition;
-}
-
-/**
- * The way of a line from one box to another, so that it lies under neither: between two ranks from the
- * edge that faces the other, and between two boxes of one rank straight through the gap, or over the
- * tops where one of `boxes` stands in it. `shift` keeps two lines of the same two boxes apart.
- */
-export function wayBetween(from: Box, to: Box, boxes: readonly Box[], shift: number): Way {
-  const [fromX, toX] = [from.x + from.width / 2 + shift, to.x + to.width / 2 + shift];
-  const [fromFoot, toFoot] = [from.y + from.height, to.y + to.height];
-  if (fromFoot <= to.y)
-    return { by: "rank", from: { x: fromX, y: fromFoot }, to: { x: toX, y: to.y } };
-  if (toFoot <= from.y)
-    return { by: "rank", from: { x: fromX, y: from.y }, to: { x: toX, y: toFoot } };
-  // The middle of the height that both have.
-  const y = (Math.max(from.y, to.y) + Math.min(fromFoot, toFoot) + shift / 2) / 2;
-  const goesRight = from.x <= to.x;
-  const [left, right] = goesRight ? [from, to] : [to, from];
-  const [start, end] = [left.x + left.width, right.x];
-  const isBlocked = boxes.some(
-    (box) => box.x < end && box.x + box.width > start && box.y <= y && box.y + box.height >= y,
-  );
-  if (start < end && !isBlocked) {
-    const [x1, x2] = goesRight ? [start, end] : [end, start];
-    return { by: "side", from: { x: x1, y }, to: { x: x2, y } };
-  }
-  return { by: "over", from: { x: fromX, y: from.y }, to: { x: toX, y: to.y } };
-}
-
 const WAYS: Readonly<Record<string, readonly [number, number]>> = {
   ArrowUp: [0, -1],
   ArrowDown: [0, 1],

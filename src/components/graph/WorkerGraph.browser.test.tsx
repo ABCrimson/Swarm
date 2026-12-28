@@ -718,6 +718,71 @@ describe("WorkerGraph beside the threads", () => {
     expect(new Set(paths.map((path) => path.getAttribute("d"))).size).toBe(8);
   });
 
+  it.each([
+    ["beside the threads", true],
+    ["on the classic page", false],
+  ])(
+    "has a place of its own to press for every line, both ways and over a rank, %s",
+    async (_where, isBeside) => {
+      vi.unstubAllGlobals();
+      add("w-c");
+      started("w-b", "w-c", 42);
+      let seq = 43;
+      const sent = (from: string, to: string, times: number, type = "bus_message") => {
+        for (let i = 0; i < times; i++) {
+          const payload = type === "bus_message" ? { toWorker: to } : { workerId: to };
+          useProvenanceStore
+            .getState()
+            .ingestEvent({ ts: 0, seq: seq++, type, originWorker: from, payload });
+        }
+      };
+      sent("w-a", "w-b", 12);
+      sent("w-b", "w-a", 3);
+      sent("w-a", "w-b", 2, "worker_input");
+      sent("w-b", "w-a", 4, "worker_input");
+      // Over the rank between, and back.
+      sent("w-a", "w-c", 2);
+      sent("w-c", "w-a", 7);
+      sent("w-c", "w-c", 2);
+      mount(<WorkerGraph threads={isBeside ? drawn() : undefined} />);
+      await nodeA();
+      await settled();
+      const rects = (selector: string) =>
+        [...document.querySelectorAll(selector)].map((one) => one.getBoundingClientRect());
+      const cards = rects(".react-flow__node");
+      const tops = cards.map(({ top }) => top);
+      expect(new Set(tops).size).toBe(3);
+
+      const lines = [...document.querySelectorAll(".react-flow__edge")];
+      expect(lines).toHaveLength(9);
+      for (const one of lines) {
+        const name = one.getAttribute("aria-label") ?? "";
+        const path = one.querySelector<SVGPathElement>(".provenance-edge__path");
+        const matrix = path?.getScreenCTM();
+        if (!(path && matrix)) throw new Error("No Line");
+        const length = path.getTotalLength();
+        let own = 0;
+        for (let at = 0; at <= length; at++) {
+          const { x, y } = path.getPointAtLength(at).matrixTransform(matrix);
+          const under = cards.some(
+            (card) =>
+              x > card.left + 1 && x < card.right - 1 && y > card.top + 1 && y < card.bottom - 1,
+          );
+          expect(under, `${name} at ${at}`).toBe(false);
+          if (document.elementFromPoint(x, y)?.closest(".react-flow__edge") === one) own++;
+        }
+        // What a pointer hits on it is that line, for no less than a target's 24 px.
+        expect(own, name).toBeGreaterThan(24);
+      }
+      const counts = rects(".provenance-edge__count");
+      expect(counts).toHaveLength(7);
+      for (const [i, count] of counts.entries()) {
+        for (const other of [...counts.slice(i + 1), ...cards])
+          expect(isApart(count, other)).toBe(true);
+      }
+    },
+  );
+
   describe.each([
     ["beside the threads", true],
     ["on the classic page", false],

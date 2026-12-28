@@ -1,13 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  type Box,
-  fits,
-  isInside,
-  nodeBeside,
-  SMALLEST_FIT,
-  viewOf,
-  wayBetween,
-} from "#lib/graph-view";
+import { type Box, fits, isInside, nodeBeside, SMALLEST_FIT, viewOf } from "#lib/graph-view";
 
 const box = (x: number, y: number): Box => ({ x, y, width: 220, height: 100 });
 const room = { width: 900, height: 600, pad: { top: 88, right: 72, bottom: 56, left: 24 } };
@@ -46,43 +38,6 @@ describe("isInside", () => {
     expect(isInside(box(161, 0), pane)).toBe(false);
     expect(isInside(box(0, -1), pane)).toBe(false);
     expect(isInside(box(0, 21), pane)).toBe(false);
-  });
-});
-
-describe("wayBetween", () => {
-  it("goes from rank to rank by the edges that face each other, down and up", () => {
-    expect(wayBetween(box(0, 0), box(300, 160), [], 0)).toEqual({
-      by: "rank",
-      from: { x: 110, y: 100 },
-      to: { x: 410, y: 160 },
-    });
-    expect(wayBetween(box(300, 160), box(0, 0), [], 28)).toEqual({
-      by: "rank",
-      from: { x: 438, y: 160 },
-      to: { x: 138, y: 100 },
-    });
-  });
-
-  it("goes straight through the gap between two of one rank, to the right and to the left", () => {
-    const [left, right] = [box(0, 0), { ...box(260, 0), height: 60 }];
-    expect(wayBetween(left, right, [], 0)).toEqual({
-      by: "side",
-      from: { x: 220, y: 30 },
-      to: { x: 260, y: 30 },
-    });
-    expect(wayBetween(right, left, [], 0)).toEqual({
-      by: "side",
-      from: { x: 260, y: 30 },
-      to: { x: 220, y: 30 },
-    });
-  });
-
-  it("goes over what stands between them, and over two that lie on each other", () => {
-    const over = { by: "over", from: { x: 110, y: 0 }, to: { x: 630, y: 0 } };
-    expect(wayBetween(box(0, 0), box(520, 0), [box(260, 0)], 0)).toEqual(over);
-    // One of another rank is in nobody's way.
-    expect(wayBetween(box(0, 0), box(520, 0), [box(260, 160)], 0).by).toBe("side");
-    expect(wayBetween(box(0, 0), box(100, 20), [], 0).by).toBe("over");
   });
 });
 

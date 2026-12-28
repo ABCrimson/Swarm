@@ -38,7 +38,7 @@ import {
 } from "#components/graph/GraphControls";
 import { GraphLegend, legendClearance } from "#components/graph/GraphLegend";
 import type { GraphEdgeKind, ProvenanceFlowEdge, Standing } from "#components/graph/ProvenanceEdge";
-import { KIND_LABEL, ProvenanceEdge, SHIFT, strokeOf } from "#components/graph/ProvenanceEdge";
+import { KIND_LABEL, ProvenanceEdge, strokeOf } from "#components/graph/ProvenanceEdge";
 import type { WorkerFlowNode } from "#components/graph/WorkerNode";
 import {
   branchOf,
@@ -57,7 +57,8 @@ import { NODE_HEIGHT, NODE_WIDTH, useElkLayout } from "#hooks/useElkLayout";
 import type { Threads } from "#hooks/useThreads";
 import { useWaitingWorkers } from "#hooks/useWaitingWorkers";
 import { escapeForDisplay } from "#lib/display-escape";
-import { type Box, fits, isInside, nodeBeside, viewOf, wayBetween } from "#lib/graph-view";
+import { type Box, fits, isInside, nodeBeside, viewOf } from "#lib/graph-view";
+import { waysOf } from "#lib/graph-ways";
 import { rename } from "#lib/thread/actions";
 import { type StatusKind, URGENCY } from "#lib/thread/status";
 import type { ThreadRow } from "#lib/thread/threads";
@@ -520,30 +521,25 @@ function WorkerGraphInner({ onSpawnRequest, threads }: WorkerGraphProps): React.
     ]),
   );
   const boxes = [...boxOf.values()];
-  const edges = [...measuredEdges, ...visibleManualEdges].map((edge): ProvenanceFlowEdge => {
+  const allEdges = [...measuredEdges, ...visibleManualEdges];
+  const ways = waysOf(
+    allEdges.map(({ id, source, target, data }) => ({
+      id,
+      source,
+      target,
+      count: data?.count ?? 1,
+    })),
+    boxOf,
+  );
+  const edges = allEdges.map((edge): ProvenanceFlowEdge => {
     const selected = selectedEdgeIds.has(edge.id);
     const way: Standing = line.has(edge.id) ? "line" : "back";
     const standing = line.size === 0 ? undefined : way;
-    const from = boxOf.get(edge.source);
-    const to = boxOf.get(edge.target);
     return {
       ...edge,
       selected,
       ...(edge.data && {
-        data: {
-          ...edge.data,
-          standing,
-          ...(threads !== undefined &&
-            from !== undefined &&
-            to !== undefined && {
-              way: wayBetween(
-                from,
-                to,
-                boxes.filter((box) => box !== from && box !== to),
-                SHIFT[edge.data.kind],
-              ),
-            }),
-        },
+        data: { ...edge.data, standing, way: ways.get(edge.id) },
         markerEnd: markerOf(edge.data.kind, selected ? "line" : standing),
       }),
       zIndex: standing === "line" ? 1 : 0,
