@@ -952,6 +952,236 @@
     }
   }
 
+  /* ── A file by its name ────────────────────────── */
+  .changed-path {
+    display: flex;
+    flex: 1 1 0;
+    min-width: 0;
+    color: var(--color-fg-muted);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    white-space: pre;
+
+    > * {
+      flex: 0 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* The front of the folder gives way first. The folder the file is in is cut only where it is very long,
+       and the name last. */
+    > :first-child {
+      flex-shrink: 1000000;
+    }
+
+    > :nth-child(2) {
+      flex-shrink: 0;
+      max-width: 40%;
+    }
+
+    > :last-child {
+      color: var(--color-fg-bright);
+    }
+  }
+
+  .changed-word,
+  .changed-counts {
+    flex: none;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+
+    > [data-kind="add"] {
+      color: var(--color-diff-add-ink);
+    }
+
+    > [data-kind="del"] {
+      color: var(--color-diff-del-ink);
+    }
+  }
+
+  /* ── What a turn changed ───────────────────────── */
+  .turn-edits,
+  .turn-margin:not(:has(> p)) {
+    display: none;
+  }
+
+  /* The box ends where its turn does. Its lines have fixed heights, and one that has no room is not
+     there at all: neither cut, nor a stop of Tab that nobody sees. */
+  @container tile (width >= 1120px) {
+    .turn-margin[data-beside="true"]:has(> .turn-edits) {
+      display: flex;
+      inset-block-end: 0;
+      flex-direction: column;
+    }
+
+    .turn-edits,
+    .turn-last {
+      flex: 1 1 0;
+      min-height: 0;
+    }
+
+    .turn-edits {
+      display: flex;
+      container: edits / size;
+      flex-direction: column;
+    }
+
+    .turn-last {
+      container: last / size;
+    }
+  }
+
+  .turn-name {
+    overflow: hidden;
+    color: var(--color-fg);
+    font-family: var(--font-mono);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .turn-file {
+    display: none;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    width: 100%;
+    height: 24px;
+
+    .changed-counts > [data-kind] {
+      color: inherit;
+    }
+  }
+
+  /* The space over it is not its own, of which it is asked whether the figure has room. */
+  .turn-last {
+    margin-block-start: 8px;
+  }
+
+  .turn-last > figure {
+    display: none;
+    height: 148px;
+  }
+
+  .turn-last figcaption,
+  .turn-more {
+    display: block;
+    height: 24px;
+    line-height: 24px;
+  }
+
+  .turn-step {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    width: 100%;
+
+    > time {
+      margin-inline-start: auto;
+      font-variant-numeric: tabular-nums;
+    }
+  }
+
+  .turn-file,
+  .turn-step,
+  .turn-more {
+    text-align: start;
+    cursor: pointer;
+
+    &:hover,
+    &:hover .turn-name {
+      color: var(--color-fg-bright);
+    }
+  }
+
+  @container edits (height >= 24px) {
+    .turn-file:nth-child(1) {
+      display: flex;
+    }
+  }
+
+  @container edits (height >= 48px) {
+    .turn-file:nth-child(2) {
+      display: flex;
+    }
+  }
+
+  @container edits (height >= 72px) {
+    .turn-file:nth-child(3) {
+      display: flex;
+    }
+  }
+
+  @container edits (height >= 96px) {
+    .turn-file:nth-child(4) {
+      display: flex;
+    }
+  }
+
+  @container edits (height >= 120px) {
+    .turn-file:nth-child(5) {
+      display: flex;
+    }
+  }
+
+  @container edits (height >= 144px) {
+    .turn-file:nth-child(6) {
+      display: flex;
+    }
+  }
+
+  @container edits (height >= 168px) {
+    .turn-file:nth-child(7) {
+      display: flex;
+    }
+  }
+
+  @container edits (height >= 192px) {
+    .turn-file:nth-child(8) {
+      display: flex;
+    }
+  }
+
+  @container edits (height >= 216px) {
+    .turn-file:nth-child(9) {
+      display: flex;
+    }
+  }
+
+  /* What the files leave: caption 24, five lines of 20, "4 More Lines" 24. */
+  @container last (height >= 148px) {
+    .turn-last > figure {
+      display: block;
+    }
+  }
+
+  /* What is left of a turn's files, where the words lead to them. */
+  .turn > .left {
+    margin-block-start: 8px;
+  }
+
+  .kept {
+    text-align: start;
+    text-decoration: underline;
+    text-decoration-color: var(--color-spine);
+    text-underline-offset: 3px;
+    cursor: pointer;
+
+    &:hover {
+      color: var(--color-fg-bright);
+    }
+  }
+
+  /* A finger has room for it, and no line moves for that. */
+  @media (width < 760px) {
+    .kept {
+      margin-block: -12px;
+      padding-block: 12px;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     /* What names no transition has one of every property, and here that takes a moment (animations.css).
        What comes back from under a phone's panel would be hidden for it, and take no focus. */

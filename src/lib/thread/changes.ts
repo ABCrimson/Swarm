@@ -22,7 +22,7 @@ export interface ChangedFile {
 }
 
 /** The lines of `files` that were counted together, and of how many files they are. */
-export function linesOf(files: readonly ChangedFile[]): {
+export function linesOf(files: readonly Pick<ChangedFile, "insertions" | "deletions">[]): {
   readonly insertions: number;
   readonly deletions: number;
   readonly known: number;

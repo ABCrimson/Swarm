@@ -210,6 +210,7 @@ function Scroller({
   asks,
   scrollerRef,
   onWhy,
+  onOpens,
   children,
 }: {
   readonly id: string;
@@ -218,6 +219,8 @@ function Scroller({
   readonly scrollerRef: RefObject<HTMLDivElement | null>;
   /** Asks why the event of a row happened. */
   readonly onWhy: (seq: number) => void;
+  /** Goes where a button of a turn leads, which says it in its attributes (`TurnMargin`). */
+  readonly onOpens: (button: HTMLElement) => void;
   readonly children: React.ReactNode;
 }): React.ReactElement {
   const places = useAtomValue(readingPlacesAtom);
@@ -254,6 +257,11 @@ function Scroller({
       aria-live="off"
       // biome-ignore lint/a11y/noNoninteractiveTabindex: a scroller must take the focus so that it scrolls without a mouse (WCAG 2.1.1)
       tabIndex={0}
+      onClick={({ target }) => {
+        const button =
+          target instanceof Element ? target.closest<HTMLElement>("[data-opens]") : null;
+        if (button !== null) onOpens(button);
+      }}
       onKeyDown={(event) => {
         const { target, nativeEvent } = event;
         const row = target instanceof Element ? target.closest<HTMLElement>("[data-seq]") : null;
@@ -314,6 +322,7 @@ function Page({
   ended,
   root,
   inHome,
+  hasWorktree,
   provider,
   seen,
   way,
@@ -341,6 +350,7 @@ function Page({
     readonly ended: boolean;
     readonly root: string | null;
     readonly inHome: boolean;
+    readonly hasWorktree: boolean;
     readonly provider: string | null;
   }): React.ReactElement {
   return (
@@ -365,6 +375,7 @@ function Page({
           ended={ended}
           root={root}
           inHome={inHome}
+          hasWorktree={hasWorktree}
           provider={provider}
         />
       ))}
@@ -381,7 +392,7 @@ interface Paged {
 
 /** What the thread did, turn by turn. */
 function Transcript({
-  thread: { id, kind, status, open, provider, inHome },
+  thread: { id, kind, status, open, provider, inHome, worktreePath },
   log,
   common,
   own,
@@ -432,6 +443,7 @@ function Transcript({
             ended={open === false}
             root={root}
             inHome={inHome}
+            hasWorktree={worktreePath !== null}
             provider={provider}
           />
         );
@@ -706,12 +718,43 @@ export function ThreadTile({
     seen: panel.open && panel.tab === "changes",
   });
 
-  /** The thread whose Ship was pressed, until the foot of Changes is there to take the focus. */
-  const [toShip, setToShip] = useState<string | null>(null);
+  /**
+   * What of Changes a press asked for, until it is there: a file, by its path in git, or the foot,
+   * which then takes the focus.
+   */
+  const [wish, setWish] = useState<{
+    readonly thread: string;
+    readonly file: string | null;
+  } | null>(null);
   // It may come late, with the code of the panel: who has gone elsewhere by then stays there.
-  if (toShip !== null && (toShip !== id || !panel.open || panel.tab !== "changes")) {
-    setToShip(null);
-  }
+  const isLeft = wish?.thread !== id || !panel.open || panel.tab !== "changes";
+  const isListed = (path: string): boolean =>
+    changes.list?.files.some((file) => file.path === path) ?? true;
+  if (wish !== null && (isLeft || (wish.file !== null && !isListed(wish.file)))) setWish(null);
+  const wished = wish?.thread === id ? wish : null;
+
+  /**
+   * Where a button of a turn leads: to a step of it, or to Changes, and there to one file. A file in which
+   * git finds no difference any more has nothing there, and neither has a thread without a worktree, or on
+   * a server that shows no changes: then it is the step that wrote it.
+   */
+  const openFrom = ({ dataset }: HTMLElement): void => {
+    const { opens, path, event } = dataset;
+    const { list, open, toggle, offered } = changes;
+    const file = list?.files.find(
+      (one) => path !== undefined && (one.path === path || one.previousPath === path),
+    );
+    const isGone = path !== undefined && list !== null && file === undefined;
+    if (opens === "step" || thread.worktreePath === null || !offered || isGone) {
+      if (event !== undefined) select(Number(event));
+      return;
+    }
+    onPanel({ ...panel, open: true, tab: "changes" });
+    if (path === undefined) return;
+    const name = file?.path ?? path;
+    if (!open.has(name) && file?.withheld == null) toggle(name);
+    setWish({ thread: id, file: name });
+  };
 
   /** While Why is open: the way from the selected event back to the message of its turn. */
   const isWhy = panel.open && panel.tab === "why";
@@ -754,7 +797,7 @@ export function ThreadTile({
         onChanges={(ship) => {
           onPanel({ ...panel, open: true, tab: "changes" });
           // After the panel, which takes the focus where it covers the thread.
-          setToShip(ship ? id : null);
+          setWish(ship ? { thread: id, file: null } : null);
         }}
       />
       {/* A question that comes while the thread is open takes no focus, so it is said, and so is
@@ -768,7 +811,14 @@ export function ThreadTile({
       </p>
       <WhySaid seq={isWhy ? (own?.seq ?? null) : null} wordsOf={wordsOf} tileRef={tileRef} />
       {/* The key: another thread's transcript is not scrolled to where this one was. */}
-      <Scroller key={id} id={id} asks={asks} scrollerRef={scrollerRef} onWhy={askWhy}>
+      <Scroller
+        key={id}
+        id={id}
+        asks={asks}
+        scrollerRef={scrollerRef}
+        onWhy={askWhy}
+        onOpens={openFrom}
+      >
         <Transcript
           thread={thread}
           log={log}
@@ -852,8 +902,10 @@ export function ThreadTile({
             if (to !== id) onGo(to, seq);
             else if (seq !== null) select(seq);
           }}
-          toShip={toShip === id}
-          onShip={() => setToShip(null)}
+          toShip={wished !== null && wished.file === null}
+          toFile={wished?.file ?? null}
+          onShip={() => setWish(null)}
+          onFile={() => setWish(null)}
           onDraft={() => {
             if (coverOf(tileRef.current) !== null) onPanel({ ...panel, open: false });
             focusTile(tileRef.current);

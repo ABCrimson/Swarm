@@ -17,7 +17,9 @@ import { ErrorBoundary } from "#components/ui/ErrorBoundary";
 import type { Changes as ThreadChanges } from "#hooks/useChanges";
 import type { ThreadTurns } from "#hooks/useThreadTurns";
 import type { ShipStand } from "#lib/thread/ship";
+import { rowAt } from "#lib/thread/spine";
 import type { ThreadRow } from "#lib/thread/threads";
+import type { ThreadTurn } from "#lib/thread/turns";
 import { PANEL_TABS, type PanelTab } from "#store/places";
 
 const NAMES: Readonly<Record<PanelTab, string>> = {
@@ -43,6 +45,12 @@ const bodyOf = <T,>(read: Promise<ComponentType<T>>): Promise<{ default: Compone
   );
 
 const Changes = lazy(() => bodyOf(import("#components/panel/Changes").then((m) => m.Changes)));
+
+/** The turn in which the event `seq` stands; null when it is in none that is here. */
+function turnAt(turns: ThreadTurns["turns"], seq: number | null): ThreadTurn | null {
+  const at = seq === null ? null : rowAt(turns, seq);
+  return turns.find(({ id }) => id === at?.turn) ?? null;
+}
 
 /** Where a key leads from the tab at `index`: round, or to an end; null for a key that goes nowhere. */
 function tabAfter(key: string, index: number): PanelTab | undefined {
@@ -83,6 +91,8 @@ export function Panel({
   onDraft,
   toShip,
   onShip,
+  toFile,
+  onFile,
   onClose,
 }: {
   readonly thread: ThreadRow;
@@ -112,6 +122,9 @@ export function Panel({
   /** Somebody asked for the foot of Changes; `onShip` once it is there. */
   readonly toShip: boolean;
   readonly onShip: () => void;
+  /** The file of Changes that somebody asked for, by its path in git; `onFile` once it is in sight. */
+  readonly toFile: string | null;
+  readonly onFile: () => void;
   readonly onClose: () => void;
 }): React.ReactElement {
   const id = useId();
@@ -159,7 +172,9 @@ export function Panel({
           <ErrorBoundary>
             <Suspense fallback={<p className="hollow">Reading The Changes</p>}>
               <Changes
-                {...{ thread, changes, recording, wide, stand, busy, onDraft, toShip, onShip }}
+                {...{ thread, changes, recording, wide, stand, busy, selected }}
+                {...{ onDraft, toShip, onShip, toFile, onFile }}
+                turn={turnAt(turns, selected)}
                 isPart={log.earlier || log.torn}
                 onStep={(seq) => onGo(thread.id, seq)}
               />

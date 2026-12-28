@@ -18,3 +18,13 @@ export function Counts({ insertions, deletions }: Counted): React.ReactElement {
     </span>
   );
 }
+
+/** The same in words, for a name that is read out. */
+export function countWords({ insertions, deletions }: Counted): string {
+  if (insertions === null || deletions === null) return "Not Counted";
+  const words = [
+    insertions > 0 ? `${NUMBER.format(insertions)} Added` : null,
+    deletions > 0 ? `${NUMBER.format(deletions)} Removed` : null,
+  ].filter((one) => one !== null);
+  return words.length === 0 ? "0 Lines" : words.join(", ");
+}

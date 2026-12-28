@@ -506,8 +506,8 @@ a slider, "What Was Recorded" (`Spine.tsx`), that says what a mark is and leads 
 
 ## The Panel
 
-Beside the thread stands a panel with tabs: Why, which tells what led to the selected event and what followed it, and
-Family, which tells who started whom.
+Beside the thread stands a panel with tabs: Why, which tells what led to the selected event and what followed it;
+Changes, which shows what the thread changed and ships it; and Family, which tells who started whom.
 
 - **What is not here is named by why it is not, and these are never merged:** each leaves a person something else to
   do. The words are in `Why.tsx`, `Family.tsx` and `Lack.tsx`.
@@ -536,7 +536,18 @@ Family, which tells who started whom.
   lies over the thread and ends where the dock begins while a question is open. In a window of one column it is a third
   place after the list and the thread, and a question stays under it. From 1,120 px on the day of a turn stands beside
   the text, where the panel goes, so it stands under the time while the panel is open
-  (`.turn-margin[data-beside="false"]`). What else comes to stand beside a turn needs such a second place.
+  (`.turn-margin[data-beside="false"]`). What else comes to stand beside a turn needs such a second place, or something
+  in the text that says where it went, as the line under the turn does for its files.
+- **What stands beside a turn ends where the turn does.** A row has `contain: content`, so whatever is higher is cut. The
+  files a turn changed and its last edit are shown one whole line after the other, as many as have room: the box is asked
+  for its height (`@container edits`, spine.css), and the heights of the lines in it are fixed for that. What has no room
+  is `display: none`, or Tab would stop at a button that nobody sees.
+- **A button of a turn takes no function.** It says in `data-opens` where it leads, and `Scroller` hears it: a function
+  among the props of a turn would draw every turn again with each event of the log.
+- **Git knows the thread, and only the calls know a turn.** "This Turn" in Changes, and the files beside a turn, are read
+  from what each call sent and what Codex answered (`edits.ts`). A file that Claude Code writes whole has no count,
+  because what stood there before is not in the log. What git finds no difference in any more is no row of Changes, so a
+  file beside a turn then leads to the step that wrote it.
 - **`anchor(--dock top, 100%)` errs to the small side on purpose.** WebKit lays the panel out without the anchor first.
   A fallback that made the panel high then would let nothing in it scroll, and put what is read back to its beginning.
 - **Every change of the panel goes through `usePanel`.** It holds the line that is read, gives the focus back to what had

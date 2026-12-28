@@ -447,6 +447,30 @@ describe("Turn", () => {
     expect(screen.getByText(/2 Changed Files Kept In The Worktree\.$/)).toBeVisible();
   });
 
+  it("says under a finished turn what is left of it, and leads there where there is a way", () => {
+    const words = "2 Changed Files Kept In The Worktree.";
+    const both = { ...done, files: ["a", "b"] };
+    const { rerender } = render(<Turn {...plain} turn={both} hasWorktree />);
+    const button = screen.getByRole("button", { name: words });
+    expect(button.dataset).toMatchObject({ opens: "changes" });
+    // Nothing was counted that would lead anywhere.
+    rerender(<Turn {...plain} turn={{ ...done, files: [] }} hasWorktree />);
+    expect(screen.queryByText(/Changed File|Kept/)).toBeNull();
+    const lost = { ...done, files: [], turn: { ...done.turn, outcome: "lost" as const } };
+    rerender(<Turn {...plain} turn={lost} partial hasWorktree />);
+    expect(screen.getByText(/What It Changed Is Not Wholly Known\./).tagName).not.toBe("BUTTON");
+  });
+
+  it("nothing beside a turn that changed nothing, and nothing claimed about one whose record is cut", () => {
+    const wrote = pick("harmonics", ({ files }) => files.length > 0);
+    const { container, rerender } = render(<Turn {...plain} turn={wrote} beside />);
+    expect(container.querySelectorAll(".turn-file")).toHaveLength(3);
+    rerender(<Turn {...plain} turn={wrote} beside partial />);
+    expect(container.querySelector(".turn-margin")).toBeNull();
+    rerender(<Turn {...plain} turn={{ ...wrote, items: [], files: [] }} beside />);
+    expect(container.querySelector(".turn-margin")).toBeNull();
+  });
+
   it("calls the home folder no worktree", () => {
     const turn = { ...done.turn, outcome: "lost" as const };
     show({ ...done, turn, files: ["a"] }, { inHome: true });

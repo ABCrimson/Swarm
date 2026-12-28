@@ -92,6 +92,23 @@
     white-space: pre-wrap;
   }
 
+  /* Beside a turn five lines are five rows (spine.css), without their numbers. */
+  .turn-last .diff {
+    --diff-number: 8px;
+    overflow: hidden;
+    border-radius: 6px;
+  }
+
+  .turn-last .diff-page {
+    content-visibility: visible;
+  }
+
+  .turn-last .diff-line > * {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: pre;
+  }
+
   /* A line too long to be laid out at once (`PIECE`, FileDiff.tsx) goes on in the next piece. */
   .diff-piece {
     display: block;
@@ -253,54 +270,6 @@
     }
   }
 
-  .changed-path {
-    display: flex;
-    flex: 1 1 0;
-    min-width: 0;
-    color: var(--color-fg-muted);
-    font-family: var(--font-mono);
-    font-size: 12px;
-    white-space: pre;
-
-    > * {
-      flex: 0 1 auto;
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    /* The front of the folder gives way first. The folder the file is in is cut only where it is very long,
-       and the name last. */
-    > :first-child {
-      flex-shrink: 1000000;
-    }
-
-    > :nth-child(2) {
-      flex-shrink: 0;
-      max-width: 40%;
-    }
-
-    > :last-child {
-      color: var(--color-fg-bright);
-    }
-  }
-
-  .changed-word,
-  .changed-counts {
-    flex: none;
-    color: var(--color-fg-muted);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-
-    > [data-kind="add"] {
-      color: var(--color-diff-add-ink);
-    }
-
-    > [data-kind="del"] {
-      color: var(--color-diff-del-ink);
-    }
-  }
-
   .changed-head .changed-counts {
     font-size: inherit;
   }
@@ -323,6 +292,32 @@
       &:hover {
         color: var(--color-fg-bright);
       }
+    }
+  }
+
+  /* Two words of which one is on. */
+  .changed-view {
+    display: flex;
+    gap: 4px;
+    margin-inline-start: -8px;
+  }
+
+  .changed-by {
+    min-height: 28px;
+    padding-inline: 8px;
+    border-radius: 6px;
+    color: var(--color-fg);
+    font-size: 13px;
+    cursor: pointer;
+
+    &:hover {
+      color: var(--color-fg-bright);
+    }
+
+    &[aria-pressed="true"] {
+      background: color-mix(in oklab, var(--color-fg-bright) 9%, var(--ground));
+      color: var(--color-fg-bright);
+      font-weight: 500;
     }
   }
 

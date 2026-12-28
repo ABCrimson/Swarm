@@ -3,6 +3,7 @@ import {
   bareCommand,
   describeCall,
   fields,
+  gitPath,
   relativePath,
   sameInput,
   wordsOf,
@@ -51,6 +52,20 @@ describe("sameInput", () => {
     expect(sameInput({ command: "ls" }, { command: "ls" }, null)).toBe(true);
     expect(sameInput({ command: "ls ./a" }, { command: "ls a" }, "/w")).toBe(false);
     expect(sameInput(null, at("n.txt"), "/w")).toBe(false);
+  });
+});
+
+describe("gitPath", () => {
+  it.each([
+    ["C:\\w\\a\\b.py", "C:\\w", "a/b.py"],
+    ["a\\b.py", "C:\\w", "a/b.py"],
+    ["C:\\x\\b.py", "C:\\w", "C:\\x\\b.py"],
+    ["/w/a/b.py", "/w", "a/b.py"],
+    // On POSIX a backslash is a letter of a name.
+    ["/w/a\\b.py", "/w", "a\\b.py"],
+    ["a\\b.py", null, "a\\b.py"],
+  ])("spells %s from %s as %s", (path, root, spelled) => {
+    expect(gitPath(path, root)).toBe(spelled);
   });
 });
 

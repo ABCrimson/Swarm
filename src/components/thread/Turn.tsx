@@ -17,6 +17,7 @@ import { spokenLabel } from "#lib/recorder/marks";
 import { isRetry } from "#lib/recorder/payload";
 import { isBeforeWriting, mayHaveRun } from "#lib/recorder/recording";
 import { cutWords, dollars } from "#lib/recorder/words";
+import { editsIn } from "#lib/thread/edits";
 import { holdLine } from "#lib/thread/hold";
 import {
   endingMark,
@@ -74,6 +75,8 @@ export interface TurnProps {
   readonly foreign?: boolean;
   /** Whether its thread works in the home folder, which is no worktree. */
   readonly inHome?: boolean;
+  /** Whether its thread has a worktree of its own, in which Changes shows what is left of the turn. */
+  readonly hasWorktree?: boolean;
   /** Whether its thread has ended: then nothing of it runs, also when no end of the turn was recorded. */
   readonly ended?: boolean;
 }
@@ -225,6 +228,23 @@ function filesLine(
     : "Nothing Was Changed.";
 }
 
+/** What is left of what the turn wrote, and the way to it where there is one. */
+function Kept({
+  words,
+  leads,
+}: {
+  readonly words: string;
+  readonly leads: boolean;
+}): React.ReactNode {
+  return leads ? (
+    <button type="button" className="kept" data-opens="changes">
+      {words}
+    </button>
+  ) : (
+    words
+  );
+}
+
 /** Over an hour the seconds say nothing. */
 const counted = (ms: number): string => (ms < 3_600_000 ? remaining(ms) : elapsed(ms));
 
@@ -373,8 +393,8 @@ function Ending({
 }: Omit<TurnEnd, "ran"> & {
   /** Whether the agent said anything in the turn. */
   readonly spoke: boolean;
-  /** What is left of what the turn wrote; may be empty. */
-  readonly files: string;
+  /** What is left of what the turn wrote; null where there is no word of it. */
+  readonly files: React.ReactNode;
   /** The event that ended it; null where none was recorded. */
   readonly seq: number | null;
   readonly markAt: (seq: number) => RowMark;
@@ -518,6 +538,18 @@ function FoldLine({ words, facts }: { readonly words: string; readonly facts: re
 
 const NOTHING: ReadonlySet<number> = new Set();
 
+const NO_EDITS: ReturnType<typeof editsIn> = { edits: [], last: null };
+
+/** What stands beside a turn. Of one that is not all here nothing is counted: a file may have more lines than are known. */
+function besideOf({ items }: ThreadTurn, root: string | null, partial: boolean): typeof NO_EDITS {
+  return partial
+    ? NO_EDITS
+    : editsIn(
+        items.filter((item) => item.kind === "step"),
+        root,
+      );
+}
+
 function changed(set: ReadonlySet<number>, seq: number, holds: boolean): ReadonlySet<number> {
   const next = new Set(set);
   if (holds) next.add(seq);
@@ -553,6 +585,7 @@ export function Turn({
   killed = false,
   foreign = false,
   inHome = false,
+  hasWorktree = false,
   ended = false,
 }: TurnProps): React.ReactElement {
   const articleRef = useRef<HTMLElement>(null);
@@ -658,6 +691,14 @@ export function Turn({
   const none = partial ? (folded.length > 0 ? "What Is Loaded" : "") : "No Step Recorded";
   const words = did === "" ? (live ? early : none) : did;
 
+  // Asked only of a turn that is over: it goes through all of its steps.
+  const left = (): React.ReactElement => (
+    <Kept words={filesLine(turn, partial, inHome)} leads={hasWorktree && turn.files.length > 0} />
+  );
+  /** A turn that finished has no other word of its end. */
+  const isLeft =
+    isTurn && outcome === "finished" && turn.files.length > 0 && (hasWorktree || inHome);
+
   /** What the way from the message leads to, whose first line stands so far under its upper edge (spine.css). */
   const wayTo =
     picked === asked
@@ -684,7 +725,11 @@ export function Turn({
         {clock(sent)}
       </time>
       <Prompt turn={turn} markAt={markAt} />
-      <TurnMargin day={day} beside={beside} />
+      <TurnMargin
+        day={day}
+        beside={beside}
+        {...(beside ? besideOf(turn, root, partial) : NO_EDITS)}
+      />
       {folded.length > 0 ? (
         <Fold
           words={words}
@@ -753,11 +798,12 @@ export function Turn({
         <Ending
           {...ending}
           spoke={hasWords(turn.items)}
-          files={ending.ran ? filesLine(turn, partial, inHome) : ""}
+          files={ending.ran ? left() : null}
           seq={endSeq}
           markAt={markAt}
         />
       )}
+      {isLeft && <p className="said left">{left()}</p>}
       {turn.later.length > 0 && (
         <div className="later">
           {turn.later.some(({ seq }) => seq !== asked) && (

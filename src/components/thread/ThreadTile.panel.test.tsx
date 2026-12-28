@@ -557,4 +557,90 @@ describe("how far the thread is on its way out", () => {
     expect(changed).not.toHaveBeenCalled();
     observer.disconnect();
   });
+
+  /** A list in which git names what the second turn wrote. */
+  const TURN = listOf("harmonics/fit.py", "harmonics/nodal.py", "tests/test_fit.py");
+  const inChanges = (name: string | RegExp) =>
+    within(within(panel()).getByRole("tabpanel", { name: "Changes" })).findByRole("button", {
+      name,
+    });
+
+  it("the line under a turn opens Changes, and a file beside it opens there", async () => {
+    const user = userEvent.setup();
+    git([], TURN);
+    show(here);
+    await user.click(button("3 Changed Files Kept In The Worktree.") ?? document.body);
+    expect(within(panel()).getByRole("tab", { name: "Changes", selected: true })).toBeVisible();
+    const row = await inChanges(/^nodal\.py/);
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    // The panel has the room beside the turn.
+    expect(document.querySelector(".turn-file")).toBeNull();
+    await user.click(toggle());
+    const sought = vi.spyOn(Element.prototype, "scrollIntoView");
+    await user.click(button("nodal.py In harmonics, 5 Added") ?? document.body);
+    expect(await inChanges(/^nodal\.py/)).toHaveAttribute("aria-expanded", "true");
+    expect(sought.mock.contexts).toContain((await inChanges(/^nodal\.py/)).closest("li"));
+    // One that is open already is not closed by it.
+    await user.click(toggle());
+    await user.click(button("nodal.py In harmonics, 5 Added") ?? document.body);
+    expect(await inChanges(/^nodal\.py/)).toHaveAttribute("aria-expanded", "true");
+    sought.mockRestore();
+  });
+
+  it("a file in which git finds nothing any more leads to the step that wrote it", async () => {
+    const user = userEvent.setup();
+    git([], listOf("harmonics/fit.py"));
+    show(here);
+    await screen.findByRole("button", { name: /^Changes: 1 File/ });
+    await user.click(button("nodal.py In harmonics, 5 Added") ?? document.body);
+    expect(noPanel()).toBe(true);
+    const event = store.get(selectedEventAtom)?.seq;
+    const row = document.querySelector(`[data-seq="${event}"]`);
+    expect(row).toHaveTextContent("nodal.py");
+  });
+
+  it("without a worktree nothing is said to be kept in one, and a file leads to its step", async () => {
+    const user = userEvent.setup();
+    show({ ...thread, worktreePath: null });
+    expect(screen.queryByText(/Changed Files Kept/)).toBeNull();
+    await user.click(button("nodal.py In harmonics, 5 Added") ?? document.body);
+    expect(noPanel()).toBe(true);
+    expect(store.get(selectedEventAtom)).not.toBeNull();
+  });
+
+  it("the last edit leads to its step", async () => {
+    const user = userEvent.setup();
+    git([], TURN);
+    show(here);
+    await user.click(button(/^Last Edit test_fit\.py/) ?? document.body);
+    expect(noPanel()).toBe(true);
+    const event = store.get(selectedEventAtom)?.seq;
+    expect(document.querySelector(`[data-seq="${event}"]`)).toHaveTextContent("test_fit.py");
+  });
+
+  it("a press in the margin draws no other turn again", async () => {
+    const user = userEvent.setup();
+    git([], TURN);
+    show(here);
+    const [first] = document.querySelectorAll(".turn");
+    if (first === undefined) throw new Error("No turn");
+    expect(first.querySelector(".turn-file")).toBeNull();
+    const changed = vi.fn();
+    const observer = new MutationObserver(changed);
+    observer.observe(first, { subtree: true, childList: true, characterData: true });
+    await user.click(button(/^Last Edit test_fit\.py/) ?? document.body);
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(changed).not.toHaveBeenCalled();
+    observer.disconnect();
+  });
+
+  it("a press on a file beside a turn leaves the focus in the tile, not on the page", async () => {
+    const user = userEvent.setup();
+    git([], TURN);
+    show(here);
+    await user.click(button("nodal.py In harmonics, 5 Added") ?? document.body);
+    expect(document.querySelector(".turn-file")).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.closest("[data-tile]")).not.toBeNull();
+  });
 });

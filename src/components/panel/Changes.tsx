@@ -1,15 +1,20 @@
+import { Activity, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { type Counted, Counts, NUMBER } from "#components/panel/Counts";
-import { FileDiff } from "#components/panel/FileDiff";
+import { Counts, countWords, NUMBER } from "#components/panel/Counts";
+import { DiffLines, FileDiff } from "#components/panel/FileDiff";
+import { Path, spokenPath } from "#components/panel/Path";
 import { ShipFoot } from "#components/panel/ShipFoot";
 import { PassingButton } from "#components/thread/PassingButton";
 import type { OpenFile, Changes as ThreadChanges } from "#hooks/useChanges";
 import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
 import { clock, day } from "#lib/recorder/clock";
-import type { FileWrite, Recording } from "#lib/recorder/recording";
+import { gitPath } from "#lib/recorder/payload";
+import { type FileWrite, partlyLoaded, type Recording } from "#lib/recorder/recording";
 import { type ChangedFile, linesOf, type WorkerChanges } from "#lib/thread/changes";
+import { type CallEdit, editsIn, hunksIn, type TurnFile } from "#lib/thread/edits";
 import { commitPaths, type ShipStand } from "#lib/thread/ship";
 import type { ThreadRow } from "#lib/thread/threads";
+import type { ThreadTurn } from "#lib/thread/turns";
 
 /** The most paths that are named of what was not compared. */
 const NAMED = 20;
@@ -26,65 +31,64 @@ const OUT = "Not In This Commit";
 /** A reason of git or of the server, as the end of a sentence. */
 const reason = (error: string): string => `${escapeForDisplay(error).replace(/\.$/, "")}.`;
 
-function countWords({ insertions, deletions }: Counted): string {
-  if (insertions === null || deletions === null) return "Not Counted";
-  const words = [
-    insertions > 0 ? `${NUMBER.format(insertions)} Added` : null,
-    deletions > 0 ? `${NUMBER.format(deletions)} Removed` : null,
-  ].filter((one) => one !== null);
-  return words.length === 0 ? "0 Lines" : words.join(", ");
-}
-
-/** The folder and the name of a path that is spelled for the page already. */
-function partsOf(shown: string): { readonly folder: string; readonly name: string } {
-  const cut = shown.lastIndexOf("/") + 1;
-  return { folder: shown.slice(0, cut), name: shown.slice(cut) };
-}
-
-/** A path that is spelled for the page already, its name in ink. Without room for all of it the folder is cut in its middle, and the name last. */
-function Path({ shown }: { readonly shown: string }): React.ReactElement {
-  const { folder, name } = partsOf(shown);
-  const last = folder.lastIndexOf("/", folder.length - 2) + 1;
+/** Which of the two the tab shows: what git says of the whole thread, or what the calls of one turn say. */
+function View({
+  isOne,
+  onOne,
+}: {
+  readonly isOne: boolean;
+  readonly onOne: (isOne: boolean) => void;
+}): React.ReactElement {
   return (
-    <span className="changed-path" dir="ltr">
-      <span>{folder.slice(0, last)}</span>
-      <span>{folder.slice(last)}</span>
-      <span>{name}</span>
-    </span>
+    // biome-ignore lint/a11y/useSemanticElements: a fieldset would be drawn as one, and has nothing to send
+    <div role="group" aria-label="What Is Shown" className="changed-view">
+      {[false, true].map((one) => (
+        <button
+          key={one ? "turn" : "thread"}
+          type="button"
+          className="changed-by"
+          aria-pressed={one === isOne}
+          onClick={() => onOne(one)}
+        >
+          {one ? "This Turn" : "Whole Thread"}
+        </button>
+      ))}
+    </div>
   );
 }
 
-/** What stands over the files: how many they are, and what git counted. */
+/** What stands over the files: what they are of, how many they are, and their lines. */
 function Sum({
-  list: { files, truncated, whyTruncated },
-  reading,
+  view,
+  files,
+  isPart = false,
+  reading = false,
 }: {
-  readonly list: WorkerChanges;
-  readonly reading: boolean;
+  /** The way to the other view; null where there is none. */
+  readonly view: React.ReactElement | null;
+  /** None where their number says nothing. */
+  readonly files: Parameters<typeof linesOf>[0];
+  /** There may be more of them, or more lines in them. */
+  readonly isPart?: boolean;
+  readonly reading?: boolean;
 }): React.ReactElement {
   const { known, ...sum } = linesOf(files);
-  const hasSum = files.length > 0 && !truncated;
+  const hasSum = files.length > 0;
+  const isWhole = known === files.length && !isPart;
   return (
-    <>
-      <div className="changed-head">
-        <h3>Whole Thread</h3>
-        <p>
-          {hasSum && (
-            <>
-              {`${NUMBER.format(files.length)} ${files.length === 1 ? "File" : "Files"}`}
-              {known === files.length ? " " : known === 0 ? ", " : ", At Least "}
-              {known === 0 ? "Not Counted" : <Counts {...sum} />}
-            </>
-          )}
-          {reading && (hasSum ? ", Reading Again" : "Reading Again")}
-        </p>
-      </div>
-      {truncated && (
-        <p className="said">
-          {`Not Every File Could Be Listed.${whyTruncated === null ? "" : ` ${reason(whyTruncated)}`}`}
-        </p>
-      )}
-    </>
+    <div className="changed-head">
+      {view ?? <h3>Whole Thread</h3>}
+      <p>
+        {hasSum && (
+          <>
+            {`${NUMBER.format(files.length)} ${files.length === 1 ? "File" : "Files"}`}
+            {known === 0 ? ", " : isWhole ? " " : ", At Least "}
+            {known === 0 ? "Not Counted" : <Counts {...sum} />}
+          </>
+        )}
+        {reading && (hasSum ? ", Reading Again" : "Reading Again")}
+      </p>
+    </div>
   );
 }
 
@@ -133,12 +137,17 @@ function FileRow({
   open,
   wide,
   isOut,
+  isSought,
+  onSought,
   onToggle,
   children,
 }: {
   readonly file: ChangedFile;
   /** It is listed, and what would be committed now does not hold it. */
   readonly isOut: boolean;
+  /** Somebody asked for it elsewhere; `onSought` once it is in sight. */
+  readonly isSought: boolean;
+  readonly onSought: () => void;
   /** Null while it is closed. */
   readonly open: OpenFile | null;
   readonly wide: boolean;
@@ -148,8 +157,15 @@ function FileRow({
 }): React.ReactElement {
   const { path, status, withheld, insertions, deletions } = file;
   const shown = escapePathForDisplay(path);
-  const { folder, name } = partsOf(shown);
   const word = WORDS[status];
+  const rowRef = useRef<HTMLLIElement>(null);
+  const bring = useEffectEvent(() => {
+    rowRef.current?.scrollIntoView({ block: "start" });
+    onSought();
+  });
+  useLayoutEffect(() => {
+    if (isSought) bring();
+  }, [isSought]);
   const inside = (
     <>
       <Path shown={shown} />
@@ -160,7 +176,7 @@ function FileRow({
   );
   if (withheld !== null) {
     return (
-      <li>
+      <li ref={rowRef}>
         <div className="changed" title={shown}>
           {inside}
         </div>
@@ -168,14 +184,11 @@ function FileRow({
       </li>
     );
   }
-  const label = [
-    folder === "" ? name : `${name} In ${folder.slice(0, -1)}`,
-    word,
-    isOut ? OUT : null,
-    countWords(file),
-  ].filter((one) => one !== null);
+  const label = [spokenPath(shown), word, isOut ? OUT : null, countWords(file)].filter(
+    (one) => one !== null,
+  );
   return (
-    <li>
+    <li ref={rowRef}>
       <button
         type="button"
         className="changed"
@@ -273,6 +286,127 @@ function NotCompared({
   );
 }
 
+/** What is to be said of the lines of one call beside them, or in their place. */
+function saidOf({ added, removed, lines }: CallEdit): string | null {
+  if (lines !== null) {
+    return added === null ? "Not Counted: It Was Changed In Every Place Where It Stood." : null;
+  }
+  if (added === null) return "Not Counted, Not Kept";
+  if (removed !== null) return "Counted, Not Kept";
+  const count = `${NUMBER.format(added)} ${added === 1 ? "Line" : "Lines"}`;
+  return `Written Whole, ${count}. What Stood There Before Is Not Recorded.`;
+}
+
+/** One file as the calls of a turn say it. */
+function TurnFileRow({
+  file: { path, added, removed, calls },
+  wasOpen,
+  wide,
+  onStep,
+}: {
+  readonly file: TurnFile;
+  readonly wasOpen: boolean;
+  readonly wide: boolean;
+  readonly onStep: (seq: number) => void;
+}): React.ReactElement {
+  const [open, setOpen] = useState(wasOpen);
+  const shown = escapePathForDisplay(path);
+  const counts = { insertions: added, deletions: removed };
+  return (
+    <li>
+      <button
+        type="button"
+        className="changed"
+        aria-expanded={open}
+        aria-label={`${spokenPath(shown)}, ${countWords(counts)}`}
+        title={shown}
+        onClick={({ currentTarget }) => {
+          flushSync(() => setOpen(!open));
+          if (open) currentTarget.scrollIntoView({ block: "nearest" });
+        }}
+      >
+        <Path shown={shown} />
+        <Counts {...counts} />
+      </button>
+      {open &&
+        calls.map((one) => {
+          const said = saidOf(one);
+          return (
+            <section key={one.seq} aria-label={`Edited At ${clock(one.at)}`}>
+              <p className="changed-edits">
+                <button type="button" onClick={() => onStep(one.seq)}>
+                  {`Edited At ${clock(one.at)}`}
+                </button>
+              </p>
+              {said !== null && <p className="changed-edits">{said}</p>}
+              {one.lines !== null && (
+                <div className="file-diff">
+                  <DiffLines hunks={hunksIn(one.lines)} wide={wide} cut={null} />
+                </div>
+              )}
+            </section>
+          );
+        })}
+    </li>
+  );
+}
+
+/** What one turn changed, by its calls. Git was not asked: it knows the thread, and no turn. */
+function OneTurn({
+  view,
+  turn,
+  recording,
+  selected,
+  wide,
+  onStep,
+}: {
+  readonly view: React.ReactElement;
+  readonly turn: ThreadTurn;
+  readonly recording: Recording | null;
+  readonly selected: number | null;
+  readonly wide: boolean;
+  readonly onStep: (seq: number) => void;
+}): React.ReactElement {
+  const root = recording?.lanes.get(turn.turn.worker)?.root ?? null;
+  const { edits } = editsIn(
+    turn.items.filter((item) => item.kind === "step"),
+    root,
+  );
+  const isPart = recording === null || partlyLoaded(recording, turn.turn);
+  // The one that the selected step wrote is what is asked for, and one alone is.
+  const first =
+    edits.find(({ calls }) => calls.some(({ seq }) => seq === selected)) ??
+    (edits.length === 1 ? edits[0] : undefined);
+  const files = edits.map(({ added, removed }) => ({ insertions: added, deletions: removed }));
+  return (
+    <>
+      <Sum {...{ view, files, isPart }} />
+      {edits.length === 0 ? (
+        <p className="hollow">
+          {isPart
+            ? "No File Edit Of This Turn Is In What Is Loaded Of The Log"
+            : "No File Edits Were Recorded In This Turn"}
+        </p>
+      ) : (
+        <>
+          <p className="changed-edits">
+            As The Calls Say It. Later Turns May Have Changed It Again.
+          </p>
+          <ul className="changed-list">
+            {edits.map((file) => (
+              <TurnFileRow
+                key={file.path}
+                {...{ file, wide, onStep }}
+                wasOpen={file.path === first?.path}
+              />
+            ))}
+          </ul>
+        </>
+      )}
+    </>
+  );
+}
+
 /** What the thread changed, by file, with the lines of those that are open, and under it the way out. */
 export function Changes({
   thread,
@@ -286,6 +420,10 @@ export function Changes({
   onDraft,
   toShip,
   onShip,
+  toFile,
+  onFile,
+  turn,
+  selected,
 }: {
   readonly thread: ThreadRow;
   readonly changes: ThreadChanges;
@@ -304,30 +442,60 @@ export function Changes({
   /** Somebody asked for its foot, and has not been brought there. */
   readonly toShip: boolean;
   readonly onShip: () => void;
+  /** The file that somebody asked for, by its path in git; `onFile` once it is in sight. */
+  readonly toFile: string | null;
+  readonly onFile: () => void;
+  /** The turn of the selected event, which can be shown alone; and that event. */
+  readonly turn: ThreadTurn | null;
+  readonly selected: number | null;
 }): React.ReactElement {
+  /** The thread of which one turn is wanted. */
+  const [oneOf, setOneOf] = useState<string | null>(null);
+  // Both are of the whole thread, and so is what another thread begins with.
+  if (oneOf !== null && (oneOf !== thread.id || toShip || toFile !== null)) setOneOf(null);
+  const one = oneOf === thread.id ? turn : null;
+  const view = turn !== null && (
+    <View isOne={one !== null} onOne={(isOne) => setOneOf(isOne ? thread.id : null)} />
+  );
   const { list, open, toggle, reading, error, offered, read } = changes;
-  if (!offered) return <p className="hollow">This Server Does Not Show Changes Yet</p>;
   const failure = error !== null && (
     <Failure {...{ error, thread, reading }} onRead={() => void read()} />
   );
-  // One element in both, so that a ship outlives the first reading.
-  const foot = thread.worktreePath !== null && (
-    <ShipFoot key={thread.id} {...{ thread, changes, stand, busy, onDraft, toShip, onShip }} />
+  // One element in all, so that a ship outlives the first reading. It sends what git says, so it is not
+  // under what only the calls say.
+  const foot = thread.worktreePath !== null && offered && (
+    <Activity key={thread.id} mode={one === null ? "visible" : "hidden"}>
+      <ShipFoot {...{ thread, changes, stand, busy, onDraft, toShip, onShip }} />
+    </Activity>
   );
-  if (list === null) {
+  if (one !== null && view) {
     return (
       <>
-        {failure || <p className="hollow">Reading The Changes</p>}
+        <OneTurn key={one.id} {...{ view, recording, selected, wide, onStep }} turn={one} />
         {foot}
       </>
     );
   }
-  const { files, notCompared, truncated } = list;
+  if (!offered || list === null) {
+    return (
+      <>
+        {view}
+        {offered ? (
+          failure || <p className="hollow">Reading The Changes</p>
+        ) : (
+          <p className="hollow">This Server Does Not Show Changes Yet</p>
+        )}
+        {foot}
+      </>
+    );
+  }
+  const { files, notCompared, truncated, whyTruncated } = list;
+  const root = recording?.lanes.get(thread.id)?.root ?? null;
   const writes = Map.groupBy(
     recording?.files.filter(({ worker }) => worker === thread.id) ?? [],
-    ({ path }) => path,
+    ({ path }) => gitPath(path, root),
   );
-  const editsOf = ({ path, previousPath }: ChangedFile): readonly FileWrite[] =>
+  const writesOf = ({ path, previousPath }: ChangedFile): readonly FileWrite[] =>
     [
       ...(writes.get(path) ?? []),
       ...((previousPath === null ? null : writes.get(previousPath)) ?? []),
@@ -339,7 +507,12 @@ export function Changes({
   return (
     <>
       {failure}
-      <Sum {...{ list, reading }} />
+      <Sum view={view || null} files={truncated ? [] : files} reading={reading} />
+      {truncated && (
+        <p className="said">
+          {`Not Every File Could Be Listed.${whyTruncated === null ? "" : ` ${reason(whyTruncated)}`}`}
+        </p>
+      )}
       {files.length === 0 && (
         <p className="hollow">
           {truncated || notCompared.length > 0
@@ -354,11 +527,13 @@ export function Changes({
               key={file.path}
               {...{ file, wide }}
               isOut={staged !== null && !staged.has(file.path)}
+              isSought={file.path === toFile}
+              onSought={onFile}
               open={open.get(file.path) ?? null}
               onToggle={toggle}
             >
               {recording !== null && open.has(file.path) && (
-                <Edits writes={editsOf(file)} {...{ recording, isPart, onStep }} />
+                <Edits writes={writesOf(file)} {...{ recording, isPart, onStep }} />
               )}
             </FileRow>
           ))}

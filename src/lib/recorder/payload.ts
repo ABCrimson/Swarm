@@ -87,6 +87,10 @@ interface Payload {
   readonly pushedRef?: unknown;
   readonly file_path?: unknown;
   readonly notebook_path?: unknown;
+  readonly old_string?: unknown;
+  readonly new_string?: unknown;
+  readonly replace_all?: unknown;
+  readonly edits?: unknown;
   readonly command?: unknown;
   readonly pattern?: unknown;
   readonly query?: unknown;
@@ -354,6 +358,13 @@ export function relativePath(path: string, root: string | null = null): string {
     return path.slice(root.length + 1);
   }
   return path.replace(WORKTREE, "");
+}
+
+/** `path` from `root` as git spells it: with slashes also on Windows, and one outside of it whole. */
+export function gitPath(path: string, root: string | null): string {
+  const short = relativePath(path, root);
+  const windows = WINDOWS_PATH.test(path) || WINDOWS_PATH.test(root ?? "");
+  return windows && !WINDOWS_PATH.test(short) ? short.replaceAll("\\", "/") : short;
 }
 
 const WRITERS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit", "fileChange"]);

@@ -8,7 +8,9 @@ import type { FileWrite, Recording } from "#lib/recorder/recording";
 import { foldLog } from "#lib/recorder/recording";
 import type { ChangedFile, WorkerChanges } from "#lib/thread/changes";
 import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
+import { turnsOf } from "#lib/thread/turns";
 import { at as readUnder } from "#test/ship-fixture";
+import { THREADS, threadRecording } from "#test/threads-fixture";
 
 const thread: ThreadRow = {
   id: "a",
@@ -84,6 +86,10 @@ const QUIET = {
   onDraft: () => {},
   toShip: false,
   onShip: () => {},
+  toFile: null,
+  onFile: () => {},
+  turn: null,
+  selected: null,
 } as const;
 const onStep = vi.fn();
 const NOTHING: ThreadChanges = {
@@ -278,6 +284,96 @@ describe("what each state says", () => {
     draw({ offered: false });
     expect(shown()).toBe("This Server Does Not Show Changes Yet");
   });
+});
+
+describe("one turn", () => {
+  const recording = threadRecording();
+  const turn = turnsOf(recording, THREADS.harmonics.id, null).find(({ files }) => files.length > 0);
+  if (turn === undefined) throw new Error("No turn wrote");
+  const of = { recording, turn, onStep };
+
+  it("one turn shows what its calls say, and says that git was not asked", async () => {
+    const user = userEvent.setup();
+    draw({ list: listOf([file("other.py")]) }, of);
+    expect(screen.getByRole("button", { name: "Whole Thread", pressed: true })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "This Turn" }));
+    expect(screen.getByText("3 Files", { exact: false })).toHaveTextContent("3 Files +24 \u22128");
+    expect(
+      screen.getByText("As The Calls Say It. Later Turns May Have Changed It Again."),
+    ).toBeVisible();
+    expect(shown()).not.toContain("other.py");
+    await user.click(
+      screen.getByRole("button", { name: "fit.py In harmonics, 15 Added, 6 Removed" }),
+    );
+    const edits = screen.getAllByRole("button", { name: /^Edited At/ });
+    expect(edits).toHaveLength(2);
+    expect(document.querySelectorAll(".diff-line").length).toBeGreaterThan(20);
+    if (edits[0]) await user.click(edits[0]);
+    expect(onStep).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole("button", { name: "Whole Thread" }));
+    expect(shown()).toContain("other.py");
+  });
+
+  it("begins with the file of the selected step, needs no list, and keeps the ship under the thread", async () => {
+    const user = userEvent.setup();
+    const seq = turn.items.find((item) => item.kind === "step" && item.step === "edit")?.seq;
+    const { unmount } = draw({ error: "Gone" }, of);
+    await user.click(screen.getByRole("button", { name: "This Turn" }));
+    expect(screen.getAllByRole("button", { expanded: false })).toHaveLength(3);
+    unmount();
+    draw(readUnder("s1", {}, listOf([file("fit.py")])), { ...of, selected: seq ?? null });
+    const ship = screen.getByRole("region", { name: "Ship", hidden: true });
+    expect(ship).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "This Turn" }));
+    expect(screen.getAllByRole("button", { expanded: true })).toHaveLength(1);
+    expect(ship).not.toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Whole Thread" }));
+    expect(screen.getByRole("region", { name: "Ship" })).toBe(ship);
+  });
+
+  it("goes back to the whole thread for a file or a ship that is asked for, and for another thread", async () => {
+    const user = userEvent.setup();
+    const props = { ...QUIET, ...of, isPart: false, wide: false };
+    const changes = { ...NOTHING, list: listOf([file("other.py")]) };
+    const { rerender } = render(<Changes {...{ thread, changes }} {...props} />);
+    await user.click(screen.getByRole("button", { name: "This Turn" }));
+    const onFile = vi.fn();
+    rerender(<Changes {...{ thread, changes }} {...props} toFile="other.py" onFile={onFile} />);
+    expect(shown()).toContain("other.py");
+    expect(onFile).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole("button", { name: "This Turn" }));
+    rerender(<Changes thread={{ ...thread, id: "b" }} changes={changes} {...props} />);
+    expect(screen.getByRole("button", { name: "Whole Thread", pressed: true })).toBeVisible();
+  });
+
+  it("says that nothing was recorded only of a turn that is all here", async () => {
+    const user = userEvent.setup();
+    const { rerender } = draw({}, { ...of, turn: { ...turn, items: [] } });
+    await user.click(screen.getByRole("button", { name: "This Turn" }));
+    expect(screen.getByText("No File Edits Were Recorded In This Turn")).toBeVisible();
+    rerender(
+      <Changes
+        {...{ thread, ...QUIET, ...of, isPart: false, wide: false, recording: null }}
+        changes={NOTHING}
+        turn={{ ...turn, items: [] }}
+      />,
+    );
+    expect(
+      screen.getByText("No File Edit Of This Turn Is In What Is Loaded Of The Log"),
+    ).toBeVisible();
+  });
+});
+
+it("ties the edits of a thread on Windows to the paths of git", async () => {
+  const root = "C:\\r\\w";
+  const recording = recordingOf({ ...write(4, "harmonics\\fit.py"), worker: "a" });
+  const lane = { ...[...threadRecording().lanes.values()][0], root };
+  const lanes = new Map([["a", lane as never]]);
+  draw(
+    { list: listOf([file("harmonics/fit.py")]), open: opened("harmonics/fit.py") },
+    { recording: { ...recording, lanes } },
+  );
+  expect(screen.getByRole("button", { name: /^Edited Once/ })).toBeVisible();
 });
 
 /** The list with files that open and close. */
