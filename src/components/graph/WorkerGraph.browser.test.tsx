@@ -853,16 +853,52 @@ describe("WorkerGraph beside the threads", () => {
       await isGivenUp();
     });
 
-    it("leaves the focus with its thread when the note it became is deleted", async () => {
-      b()?.focus();
-      await userEvent.keyboard("{Enter}");
-      await expect.poll(lines).toBe(2);
-      const note = document.querySelector<SVGGElement>('.react-flow__edge[data-id^="manual-"]');
-      note?.focus();
-      await userEvent.keyboard("{Enter}");
-      await userEvent.click(page.getByRole("button", { name: "Delete Selected Edge" }));
-      await expect.poll(lines).toBe(1);
-      expect(document.activeElement).toBe(await nodeA());
+    describe("and became a note", () => {
+      const note = () =>
+        document.querySelector<SVGGElement>('.react-flow__edge[data-id^="manual-"]');
+      beforeEach(async () => {
+        b()?.focus();
+        await userEvent.keyboard("{Enter}");
+        await expect.poll(lines).toBe(2);
+      });
+
+      it.each([
+        [
+          "the button of the bar",
+          () => userEvent.click(page.getByRole("button", { name: "Delete Selected Edge" })),
+        ],
+        ["Backspace", () => userEvent.keyboard("{Backspace}")],
+        ["Delete", () => userEvent.keyboard("{Delete}")],
+      ])("leaves the focus with its thread when %s deletes it", async (_what, erase) => {
+        note()?.focus();
+        await userEvent.keyboard("{Enter}");
+        await expect.poll(() => note()?.classList.contains("selected")).toBe(true);
+        await erase();
+        await expect.poll(lines).toBe(1);
+        expect(document.activeElement).toBe(await nodeA());
+      });
+
+      it("leaves it there where a press chose the note", async () => {
+        const path = note()?.querySelector<SVGPathElement>(".provenance-edge__path");
+        const matrix = path?.getScreenCTM();
+        if (!(path && matrix)) throw new Error("No Line");
+        const { x, y } = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(matrix);
+        const { left, top } = document.body.getBoundingClientRect();
+        await userEvent.click(document.body, { position: { x: x - left, y: y - top } });
+        await expect.poll(() => note()?.classList.contains("selected")).toBe(true);
+        await userEvent.keyboard("{Backspace}");
+        await expect.poll(lines).toBe(1);
+        expect(document.activeElement).toBe(await nodeA());
+      });
+
+      it("takes it from nothing that stays", async () => {
+        note()?.focus();
+        await userEvent.keyboard("{Enter}");
+        b()?.focus();
+        await userEvent.keyboard("{Backspace}");
+        await expect.poll(lines).toBe(1);
+        expect(document.activeElement).toBe(b());
+      });
     });
   });
 

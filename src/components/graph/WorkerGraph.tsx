@@ -12,6 +12,7 @@ import type {
   NodeMouseHandler,
   NodeTypes,
   OnEdgesChange,
+  OnEdgesDelete,
   OnNodesChange,
   Viewport,
   XYPosition,
@@ -679,6 +680,13 @@ function WorkerGraphInner({ onSpawnRequest, threads }: WorkerGraphProps): React.
     setSelectedEdgeIds((previous) => previous.difference(doomed));
   };
 
+  /** What a key deletes goes with the focus on it: the thread at which it began has it then. */
+  const onEdgesDelete: OnEdgesDelete<ProvenanceFlowEdge> = (gone) => {
+    const on = document.activeElement?.closest(".react-flow__edge")?.getAttribute("data-id");
+    const from = gone.find(({ id }) => id === on)?.source;
+    if (from !== undefined) focusNode(from);
+  };
+
   const openDetail = (workerId: string): void => {
     if (threads !== undefined) {
       threads.onOpen(workerId);
@@ -976,6 +984,7 @@ function WorkerGraphInner({ onSpawnRequest, threads }: WorkerGraphProps): React.
           {...(threads === undefined && { forceColorMode: "dark" })}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
+          onEdgesDelete={onEdgesDelete}
           onConnect={onConnect}
           onNodeClick={handleNodeClick}
           onNodeContextMenu={handleNodeContextMenu}
