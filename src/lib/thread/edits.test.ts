@@ -79,6 +79,19 @@ describe("editsIn", () => {
     expect(last).toMatchObject({ path: "src/a.py", seq: 2, at: 2 });
   });
 
+  it("is the same as long as no more is written", () => {
+    const calls = [edit("/w/a.py", 1), edit("/w/b.py", 2), edit("/w/c.py", 3, { end: null })];
+    const read = edit("/w/a.py", 4, { name: "Read", input: { file_path: "/w/a.py" } });
+    const was = editsIn(calls, "/w");
+    expect(editsIn([...calls, read], "/w")).toBe(was);
+    expect(editsIn(calls, "/")).not.toBe(was);
+    // One before the last came back later, and the one that ran on came back.
+    const late = [edit("/w/a.py", 1, { end: null }), calls[1] ?? read];
+    expect(editsIn(late, "/w").edits.map(({ path }) => path)).toEqual(["b.py"]);
+    expect(editsIn([calls[0] ?? read, ...late.slice(1)], "/w").edits).toHaveLength(2);
+    expect(editsIn([...calls, edit("/w/a.py", 5)], "/w").edits[0]?.added).toBe(2);
+  });
+
   it("has no last edit where the lines of the last one are not in the log", () => {
     const whole = { name: "Write", input: { file_path: "/w/b.py", content: "x\n" } };
     expect(editsIn([edit("/w/a.py", 1), edit("", 2, whole)], "/w").last).toBeNull();

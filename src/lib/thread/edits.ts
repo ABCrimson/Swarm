@@ -126,21 +126,61 @@ export interface TurnFile extends Pick<FileEdit, "path" | "added" | "removed"> {
   readonly calls: readonly CallEdit[];
 }
 
+interface Edits {
+  readonly edits: readonly TurnFile[];
+  readonly last: CallEdit | null;
+}
+
+/** What was found up to a call that wrote, by its input. */
+const found = new WeakMap<
+  object,
+  { readonly seqs: string; readonly root: string | null; readonly all: Edits }
+>();
+
 /**
  * The files that `steps` changed, in the order in which they were first
  * written, and the last edit of all, where the log holds its lines. A call that
- * failed, or that has no result, is no edit.
+ * failed, or that has no result, is no edit. It is the same object as long as no
+ * more is written: a turn that works is made anew for every event, and what
+ * stands beside it is not drawn again for one that changed no file.
  */
-export function editsIn(
-  steps: Iterable<EditCall>,
+export function editsIn(steps: Iterable<EditCall>, root: string | null): Edits {
+  const wrote: {
+    readonly edits: readonly FileEdit[];
+    readonly seq: number;
+    readonly at: number;
+  }[] = [];
+  let input: unknown;
+  for (const { ran, call } of steps) {
+    if (ran !== true || call.end === null || call.failed) continue;
+    const edits = knownEdits(call.name, call.input);
+    if (edits.length === 0) continue;
+    wrote.push({ edits, seq: call.seq, at: call.end });
+    ({ input } = call);
+  }
+  if (typeof input !== "object" || input === null) return NOTHING;
+  const seqs = wrote.map(({ seq }) => seq).join();
+  const was = found.get(input);
+  if (was?.seqs === seqs && was.root === root) return was.all;
+  const all = byFile(wrote, root);
+  found.set(input, { seqs, root, all });
+  return all;
+}
+
+const NOTHING: Edits = { edits: [], last: null };
+
+function byFile(
+  wrote: readonly {
+    readonly edits: readonly FileEdit[];
+    readonly seq: number;
+    readonly at: number;
+  }[],
   root: string | null,
-): { readonly edits: readonly TurnFile[]; readonly last: CallEdit | null } {
+): Edits {
   const files = new Map<string, CallEdit[]>();
   let last: CallEdit | null = null;
-  for (const { ran, call } of steps) {
-    const { name, input, seq, end: at, failed } = call;
-    if (ran !== true || at === null || failed) continue;
-    for (const edit of knownEdits(name, input)) {
+  for (const { edits, seq, at } of wrote) {
+    for (const edit of edits) {
       const path = gitPath(edit.path, root);
       last = { ...edit, path, seq, at };
       const calls = files.get(path);
