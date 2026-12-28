@@ -97,14 +97,20 @@ test.describe("A question in the rail", () => {
   });
 });
 
+/** Writes to `TIDES` once the last of `attached` is drawn: until the chat has heard of the turn, a message goes out at once. */
+const queueUp = async ({ tile }: Shell) => {
+  await expect(tile.getByText("On it.")).toBeVisible();
+  const box = tile.getByRole("textbox", { name: "Message" });
+  await box.fill("Then the port of Lorient");
+  await box.press("Enter");
+};
+
 test.describe("The queue", () => {
   test("goes out when the turn has ended well, once, and to its own thread", async ({ page }) => {
     const shell = await openShell(page);
     await shell.open(TIDES);
     await emitEvents(page, attached(shell));
-    const box = shell.tile.getByRole("textbox", { name: "Message" });
-    await box.fill("Then the port of Lorient");
-    await box.press("Enter");
+    await queueUp(shell);
     await expect(shell.tile.getByRole("region", { name: "Queued Messages" })).toContainText(
       "Then the port of Lorient",
     );
@@ -125,9 +131,7 @@ test.describe("The queue", () => {
     const shell = await openShell(page);
     await shell.open(TIDES);
     await emitEvents(page, attached(shell));
-    const box = shell.tile.getByRole("textbox", { name: "Message" });
-    await box.fill("Then the port of Lorient");
-    await box.press("Enter");
+    await queueUp(shell);
     await emitEvents(page, [settled(shell, "error")]);
     await expect(shell.tile.getByRole("region", { name: "Queued Messages" })).toContainText(
       "Held. The Turn Before It Did Not Finish",
@@ -139,12 +143,8 @@ test.describe("The queue", () => {
     const shell = await openShell(page);
     await shell.open(TIDES);
     await emitEvents(page, attached(shell));
-    const box = shell.tile.getByRole("textbox", { name: "Message" });
     const queue = shell.tile.getByRole("region", { name: "Queued Messages" });
-    await box.fill("Then the port of Lorient");
-    await box.press("Enter");
-    // It is said to wait before the window goes, as a person sees it.
-    await expect(queue).toContainText("Then the port of Lorient");
+    await queueUp(shell);
     await page.reload();
     await shell.app.waitUntilReady();
     await shell.open(TIDES);
