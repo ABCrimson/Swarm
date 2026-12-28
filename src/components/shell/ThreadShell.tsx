@@ -103,7 +103,11 @@ export function ThreadShell(): React.ReactElement {
     const tell = (): void => sayWhatGaveWay(rows);
     tell();
     document.addEventListener("visibilitychange", tell);
-    return () => document.removeEventListener("visibilitychange", tell);
+    const stopHearing = useNotices.subscribe(tell);
+    return () => {
+      document.removeEventListener("visibilitychange", tell);
+      stopHearing();
+    };
   }, [gaveWay, rows, status]);
 
   const goOn = (row: ThreadRow, left: LeftOver): void => {

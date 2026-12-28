@@ -114,7 +114,11 @@ export function rename(row: ThreadRow, typed: string): void {
   put(row, { title }, "Renamed");
 }
 
-/** Says once of which threads somebody did more in another browser, so that what was done here was not kept. A window that nobody sees waits with it. */
+/**
+ * Says once of which threads somebody did more in another browser, so that what was done here was not kept.
+ * A window that nobody sees waits with it, and so does one whose notice can still be undone: what that one
+ * did was kept.
+ */
 export function sayWhatGaveWay(rows: Rows): void {
   const { gaveWay } = useThreadFacts.getState();
   const told = [...gaveWay].flatMap(([id, what]) => {
@@ -123,6 +127,7 @@ export function sayWhatGaveWay(rows: Rows): void {
   });
   const [first] = told;
   if (first === undefined || document.visibilityState !== "visible") return;
+  if (useNotices.getState().notice?.undo != null) return;
   const ids = new Set(told.map(({ id }) => id));
   useThreadFacts.setState({ gaveWay: new Map([...gaveWay].filter(([id]) => !ids.has(id))) });
   const names = told.map(({ name }) => name);

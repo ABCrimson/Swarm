@@ -482,6 +482,14 @@ describe("ThreadShell and what is put away", () => {
     state.mockRestore();
     fireEvent(document, new Event("visibilitychange"));
     expect(line()).toMatch(/Tide Tables Was Settled Elsewhere Meanwhile/);
+    // What was kept meanwhile has its undo first.
+    act(() => {
+      the.useNotices.getState().say("Pinned: Hebrew", () => {});
+      the.useThreadFacts.setState({ gaveWay: new Map([[tides.id, "Pinned"]]) });
+    });
+    expect(line()).toMatch(/^Pinned: Hebrew/);
+    act(() => the.useNotices.getState().dismiss());
+    expect(line()).toMatch(/Tide Tables Was Pinned Elsewhere Meanwhile/);
   });
 
   it("copies the folder and says so, and says it in the dialog when the clipboard refuses", async () => {

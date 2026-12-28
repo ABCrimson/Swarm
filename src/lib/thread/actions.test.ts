@@ -115,6 +115,18 @@ describe("sayWhatGaveWay", () => {
     expect(said()).toBe(`Tides, Buoys And 2 More ${words}`);
   });
 
+  it("leaves the notice of something that was kept, and its undo", () => {
+    pin(row());
+    useThreadFacts.setState({ gaveWay: new Map([[CHILD, "Settled"]]) });
+    const rows = all(other(CHILD, "Buoys"));
+    sayWhatGaveWay(rows);
+    expect(said()).toBe("Pinned: Tides");
+    expect(undoLast()).toBe(true);
+    expect(waiting().size).toBe(1);
+    sayWhatGaveWay(rows);
+    expect(said()).toMatch(/^Buoys Was Settled Elsewhere/);
+  });
+
   it("waits while nobody sees the window", () => {
     useThreadFacts.setState({ gaveWay: new Map([[thread, "Renamed"]]) });
     const state = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
