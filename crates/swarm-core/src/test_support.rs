@@ -103,6 +103,27 @@ pub(crate) fn temp_dir(label: &str) -> (PathBuf, DropGuard<PathBuf, impl FnOnce(
     (dir, guard)
 }
 
+/// `path` with the short name (`RUNNER~1`) of each part that has one.
+#[cfg(windows)]
+#[expect(
+    unsafe_code,
+    reason = "calls the Win32 GetShortPathNameW, which has no safe std wrapper"
+)]
+pub(crate) fn short_name(path: &std::path::Path) -> Option<PathBuf> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+
+    unsafe extern "system" {
+        fn GetShortPathNameW(long: *const u16, short: *mut u16, len: u32) -> u32;
+    }
+
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut buf = vec![0u16; 1024];
+    // SAFETY: `wide` is NUL-terminated and `buf` is writable for its length.
+    let n = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
+    let short = buf.get(..n as usize).filter(|short| !short.is_empty())?;
+    Some(std::ffi::OsString::from_wide(short).into())
+}
+
 /// A not-yet-created SQLite database path in the temp directory,
 /// removed on drop together with its `-wal` and `-shm` siblings.
 pub(crate) fn temp_db() -> (PathBuf, DropGuard<PathBuf, impl FnOnce(PathBuf)>) {
