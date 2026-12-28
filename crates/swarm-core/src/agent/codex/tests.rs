@@ -15,7 +15,7 @@ use std::time::Instant;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::home::{CODEX_HOME_ENV, HOMES_DIR, PrivateHomes};
+use super::home::{CODEX_HOME_ENV, HOMES_DIR, PrivateHomes, REMOVE_LIMIT};
 use super::process::{WriteJob, find_program, first_line, resolve_program, resolve_with_pathext};
 use super::protocol::{
     ApprovalsReviewer, AskForApproval, INVALID_PARAMS, Incoming, METHOD_NOT_FOUND,
@@ -1739,6 +1739,60 @@ fn a_home_that_is_held_is_removed_once_it_is_free() {
     });
 }
 
+/// A home with a login in it, and the start of a clone of Codex's plugin catalog.
+fn home_with_a_login(homes: &PrivateHomes, worker: Uuid) -> PathBuf {
+    let home = homes.prepare(worker).expect("prepare");
+    for login in ["auth.json", "auth.json.swarm-staging"] {
+        // A placeholder, never a credential.
+        std::fs::write(home.join(login), r#"{"placeholder":1}"#).expect("write a login");
+    }
+    std::fs::create_dir_all(home.join(".tmp").join("clone")).expect("create the clone");
+    home
+}
+
+/// What holds a home keeps its own files there, not the login beside them.
+#[cfg(windows)]
+#[test]
+fn a_home_that_is_held_keeps_no_login() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let scratch = Scratch::new();
+    let homes = PrivateHomes::new(&scratch.data_dir(), None);
+    let worker = Uuid::new_v4();
+    let home = home_with_a_login(&homes, worker);
+    // The first that a removal of the whole home comes to, and stops at.
+    let held = std::fs::File::options()
+        .write(true)
+        .create_new(true)
+        .share_mode(0)
+        .open(home.join(".held"))
+        .expect("hold a file of the home");
+
+    homes
+        .remove_within(worker, Duration::ZERO)
+        .expect_err("a file is held");
+    assert_eq!(entries(&home), [".held", ".tmp"]);
+    drop(held);
+    homes.remove(worker).expect("it is free");
+    assert!(!home.exists());
+}
+
+/// A home whose Codex is not known to have ended is kept, but not the login.
+#[tokio::test(start_paused = true)]
+async fn a_home_whose_codex_does_not_end_keeps_no_login() {
+    let h = Harness::new("handshake.script");
+    let homes = h.adapter.homes.clone().expect("the harness has homes");
+    let home = home_with_a_login(&homes, h.worker_id);
+    let _running = homes.children.lease(h.worker_id);
+
+    let kept = h
+        .adapter
+        .remove_worker_home(h.worker_id, REMOVE_LIMIT)
+        .await;
+    assert_matches!(kept, Err(AppError::Ai(_)));
+    assert_eq!(entries(&home), [".tmp"]);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_adapter_removes_an_ended_workers_home() {
     let h = Harness::new("handshake.script");
@@ -1752,13 +1806,13 @@ async fn the_adapter_removes_an_ended_workers_home() {
     assert!(home.is_dir(), "the spawn created the home");
 
     h.adapter
-        .remove_worker_home(h.worker_id)
+        .remove_worker_home(h.worker_id, REMOVE_LIMIT)
         .await
         .expect("remove the home");
     assert!(!home.exists());
 
     CodexAdapter::new(h.sink.clone())
-        .remove_worker_home(h.worker_id)
+        .remove_worker_home(h.worker_id, REMOVE_LIMIT)
         .await
         .expect("an adapter without a data directory has no home to remove");
 }
@@ -1782,7 +1836,10 @@ async fn what_codex_leaves_running_ends_with_a_kill_and_frees_the_home() {
         // Before the home goes, whose loss would end it too.
         crate::test_support::assert_gone(clone, "the clone").await;
 
-        let removed = h.adapter.remove_worker_home(h.worker_id).await;
+        let removed = h
+            .adapter
+            .remove_worker_home(h.worker_id, REMOVE_LIMIT)
+            .await;
         assert!(removed.is_ok(), "{removed:?}");
         assert!(!home.exists());
     }

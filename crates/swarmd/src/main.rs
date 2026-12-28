@@ -83,7 +83,7 @@ const LOG_ROTATE_BYTES: u64 = 8 * 1024 * 1024;
 
 /// How long shutdown waits for workers to stop. A kill abandons an agent
 /// attach's handshake at once and waits only for session teardowns and
-/// reaps. Its worst case, all kills running at once (ADR-0040), is about 30 s:
+/// reaps. Its worst case, all kills running at once (ADR-0040), is about 26 s:
 /// up to two idle-session stdin-EOF graces of at most 3 s each
 /// (`SHUTDOWN_GRACE` in `claude_code.rs`; `graceful_exit` in `codex.rs` is
 /// 1 s), one for an attach
@@ -92,8 +92,8 @@ const LOG_ROTATE_BYTES: u64 = 8 * 1024 * 1024;
 /// (`take_session` then `shutdown`), each plus the process-tree kill; then
 /// up to 10 s for an abandoned attach's CLI to be reaped (`CHILD_REAP_WAIT`
 /// in `commands/worker.rs`) and, for a Codex worker, up to 10 s more for
-/// its private home's children (`HOME_RELEASE_WAIT` in `codex.rs`) and 5 s
-/// for deleting the home (`REMOVE_LIMIT` in `codex/home.rs`). The
+/// its private home's children (`HOME_RELEASE_WAIT` in `codex.rs`) and 200 ms
+/// for deleting the home (`STOP_REMOVE_LIMIT` in `codex/home.rs`). The
 /// budget leaves a margin over that, and
 /// `swarmd.service` and the launchd plist size their stop timeouts from it
 /// and the event drain's `DRAIN_CEILING`.
@@ -885,8 +885,8 @@ mod tests {
     /// `shutdown`), up to 10 s for an abandoned attach's CLI to be reaped
     /// (`CHILD_REAP_WAIT` in `commands/worker.rs`, not public) and, for a
     /// Codex worker, up to 10 s for its home's children to be reaped
-    /// (`HOME_RELEASE_WAIT` in `codex.rs`) and 5 s to delete the home
-    /// (`REMOVE_LIMIT` in `codex/home.rs`). A budget at or under that sum
+    /// (`HOME_RELEASE_WAIT` in `codex.rs`) and 200 ms to delete the home
+    /// (`STOP_REMOVE_LIMIT` in `codex/home.rs`). A budget at or under that sum
     /// would abandon a kill mid-teardown and leave the worker's worktree
     /// unreconciled.
     #[test]
@@ -894,7 +894,7 @@ mod tests {
         const SESSION_TEARDOWN_GRACE: Duration = Duration::from_secs(3);
         const CHILD_REAP_WAIT: Duration = Duration::from_secs(10);
         const CODEX_HOME_RELEASE_WAIT: Duration = Duration::from_secs(10);
-        const CODEX_HOME_REMOVE_LIMIT: Duration = Duration::from_secs(5);
+        const CODEX_HOME_REMOVE_LIMIT: Duration = Duration::from_millis(200);
         assert!(
             STOP_WORKERS_TIMEOUT
                 > SESSION_TEARDOWN_GRACE

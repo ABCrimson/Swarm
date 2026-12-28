@@ -33,7 +33,8 @@
 //! 2026-12-26); a kill ends that too
 //! ([`crate::worker::proc::stop_tree_and_leftovers`]). A home that could not be
 //! deleted, or whose worker ended with SWARM itself, goes at the next start
-//! ([`super::CodexAdapter::sweep_homes`]).
+//! ([`super::CodexAdapter::sweep_homes`]). A removal takes what SWARM wrote, the
+//! login among it, before the rest, so a home that is still held keeps no login.
 
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -47,9 +48,15 @@ use crate::agent::child_leases::ChildLeases;
 /// The variable Codex reads its home directory from.
 pub(super) const CODEX_HOME_ENV: &str = "CODEX_HOME";
 
-/// How long [`PrivateHomes::remove`] keeps trying. `kill_worker` answers only
-/// after it.
-const REMOVE_LIMIT: Duration = Duration::from_secs(5);
+/// How long the removal of a home keeps trying after a person's kill, which
+/// answers only after it, and in the sweep at a start.
+pub(crate) const REMOVE_LIMIT: Duration = Duration::from_secs(5);
+/// The same when the daemon stops: long enough for a virus scanner to let go of
+/// a file, and little of the 5 s or so that Windows gives a process whose
+/// console closes. What still holds the home then, as the clone of Codex's
+/// plugin catalog on Windows does, holds it for longer than a stop may wait, and
+/// the next start deletes it.
+pub(crate) const STOP_REMOVE_LIMIT: Duration = Duration::from_millis(200);
 /// The pause between two tries of a removal.
 const REMOVE_PAUSE: Duration = Duration::from_millis(100);
 
@@ -164,15 +171,20 @@ impl PrivateHomes {
     /// Whatever still holds or writes a file there (a process Codex started
     /// that got away, a virus scanner) usually ends within moments, so a
     /// removal that fails is tried again for up to [`REMOVE_LIMIT`].
-    pub(crate) fn remove(&self, worker_id: Uuid) -> io::Result<()> {
+    pub(super) fn remove(&self, worker_id: Uuid) -> io::Result<()> {
         self.remove_within(worker_id, REMOVE_LIMIT)
     }
 
-    /// [`Self::remove`], which gives up after `limit` with the last error.
+    /// [`Self::remove`], which gives up after `limit` with the last error. The
+    /// first try comes whatever the limit. What is left then has no login in it
+    /// ([`Self::remove_login`]), unless that very file is held.
     pub(super) fn remove_within(&self, worker_id: Uuid, limit: Duration) -> io::Result<()> {
         let home = self.home(worker_id);
         let deadline = Instant::now() + limit;
         loop {
+            // The removal of the whole stops at the first thing that is held,
+            // and reports a file that this could not delete.
+            let _ = self.remove_login(worker_id);
             match fs::remove_dir_all(&home) {
                 Ok(()) => return Ok(()),
                 // Something else may have deleted a file inside just before.
@@ -183,6 +195,21 @@ impl PrivateHomes {
                 Err(_) => std::thread::sleep(REMOVE_PAUSE),
             }
         }
+    }
+
+    /// Deletes what [`Self::prepare`] wrote into `worker_id`'s home, the copies
+    /// of the operator's login and the configuration, and leaves the rest. Tries
+    /// every file, and fails with the last error. Blocking file I/O.
+    pub(super) fn remove_login(&self, worker_id: Uuid) -> io::Result<()> {
+        let home = self.home(worker_id);
+        let mut removed = Ok(());
+        for file in [AUTH_FILE, AUTH_STAGING_FILE, CONFIG_FILE] {
+            match fs::remove_file(home.join(file)) {
+                Err(error) if error.kind() != ErrorKind::NotFound => removed = Err(error),
+                _ => {}
+            }
+        }
+        removed
     }
 
     /// The workers that have a home here. An entry that is not named like a

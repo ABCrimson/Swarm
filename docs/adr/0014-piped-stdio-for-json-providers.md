@@ -47,7 +47,10 @@ ends only when Swarm ends it.
   exception: there its process group is ended in both cases, since a detached program is not in it.
 - On Windows a shutdown therefore also leaves the `git clone` of Codex's plugin catalog, which ends by itself.
   Nothing tells it from an editor: both can hold Codex's stdout, because what a CLI written in Rust starts
-  through Git Bash inherits that handle.
+  through Git Bash inherits that handle. The clone writes in the private Codex home, which can then not be
+  deleted. A stop of the daemon therefore tries that for 200 ms and not for the 5 s of a kill, because Windows
+  ends a process about 5 s after its console closes. It deletes the home's `auth.json` and `config.toml` first,
+  so what stays holds no login, and the next start deletes the rest.
 - The old Rust Anthropic client, SSE parser and queue (the `ai/` module) were deleted in the same
   change that introduced this ([ADR-0019](0019-webview-chat-beside-adapters.md)); the framer is the
   descendant of the SSE loop's line splitter.

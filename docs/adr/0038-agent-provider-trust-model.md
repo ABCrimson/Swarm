@@ -169,8 +169,10 @@ there, so `thread/resume` finds a worker's threads; `kill_worker` deletes the ho
 gone (`CodexAdapter::remove_worker_home`), the `auth.json` copy included. In its first ten seconds or so
 Codex clones its plugin catalog into the home with `git`, and exits at stdin EOF without ending that
 (0.181.0-alpha.18, 2026-12-26), so a kill ends every process Codex leaves running; a removal that something
-still blocks is tried for 5 s more. What is left after that, and the homes of workers that ended with SWARM
-itself, the next start deletes: no worker outlives its run, so every home it finds has no owner.
+still blocks is tried for 5 s more. A stop of the daemon leaves such processes running and tries for 200 ms
+only. Either deletes `auth.json` and `config.toml` before the rest, so a home that something holds keeps no
+login. What is left after that, and the homes of workers that ended with SWARM itself, the next start
+deletes: no worker outlives its run, so every home it finds has no owner.
 An adapter built without a data directory refuses to spawn rather than fall back to the operator's
 home. The fs commands deny every path under `<data dir>/codex-home/`
 ([ADR-0035](0035-ai-tool-approval-and-fs-scope.md)).

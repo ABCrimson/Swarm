@@ -6,6 +6,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::agent::codex::home::{REMOVE_LIMIT, STOP_REMOVE_LIMIT};
 use crate::events::{InputSource, Provenance};
 use crate::worker::handle::WorkerConfig;
 use crate::worker::lifecycle;
@@ -144,7 +145,8 @@ pub async fn resume_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
 ///    `CodexAdapter::remove_worker_home`), after every Codex child started
 ///    in it, an abandoned attach's included, has been reaped. A home that
 ///    something still holds is tried again for a few seconds; giving up is
-///    logged, and the next start deletes the home. A kill that failed with the worker still
+///    logged, and the next start deletes the home, which holds no login by
+///    then. A kill that failed with the worker still
 ///    registered keeps the home, so its threads stay resumable.
 ///
 /// Once this returns, no session of the worker is registered, still
@@ -164,7 +166,8 @@ pub async fn kill_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
 
 /// Ends a worker as [`kill_worker`] does because the daemon stops: its session is
 /// only shut down ([`crate::agent::AgentSession::shutdown`]), so an editor or a
-/// server that an idle agent's command detached runs on.
+/// server that an idle agent's command detached runs on, and a Codex home that
+/// something holds is left to the next start after a moment, without the login.
 ///
 /// # Errors
 ///
@@ -229,8 +232,13 @@ async fn end_worker(
 
     // The session has ended; the removal waits for an abandoned attach's
     // child, so none holds files in the home.
+    let limit = if killed {
+        REMOVE_LIMIT
+    } else {
+        STOP_REMOVE_LIMIT
+    };
     if ctx.registry.get_worker(&uuid).is_err()
-        && let Err(e) = ctx.codex_adapter.remove_worker_home(uuid).await
+        && let Err(e) = ctx.codex_adapter.remove_worker_home(uuid, limit).await
     {
         tracing::warn!(worker_id = %uuid, error = %e, "could not delete the killed worker's Codex home; the next start does");
     }
@@ -629,6 +637,58 @@ mod tests {
         );
         assert!(!worktree.exists(), "a clean worktree is removed after");
         assert!(ctx.registry.get_worker(&id).is_err());
+    }
+
+    /// A worker whose Codex home cannot be deleted: a file where the home should
+    /// be stands for what holds it. Resolves to the worker id and that file.
+    async fn worker_with_a_held_home(
+        ctx: &Ctx,
+        dir: &std::path::Path,
+    ) -> (uuid::Uuid, std::path::PathBuf) {
+        let spawned = spawn_worker(ctx.clone(), json!({"config": {"name": "w", "cwd": dir}})).await;
+        let id = spawned.unwrap().as_str().unwrap().parse().unwrap();
+        let homes = dir.join(crate::agent::codex::home::HOMES_DIR);
+        std::fs::create_dir_all(&homes).unwrap();
+        let held = homes.join(uuid::Uuid::to_string(&id));
+        std::fs::write(&held, "held").unwrap();
+        (id, held)
+    }
+
+    /// The end of the daemon leaves a Codex home that something holds to the
+    /// next start, because Windows gives it about 5 s once its console closes.
+    #[tokio::test]
+    async fn test_stop_worker_does_not_wait_for_a_codex_home_that_is_held() {
+        let (ctx, dir, _events) = test_ctx();
+        let (id, held) = worker_with_a_held_home(&ctx, &dir).await;
+
+        let started = std::time::Instant::now();
+        stop_worker(ctx.clone(), id).await.unwrap();
+
+        let took = started.elapsed();
+        assert!(took < REMOVE_LIMIT, "it took {took:?}");
+        assert!(held.exists(), "nothing freed the home");
+        assert!(ctx.registry.get_worker(&id).is_err());
+    }
+
+    /// A person's kill waits for a Codex home that something still holds.
+    #[tokio::test]
+    async fn test_kill_worker_deletes_a_codex_home_once_it_is_free() {
+        let (ctx, dir, _events) = test_ctx();
+        let (id, held) = worker_with_a_held_home(&ctx, &dir).await;
+        let holder = std::thread::spawn({
+            let held = held.clone();
+            move || {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                std::fs::remove_file(held).unwrap();
+            }
+        });
+
+        kill_worker(ctx.clone(), json!({"id": id.to_string()}))
+            .await
+            .unwrap();
+
+        assert!(!held.exists(), "the kill gave the home up");
+        holder.join().unwrap();
     }
 
     /// Waits for the session's shutdown to have begun (and recorded what

@@ -305,14 +305,15 @@ against a checkout being removed:
    a forced tree kill: `SIGKILL` to its process group on Unix, the end of its job object on Windows, which also
    ends the `node` beneath npm's `codex.cmd` and what a command in Git Bash started; a Claude CLI mid-turn gets
    no grace, so its tree is killed first and its stdin closed after, and it cannot exit 0 on that EOF instead).
-   A kill also ends what a provider that exits by itself leaves running (`AgentSession::kill`). A failed shutdown is logged and never fails
-   the kill. It then waits for any other shutdown of that session still running (an overlapping kill's, or
-   `agent_shutdown`'s): a session leaves the registry only through `take_session`, which removes it and counts a
-   `SessionStop`, or by being replaced in `AttachPermit::insert`, which counts a `SessionStop` for the replaced
-   session and drops it when that session's background shutdown ends. Then it waits, up to 10 s, until every
-   provider child started for the worker has been reaped: an abandoned attach's CLI is killed when its spawn
-   future drops but reaped in the background, and it runs in the worktree step 4 removes. Each adapter holds a
-   lease per child (`agent::child_leases`) from before the start is queued until after the reap.
+   A kill also ends what a provider that exits by itself leaves running (`AgentSession::kill`). A failed
+   shutdown is logged and never fails the kill. It then waits for any other shutdown of that session still
+   running (an overlapping kill's, or `agent_shutdown`'s): a session leaves the registry only through
+   `take_session`, which removes it and counts a `SessionStop`, or by being replaced in `AttachPermit::insert`,
+   which counts a `SessionStop` for the replaced session and drops it when that session's background shutdown
+   ends. Then it waits, up to 10 s, until every provider child started for the worker has been reaped: an
+   abandoned attach's CLI is killed when its spawn future drops but reaped in the background, and it runs in
+   the worktree step 4 removes. Each adapter holds a lease per child (`agent::child_leases`) from before the
+   start is queued until after the reap.
 4. It removes the worker from the registry, kills and reaps the shell, **then** releases the writer
    and master (on Windows dropping the master closes the pseudoconsole under the shell), then removes
    the worktree and emits `worktree_removed` and `worker_killed`. Only the shell is signalled.
