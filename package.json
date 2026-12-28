@@ -6,12 +6,12 @@
   "type": "module",
   "packageManager": "pnpm@13.0.0-alpha.0",
   "engines": {
-    "node": "28.0.0-nightly20261227c756b94216"
+    "node": "28.0.0-nightly2026122893d30516a5"
   },
   "devEngines": {
     "runtime": {
       "name": "node",
-      "version": "28.0.0-nightly20261227c756b94216",
+      "version": "28.0.0-nightly2026122893d30516a5",
       "onFail": "download"
     }
   },
@@ -43,7 +43,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "1.25.0",
     "@crimson_dev/use-resize-observer": "1.0.1",
-    "@fontsource-variable/dm-sans": "6.0.0",
+    "@fontsource-variable/dm-sans": "6.0.1",
     "@fontsource-variable/hanken-grotesk": "6.0.1",
     "@fontsource-variable/jetbrains-mono": "6.0.1",
     "@fontsource-variable/syne": "6.0.0",

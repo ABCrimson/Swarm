@@ -23,15 +23,7 @@ unsound = "all"
 # matches anything in the graph, fails the check instead of warning.
 patched = "deny"
 unused-ignored-advisory = "deny"
-# zbus 5 stops reading from D-Bus at a header field it does not know; fixed in 6.9.0
-# alone. The keyring's zbus is past it. tauri-plugin-notification, -opener,
-# -single-instance and rfd's ashpd still require zbus 5, on the desktop user's own
-# session bus, where only a program of the same user can send such a message, and
-# what stops then is a picker, a notification or the focus of the running window.
-# https://github.com/z-galaxy/zbus/issues/2264 asks for the fix in 5.x.
-ignore = [
-  { id = "RUSTSEC-2026-0724", expiry = "2027-01-27", reason = "no zbus 5 release has the fix, and the Tauri plugins require zbus 5" },
-]
+ignore = []
 
 [licenses]
 confidence-threshold = 0.93
