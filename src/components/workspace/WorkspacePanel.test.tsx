@@ -81,6 +81,11 @@ describe("WorkspacePanel", () => {
     expect(readDir).toHaveBeenCalledWith("D:\\code\\app");
   });
 
+  it("hands the focus on when Open Project leaves with the empty page", async () => {
+    await openProject();
+    expect(screen.getByRole("button", { name: "Change Project Directory" })).toHaveFocus();
+  });
+
   it("shows a file after it is opened from the tree", async () => {
     await openProject();
 

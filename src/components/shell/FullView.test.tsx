@@ -32,6 +32,16 @@ vi.mock("#pages/Swarm", () => ({
   },
 }));
 
+const pages = vi.hoisted(() => ({ sessions: Promise.withResolvers<void>() }));
+vi.mock("#pages/Sessions", async () => {
+  await pages.sessions.promise;
+  return {
+    Sessions: function Sessions() {
+      return <PageHeader title="Sessions" />;
+    },
+  };
+});
+
 const doors: ViewDoors = {
   back: vi.fn(),
   openThread: vi.fn(),
@@ -48,7 +58,7 @@ const threads: Threads = {
   slots: null,
 };
 const at = (view: ViewId | null) => (
-  <FullView view={view} doors={doors} threads={threads} onAct={vi.fn()} />
+  <FullView view={view} doors={doors} threads={threads} waiting={0} onAct={vi.fn()} />
 );
 
 describe("FullView", () => {
@@ -58,6 +68,30 @@ describe("FullView", () => {
     await act(async () => rerender(at("settings")));
     const title = await screen.findByRole("heading", { level: 1, name: "Settings" });
     await waitFor(() => expect(title).toHaveFocus());
+  });
+
+  it("leaves the focus where a person took it while a page was on its way", async () => {
+    const shell = (view: ViewId | null) => (
+      <>
+        <button type="button">Pages</button>
+        <input aria-label="Command" />
+        {at(view)}
+      </>
+    );
+    const { rerender } = render(shell(null));
+    screen.getByRole("button", { name: "Pages" }).focus();
+    await act(async () => rerender(shell("sessions")));
+    expect(screen.getByText("Opening Sessions")).toBeInTheDocument();
+    await act(() => new Promise((done) => setTimeout(done)));
+    const field = screen.getByRole("textbox", { name: "Command" });
+    field.focus();
+    await act(async () => pages.sessions.resolve());
+    const title = await screen.findByRole("heading", { level: 1, name: "Sessions" });
+    expect(field).toHaveFocus();
+    // It is there now, and whoever comes back to it is led to its title.
+    await act(async () => rerender(shell(null)));
+    await act(async () => rerender(shell("sessions")));
+    expect(title).toHaveFocus();
   });
 
   it("keeps what was typed behind a thread and behind another view", async () => {
@@ -75,7 +109,7 @@ describe("FullView", () => {
   it("draws the graph for a thread that changes only while it is on screen", async () => {
     const onAct = vi.fn();
     const moved = (view: ViewId | null, now: number) => (
-      <FullView view={view} doors={doors} threads={{ ...threads, now }} onAct={onAct} />
+      <FullView view={view} doors={doors} threads={{ ...threads, now }} waiting={0} onAct={onAct} />
     );
     const { rerender } = render(moved("swarm", 1));
     await screen.findByRole("heading", { level: 1, name: "Swarm" });

@@ -1,10 +1,20 @@
 import "#styles/view.css";
-import { Activity, type ComponentType, lazy, Suspense, useState } from "react";
+import {
+  Activity,
+  type ComponentType,
+  lazy,
+  Suspense,
+  use,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { ThreadAct } from "#components/shell/ThreadMenu";
 import { Button } from "#components/ui/Button";
 import { ErrorBoundary } from "#components/ui/ErrorBoundary";
 import type { Threads } from "#hooks/useThreads";
-import { type ViewDoors, ViewDoorsContext } from "#hooks/useViewDoors";
+import { HeadContext, type ViewDoors, ViewDoorsContext } from "#hooks/useViewDoors";
 import type { ThreadRow } from "#lib/thread/threads";
 import { VIEWS } from "#lib/thread/views";
 import { VIEW_IDS, type ViewId } from "#store/places";
@@ -35,6 +45,19 @@ function WayOut({ onBack }: { readonly onBack: () => void }): React.ReactElement
   );
 }
 
+/** A page on its way. Its title takes the focus later only from what has it now. */
+function Opening({ title }: { readonly title: string }): React.ReactElement {
+  const { ledRef } = use(HeadContext);
+  useEffect(() => {
+    // A menu that led here has given the focus back to its button by then.
+    const later = setTimeout(() => {
+      ledRef.current = document.activeElement;
+    });
+    return () => clearTimeout(later);
+  }, [ledRef]);
+  return <p className="view-wait">Opening {title}</p>;
+}
+
 /**
  * The pages of the shell. One that was visited stays mounted behind whatever
  * is on screen, a thread and Home too: what was typed, filtered and scrolled
@@ -45,6 +68,7 @@ export function FullView({
   view,
   doors,
   threads,
+  waiting,
   onAct,
 }: {
   /** The view on screen; null while a thread or Home is. */
@@ -52,6 +76,8 @@ export function FullView({
   readonly doors: ViewDoors;
   /** The shell's own list, whole: the graph has to know whether it was read. */
   readonly threads: Threads;
+  /** How many of them need you: where one column hides the list, the way back to it says so. */
+  readonly waiting: number;
   /** `act` of the shell. "Rename" is not its: whoever shows the menu changes the title there. */
   readonly onAct: (thread: ThreadRow, act: ThreadAct) => void;
 }): React.ReactElement {
@@ -62,15 +88,24 @@ export function FullView({
   if (view === "swarm" && (drawn.threads !== threads || drawn.onAct !== onAct)) {
     setDrawn({ threads, onAct });
   }
-  return (
+  const ledRef = useRef<Element | null>(null);
+  // A cleanup runs before the effects of the page that comes, which says what led to it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it is another way each time another page is open
+  useLayoutEffect(
+    () => () => {
+      ledRef.current = null;
+    },
+    [view],
+  );
+  const pages = (
     <ViewDoorsContext value={doors}>
       {VIEW_IDS.filter((id) => visited.has(id)).map((id) => {
         const Page = id === "swarm" ? null : PAGES[id];
         return (
           <Activity key={id} name={id} mode={id === view ? "visible" : "hidden"}>
-            <main className="view" data-view={id} aria-label={VIEWS[id].title}>
+            <main className="view" data-view={id} aria-label={VIEWS[id].title} tabIndex={-1}>
               <ErrorBoundary wayOut={<WayOut onBack={doors.back} />}>
-                <Suspense fallback={<p className="view-wait">Opening {VIEWS[id].title}</p>}>
+                <Suspense fallback={<Opening title={VIEWS[id].title} />}>
                   {Page === null ? <Swarm {...drawn} /> : <Page />}
                 </Suspense>
               </ErrorBoundary>
@@ -80,4 +115,5 @@ export function FullView({
       })}
     </ViewDoorsContext>
   );
+  return <HeadContext value={{ waiting, ledRef }}>{pages}</HeadContext>;
 }

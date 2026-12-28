@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { Activity } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { PageHeader } from "#components/layout/PageHeader";
-import { type ViewDoors, ViewDoorsContext } from "#hooks/useViewDoors";
+import { HeadContext, type ViewDoors, ViewDoorsContext } from "#hooks/useViewDoors";
 
 describe("PageHeader", () => {
   it("renders the page's one h1 with its subtitle and actions", () => {
@@ -67,6 +67,18 @@ describe("PageHeader beside the threads", () => {
     render(page("visible"));
     await userEvent.setup().click(screen.getByRole("button", { name: "Back" }));
     expect(doors.back).toHaveBeenCalledOnce();
+  });
+
+  it("says on the way back how many threads need you", () => {
+    const beside = (waiting: number) => (
+      <HeadContext value={{ waiting, ledRef: { current: null } }}>{page("visible")}</HeadContext>
+    );
+    const { rerender } = render(beside(1));
+    expect(screen.getByRole("button", { name: "Back, 1 Needs You" })).toHaveTextContent("1");
+    rerender(beside(2));
+    expect(screen.getByRole("button", { name: "Back, 2 Need You" })).toHaveTextContent("2");
+    rerender(beside(0));
+    expect(screen.getByRole("button", { name: "Back" })).toHaveTextContent("");
   });
 
   it("has the focus on its title each time the page is shown", async () => {

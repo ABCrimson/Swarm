@@ -314,7 +314,7 @@ describe("ThreadShell", () => {
     await user.click(pages());
     await user.click(screen.getByRole("menuitem", { name: "Diagnostics" }));
     expect(heading).toHaveFocus();
-    await user.click(screen.getByRole("button", { name: "Back" }));
+    await user.click(screen.getByRole("button", { name: /^Back/ }));
     expect(title()).toHaveTextContent("Offline Tide Tables");
     expect(pages()).not.toHaveAttribute("aria-current");
   });
@@ -325,7 +325,7 @@ describe("ThreadShell", () => {
       store.set(tilesAtom, { open: [{ kind: "view", view: "settings" }], focus: 0, sizes: [1] }),
     );
     await screen.findByRole("heading", { level: 1, name: "Settings" });
-    await userEvent.setup().click(screen.getByRole("button", { name: "Back" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: /^Back/ }));
     expect(title()).toHaveTextContent("2 Threads Need You");
   });
 

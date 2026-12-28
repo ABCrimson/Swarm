@@ -1,5 +1,6 @@
 import "./sessions.css";
 import { Activity, useActionState, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { toast } from "sonner";
 import { PageHeader } from "#components/layout/PageHeader";
 import { HistorySearch } from "#components/session/HistorySearch";
@@ -250,14 +251,20 @@ export function Sessions(): React.ReactElement {
     );
   };
 
+  /** The list, for what was pressed in another view, which goes with its focus: the line of `sessionId` takes it, or the name of the list. */
+  const showList = (sessionId = ""): void => {
+    flushSync(() => setView("list"));
+    focusFirst(menuButtons().get(sessionId), viewButton());
+  };
+
   const handleTemplateSelect = (template: SessionTemplate) => {
-    setView("list");
+    showList();
     void applyTemplateWithReport(template);
   };
 
   const handleSearchResultSelect = (sessionId: string) => {
     setActiveSession(sessionId);
-    setView("list");
+    showList(sessionId);
   };
 
   return (

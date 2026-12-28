@@ -201,7 +201,14 @@ export function LogViewer(): React.ReactElement {
           // The button has nothing left to clear and is at rest: the focus goes to the log.
           containerRef.current?.focus({ preventScroll: true });
           toast(`${countEntries(entries.length)} Cleared`, {
-            action: { label: "Undo", onClick: undo },
+            action: {
+              label: "Undo",
+              onClick: () => {
+                undo();
+                // The toast goes, and its button with it.
+                containerRef.current?.focus({ preventScroll: true });
+              },
+            },
           });
         }}
       />

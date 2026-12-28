@@ -62,6 +62,7 @@ export function WorkspacePanel(): React.ReactElement {
   const dragStartRef = useRef<{ readonly x: number; readonly width: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   const treePaneRef = useRef<HTMLDivElement>(null);
+  const changeRef = useRef<HTMLButtonElement>(null);
   const treePaneId = useId();
   const oneColumn = useAtomValue(oneColumnAtom);
   /** Whether one column shows the file that was opened last, and not the tree. */
@@ -83,10 +84,15 @@ export function WorkspacePanel(): React.ReactElement {
       return;
     }
     if (selected) {
-      setRootPath(selected);
-      setTreeVersion((version) => version + 1);
-      setSelection(null);
-      setReading(false);
+      flushSync(() => {
+        setRootPath(selected);
+        setTreeVersion((version) => version + 1);
+        setSelection(null);
+        setReading(false);
+      });
+      // Open Project left with the empty page. What opens another folder is there at once, the tree
+      // after its listing, and never for a folder that is empty or cannot be read.
+      if (document.activeElement === document.body) changeRef.current?.focus();
     }
   };
 
@@ -219,6 +225,7 @@ export function WorkspacePanel(): React.ReactElement {
                 </svg>
               </button>
               <button
+                ref={changeRef}
                 type="button"
                 onClick={() => void handleOpenProject()}
                 aria-label="Change Project Directory"

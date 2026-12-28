@@ -7,6 +7,7 @@ import { useViewDoors } from "#hooks/useViewDoors";
 import { pluralize } from "#lib/format";
 import { appLog } from "#lib/recorder/feed";
 import type { ThreadRow } from "#lib/thread/threads";
+import { needs } from "#lib/thread/words";
 import { useWorkerStore } from "#store/workers";
 
 /** The threads that run now, and who started whom. */
@@ -31,10 +32,12 @@ export function Swarm({
   );
   const listed = useWorkerStore((s) => s.listed);
   const count = pluralize("Thread", running);
-  const need = waiting === 0 ? "" : `, ${waiting} ${waiting === 1 ? "Needs" : "Need"} You`;
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      <PageHeader title="Swarm" {...(listed && running > 0 && { subtitle: `${count}${need}` })} />
+      <PageHeader
+        title="Swarm"
+        {...(listed && running > 0 && { subtitle: `${count}${needs(waiting)}` })}
+      />
       <div className="flex min-h-0 flex-1 flex-col">
         <WorkerGraph
           onSpawnRequest={doors?.newThread}

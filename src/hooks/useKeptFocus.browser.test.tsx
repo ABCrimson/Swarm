@@ -6,7 +6,7 @@ import { useRef } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { useKeptFocus } from "#hooks/useKeptFocus";
 
 /** The frame's parts and its one rule for a narrow window, with a thread open whose tile has room beside its words, or with a page in its place. */
@@ -26,8 +26,19 @@ function Frame({ view = false }: { readonly view?: boolean }): React.ReactElemen
           <main className="view" data-view="swarm" style={{ display: "none" }}>
             <h1 tabIndex={-1}>Swarm</h1>
           </main>
-          <main className="view" data-view="tools">
+          <main className="view" data-view="tools" tabIndex={-1} style={{ padding: 20 }}>
             <h1 tabIndex={-1}>Tools</h1>
+            <p>Words To Read</p>
+            <input aria-label="Name" />
+            <button type="button">Save</button>
+            <label>
+              <input type="radio" /> Dark
+            </label>
+            <select aria-label="Source">
+              <option>All</option>
+            </select>
+            {/* The graph and the strip hear every press on them. */}
+            <div className="react-flow" style={{ height: 60 }} />
           </main>
         </>
       ) : (
@@ -140,4 +151,56 @@ it("gives the focus to a button of the rail that is pressed, without a ring", as
   await row.click();
   await expect.element(row).toHaveFocus();
   expect(row.element().matches(":focus-visible")).toBe(false);
+});
+
+it("stays where it is when a press hits the empty part of a page", async () => {
+  flushSync(() => root.render(<Frame view />));
+  const name = page.getByRole("textbox", { name: "Name" });
+  const view = page.getByRole("main");
+  await name.click();
+  await view.click({ position: { x: 4, y: 4 } });
+  await expect.element(name).toHaveFocus();
+  // Beside the words of a line there is nothing to select.
+  const words = page.getByText("Words To Read");
+  await words.click({ position: { x: words.element().clientWidth - 4, y: 4 } });
+  await expect.element(name).toHaveFocus();
+});
+
+it("drops no focus to the document for a press on the words or the canvas of a page", async () => {
+  flushSync(() => root.render(<Frame view />));
+  const name = page.getByRole("textbox", { name: "Name" });
+  await name.click();
+  await page.getByText("Words To Read").dblClick({ position: { x: 4, y: 4 } });
+  expect(getSelection()?.toString().trim()).toBe("Words");
+  await expect.element(page.getByRole("main")).toHaveFocus();
+  await name.click();
+  const canvas = document.querySelector(".react-flow") as Element;
+  const prevented: boolean[] = [];
+  canvas.addEventListener("mousedown", (event) => prevented.push(event.defaultPrevented));
+  await userEvent.click(canvas);
+  expect(prevented).toEqual([false]);
+  await expect.element(page.getByRole("main")).toHaveFocus();
+});
+
+it("gives the focus to what is pressed on a page, whose keys are heard from there", async () => {
+  flushSync(() => root.render(<Frame view />));
+  const save = page.getByRole("button", { name: "Save" });
+  await save.click();
+  await expect.element(save).toHaveFocus();
+  expect(save.element().matches(":focus-visible")).toBe(false);
+  const dark = page.getByRole("radio", { name: "Dark" });
+  await dark.click();
+  await expect.element(dark).toHaveFocus();
+  await save.click();
+  await page.getByText("Dark").click();
+  await expect.element(dark).toHaveFocus();
+  // A press that is prevented opens no list of a select.
+  const pressed: boolean[] = [];
+  const source = page.getByRole("combobox", { name: "Source" }).element();
+  source.addEventListener("mousedown", (event) => {
+    pressed.push(event.defaultPrevented);
+    event.preventDefault();
+  });
+  await userEvent.click(source);
+  expect(pressed).toEqual([false]);
 });

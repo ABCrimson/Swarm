@@ -65,6 +65,10 @@ export function endedWords(
 export const needYou = (count: number, other = ""): string =>
   `${count} ${other}${count === 1 ? "Thread Needs" : "Threads Need"} You`;
 
+/** The same after the name of a way back to the list, or after another count: ", 2 Need You". */
+export const needs = (count: number): string =>
+  count === 0 ? "" : `, ${count} ${count === 1 ? "Needs" : "Need"} You`;
+
 /** A model by the name people know it by, where its id spells one: "Opus 5.6" for `claude-opus-5-6`. */
 export function modelName(id: string): string {
   const titled = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1);

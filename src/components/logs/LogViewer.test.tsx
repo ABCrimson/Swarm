@@ -368,8 +368,11 @@ describe("LogViewer", () => {
     expect(words).toBe("1,204 Entries Cleared");
     const undo = options?.action as { readonly label: string; readonly onClick: () => void };
     expect(undo.label).toBe("Undo");
+    logRegion().blur();
     act(() => undo.onClick());
     expect(useLogStore.getState().entries).toHaveLength(1204);
+    // The toast went with its button.
+    expect(logRegion()).toHaveFocus();
 
     act(() => useLogStore.setState(({ entries }) => ({ entries: entries.slice(-1) })));
     expect(screen.getByRole("button", { name: "Clear 1 Entry" })).toBeEnabled();

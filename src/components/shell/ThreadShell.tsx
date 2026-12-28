@@ -482,7 +482,7 @@ export function ThreadShell(): React.ReactElement {
         onClassic={() => navigate(classicPage)}
       />
       <NoticeLine />
-      <FullView view={view} doors={doors} threads={threads} onAct={act} />
+      <FullView view={view} doors={doors} threads={threads} waiting={waiting} onAct={act} />
       {view !== null ? null : thread !== undefined ? (
         <ThreadTile
           thread={thread}

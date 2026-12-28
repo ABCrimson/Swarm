@@ -4,12 +4,17 @@ import { focusTile, focusView } from "#hooks/useHandOff";
 
 /** Where a press that hits no control does nothing, and so must not take the focus either. */
 const BLANK = ".rail, .notice, .tile-head, .under";
-/** Whatever takes the focus of a press, but for the tile itself, whose focus only catches what would drop to `<body>`. */
-const CONTROL = "a, button, input, textarea, summary, [tabindex]:not(.tile)";
+/** Whatever takes the focus of a press, but for the tile or the page itself, whose focus only catches what would drop to `<body>`. */
+const CONTROL = "a, button, input, select, textarea, summary, [tabindex]:not(.tile, .view)";
+/** What draws by itself and is pressed for more than its words: the graph and the strip. */
+const DRAWN = ".react-flow, .rec-stage";
+/** What WebKit gives no focus when it is pressed, or its label is. */
+const UNHELD =
+  ":is(.rail, .notice, .view) :is(a[href], button, summary, input:is([type=radio], [type=checkbox]))";
 
 /**
  * Whether a press at `x`, `y` hits words of `element`, which it may be about to
- * select. The rest of a tile, beside its words, is as blank as the rail.
+ * select. The rest of a tile or a page, beside its words, is as blank as the rail.
  */
 function hitsWords(element: Element, x: number, y: number): boolean {
   const range = document.createRange();
@@ -34,7 +39,8 @@ const drawn = (element: Element | null): boolean =>
  * is remembered here and not asked for then.
  *
  * WebKit gives a button that is pressed no focus, and drops the one there was.
- * The tile catches it there; a button of the rail or of a notice is given it here.
+ * The tile catches it there; what is pressed in the rail, in a notice or on a
+ * page, which has keys of its own, is given it here.
  */
 export function useKeptFocus(frameRef: RefObject<HTMLElement | null>): void {
   useEffect(() => {
@@ -67,18 +73,22 @@ export function useKeptFocus(frameRef: RefObject<HTMLElement | null>): void {
     const onMouseDown = (event: MouseEvent): void => {
       const { target } = event;
       if (!(target instanceof Element)) return;
-      if (target.closest(CONTROL) !== null) {
-        pressed = target.closest<HTMLElement>(":is(.rail, .notice) button");
+      const control = target.closest("label")?.control ?? target;
+      if (control.closest(CONTROL) !== null) {
+        pressed = control.closest<HTMLElement>(UNHELD);
         return;
       }
       const blank =
         target.closest(BLANK) !== null ||
-        (target.closest(".tile") !== null && !hitsWords(target, event.clientX, event.clientY));
+        (target.closest(".tile, .view") !== null &&
+          target.closest(DRAWN) === null &&
+          !hitsWords(target, event.clientX, event.clientY));
       if (blank) event.preventDefault();
     };
     // Before the click, which may take the focus elsewhere.
     const onMouseUp = (): void => {
-      if (document.activeElement === document.body && drawn(pressed)) {
+      const at = document.activeElement;
+      if ((at === document.body || at?.matches(".view")) && drawn(pressed)) {
         pressed?.focus({ preventScroll: true, focusVisible: false });
       }
       pressed = null;

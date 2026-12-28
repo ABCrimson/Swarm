@@ -7,6 +7,11 @@
 @layer components {
   .view {
     container: view / inline-size;
+
+    /* It takes the focus of a press on its words, which no ring needs to say. */
+    &:focus {
+      outline: 0;
+    }
   }
 
   /* The thread's axis (`.tile-head` in shell.css), so a title moves for nothing. */

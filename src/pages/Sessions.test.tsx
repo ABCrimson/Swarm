@@ -255,6 +255,19 @@ describe("Sessions — views", () => {
   });
 });
 
+it("leads from a search hit to the line of its session, with the focus", async () => {
+  const user = userEvent.setup();
+  const { id } = addSession();
+  await renderPage();
+  await user.click(screen.getByRole("button", { name: "Search" }));
+  await user.type(screen.getByRole("searchbox"), "Research{Enter}");
+  await user.click(await screen.findByRole("button", { name: /Research Sprint/ }));
+  expect(useSessionStore.getState().activeSessionId).toBe(id);
+  expect(
+    screen.getByRole("button", { name: 'Actions For Session "Research Sprint"' }),
+  ).toHaveFocus();
+});
+
 describe("Sessions — the menu of a line", () => {
   it("acts on the session whose menu was opened, not on the one in use", async () => {
     const user = userEvent.setup();
@@ -393,6 +406,8 @@ describe("Sessions — export and templates", () => {
       );
     });
     expect(useSessionStore.getState().activeSessionId).toBe(session.id);
+    // Start went with its view.
+    expect(screen.getByRole("button", { name: "Sessions" })).toHaveFocus();
   });
 
   it("reports a template with no workers as an empty session, not a spawn failure", async () => {
