@@ -61,6 +61,17 @@ describe("shellKey", () => {
     expect(shellKey(leave, { ...PLACE, typing: true })).toBeNull();
   });
 
+  it("opens Settings with Ctrl+, also while something is typed, but for a browser on a Mac, whose key it is", () => {
+    const comma = press(",", { code: "Comma", ctrlKey: true });
+    for (const typing of [false, true]) {
+      expect(shellKey(comma, { ...PLACE, typing })).toEqual({ do: "settings" });
+    }
+    const command = press(",", { code: "Comma", metaKey: true });
+    expect(shellKey(command, { ...PLACE, mac: true })).toBeNull();
+    expect(shellKey(comma, { ...PLACE, mac: true })).toBeNull();
+    expect(shellKey(command, { ...PLACE, mac: true, desktop: true })).toEqual({ do: "settings" });
+  });
+
   it("is not AltGr, which types", () => {
     expect(shellKey(digit(2, { ctrlKey: true }), PLACE)).toBeNull();
   });

@@ -1,6 +1,6 @@
 import { type RefObject, useEffect } from "react";
 import { focusRail } from "#components/shell/Rail";
-import { focusTile } from "#hooks/useHandOff";
+import { focusTile, focusView } from "#hooks/useHandOff";
 
 /** Where a press that hits no control does nothing, and so must not take the focus either. */
 const BLANK = ".rail, .notice, .tile-head, .under";
@@ -60,7 +60,7 @@ export function useKeptFocus(frameRef: RefObject<HTMLElement | null>): void {
       else if (!drawn(holder)) {
         const tile = frame.querySelector("[data-tile]");
         if (drawn(tile)) focusTile(tile);
-        else focusRail(frame.querySelector(".rail"));
+        else if (!focusView(frame)) focusRail(frame.querySelector(".rail"));
       }
       lent = holder === from ? null : { from, to: holder };
     };

@@ -484,6 +484,19 @@ describe("WorkerGraph — interactions", () => {
     expect(getDefaultStore().get(detailPanelOpenAtom)).toBe(true);
   });
 
+  it("leads to a worker by the way it was given, and opens no panel of its own", async () => {
+    const user = userEvent.setup();
+    const onOpen = vi.fn();
+    useWorkerStore.getState().addWorker(createWorker({ id: "w-a", name: "Alpha" }));
+    getDefaultStore().set(detailPanelOpenAtom, false);
+    render(<WorkerGraph onOpen={onOpen} />);
+    await waitForLayoutSettled();
+    nodeFor("w-a").focus();
+    await user.keyboard("{Enter}");
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith("w-a");
+    expect(getDefaultStore().get(detailPanelOpenAtom)).toBe(false);
+  });
+
   it("describes what the keys do on a node, and never claims Delete removes it", async () => {
     await renderWith(createWorker({ id: "w-a", name: "Alpha" }));
 

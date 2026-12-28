@@ -10,6 +10,7 @@
 
 import "#test/browser-styles";
 import "#styles/menu.css";
+import "#styles/view.css";
 import "#components/logs/LogViewer";
 import "#components/graph/WorkerDetail";
 import { flushSync } from "react-dom";
@@ -218,6 +219,30 @@ describe.for(["dark", "light"] as const)("the controls in the %s theme", (theme)
     for (const item of document.querySelectorAll<HTMLElement>(".menu-item")) {
       item.focus();
       for (const el of [item, ...item.querySelectorAll("*")]) {
+        const is = ratio(getComputedStyle(el).color, groundsOf(el));
+        expect(is, el.outerHTML).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it("keeps every word of a line readable where the line has a tint", () => {
+    render(
+      <ul className="lines">
+        {[undefined, "true" as const].map((current) => (
+          <li key={String(current)} aria-current={current}>
+            <button type="button" className="line-title">
+              Dock
+            </button>
+            <span className="line-note">3 Threads</span>
+            <time className="line-end">14:02</time>
+          </li>
+        ))}
+      </ul>,
+    );
+    for (const line of document.querySelectorAll(".lines > li")) {
+      line.querySelector("button")?.focus();
+      expect(getComputedStyle(line).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+      for (const el of line.children) {
         const is = ratio(getComputedStyle(el).color, groundsOf(el));
         expect(is, el.outerHTML).toBeGreaterThanOrEqual(4.5);
       }

@@ -141,7 +141,7 @@ test.describe("Navigation", () => {
     expect(await seen()).toEqual(["Page Navigation"]);
   });
 
-  test("the palette leads into the threads and out to another page, and the focus follows", async ({
+  test("the palette leads into the threads and on to a page beside them, and the focus follows", async ({
     app,
     page,
   }) => {
@@ -152,12 +152,13 @@ test.describe("Navigation", () => {
     await expect(rail.getByRole("button").first()).toBeFocused();
 
     palette = await app.openPalette();
-    await palette.getByRole("option", { name: "Go To Metrics" }).click();
-    await expect(app.heading("Metrics")).toBeVisible();
-    await expect(rail).toBeHidden();
-    const metrics = app.nav.getByRole("button", { name: "Metrics" });
-    await expect(metrics).toHaveAttribute("aria-current", "page");
-    await expect(metrics).toBeFocused();
+    await expect(palette.getByRole("option", { name: /^Go To / })).toHaveCount(0);
+    await palette.getByRole("option", { name: "Open Diagnostics" }).click();
+    const title = page
+      .locator("[data-view]")
+      .getByRole("heading", { level: 1, name: "Diagnostics" });
+    await expect(title).toBeFocused();
+    await expect(rail).toBeVisible();
   });
 
   test("arrow keys move focus between sidebar nav items", async ({ app, page }) => {

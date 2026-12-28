@@ -31,6 +31,13 @@ export function enterTile(tile: Element | null): void {
   else focusTile(tile);
 }
 
+/** Gives the focus to the title of the view that is on screen, if one is; tells whether it did. The others are hidden by their `<Activity>`. */
+export function focusView(from: ParentNode | null | undefined): boolean {
+  const title = from?.querySelector<HTMLElement>('[data-view]:not([style*="display: none"]) h1');
+  title?.focus({ preventScroll: true });
+  return title != null;
+}
+
 /** A text box that lost the focus with its question, and what had the focus after it. */
 interface Left {
   readonly question: string;

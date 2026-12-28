@@ -3,6 +3,9 @@
 // then the marks and the controls as the page paints them (#test/contrast).
 
 import "#test/browser-styles";
+// The build puts this sheet before shell.css, so nothing in it may count on being the last word.
+import "#styles/view.css";
+
 import "@fontsource-variable/hanken-grotesk/wght-italic.css";
 import "@fontsource/ibm-plex-sans-arabic/arabic-400.css";
 import "@fontsource/ibm-plex-sans-arabic/arabic-500.css";
@@ -15,10 +18,12 @@ import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { Home } from "#components/home/Home";
+import { PageHeader } from "#components/layout/PageHeader";
 import { Markdown } from "#components/thread/Markdown";
 import { StatusMark } from "#components/thread/StatusMark";
 import { ThreadHeader } from "#components/thread/ThreadHeader";
 import { SwarmToaster } from "#components/ui/Toast";
+import { ViewDoorsContext } from "#hooks/useViewDoors";
 import { URGENCY } from "#lib/thread/status";
 import { NO_FACTS, railOrder, type ThreadRow } from "#lib/thread/threads";
 import { groundsOf, ratio, token } from "#test/contrast";
@@ -448,4 +453,108 @@ describe("the head of a tile", () => {
     expect(head(440).shown).toEqual(["title", "tile-runs"]);
     expect(head(300).shown).toEqual(["title"]);
   });
+});
+
+describe("the title of a view", () => {
+  // What is left of a window of 1024, 1440 and 1920 beside the rail.
+  it.each([760, 1176, 1656])(
+    "stands where a thread's stands, in its size, at %i",
+    async (width) => {
+      await page.viewport(1920, 900);
+      draw(
+        <>
+          <main className="tile" style={{ width }}>
+            <header className="tile-head">
+              <div className="tile-line">
+                <h1>Dock</h1>
+              </div>
+            </header>
+          </main>
+          <ViewDoorsContext value={{ back() {}, openThread() {}, openStep() {}, newThread() {} }}>
+            <main className="view" style={{ width }}>
+              <PageHeader title="Tools" />
+            </main>
+          </ViewDoorsContext>
+        </>,
+      );
+      const [thread, view] = [...host.querySelectorAll("h1")].map((title) => {
+        const { fontSize, fontWeight, lineHeight } = getComputedStyle(title);
+        return { x: title.getBoundingClientRect().x, fontSize, fontWeight, lineHeight };
+      });
+      expect(view).toEqual(thread);
+    },
+  );
+
+  // A window of one column, its height, and that of the head: it keeps the room of the line about the server.
+  it.each([
+    [700, 900, 62],
+    [599, 900, 62],
+    [390, 844, 62],
+    [700, 560, 48],
+    [340, 844, 48],
+  ])(
+    "stands beside the way back as a thread's does, in a window of %i by %i",
+    async (width, height, high) => {
+      await page.viewport(width, height);
+      draw(
+        <>
+          <main className="tile" style={{ width }}>
+            <header className="tile-head">
+              <button type="button" className="quiet back">
+                Back
+              </button>
+              <div className="tile-line">
+                <h1>Dock</h1>
+              </div>
+            </header>
+          </main>
+          <ViewDoorsContext value={{ back() {}, openThread() {}, openStep() {}, newThread() {} }}>
+            <main className="view" style={{ width }}>
+              <PageHeader title="Tools" />
+            </main>
+          </ViewDoorsContext>
+        </>,
+      );
+      const [thread, view] = [...host.querySelectorAll("header")].map((head) => {
+        const { y, height: tall } = head.getBoundingClientRect();
+        const title = head.querySelector("h1")?.getBoundingClientRect();
+        const back = head.querySelector("button")?.getBoundingClientRect();
+        return {
+          tall,
+          x: title?.x,
+          y: (title?.y ?? 0) - y,
+          back: [back?.x, back?.width, back?.height],
+        };
+      });
+      expect(view).toEqual(thread);
+      expect(view?.tall).toBe(high);
+    },
+  );
+
+  // The window, what is left of it for the page, and where the text begins.
+  it.each([
+    [1024, 760, 76],
+    [800, 536, 44],
+    [700, 700, 76],
+    [599, 599, 28],
+    [390, 390, 28],
+  ])(
+    "begins the body of a page on one axis in a tile and in a view, at %i",
+    async (viewport, width, axis) => {
+      await page.viewport(viewport, 900);
+      draw(
+        ["tile", "view"].map((place) => (
+          <main key={place} className={place} style={{ width }}>
+            <div className="page-body">
+              <p>Nothing Is Waiting On You</p>
+            </div>
+          </main>
+        )),
+      );
+      const begins = [...host.querySelectorAll("p")].map(
+        (words) => words.getBoundingClientRect().x - host.getBoundingClientRect().x,
+      );
+      expect(begins).toEqual([axis, axis]);
+    },
+  );
 });

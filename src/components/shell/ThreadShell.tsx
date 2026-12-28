@@ -10,6 +10,7 @@ import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Home } from "#components/home/Home";
 import { loadPanel } from "#components/panel/PanelPart";
+import { FullView } from "#components/shell/FullView";
 import { NoticeLine } from "#components/shell/NoticeLine";
 import { focusRail, Rail } from "#components/shell/Rail";
 import { ServerLine } from "#components/shell/ServerLine";
@@ -18,7 +19,7 @@ import { ThreadDetails } from "#components/shell/ThreadDetails";
 import type { ThreadAct } from "#components/shell/ThreadMenu";
 import { NewThread } from "#components/thread/NewThread";
 import { ThreadTile } from "#components/thread/ThreadTile";
-import { enterTile } from "#hooks/useHandOff";
+import { enterTile, focusView } from "#hooks/useHandOff";
 import { useKeptFocus } from "#hooks/useKeptFocus";
 import { useNavigate } from "#hooks/useNavigate";
 import { usePanel } from "#hooks/usePanel";
@@ -27,6 +28,7 @@ import { useShellKeys } from "#hooks/useShellKeys";
 import { useThemeCommands } from "#hooks/useThemeCommands";
 import { useThreads } from "#hooks/useThreads";
 import { newestRead } from "#hooks/useThreadTurns";
+import type { ViewDoors } from "#hooks/useViewDoors";
 import { escapeForDisplay } from "#lib/display-escape";
 import { onIdle } from "#lib/idle";
 import { appLog } from "#lib/recorder/feed";
@@ -36,6 +38,7 @@ import type { ShellKey } from "#lib/thread/keys";
 import { isAsleep, isPutAway, nextNeeding, nextWithout, projectOf } from "#lib/thread/rail";
 import { startThreads } from "#lib/thread/start";
 import { needing, restsOn, type ThreadRow } from "#lib/thread/threads";
+import { VIEWS } from "#lib/thread/views";
 import { needYou } from "#lib/thread/words";
 import { askLog, useCompose } from "#store/compose";
 import { undoLast, useNotices } from "#store/notices";
@@ -47,6 +50,8 @@ import {
   reduceTiles,
   samePlace,
   tilesAtom,
+  VIEW_IDS,
+  type ViewId,
 } from "#store/places";
 import { selectedEventAtom } from "#store/selection";
 import { useThreadFacts } from "#store/thread-facts";
@@ -58,9 +63,9 @@ const NEW = { kind: "new", project: null, from: null } as const satisfies Place;
 const isNarrow = (): boolean => globalThis.matchMedia?.("(width < 760px)").matches ?? false;
 
 /**
- * The threads' frame: the rail and one tile. It takes the place of the classic
- * view's whole frame, with its own faces and stylesheet, which arrive with this
- * chunk. `App` keeps it mounted and hidden once it was visited.
+ * The threads' frame: the rail and one tile, or a page in the place of the tile.
+ * It takes the place of the classic view's whole frame, with its own faces and
+ * stylesheet, which arrive with this chunk. `App` keeps it mounted and hidden once it was visited.
  */
 export function ThreadShell(): React.ReactElement {
   useThemeCommands();
@@ -82,6 +87,8 @@ export function ThreadShell(): React.ReactElement {
   // A place whose thread is in no list any more has nothing to show.
   const thread = place?.kind === "thread" ? rows.get(place.id) : undefined;
   const focused = thread?.id ?? null;
+  /** The page that stands in the place of the tile. */
+  const view = place?.kind === "view" ? place.view : null;
   // The open thread says by itself that it waits.
   const waiting = needing(rows, order).filter(({ id }) => id !== focused).length;
   const isReading = place?.kind === "thread" && thread === undefined && status === "loading";
@@ -99,7 +106,11 @@ export function ThreadShell(): React.ReactElement {
     store.get(readingPlacesAtom).delete(id);
     setSelected({ thread: id, seq });
   };
+  /** Where a page was opened from that is no page itself: its way back. */
+  const beforeRef = useRef<Place>({ kind: "home" });
   const go = (to: Place): void => {
+    if (to.kind === "view" && place !== undefined && place.kind !== "view")
+      beforeRef.current = place;
     // A title that is being changed is kept when its field is left, and one that is taken away was not left.
     const { activeElement: at } = document;
     if (at instanceof HTMLElement && at.matches(".row-rename")) at.blur();
@@ -211,7 +222,8 @@ export function ThreadShell(): React.ReactElement {
   const lead = (to: Place): void => {
     const isHere = place !== undefined && samePlace(place, to);
     go(to);
-    if (isHere) enterTile(frameRef.current?.querySelector("[data-tile]") ?? null);
+    if (!isHere || focusView(frameRef.current)) return;
+    enterTile(frameRef.current?.querySelector("[data-tile]") ?? null);
   };
   const ask = (id: string): void => lead({ kind: "thread", id });
   const startNew = (): void => {
@@ -227,17 +239,40 @@ export function ThreadShell(): React.ReactElement {
       useNotices.getState().say(words);
     }
   };
+  const openView = (id: ViewId): void => lead({ kind: "view", view: id });
+  const leaveView = (): void => go(beforeRef.current);
+  // One object for as long as the shell stands: a page is not drawn again for each thread that changes.
+  const ways: ViewDoors = {
+    back: leaveView,
+    openThread: (id) => goTo(id, null),
+    openStep: goTo,
+    newThread: startNew,
+  };
+  const waysRef = useRef(ways);
+  useLayoutEffect(() => {
+    waysRef.current = ways;
+  });
+  const [doors] = useState<ViewDoors>(() => ({
+    back: () => waysRef.current.back(),
+    openThread: (id) => waysRef.current.openThread(id),
+    openStep: (id, seq) => waysRef.current.openStep(id, seq),
+    newThread: () => waysRef.current.newThread(),
+  }));
   /** Gives the focus to the part of the frame after the one that has it, or to the one before it. */
   const goRound = (by: 1 | -1): boolean => {
     const frame = frameRef.current;
     const rail = frame?.querySelector(".rail");
     const tile = frame?.querySelector("[data-tile]") ?? null;
+    const page = view === null ? null : (frame?.querySelector(`[data-view="${view}"]`) ?? null);
     const beside = tile?.querySelector(".panel") ?? null;
     const narrow = isNarrow();
     // One column shows one of them, and beside a panel the question of its thread.
     const isCovered = narrow && beside !== null && tile?.querySelector("[data-ask]") === null;
     const parts = [
-      ...(rail && !(narrow && tile) ? [{ part: rail, enter: () => focusRail(rail) }] : []),
+      ...(rail && !(narrow && (tile ?? page))
+        ? [{ part: rail, enter: () => focusRail(rail) }]
+        : []),
+      ...(page ? [{ part: page, enter: () => focusView(frame) }] : []),
       ...(tile && !isCovered ? [{ part: tile, enter: () => enterTile(tile) }] : []),
       ...(beside
         ? [
@@ -271,6 +306,10 @@ export function ThreadShell(): React.ReactElement {
         return goRound(key.by);
       case "undo":
         return undoLast();
+      case "settings":
+        if (view === "settings") leaveView();
+        else openView("settings");
+        return true;
       case "new":
         startNew();
         return true;
@@ -340,6 +379,10 @@ export function ThreadShell(): React.ReactElement {
         () => setFrame({ ...frame, byProject: !byProject }),
         ["list", "view", "folder"],
       ),
+      ...VIEW_IDS.map((id) => ({
+        ...command(`view:${id}`, `Open ${VIEWS[id].title}`, () => openView(id), VIEWS[id].keywords),
+        group: "Pages",
+      })),
       ...[...rows.values()].map(({ id, title }) => ({
         ...command(`open:${id}`, escapeForDisplay(title), () => ask(id)),
         group: "Open A Thread",
@@ -390,14 +433,15 @@ export function ThreadShell(): React.ReactElement {
 
   // What was pressed on the way in is hidden with its frame, where `<Activity>`
   // writes the style, and the way back from a thread leaves with its tile, which
-  // took the focus when it was opened. A dialog or a toast over both frames
-  // keeps its focus.
+  // took the focus when it was opened. A page gives it to its title. A dialog or
+  // a toast over both frames keeps its focus.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs again whenever another place is open
   useLayoutEffect(() => {
+    if (view !== null) return;
     const at = document.activeElement;
     if (at && at !== document.body && !at.closest('[style*="display: none"]')) return;
     focusRail(frameRef.current?.querySelector(".rail"));
-  }, [shown, isReading]);
+  }, [shown, isReading, view]);
 
   const told = detailed === null ? undefined : rows.get(detailed);
 
@@ -406,7 +450,7 @@ export function ThreadShell(): React.ReactElement {
     <div
       ref={frameRef}
       data-frame="threads"
-      data-depth={shown === null && !isReading ? "rail" : "thread"}
+      data-depth={shown === null && view === null && !isReading ? "rail" : "thread"}
       className="shell"
       onFocus={() => {
         heldRef.current = true;
@@ -426,6 +470,7 @@ export function ThreadShell(): React.ReactElement {
         threads={threads}
         focused={focused}
         isNew={place?.kind === "new"}
+        view={view}
         numbered={numbered}
         heldRef={heldRef}
         onOpen={open}
@@ -433,10 +478,12 @@ export function ThreadShell(): React.ReactElement {
         onAct={act}
         onNew={startNew}
         onHome={goHome}
+        onView={openView}
         onClassic={() => navigate(classicPage)}
       />
       <NoticeLine />
-      {thread !== undefined ? (
+      <FullView view={view} doors={doors} threads={threads} onAct={act} />
+      {view !== null ? null : thread !== undefined ? (
         <ThreadTile
           thread={thread}
           rows={rows}

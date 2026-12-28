@@ -65,7 +65,8 @@ const onNew = vi.fn();
 const onHome = vi.fn();
 const onClassic = vi.fn();
 const heldRef = { current: false };
-const ways = { heldRef, onOpen, onAsk, onAct, onNew, onHome, onClassic };
+const onView = vi.fn();
+const ways = { heldRef, onOpen, onAsk, onAct, onNew, onHome, onClassic, onView };
 const view = (threads = ready, focused: string | null = null, numbered = false) => (
   <Provider store={store}>
     <Rail {...{ threads, focused, numbered, ...ways }} />
@@ -165,6 +166,23 @@ describe("Rail", () => {
     expect(onHome).toHaveBeenCalledOnce();
     await user.click(screen.getByRole("button", { name: "Classic View" }));
     expect(onClassic).toHaveBeenCalledOnce();
+  });
+
+  it("leads to a page from its foot, and says there which is open", async () => {
+    const user = userEvent.setup();
+    const { rerender } = show();
+    const foot = screen.getByRole("button", { name: "Pages" });
+    expect(foot).not.toHaveAttribute("aria-current");
+    await user.click(foot);
+    await user.click(screen.getByRole("menuitem", { name: "Tools" }));
+    expect(onView).toHaveBeenCalledExactlyOnceWith("tools");
+    rerender(
+      <Provider store={store}>
+        <Rail {...{ threads: ready, focused: null, numbered: false, view: "tools", ...ways }} />
+      </Provider>,
+    );
+    expect(foot).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "Swarm" })).not.toHaveAttribute("aria-current");
   });
 
   it("says that the log is being read, is empty, or could not be read, each in its own words", async () => {

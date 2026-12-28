@@ -1,0 +1,264 @@
+/*
+ * The forms that more than one page uses: the head, the body, a section, a
+ * list of lines, a well. They load with the pages, never with the first
+ * screen, and in both frames. Where a page stands beside the list of threads
+ * is said in shell.css, next to the tile whose place it takes.
+ */
+@layer components {
+  .view {
+    container: view / inline-size;
+  }
+
+  /* The thread's axis (`.tile-head` in shell.css), so a title moves for nothing. */
+  .page-head,
+  .page-body,
+  .view-wait,
+  .view > .broken {
+    --axis: 76px;
+    padding-inline: var(--axis) 32px;
+  }
+
+  @container view (width < 600px) {
+    .page-head,
+    .page-body,
+    .view-wait,
+    .view > .broken {
+      --axis: 44px;
+    }
+  }
+
+  /* Home is no view: its .page-body stands in a tile (shell.css), whose container has that name. */
+  @container tile (width < 600px) {
+    .page-body {
+      --axis: 44px;
+    }
+  }
+
+  /* ── The head ──────────────────────────────────── */
+  .page-head {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 4px;
+    min-height: 48px;
+
+    > h1 {
+      color: var(--color-fg-bright);
+      font-size: 13px;
+      line-height: 28px;
+      font-weight: 600;
+
+      /* It takes the focus so that the page is said and Tab goes on from here. It is no control. */
+      &:focus-visible {
+        outline: none;
+      }
+    }
+
+    > p {
+      flex: 1 1 0;
+      min-width: 0;
+      margin-inline-start: 8px;
+      color: var(--color-fg-muted);
+      font-size: 13px;
+      line-height: 20px;
+    }
+  }
+
+  .page-acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-inline-start: auto;
+  }
+
+  /* A window with room for the list needs no way back to it. Both classes: either sheet may load last. */
+  @media (width >= 760px) {
+    .quiet.page-back {
+      display: none;
+    }
+  }
+
+  /* ── The body ──────────────────────────────────── */
+  .page-body {
+    flex: 1 1 0;
+    min-height: 0;
+    padding-block: 8px 48px;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+  }
+
+  .part,
+  .lines,
+  .well {
+    max-width: 960px;
+  }
+
+  .part + .part {
+    margin-block-start: 40px;
+  }
+
+  .part > h2 {
+    margin-block-end: 8px;
+    color: var(--color-fg-bright);
+    font-size: 13px;
+    line-height: 20px;
+    font-weight: 600;
+  }
+
+  /* The tint reaches 8 px out of the words on both sides, the line between two of them does not. */
+  .lines > li {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 32px;
+    margin-inline: -8px;
+    padding-inline: 8px;
+    border-radius: 6px;
+
+    & + &::before {
+      position: absolute;
+      inset: 0 8px auto;
+      border-block-start: 1px solid var(--color-border);
+      content: "";
+    }
+  }
+
+  .line-title {
+    min-width: 0;
+    color: var(--color-fg-bright);
+    font-size: 13px;
+    line-height: 20px;
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+
+  .line-note {
+    min-width: 0;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    line-height: 16px;
+    overflow-wrap: anywhere;
+  }
+
+  .line-end {
+    flex: none;
+    margin-inline-start: auto;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* fg-muted has 4.5 on a bare ground and less on a tint. */
+  .lines > :is(:hover, :focus-within, [aria-current], :has([aria-current])) {
+    background-color: color-mix(in oklab, var(--color-fg-bright) 6%, transparent);
+
+    :is(.line-note, .line-end) {
+      color: var(--color-fg);
+    }
+  }
+
+  .lines > :is([aria-current], :has([aria-current])) {
+    background-color: color-mix(in oklab, var(--color-fg-bright) 9%, transparent);
+  }
+
+  .well {
+    padding: 12px 16px;
+    border-radius: 8px;
+    background: var(--color-surface-0);
+    font: 400 12px / 20px var(--font-mono);
+    /* `font` sets it back, and the face draws an arrow for `->`. */
+    font-variant-ligatures: none;
+  }
+
+  /* ── A page on its way, and one that broke ─────── */
+  .view-wait {
+    padding-block: 14px;
+    color: var(--color-fg-muted);
+    font-size: 13px;
+    line-height: 20px;
+    /* A page that is there at once says nothing of it. */
+    animation: view-wait 200ms step-end backwards;
+  }
+
+  .view > .broken {
+    max-width: calc(var(--axis) + 48ch + 32px);
+    padding-block: 12px;
+  }
+
+  /* ── One column ────────────────────────────────── */
+  @media (width < 760px) {
+    .page-head,
+    .page-body,
+    .view-wait,
+    .view > .broken {
+      padding-inline-end: 16px;
+    }
+
+    @container view (width < 600px) {
+      .page-head,
+      .page-body,
+      .view-wait,
+      .view > .broken {
+        --axis: 28px;
+      }
+    }
+
+    @container tile (width < 600px) {
+      .page-body {
+        --axis: 28px;
+      }
+    }
+
+    /* The line about the server stands under the title; what has no room beside that goes under both. */
+    .page-head {
+      row-gap: 14px;
+
+      > p {
+        flex: 1 0 100%;
+        order: 1;
+        margin-inline-start: calc(var(--axis) - 28px);
+      }
+    }
+
+    /* As the thread's: the title stands at 28 always, what is under it on a phone only. */
+    .view .page-head {
+      padding-block-end: 14px;
+      padding-inline-start: 28px;
+    }
+
+    /* A low or a narrow window gives that room away, as over a thread. */
+    @media (height < 600px) or (width < 360px) {
+      .page-head {
+        row-gap: 0;
+      }
+
+      .view .page-head {
+        padding-block-end: 0;
+      }
+    }
+
+    .lines > li {
+      min-height: 44px;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .lines > :is([aria-current], :has([aria-current])) {
+      outline: 1px solid;
+      outline-offset: -1px;
+    }
+
+    .well {
+      border: 1px solid;
+    }
+  }
+}
+
+@keyframes view-wait {
+  from {
+    visibility: hidden;
+  }
+}

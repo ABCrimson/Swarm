@@ -58,7 +58,7 @@
 
   /* The bar of a large scroller lies on the ground beside words, and the fade at its edge says
      already that there is more. */
-  :is(.rail-list, .scroller, .home, .new-thread) {
+  :is(.rail-list, .scroller, .home, .new-thread, .view .page-body) {
     scrollbar-color: var(--color-spine-faint) transparent;
 
     &::-webkit-scrollbar-thumb {
@@ -435,6 +435,16 @@
     &:focus {
       outline: 0;
     }
+  }
+
+  /* A page in the place of a thread; its own forms are in view.css. */
+  .view {
+    display: flex;
+    grid-area: 1 / 2;
+    flex-direction: column;
+    min-width: 0;
+    height: 100%;
+    min-height: 0;
   }
 
   /* The axis every text of a thread begins on, and the width of its column. Beside the column
@@ -2155,6 +2165,11 @@
         padding-block-end: 0;
       }
 
+      /* And in the head of a page, which has no tile beside it. */
+      [data-depth="thread"]:not(:has(> .tile)) > .server {
+        inset-block-start: 34px;
+      }
+
       .shell:has(> .tile > .tile-head):not(:has(> .tile > .panel)) > .server {
         inset-block-start: 34px;
       }
@@ -2165,7 +2180,7 @@
       width: 100%;
     }
 
-    /* One of the two is on screen; the other is not drawn, so Tab cannot reach it. */
+    /* One of the two is on screen, and a page covers the list as a thread does; the other is not drawn, so Tab cannot reach it. */
     [data-depth="rail"] > .tile,
     [data-depth="thread"] > .rail {
       display: none;

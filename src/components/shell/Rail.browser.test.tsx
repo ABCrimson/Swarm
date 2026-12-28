@@ -117,6 +117,7 @@ function Frame({ rows }: { readonly rows: ReadonlyMap<string, ThreadRow> }) {
         }}
         onNew={() => {}}
         onHome={() => {}}
+        onView={() => {}}
         onClassic={() => {}}
       />
     </div>

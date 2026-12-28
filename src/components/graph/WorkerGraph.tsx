@@ -219,8 +219,10 @@ function manualEdge(id: string, source: string, target: string): ProvenanceFlowE
 
 function WorkerGraphInner({
   onSpawnRequest,
+  onOpen,
 }: {
   readonly onSpawnRequest?: (() => void) | undefined;
+  readonly onOpen?: ((workerId: string) => void) | undefined;
 }): React.ReactElement {
   // Graph-only projections with shallow equality: a PTY output chunk
   // (which replaces the worker object) leaves every record unchanged, so
@@ -402,13 +404,22 @@ function WorkerGraphInner({
   };
 
   const openDetail = (workerId: string): void => {
+    if (onOpen !== undefined) {
+      onOpen(workerId);
+      return;
+    }
     setSelectedId(workerId);
     setDetailOpen(true);
   };
 
   const openCausality = (edgeId: string): boolean => {
-    const lastSeq = measuredEdges.find((edge) => edge.id === edgeId)?.data?.lastSeq;
-    if (lastSeq === undefined) return false;
+    const measured = measuredEdges.find((edge) => edge.id === edgeId);
+    const lastSeq = measured?.data?.lastSeq;
+    if (measured === undefined || lastSeq === undefined) return false;
+    if (onOpen !== undefined) {
+      onOpen(measured.target);
+      return true;
+    }
     setCausalityTarget({ startSeq: lastSeq });
     return true;
   };
@@ -698,12 +709,15 @@ function WorkerGraphInner({
  */
 export function WorkerGraph({
   onSpawnRequest,
+  onOpen,
 }: {
   readonly onSpawnRequest?: (() => void) | undefined;
+  /** Opens a worker, or the one that an edge leads to, in place of the Workers page's own panels. */
+  readonly onOpen?: ((workerId: string) => void) | undefined;
 }): React.ReactElement {
   return (
     <ReactFlowProvider>
-      <WorkerGraphInner onSpawnRequest={onSpawnRequest} />
+      <WorkerGraphInner onSpawnRequest={onSpawnRequest} onOpen={onOpen} />
     </ReactFlowProvider>
   );
 }
