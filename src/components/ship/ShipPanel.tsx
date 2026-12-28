@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { CodeText } from "#components/ui/CodeText";
 import { Pill } from "#components/ui/Pill";
 import { Spinner } from "#components/ui/Spinner";
+import { isNowhere } from "#hooks/usePageKeys";
 import { type UseShipReturn, useShip } from "#hooks/useShip";
 import { escapeForDisplay, spellInvisibleInCode } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
@@ -121,7 +122,7 @@ async function openComparePage(url: string): Promise<void> {
 
 /** Focuses a flow step as it mounts, only when focus was lost (the step it replaces, holding focus, just unmounted); a user who moved focus elsewhere keeps it. Module-level, so React calls it once per mount. */
 function focusIfLost(el: HTMLElement | null): void {
-  if (el != null && (document.activeElement == null || document.activeElement === document.body)) {
+  if (el != null && isNowhere(document.activeElement)) {
     el.focus();
   }
 }
@@ -130,8 +131,7 @@ function focusIfLost(el: HTMLElement | null): void {
 function revealNotice(el: HTMLElement | null): void {
   if (el == null) return;
   el.scrollIntoView({ block: "nearest" });
-  if (document.activeElement == null || document.activeElement === document.body)
-    el.focus({ preventScroll: true });
+  if (isNowhere(document.activeElement)) el.focus({ preventScroll: true });
 }
 
 /**
@@ -267,7 +267,7 @@ function overflowTabStop(el: HTMLElement | null): (() => void) | undefined {
 /**
  * The failure notice: a Title Case heading for the error's `kind`; the lead
  * (the backend's `message`) in body type, escaped, with each
- * backticked run drawn as `<code>` (preflight's JetBrains Mono at the lead's
+ * backticked run drawn as `<code>` (preflight's IBM Plex Mono at the lead's
  * size and colour, no ground or border) and its backticks dropped; when the
  * error carries `output` (git's or a hook's own text, the failed call's error
  * text, or the paths a refusal names), that output as a Git Output code block

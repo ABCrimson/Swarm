@@ -27,8 +27,9 @@ function Away({ heardAt, refused }: Extract<Link, { readonly kind: "away" }>): R
 }
 
 /**
- * The one line that says that the server is gone, and that it is back. It stands in the head of the list, or of the
- * thread where one column hides the list, in room that is always there: nothing moves when it comes or goes.
+ * The one line that says that the server is gone, and that it is back. It stands in the head of the list; where one
+ * column hides the list, in the head of the thread, or of the panel that lies over the thread. The room is always there:
+ * nothing moves when it comes or goes.
  */
 export function ServerLine(): React.ReactElement {
   const link = useLink((s) => s.link);

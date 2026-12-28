@@ -11,7 +11,7 @@ import { makeId } from "#lib/new-id";
  * calendars) as the global `Temporal` when the engine has none: Safari and
  * WKWebView before 27.3, WebKitGTK before 2.54 and WebView2 before 144, all
  * within the supported floors (WebKit 18.4, Chromium 136).
- * The app calls it unguarded (timestamps, chart axes, the palette's frecency,
+ * The app calls it unguarded (timestamps, the days of sessions, the palette's frecency,
  * workflow names), so without this those paths throw. Like the polyfill's
  * `global` entry, it also installs the Temporal-aware `Intl.DateTimeFormat` and
  * `Date.prototype.toTemporalInstant`.

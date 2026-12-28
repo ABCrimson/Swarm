@@ -119,7 +119,7 @@ export interface MetricsSnapshot {
 /**
  * Evaluate metrics against thresholds and return any triggered alerts.
  * Pure function — does not fire toasts or mutate state. Banding is
- * `#lib/severity`'s `severityFor`, the same rule the metric cards use.
+ * `#lib/severity`'s `severityFor`, the same rule the measures use.
  *
  * The cooldown holds back repeats of a metric's last alert. A warning that
  * rises to critical is not a repeat, so it fires inside the cooldown.

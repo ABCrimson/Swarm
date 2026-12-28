@@ -5,12 +5,15 @@
 
 import "#test/browser-styles";
 import "#styles/shell.css";
+import "#styles/spine.css";
+import { Fragment } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { Markdown } from "#components/thread/Markdown";
 import { StepRow } from "#components/thread/StepRow";
+import { NewSince, Quiet } from "#components/thread/Steps";
 import { ThreadHeader } from "#components/thread/ThreadHeader";
 import { Turn } from "#components/thread/Turn";
 import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
@@ -45,7 +48,7 @@ let host: HTMLElement;
 let root: Root;
 
 beforeEach(async () => {
-  document.documentElement.setAttribute("data-shell", "");
+  document.documentElement.setAttribute("data-theme", "dark");
   host = document.createElement("div");
   host.className = "tile";
   host.style.cssText = "position: fixed; inset: 0; inline-size: 900px; block-size: 420px";
@@ -64,6 +67,11 @@ beforeEach(async () => {
               day={null}
               beside={false}
               partial={false}
+              seen={null}
+              picked={null}
+              way={false}
+              since={null}
+              upTo={null}
             />
           ))}
         </div>
@@ -75,7 +83,7 @@ beforeEach(async () => {
 afterEach(() => {
   root.unmount();
   host.remove();
-  document.documentElement.removeAttribute("data-shell");
+  document.documentElement.removeAttribute("data-theme");
 });
 
 it("holds the fold's own line within 1.5 px while it opens and while it closes", async () => {
@@ -103,7 +111,7 @@ it("keeps every line of text on a whole pixel", () => {
   }
 });
 
-it("says the day beside the column from 1,120 px on, under the request before, and never cuts it", () => {
+it("says the day beside the column from 1,120 px on, under the time where a panel is, under the request before, and never cuts it", () => {
   const [turn] = turns;
   if (turn === undefined) throw new Error("No turn");
   const at = (width: number, day: string | null, beside = true) => {
@@ -111,10 +119,20 @@ it("says the day beside the column from 1,120 px on, under the request before, a
     flushSync(() =>
       root.render(
         <>
-          <ThreadHeader thread={row} rows={new Map()} onBack={() => {}} onAct={() => {}} />
+          <ThreadHeader
+            panelOpen={false}
+            onPanel={() => {}}
+            thread={row}
+            rows={new Map()}
+            onBack={() => {}}
+            onAct={() => {}}
+          />
           <div className="scroller">
             <div className="turn-row">
-              <Turn {...{ turn, day, beside }} status={null} root={null} partial={false} />
+              <Turn
+                {...{ turn, day, beside, status: null, root: null, partial: false }}
+                {...{ seen: null, picked: null, way: false, since: null, upTo: null }}
+              />
             </div>
           </div>
         </>,
@@ -144,10 +162,21 @@ it("says the day beside the column from 1,120 px on, under the request before, a
     expect(box(".tile-head > :last-child").right).toBe(end);
     expect(at(width, null).below).toBe(below);
   }
+  // A panel has the room beside it: the day stands under the time, clear of both, and moves nothing.
+  for (const width of [1120, 1656]) {
+    const { below } = at(width, null, false);
+    const { words, prompt, below: now, box } = at(width, "Sep 30", false);
+    expect(now).toBe(below);
+    expect(words?.left).toBe(box(".at").left);
+    expect(words?.top).toBeGreaterThanOrEqual(box(".at").bottom - 4);
+    const day = document.createRange();
+    day.selectNodeContents(host.querySelector(".turn-margin p") ?? host);
+    expect(day.getBoundingClientRect().right).toBeLessThanOrEqual(prompt.left - 4);
+  }
   for (const [width, beside] of [
     [1119, true],
+    [1119, false],
     [600, true],
-    [1656, false],
   ] as const) {
     const { words, prompt, below } = at(width, "Dec 23", beside);
     expect(words?.left).toBe(prompt.left);
@@ -251,6 +280,8 @@ it("begins every title on one axis, and the facts beside it on another, whoever 
     flushSync(() =>
       root.render(
         <ThreadHeader
+          panelOpen={false}
+          onPanel={() => {}}
           thread={{ ...row, ...more }}
           rows={new Map()}
           onBack={() => {}}
@@ -405,3 +436,207 @@ it("scrolls a wide block of code and a wide table inside themselves", () => {
     expect(document.activeElement).toBe(scroller);
   }
 });
+
+it("draws each mark in its own tone, also while it is new", () => {
+  const tones = [
+    ["failure", "--color-rose"],
+    ["wait", "--color-amber"],
+    ["you", "--color-fg-bright"],
+    ["edit", "--color-spine-new"],
+    ["call", "--color-spine-new"],
+  ] as const;
+  flushSync(() =>
+    root.render(
+      <div className="turn">
+        {tones.map(([kind, token]) => (
+          <Fragment key={kind}>
+            <p data-mark={kind} data-new="" />
+            <i style={{ background: `var(${token})` }} />
+          </Fragment>
+        ))}
+      </div>,
+    ),
+  );
+  for (const row of host.querySelectorAll("[data-mark]")) {
+    const tone = row.nextElementSibling;
+    if (tone === null) throw new Error("No tone");
+    const drawn = getComputedStyle(row, "::before").backgroundColor;
+    expect(drawn, row.getAttribute("data-mark") ?? "").toBe(getComputedStyle(tone).backgroundColor);
+  }
+});
+
+it("draws the marks of a closed fold on the line, each at its own height", () => {
+  const folds = [...host.querySelectorAll(".packed")].filter(({ children }) => children.length > 1);
+  expect(folds.length).toBeGreaterThan(0);
+  for (const { children } of folds) {
+    const lines = [...children].map((line) => getComputedStyle(line, "::before"));
+    for (const { left } of lines) expect(left).toBe("0px");
+    expect(new Set(lines.map(({ marginTop }) => marginTop)).size).toBe(lines.length);
+  }
+});
+
+it("draws the mark of a message on the line, whichever way its words run", () => {
+  const [turn] = turns;
+  if (turn === undefined) throw new Error("No turn");
+  const prompt = (text: string) => {
+    const asked = {
+      ...turn,
+      prompt: { text, seq: turn.turn.seq, at: null, cutFrom: null, own: null },
+    };
+    flushSync(() =>
+      root.render(
+        <div className="scroller">
+          <Turn
+            {...{ turn: asked, status: null, root: null, day: null, beside: false, partial: false }}
+            {...{ seen: null, picked: null, way: false, since: null, upTo: null }}
+          />
+        </div>,
+      ),
+    );
+    const words = host.querySelector(".prompt");
+    if (words === null) throw new Error("No message");
+    return [getComputedStyle(words).direction, getComputedStyle(words, "::before").left];
+  };
+  expect(prompt("Move The Gauge")).toEqual(["ltr", "-72px"]);
+  expect(prompt("\u05D4\u05D6\u05D6 \u05D0\u05EA \u05D4\u05DE\u05D3")).toEqual(["rtl", "-72px"]);
+});
+
+it("says since when it is new on the line of the quiet, right after its words, and moves none", () => {
+  const [turn] = turns;
+  if (turn === undefined) throw new Error("No turn");
+  const at = (width: number, quiet: number | null, news: React.ReactNode) => {
+    host.style.inlineSize = `${width}px`;
+    flushSync(() =>
+      root.render(
+        <div className="scroller">
+          <div className="sheet">
+            <div className="turn-row" />
+            <div className="turn-row">
+              {quiet !== null && <Quiet from={0} to={quiet} />}
+              {news}
+              <div className="turn">
+                <p className="prompt">Next</p>
+              </div>
+            </div>
+          </div>
+        </div>,
+      ),
+    );
+    const box = (selector: string) => host.querySelector(selector)?.getBoundingClientRect();
+    return { hush: box(".hush"), line: box(".new-since"), prompt: box(".prompt") };
+  };
+  // With the day, and the longest words that a quiet of under two days has.
+  const news = <NewSince at={0} of={3 * 86_400_000} />;
+  const long = (47 * 60 + 59) * 60_000;
+  for (const width of [900, 390, 320]) {
+    for (const quiet of [6 * 60_000, long]) {
+      const { hush, line, prompt } = at(width, quiet, news);
+      expect(line?.top).toBe(hush?.top);
+      expect((line?.left ?? 0) - (hush?.right ?? 0)).toBeCloseTo(12, 0);
+      expect(line?.right).toBeLessThanOrEqual(width - 8);
+      expect(prompt?.top).toBe(at(width, null, null).prompt?.top);
+    }
+    const { line, prompt } = at(width, null, news);
+    expect(line?.left).toBe(prompt?.left);
+  }
+});
+
+it("hatches a wait from the top of its row, whatever the row holds", () => {
+  // Where a box without a `top` stands after the row's words: the `::after` stands there too.
+  const probe = <i style={{ position: "absolute" }} />;
+  flushSync(() =>
+    root.render(
+      <div className="turn">
+        <div className="step" data-mark="read" data-waits="">
+          <button type="button" className="step-line">
+            Closed
+          </button>
+          {probe}
+        </div>
+        <div className="step" data-waits="">
+          <button type="button" className="step-line">
+            Open
+          </button>
+          <div style={{ height: 300 }} />
+          {probe}
+        </div>
+        <div className="says" data-waits="">
+          <Markdown text={"One\n\nTwo"} />
+          {probe}
+        </div>
+      </div>,
+    ),
+  );
+  const rows = [...host.querySelectorAll("[data-waits]")];
+  expect(rows).toHaveLength(3);
+  // Over the hatching, which is wider than the shortest mark is long.
+  expect(getComputedStyle(rows[0] ?? host, "::before").zIndex).toBe("1");
+  for (const row of rows) {
+    const { top } = row.querySelector(":scope > i")?.getBoundingClientRect() ?? {};
+    const shift = Number.parseFloat(getComputedStyle(row, "::after").marginTop);
+    expect(Math.abs((top ?? 0) + shift - row.getBoundingClientRect().top)).toBeLessThanOrEqual(1.5);
+  }
+});
+
+/** How far under the middle of its row's first line the mark of each row is drawn. */
+function offBy(rows: readonly Element[]): readonly number[] {
+  // A pseudo element has no box to ask for. One that stands where it stands without a `top` does.
+  // All of them first: one after the other would lay out the page anew for each row.
+  const probes = rows.map((row) => {
+    const probe = document.createElement("i");
+    probe.style.position = "absolute";
+    row.prepend(probe);
+    return probe;
+  });
+  const by = rows.map((row, index) => {
+    const { top } = probes[index]?.getBoundingClientRect() ?? {};
+    const { marginTop, height } = getComputedStyle(row, "::before");
+    const letters = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+    while (letters.nextNode()?.textContent?.trim() === "");
+    const words = document.createRange();
+    words.selectNodeContents(letters.currentNode);
+    const [line] = words.getClientRects();
+    if (top === undefined || line === undefined) throw new Error("No words");
+    const middle = (line.top + line.bottom) / 2;
+    return top + Number.parseFloat(marginTop) + Number.parseFloat(height) / 2 - middle;
+  });
+  for (const probe of probes) probe.remove();
+  return by;
+}
+
+it.each([900, 390])(
+  "draws the mark of every row beside its first line, at %i px, with every fold open",
+  async (width) => {
+    await page.viewport(width, 800);
+    host.style.inlineSize = `${width}px`;
+    const recording = threadRecording();
+    const all = Object.values(THREADS).flatMap(({ id }) => turnsOf(recording, id, null));
+    flushSync(() =>
+      root.render(
+        <div className="scroller">
+          <div className="sheet">
+            {all.map((turn) => (
+              <Turn
+                key={turn.id}
+                {...{ turn, status: null, root: null, day: null, beside: false, partial: false }}
+                {...{ seen: null, picked: null, way: false, since: null, upTo: null }}
+              />
+            ))}
+          </div>
+        </div>,
+      ),
+    );
+    flushSync(() => {
+      for (const fold of host.querySelectorAll<HTMLElement>("button.fold")) fold.click();
+    });
+    // Where a block of code or a table comes first its own room stands over it.
+    const rows = [...host.querySelectorAll("[data-seq][data-mark], .prompt")].filter(
+      (row) => !row.querySelector("[role='group'], pre")?.closest(".md > :first-child"),
+    );
+    const kinds = new Set(rows.map((row) => row.classList[0]));
+    expect([...kinds].toSorted()).toEqual(["ending", "md", "prompt", "says", "step"]);
+    for (const [index, by] of offBy(rows).entries()) {
+      expect(Math.abs(by), rows[index]?.outerHTML.slice(0, 200)).toBeLessThanOrEqual(1.5);
+    }
+  },
+);

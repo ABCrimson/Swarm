@@ -199,8 +199,8 @@ describe("AIChat in a real engine", () => {
     const pres = [...details.querySelectorAll("pre")];
 
     expect(pres).toHaveLength(2);
-    // About 470 px in Chromium and 510 px in WebKit at 12 px JetBrains Mono;
-    // a card sized by its summary alone is about 150 px.
+    // About 510 px in both engines at 12 px IBM Plex Mono; a card sized by its
+    // summary alone is about 150 px.
     await expect.poll(() => pres[1]?.getBoundingClientRect().width).toBeGreaterThan(400);
   });
 
@@ -222,8 +222,8 @@ describe("AIChat in a real engine", () => {
   });
 
   it("draws a mark in thinking text in the mono face, at the thinking's size, without growing the line", async () => {
-    await document.fonts.load('italic 12px "DM Sans Variable"', "Think");
-    await document.fonts.load('12px "JetBrains Mono Variable"', "u202E");
+    await document.fonts.load('italic 12px "Hanken Grotesk Variable"', "Think");
+    await document.fonts.load('12px "IBM Plex Mono"', "u202E");
     const [marked, plain] = thinkingBlocks([`Think ${RLO} hard`, "Think hard"]);
     const run = marked.querySelector<HTMLElement>("[data-escape]");
     if (!run) throw new Error("No marked run in the thinking text");
@@ -255,8 +255,8 @@ describe("AIChat in a real engine", () => {
     ],
     ["alone on its line", (run: string) => run, 1],
   ] as const)("grows no line of thinking text with a mark %s", async (_, thinking, lines) => {
-    await document.fonts.load('italic 12px "DM Sans Variable"', "word");
-    await document.fonts.load('12px "JetBrains Mono Variable"', "u202E");
+    await document.fonts.load('italic 12px "Hanken Grotesk Variable"', "word");
+    await document.fonts.load('12px "IBM Plex Mono"', "u202E");
     const [marked, plain] = thinkingBlocks([thinking(RLO), thinking("abcdef")]);
     if (!marked.querySelector("[data-escape]")) throw new Error("No marked run in the thinking");
 

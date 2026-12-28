@@ -1,5 +1,15 @@
+import "./settings.css";
 import { useAtom, useAtomValue } from "jotai";
-import { use, useEffect, useEffectEvent, useId, useRef, useState, useTransition } from "react";
+import {
+  Fragment,
+  use,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
 import { flushSync } from "react-dom";
 import { toast } from "sonner";
 import * as z from "zod";
@@ -12,13 +22,19 @@ import type { CapSync } from "#lib/acknowledged-sync";
 import {
   type AlertThresholds,
   alertThresholdsAtom,
+  DEFAULT_THRESHOLDS,
   type ThresholdsProblem,
   thresholdsError,
 } from "#lib/alerts";
 import { ANTHROPIC_API_KEY_CONFIG_KEY } from "#lib/anthropic-config";
 import { escapeForDisplay } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
-import { bindingFromEvent, formatBinding, type Keybindings } from "#lib/keybindings";
+import {
+  bindingFromEvent,
+  DEFAULT_KEYBINDINGS,
+  formatBinding,
+  type Keybindings,
+} from "#lib/keybindings";
 import {
   CLAUDE_MODELS,
   formatContextLabel,
@@ -36,12 +52,17 @@ import {
   readConfig,
   writeConfig,
 } from "#lib/tauri";
+import { COLOR_THEMES, type ColorTheme, colorThemeAtom } from "#store/color-theme";
 import {
   AI_CONCURRENT_LIMIT_MAX,
   AI_CONCURRENT_LIMIT_MIN,
   type AppSettings,
   agentConcurrencySyncAtom,
   appSettingsAtom,
+  DEFAULT_APP_SETTINGS,
+  DEFAULT_MAX_WORKERS,
+  DEFAULT_MODEL,
+  DEFAULT_THEME_PREFS,
   keybindingsAtom,
   maxWorkersAtom,
   maxWorkersSyncAtom,
@@ -53,48 +74,90 @@ type ThresholdKey = keyof AlertThresholds;
 
 // ── Layout primitives ────────────────────────────────
 
+const SECTIONS = [
+  "Look",
+  "Claude API Key",
+  "Model Of The Built-In Chat",
+  "Limits",
+  "Sessions And Logs",
+  "Alerts",
+  "Keys",
+  "Reading Aloud",
+  "About",
+] as const;
+
 function SettingsSection({
   title,
-  headingId: headingIdProp,
-  action,
+  headingId,
   children,
 }: {
-  readonly title: string;
+  readonly title: (typeof SECTIONS)[number];
   /** The heading's id when a control in the section is labelled by it; generated otherwise. */
   readonly headingId?: string;
-  /** Controls shown next to the heading. */
-  readonly action?: React.ReactNode;
   readonly children: React.ReactNode;
 }): React.ReactElement {
-  const generatedHeadingId = useId();
-  const headingId = headingIdProp ?? generatedHeadingId;
+  const generatedId = useId();
+  const id = headingId ?? generatedId;
   return (
-    <section
-      aria-labelledby={headingId}
-      // A rule-separated group in the Settings column's divide-y.
-      className="py-6"
-    >
-      <div className="mb-3 flex items-center justify-between gap-4">
-        <h2
-          id={headingId}
-          className="font-display text-lg font-semibold tracking-tight text-fg-bright"
-        >
-          {title}
-        </h2>
-        {action}
-      </div>
+    <section aria-labelledby={id} className="part">
+      {/* It takes the focus when its name beside the column is pressed. */}
+      <h2 id={id} tabIndex={-1}>
+        {title}
+      </h2>
       {children}
     </section>
   );
 }
 
+/** What a setting was before it was changed, and the way back to it. */
+interface Changed {
+  readonly from: string;
+  /** Goes the way a new value goes, so what is asked or refused there is here as well. */
+  readonly putBack: () => void;
+}
+
+const NUMBERS = new Intl.NumberFormat("en-US");
+const onOff = (on: boolean): string => (on ? "On" : "Off");
+
+/** The line under a setting that is not as it came. */
+function ChangedLine({
+  label,
+  changed,
+  controlRef,
+}: {
+  readonly label: string;
+  readonly changed: Changed;
+  /** Holds the control, which takes the focus when this line leaves. */
+  readonly controlRef: React.RefObject<HTMLElement | null>;
+}): React.ReactElement {
+  return (
+    <p className="setting-was">
+      Default {changed.from}
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-label={`Put Back ${label}`}
+        onClick={() => {
+          flushSync(changed.putBack);
+          controlRef.current
+            ?.querySelector<HTMLElement>(
+              ':is(input:checked, input:not([type="radio"]), button):not(:disabled)',
+            )
+            ?.focus();
+        }}
+      >
+        Put Back
+      </Button>
+    </p>
+  );
+}
+
 /**
- * One setting: its name and description on the left, the control on the
- * right. The description is a block paragraph the control references via
- * `aria-describedby` (`${id}-description`), so it is announced as the
- * description, not merged into the control's name. `feedback` is a
- * state message (applying, failed, unavailable) shown under the
- * description.
+ * One setting: its name and description, and its control beside them, or under
+ * them in one column. The description is a block paragraph the control
+ * references via `aria-describedby` (`${id}-description`), so it is announced
+ * as the description, not merged into the control's name. `feedback` is a
+ * state message (applying, failed, unavailable) shown under the description.
  */
 function SettingRow({
   id,
@@ -102,39 +165,48 @@ function SettingRow({
   description,
   controlId,
   feedback,
+  changed,
+  kind = "field",
   children,
 }: {
   readonly id: string;
   readonly label: string;
   readonly description?: string | undefined;
   readonly feedback?: React.ReactNode | undefined;
+  /** Says that the setting is not as it came. Marks the row. */
+  readonly changed?: Changed | undefined;
+  /** A switch stays at the end of its title's line where a field goes under the words. */
+  readonly kind?: "field" | "switch";
   /** The labelled control's id; without it the name is plain text (the control names itself). */
   readonly controlId?: string;
   /** The control; a row without one only tells something. */
   readonly children?: React.ReactNode;
 }): React.ReactElement {
-  const labelClass = "block text-md font-medium text-fg";
+  const controlRef = useRef<HTMLDivElement>(null);
   return (
-    <div className="flex items-start justify-between gap-4 py-2.5">
-      <div>
+    <div className="setting" data-kind={kind} data-changed={changed && ""}>
+      <div className="setting-words">
         {controlId ? (
-          <label id={`${id}-label`} htmlFor={controlId} className={labelClass}>
+          <label id={`${id}-label`} htmlFor={controlId} className="line-title">
             {label}
           </label>
         ) : (
-          <span id={`${id}-label`} className={labelClass}>
+          <span id={`${id}-label`} className="line-title">
             {label}
           </span>
         )}
         {description && (
-          <p id={`${id}-description`} className="mt-1 text-xs text-fg-dim">
+          <p id={`${id}-description`} className="line-note">
             {description}
           </p>
         )}
         {feedback !== undefined && <div id={`${id}-feedback`}>{feedback}</div>}
+        {changed && <ChangedLine label={label} changed={changed} controlRef={controlRef} />}
       </div>
       {children !== undefined && (
-        <div className="mt-0.5 flex shrink-0 items-center gap-1.5">{children}</div>
+        <div ref={controlRef} className="setting-control">
+          {children}
+        </div>
       )}
     </div>
   );
@@ -144,12 +216,15 @@ function SettingRow({
 
 function Toggle({
   checked,
+  standard,
   onChange,
   label,
   description,
   unavailableReason,
 }: {
   readonly checked: boolean;
+  /** What it is by default. */
+  readonly standard: boolean;
   readonly onChange: (checked: boolean) => void;
   readonly label: string;
   readonly description?: string | undefined;
@@ -167,9 +242,15 @@ function Toggle({
       label={label}
       description={description}
       controlId={`${id}-switch`}
+      kind="switch"
+      changed={
+        checked === standard || unavailableReason !== undefined
+          ? undefined
+          : { from: onOff(standard), putBack: () => onChange(standard) }
+      }
       feedback={
         unavailableReason === undefined ? undefined : (
-          <p className="mt-1 text-xs text-fg-dim">{unavailableReason}</p>
+          <p className="line-note">{unavailableReason}</p>
         )
       }
     >
@@ -182,13 +263,8 @@ function Toggle({
         aria-describedby={describedBy}
         disabled={unavailableReason !== undefined}
         onClick={() => onChange(!checked)}
-        className="group relative h-6 w-11 cursor-pointer rounded-full disabled:cursor-not-allowed disabled:opacity-50 border border-border-control bg-surface-3 transition-colors aria-checked:border-plasma aria-checked:bg-plasma"
-      >
-        <span
-          aria-hidden="true"
-          className="absolute top-0.5 left-0.5 size-4.5 rounded-full bg-fg-dim shadow-sm transition-[translate,background-color] group-aria-checked:translate-x-5 group-aria-checked:bg-void forced-colors:bg-[CanvasText]"
-        />
-      </button>
+        className="switch"
+      />
     </SettingRow>
   );
 }
@@ -209,6 +285,7 @@ function NumberField({
   min,
   max,
   value,
+  standard,
   onChange,
   busy = false,
   feedback: feedbackProp,
@@ -220,6 +297,8 @@ function NumberField({
   readonly min: number;
   readonly max: number;
   readonly value: number;
+  /** What it is by default. */
+  readonly standard: number;
   readonly onChange: (value: number) => void;
   /** Marks the field busy while a change is being applied. */
   readonly busy?: boolean;
@@ -233,7 +312,7 @@ function NumberField({
     unavailableReason === undefined ? (
       feedbackProp
     ) : (
-      <p className="mt-1 text-xs text-fg-dim">{unavailableReason}</p>
+      <p className="line-note">{unavailableReason}</p>
     );
   /** The text being typed; `null` while the field shows `value`. */
   const [draft, setDraft] = useState<string | null>(null);
@@ -251,6 +330,11 @@ function NumberField({
       description={description}
       controlId={`${id}-input`}
       feedback={feedback}
+      changed={
+        value === standard || unavailableReason !== undefined
+          ? undefined
+          : { from: NUMBERS.format(standard), putBack: () => onChange(standard) }
+      }
     >
       <Input
         id={`${id}-input`}
@@ -272,15 +356,15 @@ function NumberField({
             commit(e.currentTarget.value);
           }
         }}
-        className="h-8 w-22 font-mono"
+        className="setting-number"
       />
-      <span className="min-w-13 font-mono text-xs text-fg-dim">{unit}</span>
+      <span className="setting-unit">{unit}</span>
     </SettingRow>
   );
 }
 
 /**
- * Keybinding capture row: click the chip, press the new combination
+ * Keybinding capture row: click the button, press the new combination
  * (must include a modifier or be a function key), Escape cancels.
  * `onChange` returns whether the binding was accepted (the parent
  * rejects duplicates with its own toast).
@@ -289,19 +373,24 @@ function KeybindingField({
   label,
   description,
   value,
+  standard,
   onChange,
 }: {
   readonly label: string;
   readonly description: string;
   readonly value: string;
+  /** What it is by default. */
+  readonly standard: string;
   readonly onChange: (binding: string) => boolean;
 }): React.ReactElement {
   const id = useId();
   const [listening, setListening] = useState(false);
+  const shown = listening ? "Press Keys…" : formatBinding(value);
 
-  const onCaptured = useEffectEvent((binding: string): void => {
+  const bind = (binding: string): void => {
     if (onChange(binding)) toast.success(`${label} Bound To ${formatBinding(binding)}`);
-  });
+  };
+  const onCaptured = useEffectEvent(bind);
 
   useEffect(() => {
     if (!listening) return;
@@ -330,7 +419,16 @@ function KeybindingField({
   }, [listening]);
 
   return (
-    <SettingRow id={id} label={label} description={description}>
+    <SettingRow
+      id={id}
+      label={label}
+      description={description}
+      changed={
+        value === standard
+          ? undefined
+          : { from: formatBinding(standard), putBack: () => bind(standard) }
+      }
+    >
       <button
         type="button"
         onClick={(e) => {
@@ -339,12 +437,22 @@ function KeybindingField({
           setListening(true);
         }}
         onBlur={() => setListening(false)}
-        aria-label={`Change Shortcut For ${label}`}
-        aria-describedby={`${id}-binding ${id}-description`}
+        // The words on it come first, so that it can be named by who speaks to the screen.
+        aria-label={`${shown}, Change Shortcut For ${label}`}
+        aria-describedby={`${id}-description`}
         data-listening={listening || undefined}
-        className="min-w-32.5 cursor-pointer rounded-md border border-plasma/30 bg-plasma/10 px-3.5 py-1.25 font-mono text-sm font-semibold text-plasma transition-colors hover:bg-plasma/15 data-listening:border-amber data-listening:bg-amber/15 data-listening:text-amber"
+        className="setting-key"
       >
-        <span id={`${id}-binding`}>{listening ? "Press Keys…" : formatBinding(value)}</span>
+        <span>
+          {listening
+            ? shown
+            : shown.split("+").map((name, index) => (
+                <Fragment key={name}>
+                  {index > 0 && "+"}
+                  <kbd>{name}</kbd>
+                </Fragment>
+              ))}
+        </span>
       </button>
       <span role="status" className="sr-only">
         {listening ? `Press The New Shortcut For ${label}, Escape Cancels` : ""}
@@ -353,106 +461,137 @@ function KeybindingField({
   );
 }
 
+const THEME_NAMES: Readonly<Record<ColorTheme, string>> = {
+  system: "System",
+  dark: "Dark",
+  light: "Light",
+};
+
+/** The colours of the threads and of every page beside them: one of three, and it holds at once. */
+function ThemePicker(): React.ReactElement {
+  const id = useId();
+  const [theme, setTheme] = useAtom(colorThemeAtom);
+  return (
+    <SettingRow
+      id={id}
+      label="Theme"
+      description="The Classic View Stays Dark"
+      changed={
+        theme === "system"
+          ? undefined
+          : { from: THEME_NAMES.system, putBack: () => setTheme("system") }
+      }
+    >
+      <div
+        role="radiogroup"
+        aria-labelledby={`${id}-label`}
+        aria-describedby={`${id}-description`}
+        className="setting-choices"
+      >
+        {COLOR_THEMES.map((name) => (
+          <label key={name}>
+            <input
+              type="radio"
+              name={`${id}-theme`}
+              value={name}
+              checked={theme === name}
+              onChange={() => setTheme(name)}
+              className="radio"
+            />
+            {THEME_NAMES[name]}
+          </label>
+        ))}
+      </div>
+    </SettingRow>
+  );
+}
+
 /**
  * The model catalog as a native radio group (one choice): arrow keys move
- * the selection, and each row is a `<label>` styled from its radio's
- * state with `:has()`. The radio is named by the model name alone; the
- * description and limits are its description.
+ * the selection, and each line is the `<label>` of its radio. The radio is
+ * named by the model name alone; the description and limits are its
+ * description.
  */
 function ModelPicker({ labelledBy }: { readonly labelledBy: string }): React.ReactElement {
   const id = useId();
   const [selectedModel, setSelectedModel] = useAtom(selectedModelAtom);
+  const linesRef = useRef<HTMLDivElement>(null);
   const models = Object.entries(CLAUDE_MODELS) as Array<
     [ModelKey, (typeof CLAUDE_MODELS)[ModelKey]]
   >;
+  const choose = (key: ModelKey): void => {
+    const model = CLAUDE_MODELS[key];
+    setSelectedModel(key);
+    // A gated model gets its warning toast instead of the plain
+    // "switched" toast — one toast per selection (see #lib/models).
+    if (!warnIfModelGated(model)) toast.success(`Switched To ${model.label}`);
+  };
 
   return (
-    <div
-      role="radiogroup"
-      aria-labelledby={labelledBy}
-      className="flex flex-col divide-y divide-border"
-    >
-      {models.map(([key, model]) => {
-        const cardId = `${id}-${key}`;
-        return (
-          <label
-            key={key}
-            data-model-id={model.id}
-            className="group flex cursor-pointer items-center gap-4 px-4 py-3 transition-colors hover:bg-surface-2 has-checked:bg-plasma/8 has-focus-visible:outline-2 has-focus-visible:-outline-offset-2 has-focus-visible:outline-plasma forced-colors:has-checked:outline-2 forced-colors:has-checked:outline-[Highlight]"
-          >
-            <input
-              type="radio"
-              name={`${id}-model`}
-              value={key}
-              checked={selectedModel === key}
-              onChange={() => {
-                setSelectedModel(key);
-                // A gated model gets its warning toast instead of the plain
-                // "switched" toast — one toast per selection (see #lib/models).
-                if (!warnIfModelGated(model)) toast.success(`Switched To ${model.label}`);
-              }}
-              aria-labelledby={`${cardId}-name`}
-              aria-describedby={`${cardId}-description ${cardId}-limits`}
-              className="sr-only"
-            />
-            <span
-              aria-hidden="true"
-              className="size-2 shrink-0 rounded-full bg-border-2 transition-colors group-has-checked:bg-plasma"
-            />
-            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="flex flex-wrap items-center gap-2">
-                <span
-                  id={`${cardId}-name`}
-                  className="font-display text-md font-bold tracking-tight text-fg-muted group-has-checked:text-fg-bright"
-                >
-                  {model.label}
-                </span>
+    <div className="setting-models" data-changed={selectedModel === DEFAULT_MODEL ? undefined : ""}>
+      <div ref={linesRef} role="radiogroup" aria-labelledby={labelledBy}>
+        {models.map(([key, model]) => {
+          const lineId = `${id}-${key}`;
+          return (
+            <label key={key} data-model-id={model.id} className="setting-model">
+              <input
+                type="radio"
+                name={`${id}-model`}
+                value={key}
+                checked={selectedModel === key}
+                onChange={() => choose(key)}
+                aria-labelledby={`${lineId}-name`}
+                aria-describedby={`${lineId}-description ${lineId}-limits`}
+                className="radio"
+              />
+              <span className="setting-model-name">
+                <span id={`${lineId}-name`}>{model.label}</span>
                 {model.gated !== undefined && (
                   <Pill tone="warning" size="sm">
                     Requires Verification
                   </Pill>
                 )}
               </span>
-              <span id={`${cardId}-description`} className="text-xs text-fg-dim">
+              <span id={`${lineId}-description`} className="setting-model-use">
                 {model.description}
               </span>
-            </span>
-            <span
-              id={`${cardId}-limits`}
-              className="ml-auto shrink-0 text-right font-mono text-fg-dim text-xs tabular-nums"
-            >
-              <span className="block">{formatContextLabel(model.contextWindow)}</span>{" "}
-              <span className="block">{formatMaxOutputLabel(model.maxOutputTokens)}</span>
-            </span>
-          </label>
-        );
-      })}
+              <span id={`${lineId}-limits`} className="setting-model-limits">
+                <span>{formatContextLabel(model.contextWindow)}</span>{" "}
+                <span>{formatMaxOutputLabel(model.maxOutputTokens)}</span>
+              </span>
+            </label>
+          );
+        })}
+      </div>
+      {selectedModel !== DEFAULT_MODEL && (
+        <ChangedLine
+          label="Model"
+          changed={{
+            from: CLAUDE_MODELS[DEFAULT_MODEL].label,
+            putBack: () => choose(DEFAULT_MODEL),
+          }}
+          controlRef={linesRef}
+        />
+      )}
     </div>
   );
 }
 
-const THRESHOLD_FIELDS: ReadonlyArray<{
-  readonly key: ThresholdKey;
-  readonly label: string;
-  readonly tone: "warning" | "critical";
-}> = [
-  { key: "cpuWarning", label: "CPU Warning", tone: "warning" },
-  { key: "cpuCritical", label: "CPU Critical", tone: "critical" },
-  { key: "memoryWarning", label: "Memory Warning", tone: "warning" },
-  { key: "memoryCritical", label: "Memory Critical", tone: "critical" },
+const THRESHOLD_FIELDS: ReadonlyArray<{ readonly key: ThresholdKey; readonly label: string }> = [
+  { key: "cpuWarning", label: "CPU Warning" },
+  { key: "cpuCritical", label: "CPU Critical" },
+  { key: "memoryWarning", label: "Memory Warning" },
+  { key: "memoryCritical", label: "Memory Critical" },
 ];
 
 /**
  * The four alert thresholds, edited as a form: Edit stages drafts, each
  * field is clamped to 0–100 when it loses focus (blank restores the saved
  * value), and Save refuses a warning level at or above its critical level
- * (that would silently disable the warning tier).
+ * (that would silently disable the warning tier). One that is put back is
+ * saved at once, by the same rule.
  */
-function AlertThresholdsSection({
-  children,
-}: {
-  readonly children: React.ReactNode;
-}): React.ReactElement {
+function ThresholdsForm(): React.ReactElement {
   const id = useId();
   const [thresholds, setThresholds] = useAtom(alertThresholdsAtom);
   /** Typed values while editing; `null` when not editing. */
@@ -494,91 +633,94 @@ function AlertThresholdsSection({
     editButtonRef.current?.focus();
   };
 
-  const save = (event: React.FormEvent<HTMLFormElement>): void => {
-    event.preventDefault();
-    if (!draft) return;
-    const next = parsed(draft);
+  /** Saves the levels, or says why they cannot stand together; tells which. */
+  const keep = (next: AlertThresholds): boolean => {
     const problem = thresholdsError(next);
+    setError(problem);
     if (problem) {
-      setError(problem);
       toast.error(problem.message);
-      return;
+      return false;
     }
     setThresholds(next);
+    return true;
+  };
+
+  const save = (event: React.FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    if (!draft || !keep(parsed(draft))) return;
     stopEditing();
     toast.success("Alert Thresholds Updated");
   };
 
   return (
     <form onSubmit={save} noValidate>
-      <SettingsSection
-        title="Alert Thresholds"
-        action={
-          editing ? (
-            <div className="flex gap-2">
-              <Button variant="ghost" size="sm" onClick={stopEditing}>
-                Cancel
-              </Button>
-              <Button type="submit" size="sm">
-                Save Thresholds
-              </Button>
-            </div>
-          ) : (
-            <Button ref={editButtonRef} variant="secondary" size="sm" onClick={startEditing}>
-              Edit Thresholds
+      {THRESHOLD_FIELDS.map(({ key, label }, index) => {
+        const invalid = editing && error?.keys.has(key) === true;
+        const standard = DEFAULT_THRESHOLDS[key];
+        return (
+          <SettingRow
+            key={key}
+            id={`${id}-${key}`}
+            label={label}
+            controlId={`${id}-${key}-input`}
+            changed={
+              editing || thresholds[key] === standard
+                ? undefined
+                : {
+                    from: `${standard}%`,
+                    putBack: () => {
+                      // The field is at rest until it is edited: the way to edit it has the focus.
+                      if (keep({ ...thresholds, [key]: standard })) editButtonRef.current?.focus();
+                    },
+                  }
+            }
+          >
+            <Input
+              id={`${id}-${key}-input`}
+              ref={index === 0 ? firstFieldRef : undefined}
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={100}
+              value={draft?.[key] ?? String(thresholds[key])}
+              disabled={!editing}
+              aria-invalid={invalid || undefined}
+              aria-describedby={invalid ? errorId : undefined}
+              onChange={(e) => {
+                const value = e.target.value;
+                setDraft((prev) => (prev ? { ...prev, [key]: value } : prev));
+              }}
+              onBlur={(e) => {
+                const value = String(clampNumberInput(e.target.value, 0, 100, thresholds[key]));
+                setDraft((prev) => (prev ? { ...prev, [key]: value } : prev));
+              }}
+              className="setting-number"
+            />
+            <span className="setting-unit">%</span>
+          </SettingRow>
+        );
+      })}
+      {error && (
+        <p id={errorId} role="alert" className="setting-problem">
+          {error.message}
+        </p>
+      )}
+      <div className="setting-acts">
+        {editing ? (
+          <>
+            <Button variant="ghost" size="sm" onClick={stopEditing}>
+              Cancel
             </Button>
-          )
-        }
-      >
-        <div className="grid grid-cols-2 gap-x-6 gap-y-3">
-          {THRESHOLD_FIELDS.map(({ key, label, tone }, index) => {
-            const invalid = editing && error?.keys.has(key) === true;
-            return (
-              <div key={key}>
-                <label
-                  htmlFor={`${id}-${key}`}
-                  className="mb-1.5 block text-sm font-medium text-fg"
-                >
-                  {label}
-                </label>
-                <div className="flex items-center gap-1.5">
-                  <Input
-                    id={`${id}-${key}`}
-                    ref={index === 0 ? firstFieldRef : undefined}
-                    type="number"
-                    inputMode="numeric"
-                    min={0}
-                    max={100}
-                    value={draft?.[key] ?? String(thresholds[key])}
-                    disabled={!editing}
-                    aria-invalid={invalid || undefined}
-                    aria-describedby={invalid ? errorId : undefined}
-                    onChange={(e) => {
-                      const value = e.target.value;
-                      setDraft((prev) => (prev ? { ...prev, [key]: value } : prev));
-                    }}
-                    onBlur={(e) => {
-                      const value = String(
-                        clampNumberInput(e.target.value, 0, 100, thresholds[key]),
-                      );
-                      setDraft((prev) => (prev ? { ...prev, [key]: value } : prev));
-                    }}
-                    data-tone={tone}
-                    className="h-8 w-18 font-mono font-semibold data-[tone=critical]:text-rose data-[tone=warning]:text-amber aria-invalid:border-rose"
-                  />
-                  <span className="font-mono text-xs text-fg-dim">%</span>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-        {error && editing && (
-          <p id={errorId} role="alert" className="mt-3 text-sm text-rose">
-            {error.message}
-          </p>
+            <Button type="submit" size="sm">
+              Save Thresholds
+            </Button>
+          </>
+        ) : (
+          <Button ref={editButtonRef} variant="secondary" size="sm" onClick={startEditing}>
+            Edit Thresholds
+          </Button>
         )}
-        <div className="mt-4 divide-y divide-border border-t border-border">{children}</div>
-      </SettingsSection>
+      </div>
     </form>
   );
 }
@@ -587,13 +729,13 @@ function AlertThresholdsSection({
 function capSyncFeedback(sync: CapSync, unit: string): React.ReactNode {
   if (sync.status === "pending")
     return (
-      <p role="status" className="mt-1 text-xs text-fg-dim">
+      <p role="status" className="line-note">
         Applying…
       </p>
     );
   if (sync.status === "failed")
     return (
-      <div role="alert" className="mt-1 flex items-center gap-2 text-xs text-rose">
+      <div role="alert" className="setting-problem">
         <span>{`Could Not Apply ${sync.requested} ${unit} — ${sync.message}`}</span>
         <Button variant="ghost" size="sm" onClick={sync.retry}>
           Retry
@@ -657,7 +799,7 @@ function ApiKeyForm({
   // Only the webview-direct Anthropic client reads the API key, and a swarmd
   // page is denied secret-shaped config keys, so there it can be neither read nor saved.
   const canUseWebviewChat = hasCapability("localAiChat");
-  const apiKeyReasonId = useId();
+  const id = useId();
   const [savingApiKey, startSavingApiKey] = useTransition();
   const [apiKeyDraft, setApiKeyDraft] = useState(savedKey);
   const [apiKeySaved, setApiKeySaved] = useState(savedKey);
@@ -679,39 +821,26 @@ function ApiKeyForm({
   };
 
   return (
-    <form onSubmit={handleSaveApiKey}>
-      <SettingsSection title="AI Connectivity">
-        <label htmlFor="anthropic-api-key" className="mb-1.5 block text-md font-medium text-fg">
+    <SettingsSection title="Claude API Key">
+      <form onSubmit={handleSaveApiKey} className="setting-secret">
+        <label htmlFor={`${id}-key`} className="line-title">
           API Key
         </label>
-        <Input
-          id="anthropic-api-key"
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          value={apiKeyDraft}
-          onChange={(e) => setApiKeyDraft(e.target.value)}
-          placeholder="Enter Your Anthropic API Key"
-          disabled={!canUseWebviewChat}
-          readOnly={pending}
-          aria-describedby={
-            canUseWebviewChat
-              ? "anthropic-api-key-description"
-              : `anthropic-api-key-description ${apiKeyReasonId}`
-          }
-          className="font-mono"
-        />
-        <p id="anthropic-api-key-description" className="mt-1 text-xs text-fg-dim">
-          Your Anthropic API Key. Required To Use Webview AI Chat. Stored In Your OS Keychain, Or In
-          An Owner-Only File In App Data Where There Is None — Never Logged Or Displayed In Clear
-          Text. Save An Empty Field To Remove It.
-        </p>
-        {!canUseWebviewChat && (
-          <p id={apiKeyReasonId} className="mt-1 text-xs text-fg-dim">
-            {DESKTOP_ONLY_REASON}
-          </p>
-        )}
-        <div className="mt-3 flex justify-end">
+        <div>
+          <Input
+            id={`${id}-key`}
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            value={apiKeyDraft}
+            onChange={(e) => setApiKeyDraft(e.target.value)}
+            placeholder="Enter Your Anthropic API Key"
+            disabled={!canUseWebviewChat}
+            readOnly={pending}
+            aria-describedby={
+              canUseWebviewChat ? `${id}-description` : `${id}-description ${id}-reason`
+            }
+          />
           <Button
             type="submit"
             size="sm"
@@ -721,15 +850,88 @@ function ApiKeyForm({
             Save API Key
           </Button>
         </div>
-      </SettingsSection>
-    </form>
+        <p id={`${id}-description`} className="line-note">
+          Your Anthropic API Key. Required To Use Webview AI Chat. Stored In Your OS Keychain, Or In
+          An Owner-Only File In App Data Where There Is None — Never Logged Or Displayed In Clear
+          Text. Save An Empty Field To Remove It.
+        </p>
+        {!canUseWebviewChat && (
+          <p id={`${id}-reason`} className="line-note">
+            {DESKTOP_ONLY_REASON}
+          </p>
+        )}
+      </form>
+    </SettingsSection>
   );
 }
 
 // ── Page ─────────────────────────────────────────────
 
+/**
+ * The names of the sections beside the column, where a window has room for
+ * them. The one in view is the one at the top; over the last half of a window,
+ * where the rest cannot come up there any more, the line that tells goes down
+ * to meet them.
+ */
+function useSections(): {
+  readonly bodyRef: React.RefObject<HTMLDivElement | null>;
+  readonly follow: () => void;
+  readonly names: React.ReactElement;
+} {
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [current, setCurrent] = useState(0);
+  /** Where the page stands because a name was pressed: until it moves on, that one is in view. */
+  const pressedAt = useRef<number | null>(null);
+  const headings = (): readonly HTMLElement[] => [
+    ...(bodyRef.current?.querySelectorAll("h2") ?? []),
+  ];
+
+  const follow = (): void => {
+    const body = bodyRef.current;
+    if (body === null || body.scrollTop === pressedAt.current) return;
+    pressedAt.current = null;
+    const tall = body.clientHeight;
+    const left = body.scrollHeight - tall - body.scrollTop;
+    const down = Math.max(24, tall * (1 - left / (tall / 2)));
+    const line = body.getBoundingClientRect().top + down;
+    const at = headings().findLastIndex((one) => one.getBoundingClientRect().top <= line);
+    setCurrent(Math.max(0, at));
+  };
+
+  const go = (index: number): void => {
+    const body = bodyRef.current;
+    const heading = headings()[index];
+    if (body === null || heading === undefined) return;
+    body.scrollTop += heading.getBoundingClientRect().top - body.getBoundingClientRect().top - 8;
+    pressedAt.current = body.scrollTop;
+    setCurrent(index);
+    heading.focus({ preventScroll: true });
+  };
+
+  const names = (
+    <nav className="setting-names" aria-label="Sections Of Settings">
+      <ul>
+        {SECTIONS.map((name, index) => (
+          <li key={name}>
+            <button
+              type="button"
+              aria-current={index === current ? "true" : undefined}
+              onClick={() => go(index)}
+            >
+              {name}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+  return { bodyRef, follow, names };
+}
+
 /** Settings page for application configuration and preferences. */
 export function Settings(): React.ReactElement {
+  const { bodyRef, follow, names } = useSections();
+  const logKeepsId = useId();
   const modelHeadingId = useId();
   const [theme, setTheme] = useAtom(themeAtom);
   const [appSettings, setAppSettings] = useAtom(appSettingsAtom);
@@ -772,101 +974,94 @@ export function Settings(): React.ReactElement {
       }
     });
 
-  // ── Worker registry cap (backend-persisted via set_max_workers) ──
+  // ── Threads at most (backend-persisted via set_max_workers) ──
   const [shownMaxWorkers, setShownMaxWorkers] = useAtom(maxWorkersAtom);
   const maxWorkersSync = useAtomValue(maxWorkersSyncAtom);
 
   return (
-    <div className="flex max-w-180 flex-col">
+    <div className="page">
       <PageHeader
         title="Settings"
         subtitle={
           isTauri()
             ? "Saved On This Device"
             : hasTransport()
-              ? "Saved In This Browser. The Stream Limit And Registry Cap Are Saved On The Server"
+              ? "Saved In This Browser. Streams At Once And Threads At Most Are Saved On The Server"
               : "Saved In This Browser"
         }
       />
-      {/* One ground under the whole column keeps its text off the particles. No backdrop-blur: it
-          would blur the full column again on every frame the particles draw. The first group
-          (inside the API-key form) takes its top pad from the ground. */}
-      <div className="mx-7 mb-6 flex flex-col divide-y divide-border rounded-lg border border-border bg-surface-0/85 px-4 pt-4 [&>:first-child>section]:pt-0">
-        {savedApiKey === null ? (
-          <ApiKeyForm savedKey="" />
-        ) : (
-          <Reveal fallback={<ApiKeyForm savedKey="" pending />}>
-            <SavedApiKeyForm read={savedApiKey} />
-          </Reveal>
-        )}
-
-        <SettingsSection title="AI Model" headingId={modelHeadingId}>
-          <ModelPicker labelledBy={modelHeadingId} />
-        </SettingsSection>
-
-        <SettingsSection title="Visual Preferences">
-          <div className="divide-y divide-border">
+      <div ref={bodyRef} className="page-body settings" onScroll={follow}>
+        <div>
+          <SettingsSection title="Look">
+            <ThemePicker />
             <Toggle
               checked={theme.particlesEnabled}
+              standard={DEFAULT_THEME_PREFS.particlesEnabled}
               onChange={(v) => setTheme((prev) => ({ ...prev, particlesEnabled: v }))}
               label="Particle Background"
-              description="GPU-Accelerated WebGPU Particle System Behind The Workspace. Disable To Reduce GPU Usage."
+              description="Drawn By The GPU Behind The Classic View"
             />
             <Toggle
               checked={theme.gpuOverlay}
+              standard={DEFAULT_THEME_PREFS.gpuOverlay}
               onChange={(v) => setTheme((prev) => ({ ...prev, gpuOverlay: v }))}
-              label="GPU Frame Time Overlay"
-              description="Display GPU Frame Timing In The Status Bar For Performance Monitoring."
+              label="GPU Frame Time"
+              description="Shown In The Classic View's Foot"
             />
-          </div>
-        </SettingsSection>
+          </SettingsSection>
 
-        <SettingsSection title="Workers & AI">
-          <div className="divide-y divide-border">
+          {savedApiKey === null ? (
+            <ApiKeyForm savedKey="" />
+          ) : (
+            <Reveal fallback={<ApiKeyForm savedKey="" pending />}>
+              <SavedApiKeyForm read={savedApiKey} />
+            </Reveal>
+          )}
+
+          <SettingsSection title="Model Of The Built-In Chat" headingId={modelHeadingId}>
+            <ModelPicker labelledBy={modelHeadingId} />
+          </SettingsSection>
+
+          <SettingsSection title="Limits">
             <NumberField
-              label="AI Concurrent Stream Limit"
-              description="Maximum Simultaneous AI Streams Across All Workers."
+              label="Threads At Most"
+              description="Backend Limit On Simultaneous Thread Processes — Applies Immediately To New Spawns And Persists Across Restarts."
+              unit="Threads"
+              min={1}
+              max={256}
+              value={shownMaxWorkers}
+              standard={DEFAULT_MAX_WORKERS}
+              onChange={setShownMaxWorkers}
+              busy={maxWorkersSync.status === "pending"}
+              feedback={capSyncFeedback(maxWorkersSync, "Threads")}
+            />
+            <NumberField
+              label="Streams At Once"
+              description="Maximum Simultaneous AI Streams Across All Threads."
               unit="Streams"
               min={AI_CONCURRENT_LIMIT_MIN}
               max={AI_CONCURRENT_LIMIT_MAX}
               value={appSettings.aiConcurrentLimit}
+              standard={DEFAULT_APP_SETTINGS.aiConcurrentLimit}
               onChange={(v) => patchSettings({ aiConcurrentLimit: v })}
               busy={agentConcurrencySync.status === "pending"}
               feedback={capSyncFeedback(agentConcurrencySync, "Streams")}
             />
             <NumberField
-              label="Chat History Worker Cap"
-              description="How Many Workers Keep Chat History In Memory — Least-Recently-Used Workers Are Evicted Past The Cap."
-              unit="Workers"
+              label="Threads With Their Chat In Memory"
+              description="How Many Threads Keep Chat History In Memory — Least-Recently-Used Threads Are Evicted Past The Cap."
+              unit="Threads"
               min={5}
               max={200}
               value={appSettings.historyMaxWorkers}
+              standard={DEFAULT_APP_SETTINGS.historyMaxWorkers}
               onChange={(v) => patchSettings({ historyMaxWorkers: v })}
             />
-            <NumberField
-              label="Worker Registry Cap"
-              description="Backend Limit On Simultaneous Worker Processes — Applies Immediately To New Spawns And Persists Across Restarts."
-              unit="Workers"
-              min={1}
-              max={256}
-              value={shownMaxWorkers}
-              onChange={setShownMaxWorkers}
-              busy={maxWorkersSync.status === "pending"}
-              feedback={capSyncFeedback(maxWorkersSync, "Workers")}
-            />
-            <Toggle
-              checked={appSettings.terminalScreenReader}
-              onChange={(v) => patchSettings({ terminalScreenReader: v })}
-              label="Terminal Screen Reader Support"
-              description="Expose Worker Terminal Output To Screen Readers Such As NVDA And VoiceOver."
-            />
-          </div>
-        </SettingsSection>
+          </SettingsSection>
 
-        <SettingsSection title="Sessions & Logs">
-          <div className="divide-y divide-border">
+          <SettingsSection title="Sessions And Logs">
             <SettingRow
-              id="log-keeps"
+              id={logKeepsId}
               label="What The Log Keeps"
               description={`Each Message You Send To An Agent Session Is Kept In The Event Log ${isTauri() ? "On This Computer" : "On The Computer That Runs The Daemon"}, With Known Secrets Removed, Up To 256 KiB. Nothing Deletes It Yet.`}
             />
@@ -877,6 +1072,7 @@ export function Settings(): React.ReactElement {
               min={1}
               max={120}
               value={appSettings.snapshotIntervalMin}
+              standard={DEFAULT_APP_SETTINGS.snapshotIntervalMin}
               onChange={(v) => patchSettings({ snapshotIntervalMin: v })}
               // Snapshots are local store files, which only the desktop transport offers.
               unavailableReason={hasCapability("localStores") ? undefined : DESKTOP_ONLY_REASON}
@@ -888,94 +1084,109 @@ export function Settings(): React.ReactElement {
               min={100}
               max={100_000}
               value={appSettings.logMaxEntries}
+              standard={DEFAULT_APP_SETTINGS.logMaxEntries}
               onChange={(v) => patchSettings({ logMaxEntries: v })}
             />
-          </div>
-        </SettingsSection>
+          </SettingsSection>
 
-        <SettingsSection title="Keybindings">
-          <div className="divide-y divide-border">
+          <SettingsSection title="Alerts">
+            <ThresholdsForm />
+            <NumberField
+              label="Alert Cooldown"
+              description="Minimum Time Between Repeat Alerts For The Same Metric."
+              unit="Seconds"
+              min={5}
+              max={600}
+              value={appSettings.alertCooldownSec}
+              standard={DEFAULT_APP_SETTINGS.alertCooldownSec}
+              onChange={(v) => patchSettings({ alertCooldownSec: v })}
+            />
+            <Toggle
+              checked={appSettings.nativeAlertNotifications}
+              standard={DEFAULT_APP_SETTINGS.nativeAlertNotifications}
+              onChange={(v) => patchSettings({ nativeAlertNotifications: v })}
+              label="Native Alert Notifications"
+              description="Also Send An OS Notification When An Alert Fires — Visible Even When The App Is In The Background."
+              unavailableReason={
+                hasCapability("nativeNotifications") ? undefined : DESKTOP_ONLY_REASON
+              }
+            />
+          </SettingsSection>
+
+          <SettingsSection title="Keys">
             <KeybindingField
               label="Command Palette"
               description="Open The Global Command Palette."
               value={keybindings.commandPalette}
+              standard={DEFAULT_KEYBINDINGS.commandPalette}
               onChange={(b) => patchKeybinding("commandPalette", b)}
             />
             <KeybindingField
               label="Graph / List Toggle"
               description="Switch The Workers Page Between Graph And List View."
               value={keybindings.graphToggle}
+              standard={DEFAULT_KEYBINDINGS.graphToggle}
               onChange={(b) => patchKeybinding("graphToggle", b)}
             />
             <KeybindingField
               label="Performance Overlay"
               description="Toggle The FPS / GPU Frame-Time Overlay (Dev Builds)."
               value={keybindings.perfOverlay}
+              standard={DEFAULT_KEYBINDINGS.perfOverlay}
               onChange={(b) => patchKeybinding("perfOverlay", b)}
             />
-          </div>
-        </SettingsSection>
+          </SettingsSection>
 
-        <AlertThresholdsSection>
-          <NumberField
-            label="Alert Cooldown"
-            description="Minimum Time Between Repeat Alerts For The Same Metric."
-            unit="Seconds"
-            min={5}
-            max={600}
-            value={appSettings.alertCooldownSec}
-            onChange={(v) => patchSettings({ alertCooldownSec: v })}
-          />
-          <Toggle
-            checked={appSettings.nativeAlertNotifications}
-            onChange={(v) => patchSettings({ nativeAlertNotifications: v })}
-            label="Native Alert Notifications"
-            description="Also Send An OS Notification When An Alert Fires — Visible Even When The App Is In The Background."
-            unavailableReason={
-              hasCapability("nativeNotifications") ? undefined : DESKTOP_ONLY_REASON
-            }
-          />
-        </AlertThresholdsSection>
+          <SettingsSection title="Reading Aloud">
+            <Toggle
+              checked={appSettings.terminalScreenReader}
+              standard={DEFAULT_APP_SETTINGS.terminalScreenReader}
+              onChange={(v) => patchSettings({ terminalScreenReader: v })}
+              label="Terminal Screen Reader Support"
+              description="Expose Thread Terminal Output To Screen Readers Such As NVDA And VoiceOver."
+            />
+          </SettingsSection>
 
-        <SettingsSection title="About">
-          <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-1.5 font-mono text-xs">
-            <dt className="text-fg-dim">Version</dt>
-            <dd className="text-plasma">{__APP_VERSION__}</dd>
-            <dt className="text-fg-dim">Runtime</dt>
-            <dd className="text-fg-muted">Tauri + React</dd>
-            <dt className="text-fg-dim">Backend</dt>
-            <dd className="text-fg-muted">Rust + Tokio</dd>
-            <dt className="text-fg-dim">AI</dt>
-            <dd className="text-fg-muted">Anthropic SDK</dd>
-            <dt className="text-fg-dim">License</dt>
-            <dd className="text-fg-muted">MIT</dd>
-          </dl>
-          <div className="mt-4 border-t border-border">
+          <SettingsSection title="About">
+            <dl className="setting-ledger">
+              <dt>Version</dt>
+              <dd>{__APP_VERSION__}</dd>
+              <dt>Runtime</dt>
+              <dd>Tauri + React</dd>
+              <dt>Backend</dt>
+              <dd>Rust + Tokio</dd>
+              <dt>AI</dt>
+              <dd>Anthropic SDK</dd>
+              <dt>License</dt>
+              <dd>MIT</dd>
+            </dl>
+            <div className="setting-acts">
+              <Button
+                size="sm"
+                loading={checkingUpdates}
+                disabled={!canCheckForUpdates}
+                aria-describedby={canCheckForUpdates ? undefined : updatesReasonId}
+                onClick={handleCheckForUpdates}
+              >
+                Check For Updates
+              </Button>
+              {!canCheckForUpdates && (
+                <span id={updatesReasonId} className="line-note">
+                  {DESKTOP_ONLY_REASON}
+                </span>
+              )}
+            </div>
             <Toggle
               checked={appSettings.updateCheckOnLaunch}
+              standard={DEFAULT_APP_SETTINGS.updateCheckOnLaunch}
               onChange={(v) => patchSettings({ updateCheckOnLaunch: v })}
               label="Check For Updates On Launch"
               description="Query The Update Endpoint Once Each Time The App Starts."
               unavailableReason={canCheckForUpdates ? undefined : DESKTOP_ONLY_REASON}
             />
-          </div>
-          <div className="flex items-center justify-end gap-3">
-            {!canCheckForUpdates && (
-              <span id={updatesReasonId} className="text-xs text-fg-dim">
-                {DESKTOP_ONLY_REASON}
-              </span>
-            )}
-            <Button
-              size="sm"
-              loading={checkingUpdates}
-              disabled={!canCheckForUpdates}
-              aria-describedby={canCheckForUpdates ? undefined : updatesReasonId}
-              onClick={handleCheckForUpdates}
-            >
-              Check For Updates
-            </Button>
-          </div>
-        </SettingsSection>
+          </SettingsSection>
+        </div>
+        {names}
       </div>
     </div>
   );

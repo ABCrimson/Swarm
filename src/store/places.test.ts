@@ -1,7 +1,14 @@
 import { createStore } from "jotai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { resetPersistedSettingsCache } from "#store/persisted";
-import { frameAtom, type Place, reduceTiles, type Tiles, tilesAtom } from "#store/places";
+import {
+  frameAtom,
+  type Place,
+  reduceTiles,
+  samePlace,
+  type Tiles,
+  tilesAtom,
+} from "#store/places";
 
 const home: Place = { kind: "home" };
 const a: Place = { kind: "thread", id: "a" };
@@ -63,6 +70,49 @@ describe("what is kept", () => {
 
   it("keeps the parts of the frame that it can read", () => {
     localStorage.setItem("swarm:ui:frame", JSON.stringify({ dense: true, byProject: "yes" }));
-    expect(createStore().get(frameAtom)).toEqual({ dense: true, byProject: false });
+    expect(createStore().get(frameAtom)).toEqual({
+      dense: true,
+      byProject: false,
+      panel: { open: false, tab: "why" },
+    });
+  });
+
+  it.each([
+    ["a tab of a later version", { open: true, tab: "board" }, { open: true, tab: "why" }],
+    ["no panel at all", undefined, { open: false, tab: "why" }],
+    ["a panel that is none", "open", { open: false, tab: "why" }],
+  ])("keeps the rest of the frame for %s", (_, panel, kept) => {
+    localStorage.setItem("swarm:ui:frame", JSON.stringify({ dense: true, byProject: true, panel }));
+    expect(createStore().get(frameAtom)).toEqual({ dense: true, byProject: true, panel: kept });
+  });
+});
+
+describe("a view", () => {
+  const settings = { kind: "view", view: "settings" } as const;
+
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    resetPersistedSettingsCache();
+  });
+
+  it("is one place for each page", () => {
+    expect(samePlace(settings, { kind: "view", view: "settings" })).toBe(true);
+    expect(samePlace(settings, { kind: "view", view: "tools" })).toBe(false);
+    expect(samePlace(settings, { kind: "home" })).toBe(false);
+  });
+
+  it("is open again after a reload, and a page that this build does not know is Home", () => {
+    const store = createStore();
+    store.set(tilesAtom, { open: [settings], focus: 0, sizes: [1] });
+    expect(createStore().get(tilesAtom).open).toEqual([settings]);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    // The tab's own copy is read first (`ofWindow`).
+    sessionStorage.setItem(
+      "swarm:ui:tiles",
+      JSON.stringify({ open: [{ kind: "view", view: "gone" }], focus: 0, sizes: [1] }),
+    );
+    resetPersistedSettingsCache();
+    expect(createStore().get(tilesAtom).open).toEqual([{ kind: "home" }]);
   });
 });

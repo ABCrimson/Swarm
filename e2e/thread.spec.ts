@@ -132,7 +132,8 @@ test.describe("A question in Threads", () => {
     await expect(row).toBeFocused();
     await rail.getByRole("heading", { name: "Needs You" }).click();
     await expect(row).toBeFocused();
-    await tile.locator(".tile-head").click({ position: { x: 4, y: 24 } });
+    // Between the record and the title.
+    await tile.locator(".tile-head").click({ position: { x: 40, y: 24 } });
     await expect(row).toBeFocused();
   });
 

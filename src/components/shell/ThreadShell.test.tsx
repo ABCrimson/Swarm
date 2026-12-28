@@ -13,7 +13,7 @@ import { useCompose } from "#store/compose";
 import { undoLast } from "#store/notices";
 import { tilesAtom } from "#store/places";
 import { useThreadFacts } from "#store/thread-facts";
-import { currentPageAtom } from "#store/ui";
+import { currentPageAtom, shellCommandsAtom } from "#store/ui";
 import { useWorkerStore } from "#store/workers";
 import { installIntersectionObserver } from "#test/intersection-observer";
 import { loseServer, serverIsBack } from "#test/server-link";
@@ -284,9 +284,99 @@ describe("ThreadShell", () => {
     expect(document.querySelector("[data-depth]")).toHaveAttribute("data-depth", "rail");
   });
 
+  it("shows a page beside the rail, and leads back to the thread that was open", async () => {
+    const user = userEvent.setup();
+    const { container } = show();
+    const row = () => container.querySelector(`[data-thread="${tides.id}"]`);
+    const pages = () => screen.getByRole("button", { name: "Pages" });
+    await user.click(screen.getByRole("button", { name: /Offline Tide Tables/ }));
+    expect(row()).toHaveAttribute("aria-current");
+    await user.click(pages());
+    const menu = within(screen.getByRole("menu", { name: "Pages" }));
+    expect(menu.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "Swarm",
+      "Recorder",
+      "Diagnostics",
+      "Sessions",
+      "Tools",
+      "Workspace",
+      "SettingsCtrl+,",
+    ]);
+    await user.click(menu.getByRole("menuitem", { name: "Diagnostics" }));
+    const heading = await screen.findByRole("heading", { level: 1, name: "Diagnostics" });
+    await waitFor(() => expect(heading).toHaveFocus());
+    expect(screen.getByRole("navigation", { name: "Threads" })).toBeVisible();
+    expect(container.querySelector("[data-depth]")).toHaveAttribute("data-depth", "thread");
+    expect(row()).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("button", { name: "Swarm" })).not.toHaveAttribute("aria-current");
+    expect(pages()).toHaveAttribute("aria-current", "page");
+    // The entry of the page that is open changes nothing.
+    await user.click(pages());
+    await user.click(screen.getByRole("menuitem", { name: "Diagnostics" }));
+    expect(heading).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: /^Back/ }));
+    expect(title()).toHaveTextContent("Offline Tide Tables");
+    expect(pages()).not.toHaveAttribute("aria-current");
+  });
+
+  it("leads home from a page that was open when the app began", async () => {
+    const { store } = show();
+    act(() =>
+      store.set(tilesAtom, { open: [{ kind: "view", view: "settings" }], focus: 0, sizes: [1] }),
+    );
+    await screen.findByRole("heading", { level: 1, name: "Settings" });
+    await userEvent.setup().click(screen.getByRole("button", { name: /^Back/ }));
+    expect(title()).toHaveTextContent("2 Threads Need You");
+  });
+
+  it("opens Settings with Ctrl+, and leads back with it, from another page too", async () => {
+    const user = userEvent.setup();
+    const { store } = show();
+    const key = () => user.keyboard("{Control>},{/Control}");
+    await user.click(screen.getByRole("button", { name: /Offline Tide Tables/ }));
+    await key();
+    await screen.findByRole("heading", { level: 1, name: "Settings" });
+    expect(store.get(tilesAtom).open).toEqual([{ kind: "view", view: "settings" }]);
+    await key();
+    expect(title()).toHaveTextContent("Offline Tide Tables");
+    act(() => {
+      const open = store.get(shellCommandsAtom)?.read() ?? [];
+      expect(open.filter(({ group }) => group === "Pages").map(({ label }) => label)).toEqual([
+        "Open Swarm",
+        "Open Recorder",
+        "Open Diagnostics",
+        "Open Sessions",
+        "Open Tools",
+        "Open Workspace",
+        "Open Settings",
+      ]);
+      open.find(({ label }) => label === "Open Tools")?.action();
+    });
+    await screen.findByRole("heading", { level: 1, name: "Tools" });
+    await key();
+    await screen.findByRole("heading", { level: 1, name: "Settings" });
+    await key();
+    expect(title()).toHaveTextContent("Offline Tide Tables");
+  });
+
+  it("goes between the rail and a view with F6", async () => {
+    const user = userEvent.setup();
+    show();
+    await user.click(screen.getByRole("button", { name: "Pages" }));
+    await user.click(await screen.findByRole("menuitem", { name: /^Settings/ }));
+    const title = await screen.findByRole("heading", { level: 1, name: "Settings" });
+    await waitFor(() => expect(title).toHaveFocus());
+    await user.keyboard("{F6}");
+    expect(screen.getByRole("navigation", { name: "Threads" })).toContainElement(
+      document.activeElement as HTMLElement,
+    );
+    await user.keyboard("{F6}");
+    expect(title).toHaveFocus();
+  });
+
   it("wears its own colours", () => {
     show();
     act(() => {});
-    expect(document.documentElement).toHaveAttribute("data-shell");
+    expect(document.documentElement).toHaveAttribute("data-theme");
   });
 });

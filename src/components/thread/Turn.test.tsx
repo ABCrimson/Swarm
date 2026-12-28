@@ -22,10 +22,21 @@ const working = (turn: ThreadTurn): ThreadStatus => ({
   turn: turn.turn,
   call: null,
 });
-const plain = { status: null, root: null, day: null, beside: false, partial: false };
+const plain = {
+  status: null,
+  root: null,
+  day: null,
+  beside: false,
+  partial: false,
+  seen: null,
+  picked: null,
+  way: false,
+  since: null,
+  upTo: null,
+};
 const show = (turn: ThreadTurn, props: Partial<TurnProps> = {}) =>
   render(<Turn {...plain} turn={turn} {...props} />);
-const steps = (page: HTMLElement) => page.querySelectorAll("[data-seq]");
+const steps = (page: HTMLElement) => page.querySelectorAll(".step, .says");
 
 describe("Turn", () => {
   const done = pick(
@@ -213,18 +224,19 @@ describe("Turn", () => {
   });
 
   it.each([
-    ["finished", false, "Answered"],
-    ["failed", false, "Turn Failed"],
-    ["cut", false, "Cut Off"],
-    ["cut", true, "Stopped"],
-    ["interrupted", true, "Stopped"],
-    ["interrupted", false, "Interrupted"],
-    ["lost", false, null],
+    ["finished", false, null, "Answered"],
+    ["failed", false, null, "Turn Failed"],
+    ["failed", false, "You've hit your session limit · resets 3pm", "Limit Reached"],
+    ["cut", false, null, "Cut Off"],
+    ["cut", true, null, "Stopped"],
+    ["interrupted", true, null, "Stopped"],
+    ["interrupted", false, null, "Interrupted"],
+    ["lost", false, null, null],
   ] as const)(
-    "heads words of a turn that is %s, cancelled: %s, with %s",
-    (outcome, cancelled, head) => {
+    "heads words of a turn that is %s, cancelled: %s, with the error %j, with %s",
+    (outcome, cancelled, error, head) => {
       const items = [{ kind: "say", seq: 1, at: NOW, text: "One" }] as const;
-      const turn = { ...done.turn, outcome, cancelled, error: null, dollars: null };
+      const turn = { ...done.turn, outcome, cancelled, error, dollars: null };
       const { container } = show({
         ...done,
         items,
@@ -257,7 +269,7 @@ describe("Turn", () => {
 
   it("says when only the start of a message was kept", () => {
     const text = "a".repeat(256 * 1024);
-    show({ ...done, prompt: { text, seq: 1, cutFrom: 300_000, own: null } });
+    show({ ...done, prompt: { text, seq: 1, at: null, cutFrom: 300_000, own: null } });
     expect(screen.getByText("The First 256 KiB Of 293 KiB")).toBeVisible();
     expect(screen.getByRole("button", { name: "Show All That Was Saved" })).toBeVisible();
   });
@@ -436,9 +448,15 @@ describe("Turn", () => {
     expect(screen.getByText(/2 Changed Files Kept In The Worktree\.$/)).toBeVisible();
   });
 
+  it("calls the home folder no worktree", () => {
+    const turn = { ...done.turn, outcome: "lost" as const };
+    show({ ...done, turn, files: ["a"] }, { inHome: true });
+    expect(screen.getByText(/1 Changed File Kept In The Home Folder\.$/)).toBeVisible();
+  });
+
   it("cuts a long request until all of it is asked for", async () => {
     const text = "word ".repeat(200);
-    show({ ...done, prompt: { text, seq: 1, cutFrom: null, own: null } });
+    show({ ...done, prompt: { text, seq: 1, at: null, cutFrom: null, own: null } });
     const heading = screen.getByRole("heading", { level: 2 });
     expect(heading).toHaveAttribute("data-cut");
     await userEvent.setup().click(screen.getByRole("button", { name: "Show All Of It" }));
@@ -459,7 +477,19 @@ describe("Turn", () => {
       })),
     });
     const view = (turn: ThreadTurn, status: ThreadStatus | null = null) => (
-      <Turn turn={turn} status={status} root={null} day={null} beside={false} partial={false} />
+      <Turn
+        turn={turn}
+        status={status}
+        root={null}
+        day={null}
+        beside={false}
+        partial={false}
+        seen={null}
+        picked={null}
+        way={false}
+        since={null}
+        upTo={null}
+      />
     );
     const step = (seq: number) => document.querySelector<HTMLElement>(`[data-seq="${seq}"] button`);
 
@@ -491,7 +521,7 @@ describe("Turn", () => {
       const ask = turn?.items.findLast((item) => item.kind === "ask");
       if (turn === undefined || ask?.kind !== "ask") throw new Error("Nobody asks");
       const { rerender, container } = render(view(turn));
-      const row = () => container.querySelector(`[data-seq="${ask.seq}"]`);
+      const row = () => container.querySelector(`.step[data-seq="${ask.seq}"]`);
       expect(row()).toHaveTextContent("Asked");
       rerender(
         view(turn, {

@@ -89,6 +89,9 @@ export const reducedMotionAtom = mediaAtom("(prefers-reduced-motion: reduce)");
  */
 export const narrowWindowAtom = mediaAtom("(width < 640px)");
 
+/** Whether the threads' frame has room for one column alone: the bound of shell.css. */
+export const oneColumnAtom = mediaAtom("(width < 760px)");
+
 /** Whether the worker detail panel is expanded. */
 export const detailPanelOpenAtom = atom(false);
 
@@ -123,19 +126,20 @@ export const killRequestAtom = atom<{
 // ── Backend cap sync (ephemeral) ────────────────────
 
 /**
- * Where the backend's copy of the agent concurrency cap stands relative
- * to the Settings field (`CapSync` in #lib/acknowledged-sync describes
- * the states). Written by `useSettingsBridge`, read by the Settings page.
+ * Where the backend's copy of the agent concurrency cap stands relative to
+ * the Streams At Once field of Settings (`CapSync` in #lib/acknowledged-sync
+ * describes the states). Written by `useSettingsBridge`, read by the Settings
+ * page.
  */
 export const agentConcurrencySyncAtom = atom<CapSync>({ status: "idle" });
 
-/** The Worker Registry Cap field's sync state, written by `useSettingsBridge`. */
+/** The sync state of the Threads At Most field, written by `useSettingsBridge`. */
 export const maxWorkersSyncAtom = atom<CapSync>({ status: "idle" });
 
 /** What the backend allows for the worker registry until `max_workers` is set. */
 export const DEFAULT_MAX_WORKERS = 64;
 
-/** The Worker Registry Cap the Settings field shows (the last value the backend acknowledged). */
+/** What the Threads At Most field shows (the last value the backend acknowledged). */
 export const maxWorkersAtom = atom(DEFAULT_MAX_WORKERS);
 
 // ── Persisted (swarm-settings.json, see #store/persisted) ──
@@ -163,6 +167,8 @@ interface ThemePrefs {
   readonly gpuOverlay: boolean;
 }
 
+export const DEFAULT_THEME_PREFS: ThemePrefs = { particlesEnabled: true, gpuOverlay: false };
+
 /**
  * Persisted theme preferences (particle background toggle, GPU overlay),
  * stored under a v2 key.
@@ -172,23 +178,17 @@ interface ThemePrefs {
  * The legacy key's `gpuOverlay` was never honoured, so `migrate` carries
  * over `particlesEnabled` alone.
  */
-export const themeAtom = atomWithSettings<ThemePrefs>(
-  "swarm:ui:theme2",
-  { particlesEnabled: true, gpuOverlay: false },
-  {
-    label: "Theme",
-    schema: z.object({
-      particlesEnabled: z.boolean().catch(true),
-      gpuOverlay: z.boolean().catch(false),
-    }),
-    migrate(initial, readRaw) {
-      const legacy = z
-        .object({ particlesEnabled: z.boolean() })
-        .safeParse(readRaw("swarm:ui:theme"));
-      return legacy.success ? { ...initial, ...legacy.data } : undefined;
-    },
+export const themeAtom = atomWithSettings<ThemePrefs>("swarm:ui:theme2", DEFAULT_THEME_PREFS, {
+  label: "Theme",
+  schema: z.object({
+    particlesEnabled: z.boolean().catch(DEFAULT_THEME_PREFS.particlesEnabled),
+    gpuOverlay: z.boolean().catch(DEFAULT_THEME_PREFS.gpuOverlay),
+  }),
+  migrate(initial, readRaw) {
+    const legacy = z.object({ particlesEnabled: z.boolean() }).safeParse(readRaw("swarm:ui:theme"));
+    return legacy.success ? { ...initial, ...legacy.data } : undefined;
   },
-);
+});
 
 // ── App settings (persisted) ────────────────────────
 
@@ -230,7 +230,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   terminalScreenReader: false,
 };
 
-/** Bounds of the Settings page's AI Concurrent Stream Limit field; the persisted value is clamped to them. */
+/** Bounds of the Settings page's Streams At Once field; the persisted value is clamped to them. */
 export const AI_CONCURRENT_LIMIT_MIN = 1;
 export const AI_CONCURRENT_LIMIT_MAX = 10;
 
@@ -285,14 +285,16 @@ export const keybindingsAtom = atomWithSettings<Keybindings>(
 
 // ── AI model selection ──────────────────────────────
 
+export const DEFAULT_MODEL: ModelKey = "sonnet";
+
 /**
  * Persisted Anthropic model selection for AI streaming. A persisted key
  * that is no longer in the `#lib/models` catalog falls back to the
  * default instead of reaching the request path.
  */
-export const selectedModelAtom = atomWithSettings<ModelKey>("swarm:ai:model", "sonnet", {
+export const selectedModelAtom = atomWithSettings<ModelKey>("swarm:ai:model", DEFAULT_MODEL, {
   label: "AI Model",
-  schema: z.enum(MODEL_KEYS).catch("sonnet"),
+  schema: z.enum(MODEL_KEYS).catch(DEFAULT_MODEL),
 });
 
 // ── WebGPU performance ──────────────────────────────

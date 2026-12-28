@@ -22,16 +22,14 @@ interface SystemStoreActions {
 }
 
 /**
- * History retained for the Sessions page's CSV export: 3600 samples is
- * 30 minutes at the backend's 500ms cadence. The charts render only the
- * trailing `MAX_CHART_POINTS` of it.
+ * History retained for the CSV export of Diagnostics: 3600 samples is
+ * 30 minutes at the backend's 500ms cadence.
  */
 export const MAX_HISTORY = 3600;
 
 /**
  * Zustand store for system performance metrics (CPU, memory, worker
- * count, AI throughput) plus a capped sample history for charts and CSV
- * export.
+ * count, AI throughput) plus a capped sample history for the CSV export.
  *
  * Plain immutable updates, deliberately without immer: a draft would
  * copy and re-freeze the 3600-element history on every tick, where

@@ -89,7 +89,7 @@ test.describe("swarmd --serve-ui", () => {
     await page.goto(`/#t=${TOKEN}`);
     await app.waitUntilReady();
     await app.goTo("Recorder");
-    const lanes = app.main.getByRole("region", { name: "Workers At The Playhead" });
+    const lanes = app.main.getByRole("region", { name: "Threads At The Playhead" });
     await expect(lanes.getByRole("button")).toHaveText([/^Snapshot Worker/]);
     expect(daemon.rpcs).toContainEqual({ cmd: "events_since", args: { afterSeq: 0, limit: 1 } });
 

@@ -79,8 +79,8 @@ const SCENES: Readonly<Record<string, Scene>> = {
   hero: { width: 1108, height: 788, thread: TIDES },
   "hero-mid": { width: 800, height: 652, thread: TIDES },
   "hero-phone": { width: 390, height: 744, part: phone, thread: TIDES },
-  new: { width: 968, height: 560, part: { ...thread, y: 44 }, when: at(5, 18, 40), begins: true },
-  "new-phone": { width: 390, height: 760, part: phone, when: at(5, 18, 40), begins: true },
+  new: { width: 968, height: 640, part: { ...thread, y: 44 }, when: at(5, 18, 40), begins: true },
+  "new-phone": { width: 390, height: 780, part: phone, when: at(5, 18, 40), begins: true },
   ask: {
     width: 968,
     height: 636,

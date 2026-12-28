@@ -110,7 +110,7 @@ beforeEach(async () => {
   vi.mocked(agentPermissionRespond).mockReset().mockResolvedValue({ applied: true });
   useAnswers.setState({ answers: new Map(), reasons: new Map() });
   presses = [];
-  document.documentElement.setAttribute("data-shell", "");
+  document.documentElement.setAttribute("data-theme", "dark");
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -122,7 +122,7 @@ afterEach(() => {
   window.removeEventListener("click", note, true);
   root.unmount();
   host.remove();
-  document.documentElement.removeAttribute("data-shell");
+  document.documentElement.removeAttribute("data-theme");
 });
 
 it("allows a command that stands there whole, once", async () => {
@@ -482,7 +482,7 @@ it.for([
     const { left, top, width } = under.element().getBoundingClientRect();
     const place = { inset: "auto", margin: "0", left: `${left}px`, top: `${top}px` };
     const size = { minWidth: "0", width: `${width}px`, padding: "0" };
-    Object.assign(menu.style, { positionArea: "none", ...place, ...size });
+    Object.assign(menu.style, { positionTryFallbacks: "none", ...place, ...size });
     let hit: EventTarget | null = null;
     host.addEventListener("click", ({ target }) => (hit = target), true);
     await entry.dblClick();

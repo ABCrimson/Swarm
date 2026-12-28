@@ -106,7 +106,7 @@ function Headline({
       <h2>
         <span className="rec-hatch" aria-hidden="true" />
         {many
-          ? `${unread ? "At Least " : ""}${waiting.length} Workers ${verb} Waiting On You`
+          ? `${unread ? "At Least " : ""}${waiting.length} Threads ${verb} Waiting On You`
           : `${who} ${torn(request.seq) ? "Was" : "Is"} Waiting On You`}
       </h2>
       <p>
@@ -146,7 +146,7 @@ function InChat({
     <div className="rec-headline">
       <h2>
         <span className="rec-hatch" aria-hidden="true" />
-        {many ? `${asking.length} Workers Ask You In Their Chats` : `${name} Asks You In Its Chat`}
+        {many ? `${asking.length} Threads Ask You In Their Chats` : `${name} Asks You In Its Chat`}
       </h2>
       <p>
         The {partly && "Loaded "}Log Holds No Open Request Of {many ? "Theirs" : "Its Own"}

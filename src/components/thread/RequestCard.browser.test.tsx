@@ -5,6 +5,7 @@
 
 import "#test/browser-styles";
 import "#styles/shell.css";
+import "#styles/spine.css";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, type TestContext, vi } from "vitest";
@@ -80,6 +81,9 @@ function drawShell(asked: PermissionRequest, kind: ThreadRow["kind"] = "agent"):
   draw(
     <div data-frame="threads" data-depth="thread" className="shell">
       <ThreadTile
+        panel={{ open: false, tab: "why" }}
+        onPanel={() => {}}
+        onGo={() => {}}
         thread={row}
         rows={new Map()}
         onBack={() => {}}
@@ -468,7 +472,8 @@ describe("RequestCard in a browser", () => {
       if (at === undefined) throw new Error("No second line");
       const before = places();
       const toast = document.createElement("div");
-      toast.style.cssText = `position: fixed; inset-block-start: ${at.top}px; inset-inline-start: 0; inline-size: 100vw; block-size: ${covered}px`;
+      // Over whatever the shell lifts, as the toaster stands.
+      toast.style.cssText = `position: fixed; z-index: 999999999; inset-block-start: ${at.top}px; inset-inline-start: 0; inline-size: 100vw; block-size: ${covered}px`;
       document.body.append(toast);
       try {
         await allow.click({ force: true });

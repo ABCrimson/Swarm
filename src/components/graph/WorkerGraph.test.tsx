@@ -17,7 +17,7 @@ import "#test/top-layer-shim";
 
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactFlowInstance } from "@xyflow/react";
 import { EdgeChangeset, MarkerType, NodeChangeset } from "@xyflow/react";
@@ -26,7 +26,10 @@ import { Activity, Profiler } from "react";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fitViewPadding } from "#components/graph/GraphControls";
+import type { ProvenanceFlowEdge } from "#components/graph/ProvenanceEdge";
 import {
+  type GraphThreads,
+  lineTo,
   reduceNodeUi,
   toFlowEdges,
   WorkerGraph,
@@ -35,12 +38,17 @@ import {
 import type { WorkerFlowNode } from "#components/graph/WorkerNode";
 import { KillWorkerDialog } from "#components/worker/KillWorkerDialog";
 import type { DomainEvent } from "#lib/event-bus";
+import type { PermissionRequest } from "#lib/recorder/recording";
+import type { ThreadRow } from "#lib/thread/threads";
 import { publishToolApprovals } from "#lib/tool-approvals";
+import { useLink } from "#store/link";
 import { useProvenanceStore } from "#store/provenance";
+import { useThreadFacts } from "#store/thread-facts";
 import type { Worker } from "#store/types";
 import { detailPanelOpenAtom, selectedWorkerIdAtom } from "#store/ui";
 import { useWorkerStore } from "#store/workers";
 import { MockElkWorker as MockWorker } from "#test/elk-worker-fake";
+import { threadRow } from "#test/thread-row";
 
 // The worker lifecycle IPC the context menu must reach (via useWorker).
 const ipc = vi.hoisted(() => ({
@@ -104,6 +112,7 @@ function resetStores(): void {
     for (const [id] of useWorkerStore.getState().workers) {
       useWorkerStore.getState().removeWorker(id);
     }
+    useWorkerStore.setState({ listed: false });
     useProvenanceStore.getState().reset();
     getDefaultStore().set(selectedWorkerIdAtom, null);
   });
@@ -162,7 +171,7 @@ describe("WorkerGraph — measured edges", () => {
 
     // The legend must be entirely absent too -- a row for a kind with
     // zero edges would describe a line style nothing on screen uses.
-    for (const label of ["Spawn", "Kill", "Command", "Message", "Manual"]) {
+    for (const label of ["Started", "Stopped", "Sent A Command", "Sent A Message", "Note"]) {
       expect(screen.queryByText(label)).not.toBeInTheDocument();
     }
   });
@@ -200,11 +209,11 @@ describe("WorkerGraph — measured edges", () => {
     await waitForLayoutSettled();
 
     // Exactly these two kinds render (the legend gates on presence).
-    expect(screen.getByText("Spawn")).toBeInTheDocument();
-    expect(screen.getByText("Command")).toBeInTheDocument();
-    expect(screen.queryByText("Kill")).not.toBeInTheDocument();
-    expect(screen.queryByText("Message")).not.toBeInTheDocument();
-    expect(screen.queryByText("Manual")).not.toBeInTheDocument();
+    expect(screen.getByText("Started")).toBeInTheDocument();
+    expect(screen.getByText("Sent A Command")).toBeInTheDocument();
+    expect(screen.queryByText("Stopped")).not.toBeInTheDocument();
+    expect(screen.queryByText("Sent A Message")).not.toBeInTheDocument();
+    expect(screen.queryByText("Note")).not.toBeInTheDocument();
     expect(screen.queryByText("No Measured Causality Yet")).not.toBeInTheDocument();
 
     // The edges WorkerGraph computed reach ELK as its layout input: exactly
@@ -244,7 +253,7 @@ describe("WorkerGraph — measured edges", () => {
 
     // The departed worker's edge draws no legend row (nothing visible
     // renders it)...
-    expect(screen.queryByText("Spawn")).not.toBeInTheDocument();
+    expect(screen.queryByText("Started")).not.toBeInTheDocument();
     expect(screen.getByText("No Measured Causality Yet")).toBeInTheDocument();
     // ...but the record itself is never deleted from the store, only
     // filtered out of what's shown -- still findable via the inspector.
@@ -513,7 +522,7 @@ describe("WorkerGraph — interactions", () => {
     nodeFor("w-b").focus();
     await user.keyboard("{Enter}");
 
-    expect(await screen.findByText("Manual")).toBeInTheDocument();
+    expect(await screen.findByText("Note")).toBeInTheDocument();
     expect(screen.queryByText(/Linking From/)).not.toBeInTheDocument();
     // Connecting selected nothing: Enter drew the edge instead of opening w-b.
     expect(getDefaultStore().get(selectedWorkerIdAtom)).not.toBe("w-b");
@@ -532,7 +541,7 @@ describe("WorkerGraph — interactions", () => {
     await user.keyboard("l");
     nodeFor("w-b").focus();
     await user.keyboard("{Enter}");
-    expect(await screen.findByText("Manual")).toBeInTheDocument();
+    expect(await screen.findByText("Note")).toBeInTheDocument();
     const instance = flow.current;
     const manual = instance?.getEdges().find((edge) => edge.id.startsWith("manual-"));
     if (!(instance && manual)) throw new Error("No Manual Edge In The Flow Store");
@@ -542,7 +551,7 @@ describe("WorkerGraph — interactions", () => {
     );
 
     expect(deletedEdges.map((edge) => edge.id)).toEqual([manual.id]);
-    await waitFor(() => expect(screen.queryByText("Manual")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText("Note")).not.toBeInTheDocument());
     expect(instance.getEdges().filter((edge) => edge.id.startsWith("manual-"))).toHaveLength(0);
     expect(nodeFor("w-a")).toBeInTheDocument();
     expect(nodeFor("w-b")).toBeInTheDocument();
@@ -560,12 +569,12 @@ describe("WorkerGraph — interactions", () => {
     await user.keyboard("l");
     nodeFor("w-b").focus();
     await user.keyboard("{Enter}");
-    expect(await screen.findByText("Manual")).toBeInTheDocument();
+    expect(await screen.findByText("Note")).toBeInTheDocument();
 
     act(() => useWorkerStore.getState().removeWorker("w-b"));
     await waitForLayoutSettled();
 
-    expect(screen.queryByText("Manual")).not.toBeInTheDocument();
+    expect(screen.queryByText("Note")).not.toBeInTheDocument();
     expect(screen.getByText("No Measured Causality Yet")).toBeInTheDocument();
     // The export holds no edge to a node missing from the file.
     await user.click(screen.getByRole("button", { name: "Export Workflow" }));
@@ -604,7 +613,7 @@ describe("WorkerGraph — interactions", () => {
     nodeFor("w-b").focus();
     await user.keyboard("{Enter}");
 
-    expect(screen.queryByText("Manual")).not.toBeInTheDocument();
+    expect(screen.queryByText("Note")).not.toBeInTheDocument();
     expect(getDefaultStore().get(selectedWorkerIdAtom)).toBe("w-b");
   });
 
@@ -624,7 +633,7 @@ describe("WorkerGraph — interactions", () => {
     nodeFor("w-b").focus();
     await user.keyboard("{Enter}");
 
-    expect(screen.queryByText("Manual")).not.toBeInTheDocument();
+    expect(screen.queryByText("Note")).not.toBeInTheDocument();
     expect(getDefaultStore().get(selectedWorkerIdAtom)).toBe("w-b");
     expect(getDefaultStore().get(detailPanelOpenAtom)).toBe(true);
     outside.remove();
@@ -764,7 +773,7 @@ describe("WorkerGraph — interactions", () => {
     expect(screen.queryByText("w-gone")).not.toBeInTheDocument();
     // The imported annotation renders as the manual kind, in its own legend group.
     expect(screen.getByText("Annotation")).toBeInTheDocument();
-    expect(screen.getByText("Manual")).toBeInTheDocument();
+    expect(screen.getByText("Note")).toBeInTheDocument();
   });
 
   it("counts only the annotations an import really added: a repeated id once, a second import none", async () => {
@@ -800,6 +809,200 @@ describe("WorkerGraph — interactions", () => {
   });
 });
 
+describe("WorkerGraph — beside the threads", () => {
+  beforeEach(() => {
+    MockWorker.reset(true);
+    vi.stubGlobal("Worker", MockWorker);
+    vi.stubGlobal("ResizeObserver", MockResizeObserver);
+    useWorkerStore.setState({ listed: true });
+  });
+
+  afterEach(() => {
+    resetStores();
+    useThreadFacts.setState({ facts: new Map() });
+    useLink.setState({ link: { kind: "here" }, up: true });
+  });
+
+  const asking: PermissionRequest = {
+    seq: 5,
+    requestId: "r",
+    at: 0,
+    worker: "w-b",
+    turn: "t",
+    subagent: null,
+    call: null,
+    callSeq: null,
+    tool: "Bash",
+    input: { command: "pnpm build" },
+    reason: null,
+    outcome: "waiting",
+    end: null,
+    endSeq: null,
+    outlived: false,
+    expires: null,
+    answeredAt: null,
+    by: null,
+    note: null,
+  };
+
+  const known = (rows: readonly ThreadRow[], over: Partial<GraphThreads> = {}): GraphThreads => ({
+    status: "ready",
+    error: null,
+    retry: vi.fn(),
+    whole: true,
+    rows: new Map(rows.map((row) => [row.id, row])),
+    onAct: vi.fn(),
+    onOpen: vi.fn(),
+    onStep: vi.fn(),
+    ...over,
+  });
+
+  async function renderThreads(threads: GraphThreads, ids: readonly string[]): Promise<void> {
+    act(() => {
+      for (const id of ids) useWorkerStore.getState().addWorker(createWorker({ id, name: id }));
+    });
+    render(<WorkerGraph threads={threads} />);
+    await waitForLayoutSettled();
+  }
+
+  const nameOf = (id: string): string | null => nodeFor(id).getAttribute("aria-label");
+
+  it("opens a thread on a press and on Enter, and no panel of the classic page", async () => {
+    const user = userEvent.setup();
+    const threads = known([threadRow("w-a", "Dock")]);
+    getDefaultStore().set(detailPanelOpenAtom, false);
+    await renderThreads(threads, ["w-a"]);
+    nodeFor("w-a").focus();
+    await user.keyboard("{Enter}");
+    expect(threads.onOpen).toHaveBeenCalledExactlyOnceWith("w-a");
+    fireEvent.click(nodeFor("w-a"));
+    expect(threads.onOpen).toHaveBeenCalledTimes(2);
+    expect(getDefaultStore().get(detailPanelOpenAtom)).toBe(false);
+  });
+
+  it("names a node by its title, its state or what it asks, and its branch or who started it", async () => {
+    const rows = [
+      threadRow("w-a", "Dock", {
+        status: { kind: "working", since: 1, sinceKnown: true, turn: null, call: null },
+        branch: "swarm/dock",
+      }),
+      threadRow("w-b", "Harbor", {
+        status: { kind: "needs_you", since: 1, request: asking, deadline: null },
+      }),
+      threadRow("w-c", "Reviewer", { parent: "w-gone", unheard: true }),
+      threadRow("w-d", "Pier", { parent: "w-never" }),
+      threadRow("w-gone", "Quay", { open: false }),
+    ];
+    await renderThreads(known(rows), ["w-a", "w-b", "w-c", "w-d", "w-e"]);
+    expect(nameOf("w-a")).toBe("Dock, Working, On dock");
+    expect(nameOf("w-b")).toBe("Harbor, Asks To Run A Command: pnpm build");
+    expect(nameOf("w-c")).toBe("Reviewer, Not Read, Started By Quay, Which Ended");
+    expect(nameOf("w-d")).toBe("Pier, Idle, Started By A Thread That Ended");
+    // A worker without a row yet has its own name and its state's word.
+    expect(nodeFor("w-e")).toHaveTextContent("w-eRunning");
+  });
+
+  it("does not call a thread ended that runs beside the one it started", async () => {
+    const rows = [threadRow("w-a", "Dock"), threadRow("w-b", "Harbor", { parent: "w-a" })];
+    await renderThreads(known(rows), ["w-a", "w-b"]);
+    expect(nameOf("w-b")).toBe("Harbor, Idle");
+    expect(nodeFor("w-b")).not.toHaveTextContent("Started By");
+  });
+
+  it("does not say that a thread works while nobody hears the server", async () => {
+    const status = { kind: "working", since: 1, sinceKnown: true, turn: null, call: null } as const;
+    act(() => useLink.setState({ link: { kind: "away", heardAt: 5, refused: false }, up: false }));
+    await renderThreads(known([threadRow("w-a", "Dock", { status })]), ["w-a"]);
+    expect(nameOf("w-a")).toBe("Dock, Silent");
+  });
+
+  it("goes from node to node with the arrow keys, and leaves an arrow with Shift to xyflow", async () => {
+    const user = userEvent.setup();
+    await renderThreads(known([threadRow("w-a", "Dock"), threadRow("w-b", "Harbor")]), [
+      "w-a",
+      "w-b",
+    ]);
+    nodeFor("w-a").focus();
+    await user.keyboard("{ArrowDown}");
+    expect(nodeFor("w-b")).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
+    expect(nodeFor("w-b")).toHaveFocus();
+    await user.keyboard("{Shift>}{ArrowUp}{/Shift}");
+    expect(nodeFor("w-b")).toHaveFocus();
+    await user.keyboard("{ArrowUp}");
+    expect(nodeFor("w-a")).toHaveFocus();
+  });
+
+  it("hangs the thread's own menu on its node, and hands what it does not do itself to the shell", async () => {
+    const user = userEvent.setup();
+    const row = threadRow("w-a", "Dock");
+    const threads = known([row]);
+    await renderThreads(threads, ["w-a", "w-b"]);
+    fireEvent.contextMenu(nodeFor("w-b"));
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    fireEvent.contextMenu(nodeFor("w-a"));
+    await user.click(
+      within(screen.getByRole("menu", { name: "Dock" })).getByText("Thread Details"),
+    );
+    expect(threads.onAct).toHaveBeenCalledExactlyOnceWith(row, "details");
+
+    fireEvent.contextMenu(nodeFor("w-a"));
+    await user.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const field = screen.getByLabelText("Title");
+    fireEvent.click(field);
+    expect(threads.onOpen).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: "Pier" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(useThreadFacts.getState().facts.get("w-a")?.title).toBe("Pier");
+    expect(nodeFor("w-a")).toHaveFocus();
+  });
+
+  it("offers a new thread where none runs, and the reading again where nothing is known", async () => {
+    const user = userEvent.setup();
+    const onSpawnRequest = vi.fn();
+    const { rerender } = render(
+      <WorkerGraph threads={known([])} onSpawnRequest={onSpawnRequest} />,
+    );
+    expect(screen.getByText("No Threads Are Running")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "New Thread" }));
+    expect(onSpawnRequest).toHaveBeenCalledOnce();
+
+    act(() => useWorkerStore.setState({ listed: false }));
+    const failed = known([], { status: "failed", error: "disk I/O error", whole: false });
+    rerender(<WorkerGraph threads={failed} />);
+    expect(screen.getByText("What Runs Is Not Known Yet")).toBeInTheDocument();
+    expect(screen.getByText("The Log Could Not Be Read: disk I/O error")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try Again" }));
+    expect(failed.retry).toHaveBeenCalledOnce();
+  });
+
+  it("gives the layout the starts that only the log knows, once for each thread", async () => {
+    act(() =>
+      useProvenanceStore.getState().ingestEvent(
+        ev({
+          seq: 9,
+          type: "worker_spawned",
+          originWorker: "w-a",
+          payload: { workerId: "w-b" },
+        }),
+      ),
+    );
+    const rows = [
+      threadRow("w-a", "Dock"),
+      threadRow("w-b", "Harbor", { parent: "w-a" }),
+      threadRow("w-c", "Reviewer", { parent: "w-b" }),
+    ];
+    await renderThreads(known(rows), ["w-a", "w-b", "w-c"]);
+    const layouts = MockWorker.instances
+      .flatMap((w) => w.postMessage.mock.calls)
+      .filter(([msg]) => msg.cmd === "layout");
+    expect(layouts.at(-1)?.[0]).toMatchObject({
+      graph: { edges: [{ id: "prov-w-a-w-b-spawn" }, { id: "prov-w-b-w-c-spawn" }] },
+    });
+    expect(screen.getByText("Messages And Commands Since This Window Opened")).toBeInTheDocument();
+  });
+});
+
 describe("toFlowEdges", () => {
   it("builds non-deletable measured edges with an arrowhead and a worker-named accessible label", () => {
     const [edge] = toFlowEdges(
@@ -811,9 +1014,24 @@ describe("toFlowEdges", () => {
       id: "prov-w-a-w-b-spawn",
       deletable: false,
       markerEnd: { type: MarkerType.ArrowClosed },
-      ariaLabel: "Spawn: Alpha To Beta (×3)",
+      ariaLabel: "Started: Alpha To Beta (×3)",
       data: { kind: "spawn", count: 3, lastSeq: 9 },
     });
+  });
+});
+
+describe("lineTo", () => {
+  const edge = (from: string, to: string, kind: "spawn" | "message" = "spawn") =>
+    toFlowEdges([{ from, to, kind, count: 1, lastSeq: 1, lastTs: 0 }], {})[0] as ProvenanceFlowEdge;
+  const edges = [edge("a", "b"), edge("b", "c"), edge("a", "d"), edge("d", "c", "message")];
+
+  it("goes up by who started whom, and by nothing else", () => {
+    expect([...lineTo(edges, "c")]).toEqual(["prov-b-c-spawn", "prov-a-b-spawn"]);
+    expect(lineTo(edges, "a").size).toBe(0);
+  });
+
+  it("ends in a log that names two threads as each other's cause", () => {
+    expect(lineTo([edge("a", "b"), edge("b", "a")], "a").size).toBe(2);
   });
 });
 

@@ -16,15 +16,6 @@ const BASE_DELAY_MS = 1000;
  */
 export const STABLE_RESET_MS = 10_000;
 
-/** Shows a toast describing a caught error. */
-function toastError(error: unknown): void {
-  toast.error(
-    isError(error)
-      ? escapeForDisplay(error.message) || "An Unexpected Error Occurred."
-      : "An Unexpected Error Occurred.",
-  );
-}
-
 /**
  * React passes along whatever was thrown, and a non-`Error` throw
  * (a string) has no `.message` to show; wrap it.
@@ -36,7 +27,7 @@ function toError(thrown: unknown): Error {
 
 interface ErrorBoundaryProps {
   readonly children: ReactNode;
-  /** A way out that the fallback offers under its own button. */
+  /** A way out that the fallback offers beside its own button. */
   readonly wayOut?: ReactNode;
 }
 
@@ -52,10 +43,9 @@ interface ErrorBoundaryState {
  * Error boundary with a retry-with-backoff fallback. React 19 still has
  * no hook for catching render errors, so this is a class component.
  *
- * - Every caught error raises a toast. The root's `onCaughtError` (`reportRenderError` in
- *   main.tsx) already logs the error to the console and records it, with
- *   the component stack, on the Logs page, so this boundary does not log
- *   it a second time.
+ * - The fallback says the error where the children were, and no toast repeats it. The root's
+ *   `onCaughtError` (`reportRenderError` in main.tsx) logs it to the console and records it,
+ *   with the component stack, in the app's log, so this boundary does not log it a second time.
  * - "Retry" re-renders the children after 1s, 2s, then 4s. Clicks while
  *   a retry is pending are ignored. Once the children have rendered for
  *   {@link STABLE_RESET_MS} without throwing, the budget refills.
@@ -71,9 +61,8 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     return { error: toError(thrown) };
   }
 
-  override componentDidCatch(thrown: unknown): void {
+  override componentDidCatch(): void {
     clearTimeout(this.stableTimer);
-    toastError(thrown);
   }
 
   override componentDidUpdate(_: ErrorBoundaryProps, prev: ErrorBoundaryState): void {
@@ -99,7 +88,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     this.retryTimer = setTimeout(() => {
       this.setState((prev) => ({ error: null, retryCount: prev.retryCount + 1, retrying: false }));
     }, delay);
-    toast.info(`Retrying In ${delay / 1000}s…`);
+    toast.info(`Retrying In ${delay / 1000} s…`);
   };
 
   override render(): ReactNode {
@@ -110,24 +99,21 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
     const remaining = MAX_RETRIES - retryCount;
     return (
-      <div
-        role="alert"
-        className="flex min-h-50 flex-col items-center justify-center gap-4 rounded-lg border border-rose/50 bg-surface-0 p-8"
-      >
-        <p className="font-semibold text-base text-rose">Something Went Wrong</p>
-        <p className="max-w-100 text-center text-fg-muted text-md">
-          {escapeForDisplay(error.message)}
-        </p>
-        {remaining > 0 ? (
-          <Button variant="secondary" size="sm" onClick={this.handleRetry} loading={retrying}>
-            Retry ({remaining} Remaining)
-          </Button>
-        ) : (
-          <Button variant="secondary" size="sm" onClick={() => location.reload()}>
-            Reload Application
-          </Button>
-        )}
-        {wayOut}
+      <div role="alert" className="broken">
+        <p className="broken-title">Something Went Wrong</p>
+        <p>{escapeForDisplay(error.message) || "An Unexpected Error Occurred."}</p>
+        <div>
+          {remaining > 0 ? (
+            <Button variant="secondary" size="sm" onClick={this.handleRetry} loading={retrying}>
+              Retry ({remaining} Remaining)
+            </Button>
+          ) : (
+            <Button variant="secondary" size="sm" onClick={() => location.reload()}>
+              Reload Application
+            </Button>
+          )}
+          {wayOut}
+        </div>
       </div>
     );
   }

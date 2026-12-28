@@ -226,25 +226,30 @@ function PaletteBody({
     action: () => setPage(to),
   });
 
+  // Beside the threads the shell brings its own pages: what leads into the classic view is left out.
   const commands: readonly PaletteCommand[] = [
-    navigate("dashboard", "Dashboard", ["home"]),
-    navigate("workers", "Workers", ["agents"]),
-    navigate("recorder", "Recorder", ["timeline", "replay", "history", "waiting"]),
-    navigate("sessions", "Sessions", ["history"]),
-    navigate("metrics", "Metrics", ["performance", "stats"]),
-    navigate("logs", "Logs", ["output", "console"]),
-    navigate("tools", "Tools", ["custom", "builder"]),
-    navigate("workspace", "Workspace", ["files", "project"]),
-    navigate("settings", "Settings", ["preferences", "config"]),
-    {
-      ...navigate("threads", "Threads", ["agents", "conversation", "approve"]),
-      // The classic view stays on screen until the threads' chunk has loaded.
-      action: () => startTransition(() => setPage("threads")),
-    },
+    ...(shell === null
+      ? [
+          navigate("dashboard", "Dashboard", ["home"]),
+          navigate("workers", "Workers", ["agents"]),
+          navigate("recorder", "Recorder", ["timeline", "replay", "history", "waiting"]),
+          navigate("sessions", "Sessions", ["history"]),
+          navigate("metrics", "Metrics", ["performance", "stats"]),
+          navigate("logs", "Logs", ["output", "console"]),
+          navigate("tools", "Tools", ["custom", "builder"]),
+          navigate("workspace", "Workspace", ["files", "project"]),
+          navigate("settings", "Settings", ["preferences", "config"]),
+          {
+            ...navigate("threads", "Threads", ["agents", "conversation", "approve"]),
+            // The classic view stays on screen until the threads' chunk has loaded.
+            action: () => startTransition(() => setPage("threads")),
+          },
+        ]
+      : []),
     ...ofShell,
     ...frameCommands,
     // A narrow window shows the sidebar's icons alone, whatever the choice.
-    ...(narrow
+    ...(narrow || shell !== null
       ? []
       : [
           {
@@ -257,7 +262,7 @@ function PaletteBody({
         ]),
     // The command spawns a webview worker, whose Claude client only the desktop app has;
     // agent CLI workers spawn from the Spawn Worker dialog.
-    ...(hasCapability("localAiChat")
+    ...(shell === null && hasCapability("localAiChat")
       ? [
           {
             id: "worker:spawn",
@@ -270,18 +275,19 @@ function PaletteBody({
       : []),
     ...workerIds.flatMap((id, index): PaletteCommand[] => {
       const name = escapeForDisplay(workerNames[index] ?? id.slice(0, 8));
-      return [
-        {
-          id: `worker:open:${id}`,
-          label: `Open ${name}`,
-          group: "Workers",
-          keywords: ["show", "inspect", "select"],
-          action: () => {
-            setPage("workers");
-            setSelectedWorkerId(id);
-            setDetailPanelOpen(true);
-          },
+      const open: PaletteCommand = {
+        id: `worker:open:${id}`,
+        label: `Open ${name}`,
+        group: "Workers",
+        keywords: ["show", "inspect", "select"],
+        action: () => {
+          setPage("workers");
+          setSelectedWorkerId(id);
+          setDetailPanelOpen(true);
         },
+      };
+      return [
+        ...(shell === null ? [open] : []),
         {
           id: `worker:kill:${id}`,
           label: `Kill ${name}`,
@@ -291,13 +297,17 @@ function PaletteBody({
         },
       ];
     }),
-    {
-      id: "graph:toggle-view",
-      label: graphView === "graph" ? "Switch To List View" : "Switch To Graph View",
-      group: "Graph",
-      keywords: ["toggle", "view", "graph", "list", "switch"],
-      action: () => setGraphView((prev) => (prev === "graph" ? "list" : "graph")),
-    },
+    ...(shell === null
+      ? [
+          {
+            id: "graph:toggle-view",
+            label: graphView === "graph" ? "Switch To List View" : "Switch To Graph View",
+            group: "Graph",
+            keywords: ["toggle", "view", "graph", "list", "switch"],
+            action: () => setGraphView((prev) => (prev === "graph" ? "list" : "graph")),
+          } satisfies PaletteCommand,
+        ]
+      : []),
     // Snapshots are local store files, which only the desktop transport offers.
     ...(hasCapability("localStores")
       ? [
@@ -345,12 +355,7 @@ function PaletteBody({
               >
                 {cmd.label}
                 {frecency.has(cmd.id) && (
-                  <Command.Badge
-                    className="swarm-pill font-mono tabular-nums"
-                    data-tone="info"
-                    data-size="sm"
-                    aria-hidden="true"
-                  >
+                  <Command.Badge className="swarm-cmdk-uses" aria-hidden="true">
                     {frecency.get(cmd.id)?.uses}
                   </Command.Badge>
                 )}

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AgentBlockPayload } from "#lib/agent-events";
 import type { DomainEvent } from "#lib/event-bus";
 import { foldLog, LogFold, type Recording } from "#lib/recorder/recording";
@@ -890,6 +890,49 @@ describe("turnsOf", () => {
     expect(next).not.toBe(first);
     expect(next[0]).toBe(first[0]);
     expect(next[1]).not.toBe(first[1]);
+  });
+
+  it("keeps every row of a turn but the one that an event is about", () => {
+    const calls = Array.from({ length: 30 }, (_, at) => [
+      call(`${at}`, "Bash", { command: `pnpm test ${at}` }),
+      result(`${at}`),
+    ]).flat();
+    const events = lone(...calls, call("last", "Bash", { command: "pnpm build" }), result("last"));
+    const fold = new LogFold();
+    fold.append(events.slice(0, -1));
+    const [first] = turnsOf(fold.snapshot(NOW), LONE, null);
+    fold.append(events.slice(-1));
+    const [next] = turnsOf(fold.snapshot(NOW + 1000), LONE, null, first && [first]);
+    expect(next?.items).toHaveLength(31);
+    const fresh = next?.items.filter((item, index) => item !== first?.items[index]);
+    expect(fresh).toMatchObject([{ kind: "step", call: { id: "last", failed: false } }]);
+  });
+
+  it("reads a turn from a recording once, however much the chat hears before the next one", () => {
+    const events = lone(
+      ...Array.from({ length: 200 }, (_, at) => [
+        call(`${at}`, "Bash", { command: `pnpm test ${at}` }),
+        result(`${at}`),
+      ]).flat(),
+    );
+    const recording = foldLog(events, NOW);
+    const reads = vi.spyOn(recording.log, "find");
+    const heard = (count: number): LiveTail["items"] =>
+      Array.from({ length: count }, (_, at) => ({
+        kind: "tool_call",
+        id: `${events.length + 1 + at}`,
+        payload: { workerId: LONE, turnId: "t1", toolUseId: `new-${at}`, name: "Bash", input: {} },
+        result: null,
+      }));
+    let turns = turnsOf(recording, LONE, tail({ items: heard(1) }));
+    const once = reads.mock.calls.length;
+    for (let count = 2; count <= 20; count++) {
+      turns = turnsOf(recording, LONE, tail({ items: heard(count) }), turns);
+    }
+    expect(turns[0]?.items).toHaveLength(220);
+    // What came back for each of its 200 calls was read before.
+    expect(once).toBeGreaterThanOrEqual(200);
+    expect(reads.mock.calls.length - once).toBeLessThan(200);
   });
 
   it("keeps a block's words on screen while the recording takes them over", () => {

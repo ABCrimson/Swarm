@@ -9,8 +9,8 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { useKeptFocus } from "#hooks/useKeptFocus";
 
-/** The frame's parts and its one rule for a narrow window, with a thread open whose tile has room beside its words. */
-function Frame(): React.ReactElement {
+/** The frame's parts and its one rule for a narrow window, with a thread open whose tile has room beside its words, or with a page in its place. */
+function Frame({ view = false }: { readonly view?: boolean }): React.ReactElement {
   const frame = useRef<HTMLDivElement>(null);
   useKeptFocus(frame);
   return (
@@ -20,17 +20,29 @@ function Frame(): React.ReactElement {
         <h2>Working</h2>
         <button type="button">Row</button>
       </nav>
-      <main className="tile" data-tile="a" tabIndex={-1} style={{ paddingInline: 200 }}>
-        <header className="tile-head">
-          <h1>Title</h1>
-        </header>
-        <div role="log" tabIndex={-1}>
-          Words
-        </div>
-        <p>Words To Select</p>
-        <textarea aria-label="Message" />
-        <p className="under">$0.20 So Far</p>
-      </main>
+      {view ? (
+        <>
+          {/* One that was visited before, as a hidden `<Activity>` leaves it. */}
+          <main className="view" data-view="swarm" style={{ display: "none" }}>
+            <h1 tabIndex={-1}>Swarm</h1>
+          </main>
+          <main className="view" data-view="tools" tabIndex={-1}>
+            <h1 tabIndex={-1}>Tools</h1>
+          </main>
+        </>
+      ) : (
+        <main className="tile" data-tile="a" tabIndex={-1} style={{ paddingInline: 200 }}>
+          <header className="tile-head">
+            <h1>Title</h1>
+          </header>
+          <div role="log" tabIndex={-1}>
+            Words
+          </div>
+          <p>Words To Select</p>
+          <textarea aria-label="Message" />
+          <p className="under">$0.20 So Far</p>
+        </main>
+      )}
     </div>
   );
 }
@@ -58,6 +70,32 @@ it("goes to the part that is left when the window gets narrow, and back when it 
   for (const width of [1000, 700, 390]) await page.viewport(width, 844);
   await expect.element(box).toHaveFocus();
   for (const width of [700, 1000, 1440]) await page.viewport(width, 900);
+  await expect.element(row).toHaveFocus();
+});
+
+it("goes into an open panel that covers the tile in a narrow window, and back to the message box", async () => {
+  const cover = document.createElement("style");
+  cover.textContent =
+    "@media (width < 760px) { .tile:has(.panel) > :not(.panel) { visibility: hidden } }";
+  const panel = document.createElement("aside");
+  panel.className = "panel";
+  panel.innerHTML = '<button type="button" role="tab" aria-selected="true">Why</button>';
+  host.append(cover);
+  page.getByRole("main").element().append(panel);
+  await box.click();
+  await page.viewport(700, 900);
+  await expect.element(page.getByRole("tab", { name: "Why" })).toHaveFocus();
+  await page.viewport(1024, 900);
+  await expect.element(box).toHaveFocus();
+});
+
+it("goes to the title of the page that is left when the window gets narrow, and back", async () => {
+  flushSync(() => root.render(<Frame view />));
+  const title = page.getByRole("heading", { name: "Tools" });
+  row.element().focus();
+  await page.viewport(700, 900);
+  await expect.element(title).toHaveFocus();
+  await page.viewport(1440, 900);
   await expect.element(row).toHaveFocus();
 });
 

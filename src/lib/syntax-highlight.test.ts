@@ -88,16 +88,16 @@ describe("tokenizeJson", () => {
 
   it("gives every token its type's color", () => {
     const expected: Record<TokenType, string> = {
-      key: "var(--color-plasma)",
-      string: "var(--color-lime)",
-      number: "var(--color-amber)",
-      boolean: "oklch(0.72 0.20 290)",
-      null: "oklch(0.72 0.20 290)",
-      brace: "oklch(0.66 0.04 220)",
-      colon: "var(--color-fg-dim)",
-      comma: "var(--color-fg-dim)",
-      comment: "oklch(0.62 0.02 220)",
-      whitespace: "oklch(0 0 0 / 0)",
+      key: "var(--color-fg-bright)",
+      string: "var(--color-fg)",
+      number: "var(--color-fg-bright)",
+      boolean: "var(--color-fg-bright)",
+      null: "var(--color-fg-bright)",
+      brace: "var(--color-fg-muted)",
+      colon: "var(--color-fg-muted)",
+      comma: "var(--color-fg-muted)",
+      comment: "var(--color-fg-muted)",
+      whitespace: "transparent",
       plain: "var(--color-fg)",
     };
     const tokens = tokenizeJson('{"a": [1, true, null, "s"], "b": NaN} // c');
@@ -106,5 +106,16 @@ describe("tokenizeJson", () => {
     for (const token of tokens) {
       expect(token.color, token.type).toBe(expected[token.type]);
     }
+  });
+
+  it("colours with the three inks only, so it follows the theme", () => {
+    const text = '{"a": [1, true, null, "s"], // why\n NaN}';
+    const inks = new Set(tokenizeJson(text).map(({ color }) => color));
+    expect([...inks].toSorted()).toEqual([
+      "transparent",
+      "var(--color-fg)",
+      "var(--color-fg-bright)",
+      "var(--color-fg-muted)",
+    ]);
   });
 });

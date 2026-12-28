@@ -1,12 +1,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createStore, Provider } from "jotai";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { FeedState } from "#lib/recorder/feed";
+import { foldLog } from "#lib/recorder/recording";
 import { agentPermissionRespond, agentSpawn } from "#lib/tauri";
 import { NO_FACTS } from "#lib/thread/threads";
 import { installIntersectionObserver } from "#test/intersection-observer";
-import { NOW, THREADS, threadRecording } from "#test/threads-fixture";
+import { NOW, THREADS, threadEvents, threadRecording } from "#test/threads-fixture";
 import "#test/top-layer-shim";
 
 const recording = threadRecording();
@@ -14,8 +15,10 @@ const feed = vi.hoisted(() => ({ state: null as FeedState | null }));
 vi.mock("#hooks/useRecorderFeed", () => ({ useRecorderFeed: () => feed }));
 // What it reads and sends has suites of its own.
 vi.mock("#lib/thread/start", () => ({ startThreads: vi.fn() }));
+const invoke = vi.hoisted(() => vi.fn());
 vi.mock("#lib/tauri", async (original) => ({
   ...(await original<typeof import("#lib/tauri")>()),
+  invoke,
   agentPermissionRespond: vi.fn(async () => ({ applied: true })),
   agentProbe: vi.fn(async () => ({ available: true })),
   agentSendTurn: vi.fn(async () => null),
@@ -379,6 +382,30 @@ describe("ThreadShell and what is put away", () => {
     expect(document.activeElement?.closest(".rail")).not.toBeNull();
   });
 
+  it("gives the focus to the title of a page that hides the list when the line goes", async () => {
+    // One column: the page covers the list, which then takes no focus.
+    const list = document.createElement("style");
+    list.textContent = '[data-depth="thread"] > .rail { display: none }';
+    document.head.append(list);
+    onTestFinished(() => list.remove());
+    const user = userEvent.setup();
+    show();
+    rowOf(tides.id).focus();
+    await user.keyboard("p");
+    act(() =>
+      store.set(the.tilesAtom, {
+        open: [{ kind: "view", view: "tools" }],
+        focus: 0,
+        sizes: [1],
+      }),
+    );
+    const tools = await screen.findByRole("heading", { level: 1, name: "Tools" });
+    screen.getByRole("button", { name: "Undo" }).focus();
+    await user.keyboard("{Control>}z{/Control}");
+    expect(factsOf(tides.id)?.pinned).toBe(false);
+    expect(tools).toHaveFocus();
+  });
+
   it("answers nothing for the second press of a double one on Undo, which lay over the question", async () => {
     vi.useFakeTimers({ now: NOW });
     const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
@@ -422,6 +449,23 @@ describe("ThreadShell and what is put away", () => {
     expect(place()).toEqual({ kind: "thread", id: tides.id });
     cleanup();
     expect(the.useThreadFacts.getState().facts.size).toBe(0);
+  });
+
+  it("has seen an old thread of which only its own read brought anything", async () => {
+    const own = threadEvents.filter(
+      ({ payload }) => Reflect.get(Object(payload), "workerId") === hebrew.id,
+    );
+    const last = own.at(-1)?.seq ?? 0;
+    invoke.mockResolvedValue({ events: own, nextBefore: null, asOfSeq: threadEvents.at(-1)?.seq });
+    const [other] = threadEvents.filter(({ seq }) => seq > last);
+    if (other === undefined) throw new Error("Nothing came after it");
+    const rest = { ...foldLog([other], NOW), earlier: true };
+    feed.state = { ...ready, recording: rest, earlier: { seq: other.seq, at: other.ts } };
+    show();
+    open(hebrew.id);
+    await waitFor(() => expect(screen.getByRole("slider")).toBeVisible());
+    open(tides.id);
+    expect(factsOf(hebrew.id)?.seenSeq).toBe(last);
   });
 
   it("has seen the open thread when the window is hidden", () => {

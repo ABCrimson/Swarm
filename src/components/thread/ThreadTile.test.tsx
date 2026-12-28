@@ -1,12 +1,16 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { createStore, Provider } from "jotai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThreadTile } from "#components/thread/ThreadTile";
 import { AgentTurnRequestedPayloadSchema } from "#lib/agent-events";
 import type { FeedState } from "#lib/recorder/feed";
 import { foldLog } from "#lib/recorder/recording";
-import { type ThreadRow, threadsOf } from "#lib/thread/threads";
+import { NO_FACTS, type ThreadRow, threadsOf } from "#lib/thread/threads";
+import { turnsOf } from "#lib/thread/turns";
 import { useAgentSessionStore } from "#store/agent-sessions";
+import { selectedEventAtom } from "#store/selection";
+import { useThreadFacts } from "#store/thread-facts";
 import { installIntersectionObserver } from "#test/intersection-observer";
 import { NOW, THREADS, threadEvents, threadRecording } from "#test/threads-fixture";
 
@@ -55,7 +59,14 @@ const onBack = vi.fn();
 const onWorkers = vi.fn();
 const onGoOn = vi.fn();
 const view = (thread: ThreadRow) => (
-  <ThreadTile {...{ thread, onBack, onGoOn, onWorkers }} rows={new Map()} onAct={vi.fn()} />
+  <ThreadTile
+    panel={{ open: false, tab: "why" }}
+    onPanel={() => {}}
+    onGo={() => {}}
+    {...{ thread, onBack, onGoOn, onWorkers }}
+    rows={new Map()}
+    onAct={vi.fn()}
+  />
 );
 const command = () => screen.getByRole("region", { name: /^The Exact Command/ });
 
@@ -232,5 +243,132 @@ describe("ThreadTile", () => {
     rerender(view({ ...row, open: null }));
     expect(screen.getByRole("textbox", { name: "Message" })).toBeVisible();
     expect(screen.queryByText("This Thread Has Ended")).toBeNull();
+  });
+
+  it("takes the step that is opened for the one that is read, in its own thread alone", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const store = createStore();
+    const at = (name: keyof typeof THREADS) => (
+      <Provider store={store}>{view(rowOf(name))}</Provider>
+    );
+    const { container, rerender } = render(at("harmonics"));
+    const picked = () => [...container.querySelectorAll("[data-picked]")];
+    await user.click(container.querySelector("button.fold") ?? container);
+    const step = container.querySelector(".step[data-kind='step'] .step-line");
+    if (step === null) throw new Error("No step");
+    await user.click(step);
+    const row = step.closest("[data-seq]");
+    expect(picked()).toEqual([row]);
+    expect(store.get(selectedEventAtom)).toEqual({
+      thread: THREADS.harmonics.id,
+      seq: Number(row?.getAttribute("data-seq")),
+    });
+    rerender(at("invoice-pdf"));
+    expect(picked()).toEqual([]);
+  });
+
+  it("goes to an event from its record, opens its fold as often as it is asked, and gives the focus back", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const { container } = render(
+      <Provider store={createStore()}>{view(rowOf("harmonics"))}</Provider>,
+    );
+    const slider = screen.getByRole("slider", { name: "What Was Recorded" });
+    act(() => slider.focus());
+    await user.keyboard("{Home}{ArrowDown}{Enter}");
+    const picked = container.querySelector("[data-picked]");
+    expect(picked?.closest(".body")).toHaveAttribute("data-open");
+    await user.click(container.querySelector("button.fold[aria-expanded='true']") ?? container);
+    expect(container.querySelector("button.fold")).toHaveAttribute("aria-expanded", "false");
+    act(() => slider.focus());
+    await user.keyboard("{Enter}");
+    expect(container.querySelector("button.fold")).toHaveAttribute("aria-expanded", "true");
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveFocus();
+  });
+
+  describe("what came since the thread was left", () => {
+    const turns = turnsOf(recording, THREADS.harmonics.id, null);
+    const [, second, third] = turns;
+    if (second === undefined || third === undefined) throw new Error("Too few turns");
+    /** The thread, left when `seen` was its newest event. */
+    const left = (seen: number): ThreadRow => ({
+      ...rowOf("harmonics"),
+      facts: { ...NO_FACTS, seenSeq: seen, seenAt: NOW - 60_000 },
+    });
+    const lines = () => screen.queryAllByText(/^New Since /);
+
+    beforeEach(() => useThreadFacts.setState({ status: "ready" }));
+
+    it("begins over the turn that is wholly new, once, and moves for nothing that comes later", () => {
+      const { rerender } = render(view(left(third.turn.seq - 2)));
+      const [line, ...others] = lines();
+      expect(others).toEqual([]);
+      const row = line?.closest(".turn-row");
+      expect(line?.parentElement).toBe(row);
+      expect(row?.querySelector("[data-turn]")).toHaveAttribute("data-turn", third.id);
+      // It is read, and more comes.
+      const more = { ...left(rowOf("harmonics").lastSeq), lastSeq: rowOf("harmonics").lastSeq + 9 };
+      rerender(view(more));
+      expect(lines()).toEqual([line]);
+      // Another thread, and back: all of it was seen by then.
+      rerender(view(rowOf("tides")));
+      rerender(view(more));
+      expect(lines()).toEqual([]);
+    });
+
+    it("stands inside the turn that went on, or is counted on its closed fold", () => {
+      const step = second.items.find(({ kind }) => kind === "step");
+      if (step === undefined) throw new Error("No step");
+      render(view(left(step.seq - 1)));
+      expect(lines()).toEqual([]);
+      const news = screen.getAllByText(/^\d+ New$/);
+      expect(news).toHaveLength(1);
+      expect(news[0]?.closest("[data-turn]")).toHaveAttribute("data-turn", second.id);
+    });
+
+    it("counts only what had come when the thread was opened, and not what comes under the eyes", () => {
+      const steps = second.items.filter(({ kind }) => kind === "step");
+      const [one, two, three] = steps;
+      if (one === undefined || two === undefined || three === undefined)
+        throw new Error("No steps");
+      /** The log and the thread as they were once `last` had come. */
+      const until = (last: number): ThreadRow => {
+        const events = threadEvents.filter(({ seq }) => seq <= last);
+        feed.state = { ...ready, recording: foldLog(events, NOW) };
+        return { ...left(one.seq - 1), lastSeq: last };
+      };
+      const news = () => screen.queryAllByText(/^\d+ New$/).map(({ textContent }) => textContent);
+      const { rerender } = render(view(until(two.seq)));
+      for (const last of [three.seq, second.turn.endSeq ?? 0]) {
+        rerender(view(until(last)));
+      }
+      expect(news()).toEqual(["2 New"]);
+    });
+
+    it("waits until what was seen is read, and draws nothing in a thread that nobody left", () => {
+      useThreadFacts.setState({ status: "loading" });
+      const seen = third.turn.seq - 2;
+      const { rerender } = render(view(rowOf("harmonics")));
+      expect(lines()).toEqual([]);
+      act(() => useThreadFacts.setState({ status: "ready" }));
+      expect(lines()).toEqual([]);
+      rerender(view(rowOf("tides")));
+      act(() => useThreadFacts.setState({ status: "loading" }));
+      rerender(view(left(seen)));
+      expect(lines()).toEqual([]);
+      act(() => useThreadFacts.setState({ status: "ready" }));
+      expect(lines()).toHaveLength(1);
+    });
+
+    it("is one line from the first turn to the last, and says where it ends", () => {
+      const { container } = render(view(rowOf("harmonics")));
+      const rows = [...container.querySelectorAll(".turn-row")];
+      expect(rows.map((row) => row.hasAttribute("data-first"))).toEqual(
+        turns.map((_, index) => index === 0),
+      );
+      expect(rows.map((row) => row.hasAttribute("data-last"))).toEqual(
+        turns.map((_, index) => index === turns.length - 1),
+      );
+    });
   });
 });

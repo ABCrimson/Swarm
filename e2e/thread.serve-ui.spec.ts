@@ -127,8 +127,8 @@ test("a message waits in the browser that wrote it, goes out once over the socke
     events.text(AGENT_WORKER, "turn-2", 0, "Done."),
     events.event("agent_turn_settled", { ...end, turnId: "turn-2" }),
   ]);
-  // Until the page has read these, the message counts as queued and Settle is refused.
-  await expect(tile).toContainText("Done.");
+  // A thread that works cannot be settled, so the key waits until the page has heard the end.
+  await expect(tile.locator(".turn", { hasText: "Done." })).toContainText("Answered");
   await row.focus();
   await page.keyboard.press("s");
   await expect(rail.getByRole("button", { name: "Settled, 1" })).toBeVisible();
@@ -247,4 +247,33 @@ test("a server that is gone is said in one line, nothing claims to run meanwhile
   await expect(tile.getByText(/^Working/)).toBeVisible();
   await expect(line).toBeEmpty({ timeout: 10_000 });
   expect(await said()).toHaveLength(3);
+});
+
+test("the seven pages open from the foot of the list, and say what a browser cannot do", async ({
+  page,
+}) => {
+  await installSwarmd(page, { token: TOKEN });
+  const app = new SwarmApp(page);
+  await page.goto(`/#t=${TOKEN}`);
+  await app.waitUntilReady();
+  await app.nav.getByRole("button", { name: "Threads" }).click();
+  const rail = page.getByRole("navigation", { name: "Threads" });
+  const open = async (title: string) => {
+    await rail.getByRole("button", { name: "Pages" }).click();
+    await page.getByRole("menu", { name: "Pages" }).getByRole("menuitem", { name: title }).click();
+    const view = page.getByRole("main", { name: title, exact: true });
+    await expect(view.getByRole("heading", { level: 1, name: title })).toBeVisible();
+    return view;
+  };
+  for (const title of ["Swarm", "Recorder", "Sessions", "Settings"]) await open(title);
+  // A tool is kept in a file of the desktop app: none is taken here that a reload would lose.
+  const tools = await open("Tools");
+  await expect(tools.getByRole("region", { name: "Yours" })).toContainText(
+    "Available In The Desktop App Only",
+  );
+  await expect(tools.getByRole("button")).toHaveCount(0);
+  await expect(await open("Workspace")).toContainText(
+    "Files Of A Project Can Be Read In The Desktop App Only",
+  );
+  await expect(await open("Diagnostics")).toContainText("Available In The Desktop App Only");
 });

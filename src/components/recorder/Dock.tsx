@@ -13,7 +13,7 @@ import { stamp } from "#lib/recorder/words";
 /**
  * A small window's bar at the bottom, with the clock and the buttons in reach
  * of a thumb, and above it the sheet: the details of what is selected, or the
- * workers at the playhead.
+ * threads at the playhead.
  */
 export function Dock({
   deck,
@@ -45,11 +45,13 @@ export function Dock({
     const page = stageRef.current?.closest(".rec-page");
     const stage = stageRef.current;
     if (picked === null || row === undefined || stage === null || page == null) return;
+    // Under the head, which stays in view.
+    const from = page.querySelector(".page-head")?.clientHeight ?? 0;
     const lane = stage.getBoundingClientRect().top - page.getBoundingClientRect().top + row.y;
     const room = page.clientHeight / 2 - row.h;
-    if (lane >= 0 && lane <= room) return;
+    if (lane >= from && lane <= room) return;
     const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    page.scrollBy({ top: lane - room / 2, behavior: calm ? "instant" : "smooth" });
+    page.scrollBy({ top: lane - Math.max(from, room / 2), behavior: calm ? "instant" : "smooth" });
   }, [picked, row, stageRef]);
 
   return (
@@ -70,7 +72,7 @@ export function Dock({
             setWorkers(picked !== null || !workers);
           }}
         >
-          Workers
+          Threads
         </button>
       </div>
       <div className="rec-sheet" id={sheetId} hidden={!open}>

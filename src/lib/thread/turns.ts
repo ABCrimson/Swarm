@@ -40,6 +40,7 @@ import {
   type Turn,
   turnOutcome,
 } from "#lib/recorder/recording";
+import { alike } from "#lib/thread/alike";
 import { SHELLS } from "#lib/thread/ask";
 import {
   type Asked,
@@ -166,6 +167,9 @@ export interface ThreadTurn {
   readonly files: readonly string[];
   readonly receipt: Receipt;
 }
+
+/** When the words over a turn were sent, as far as that is known. */
+export const askedAt = ({ prompt, turn }: ThreadTurn): number => prompt?.at ?? turn.start;
 
 /** What this window knows of a thread's turns and its chat does not keep (`#store/heard-turns`). */
 export interface HeardTurns {
@@ -343,7 +347,19 @@ function posixLine(name: string, typed: string): string | null {
   return inner?.posix === true ? inner.command.trim() : null;
 }
 
+/** Of each call that was looked at: to find a test runner every letter of a command is read, and the turns are made anew for every event. */
+const kinds = new WeakMap<object, { readonly name: string; readonly kind: StepKind }>();
+
 export function stepKind(name: string, input: unknown): StepKind {
+  if (typeof input !== "object" || input === null) return kindOf(name, input);
+  const known = kinds.get(input);
+  if (known?.name === name) return known.kind;
+  const kind = kindOf(name, input);
+  kinds.set(input, { name, kind });
+  return kind;
+}
+
+function kindOf(name: string, input: unknown): StepKind {
   if (writtenBy(name, input).length > 0) return "edit";
   if (SUBAGENT_TOOLS.has(name)) return "subagent";
   if (name.endsWith("spawn_worker")) return "thread";
@@ -459,11 +475,12 @@ function stepsOf(
   partial: boolean,
   newest = -1,
 ): Step[] {
-  const states = callStates(calls, provider, partial);
-  return calls.flatMap(({ call, result, cut }, index) => {
+  const states = callStates(calls, provider, partial, newest);
+  const told = calls.filter(({ call }) => call.seq > newest);
+  return told.flatMap(({ call, result, cut }, index) => {
     const state = states[index] ?? "requested";
     const { seq, at, name, input } = call;
-    if (state === "held" || seq <= newest) return [];
+    if (state === "held") return [];
     const step = stepKind(name, input);
     return [{ kind: "step", seq, at, step, call, ran: RAN[state], result, cut }];
   });
@@ -927,7 +944,9 @@ function draftsOf(
   const newest = recording.log.seqAt(Number.POSITIVE_INFINITY);
   const ownWords = (id: string | null | undefined): Asked | null => {
     const copy = copies.get(id ?? "");
-    return copy === undefined ? null : { text: copy.text, seq: null, cutFrom: null, own: copy.id };
+    return copy === undefined
+      ? null
+      : { text: copy.text, seq: null, at: null, cutFrom: null, own: copy.id };
   };
   const drafts: Draft[] = recorded.map((turn) => {
     const message = recording.prompts.get(turn.prompt ?? -1);
@@ -964,7 +983,11 @@ function draftsOf(
   for (const { id, text: words, unstarted, after } of heard.messages) {
     const turn =
       known.get(id)?.turn ?? openTurn(id, thread, newest + 1, tail.at?.get(id) ?? recording.now);
-    put(after, { turn, prompt: { text: words, seq: null, cutFrom: null, own: id }, unstarted });
+    put(after, {
+      turn,
+      prompt: { text: words, seq: null, at: null, cutFrom: null, own: id },
+      unstarted,
+    });
   }
   // From the last one on, so that two that were sent after the same event keep their order.
   for (const { after, draft } of gone.toReversed()) {
@@ -972,6 +995,50 @@ function draftsOf(
     drafts.splice(next === -1 ? drafts.length : next, 0, draft);
   }
   return [...drafts, ...early, ...waiting];
+}
+
+/** `items`, of which every one that `before` has already is the same object, whose result is read from the same call: an event costs its own row and no other. */
+function keptOf(items: readonly TurnItem[], before: readonly TurnItem[] = []): TurnItem[] {
+  let at = 0;
+  return items.map((item) => {
+    // Both are in the order of their events, but for what waits at the end.
+    while ((before[at]?.seq ?? Number.POSITIVE_INFINITY) < item.seq) at += 1;
+    const was = before[at];
+    return was !== undefined && alike(was, item) ? was : item;
+  });
+}
+
+/** What a recording has of one turn, and what this window said and heard of its questions besides. */
+interface Logged {
+  readonly turn: Turn;
+  readonly answers: Answers;
+  readonly ahead: HeardAsks;
+  readonly items: readonly TurnItem[];
+}
+
+/** By turn. A chat hears many events for each recording that is published, and none of them changes what that one has. */
+const logged = new WeakMap<Recording, Map<string, Logged>>();
+
+/** The rows of `turn` in `recording`, read once for as long as nothing else is known of its questions. */
+function loggedItems(
+  recording: Recording,
+  turn: Turn,
+  answers: Answers,
+  ahead: HeardAsks,
+  before: readonly TurnItem[] | undefined,
+): readonly TurnItem[] {
+  const turns = logged.get(recording) ?? new Map<string, Logged>();
+  logged.set(recording, turns);
+  const was = turns.get(turn.id);
+  const stands =
+    was?.turn === turn &&
+    sameAsks(was.ahead, ahead) &&
+    turn.requests.every((seq) => was.answers.get(seq) === answers.get(seq));
+  if (stands) return was.items;
+  const provider = recording.lanes.get(turn.worker)?.provider ?? null;
+  const items = keptOf(recordedItems(recording, turn, answers, provider, ahead), before);
+  turns.set(turn.id, { turn, answers, ahead, items });
+  return items;
 }
 
 const NO_TAIL: LiveTail = { items: [], streaming: new Map() };
@@ -1019,10 +1086,8 @@ export function turnsOf(
     ) {
       return old;
     }
-    const logged = isRecorded
-      ? recordedItems(recording, turn, answers, lane?.provider ?? null, ahead)
-      : [];
-    const items = [...logged, ...live];
+    const read = isRecorded ? loggedItems(recording, turn, answers, ahead, old?.items) : [];
+    const items = keptOf([...read, ...live], old?.items);
     return {
       id,
       number,
@@ -1039,6 +1104,18 @@ export function turnsOf(
   });
   const same = previous.length === turns.length && turns.every((turn, i) => turn === previous[i]);
   return same ? previous : turns;
+}
+
+/**
+ * One turn by itself, for whoever tells of an event of another thread and shows none of its turns.
+ * Nothing of the turns around it is looked at, so its `number` says nothing.
+ */
+export function turnAlone(recording: Recording, id: string): ThreadTurn | null {
+  const turn = recording.turns.get(id);
+  const lane = turn && recording.lanes.get(turn.worker);
+  if (turn === undefined || lane === undefined) return null;
+  const lanes = new Map([[lane.id, { ...lane, turns: [turn], prompts: [] }]]);
+  return turnsOf({ ...recording, lanes }, lane.id, null)[0] ?? null;
 }
 
 /** The turn of `thread` that a kill of its worker ended; null when none did. */

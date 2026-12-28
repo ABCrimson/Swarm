@@ -30,7 +30,7 @@ function spellTokens(json: string): {
 const BASE = "m-0 font-mono wrap-anywhere whitespace-pre-wrap";
 
 /**
- * Pretty-printed JSON with OKLCH syntax colors (`#lib/syntax-highlight`). Each
+ * Pretty-printed JSON in the three inks of `#lib/syntax-highlight`. Each
  * token's color is computed per token, so it travels as `--token-color` for the
  * `text-(--token-color)` class to read. `className` adds utilities to the `<pre>`.
  *

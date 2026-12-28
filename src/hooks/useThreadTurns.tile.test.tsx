@@ -1,8 +1,10 @@
 // What the tile claims of a thread whose beginning is read page by page: that a turn is whole, what
 // the thread cost, where it worked and what ended a turn, all by the recording that is shown.
 
-import { act, render, renderHook, screen } from "@testing-library/react";
+import { act, render, renderHook, screen, within } from "@testing-library/react";
+import { getDefaultStore } from "jotai";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { loadPanel } from "#components/panel/PanelPart";
 import { ThreadTile } from "#components/thread/ThreadTile";
 import { useThreadTurns } from "#hooks/useThreadTurns";
 import type { DomainEvent } from "#lib/event-bus";
@@ -10,6 +12,7 @@ import type { FeedState } from "#lib/recorder/feed";
 import { foldLog } from "#lib/recorder/recording";
 import { threadsOf } from "#lib/thread/threads";
 import { useAgentSessionStore } from "#store/agent-sessions";
+import { selectedEventAtom } from "#store/selection";
 import { installIntersectionObserver } from "#test/intersection-observer";
 
 const feed = vi.hoisted(() => ({
@@ -76,7 +79,7 @@ const seqOf = (log: readonly DomainEvent[], toolUseId: string): number =>
   log.find(({ payload }) => Reflect.get(Object(payload), "toolUseId") === toolUseId)?.seq ?? 0;
 
 /** Shows the thread, of which the shared log holds what came from the seq `from` on. */
-function show(log: readonly DomainEvent[], from: number): ReturnType<typeof render> {
+function show(log: readonly DomainEvent[], from: number, open = false): ReturnType<typeof render> {
   const recording = { ...foldLog(log.filter(({ seq }) => seq >= from)), earlier: true };
   feed.state = {
     status: "ready",
@@ -104,6 +107,9 @@ function show(log: readonly DomainEvent[], from: number): ReturnType<typeof rend
   if (row === undefined) throw new Error("the log has the thread");
   return render(
     <ThreadTile
+      panel={{ open, tab: "why" }}
+      onPanel={() => {}}
+      onGo={() => {}}
       thread={row}
       rows={new Map()}
       onBack={() => {}}
@@ -166,6 +172,19 @@ it("claims all that the thread's own recording proves, from its first turn on", 
   await wait();
   expect(turns().map(files)).toEqual(["1 Changed File", "1 Changed File", "3 Changed Files"]);
   expect(screen.getByText("24k Of 200k Tokens, $0.30 So Far")).toBeVisible();
+});
+
+it("tells why of a step that only the thread's own recording has", async () => {
+  await loadPanel();
+  const log = threeTurns(true);
+  invoke.mockImplementation(whole(log));
+  show(log, (log.at(-1)?.seq ?? 0) - 1, true);
+  await wait();
+  const seq = seqOf(log, "u-a1.ts");
+  act(() => getDefaultStore().set(selectedEventAtom, { thread: me, seq }));
+  const led = within(screen.getByRole("tabpanel", { name: "Why" }));
+  expect(led.getByRole("button", { current: true })).toHaveTextContent("a1.ts");
+  expect(led.getByText("Ask A")).toBeVisible();
 });
 
 it("says by the thread's own recording which turn a kill ended", async () => {

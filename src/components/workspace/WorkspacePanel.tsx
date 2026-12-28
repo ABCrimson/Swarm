@@ -1,33 +1,38 @@
 import { open } from "@tauri-apps/plugin-dialog";
-import { useId, useRef, useState, useTransition } from "react";
+import { useAtomValue } from "jotai";
+import { Activity, useId, useRef, useState, useTransition } from "react";
+import { flushSync } from "react-dom";
 import { toast } from "sonner";
+import { PageHeader } from "#components/layout/PageHeader";
 import { Button } from "#components/ui/Button";
 import { EmptyState } from "#components/ui/EmptyState";
 import { Reveal } from "#components/ui/Reveal";
 import { Spinner } from "#components/ui/Spinner";
-import { escapeForDisplay } from "#lib/display-escape";
-import { loadFilePreview } from "#lib/file-preview";
+import { isNowhere } from "#hooks/usePageKeys";
+import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
+import { basename, loadFilePreview } from "#lib/file-preview";
 import { errorMessage } from "#lib/is-error";
-import { DESKTOP_ONLY_REASON, hasCapability } from "#lib/tauri";
+import { hasCapability } from "#lib/tauri";
+import { oneColumnAtom } from "#store/ui";
 import { FileTree } from "./FileTree.tsx";
-import { type FileSelection, FileViewer } from "./FileViewer.tsx";
+import { FileAddress, FileFacts, type FileSelection, FileViewer } from "./FileViewer.tsx";
 
-/** Default width of the file-tree sidebar, in CSS pixels. */
-const DEFAULT_SIDEBAR_WIDTH = 260;
+/** What the file tree is wide at first, in CSS pixels: less where the window has less for the file. */
+const firstSidebarWidth = (): number => (window.innerWidth < 1200 ? 220 : 260);
 const MIN_SIDEBAR_WIDTH = 180;
 const MAX_SIDEBAR_WIDTH = 480;
 /** Pixels one Arrow key press moves the resize handle. */
 const KEYBOARD_RESIZE_STEP = 16;
 
-const HEADER_BUTTON =
-  "flex size-6 cursor-pointer items-center justify-center rounded text-fg-muted hover:bg-surface-2 hover:text-fg";
-
 const clampWidth = (px: number): number =>
   Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, px));
 
 /**
- * Workspace panel: a resizable file-tree sidebar and a read-only file
- * viewer for a user-chosen project directory.
+ * The workspace: the address of the open file in the page's head, a resizable
+ * file tree and a read-only file viewer for a user-chosen project directory.
+ * One column has room for one of the two: the tree, and after a press the
+ * file, whose head leads back with "Files". The tree stays mounted under it,
+ * so open folders, the active row and the scroll place are there again.
  *
  * The directory is opened with `recursive: true`, which grants the
  * app's fs scope the whole subtree, so folders outside `$HOME` (e.g.
@@ -41,8 +46,8 @@ const clampWidth = (px: number): number =>
  * on screen.
  *
  * The folder picker and the file reads are native (plugin-dialog and
- * plugin-fs), so a transport without workspace browsing (the
- * `pnpm build:web` page) gets a disabled Open Project button that says why.
+ * plugin-fs), so on a transport without workspace browsing (the
+ * `pnpm build:web` page) the page says where files can be read, and no more.
  *
  * Opening a file starts its read in a transition: the current file stays
  * on screen (dimmed) until the next one is ready.
@@ -52,14 +57,19 @@ export function WorkspacePanel(): React.ReactElement {
   /** Part of the tree's key: a new value lists the same root again. */
   const [treeVersion, setTreeVersion] = useState(0);
   const [selection, setSelection] = useState<FileSelection | null>(null);
-  const [sidebarWidth, setSidebarWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
+  const [sidebarWidth, setSidebarWidth] = useState(firstSidebarWidth);
   const [loadingFile, startFileTransition] = useTransition();
   /** Pointer x and sidebar width when a drag started; `null` when not dragging. */
   const dragStartRef = useRef<{ readonly x: number; readonly width: number } | null>(null);
   const [dragging, setDragging] = useState(false);
+  const treePaneRef = useRef<HTMLDivElement>(null);
+  const changeRef = useRef<HTMLButtonElement>(null);
   const treePaneId = useId();
-  const reasonId = useId();
-  const canBrowse = hasCapability("workspaceBrowsing");
+  const oneColumn = useAtomValue(oneColumnAtom);
+  /** Whether one column shows the file that was opened last, and not the tree. */
+  const [reading, setReading] = useState(false);
+  // Set by a press on a file, so that Files takes the focus of the row it hides, and only then.
+  const pressedRef = useRef(false);
 
   const handleOpenProject = async (): Promise<void> => {
     let selected: string | null;
@@ -75,14 +85,29 @@ export function WorkspacePanel(): React.ReactElement {
       return;
     }
     if (selected) {
-      setRootPath(selected);
-      setTreeVersion((version) => version + 1);
-      setSelection(null);
+      flushSync(() => {
+        setRootPath(selected);
+        setTreeVersion((version) => version + 1);
+        setSelection(null);
+        setReading(false);
+      });
+      // Open Project left with the empty page. What opens another folder is there at once, the tree
+      // after its listing, and never for a folder that is empty or cannot be read.
+      if (isNowhere(document.activeElement)) changeRef.current?.focus();
     }
   };
 
   const handleSelectFile = (path: string): void => {
-    startFileTransition(() => setSelection({ path, preview: loadFilePreview(path) }));
+    pressedRef.current = true;
+    startFileTransition(() => {
+      setSelection({ path, preview: loadFilePreview(path) });
+      setReading(true);
+    });
+  };
+
+  const showTree = (): void => {
+    flushSync(() => setReading(false));
+    treePaneRef.current?.querySelector<HTMLElement>("[role=tree]")?.focus();
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLHRElement>): void => {
@@ -119,125 +144,150 @@ export function WorkspacePanel(): React.ReactElement {
 
   if (!rootPath) {
     return (
-      <EmptyState
-        title="No Project Directory Open"
-        body="Open A Repository To Browse Its Files"
-        action={
-          <>
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={!canBrowse}
-              aria-describedby={canBrowse ? undefined : reasonId}
-              onClick={() => void handleOpenProject()}
-            >
-              Open Project
-            </Button>
-            {!canBrowse && (
-              <p id={reasonId} className="text-fg-dim text-sm">
-                {DESKTOP_ONLY_REASON}
-              </p>
-            )}
-          </>
-        }
-      />
+      <>
+        <PageHeader title="Workspace" />
+        <div className="page-body">
+          {hasCapability("workspaceBrowsing") ? (
+            <EmptyState
+              title="No Project Open"
+              body="Open A Folder To Read Its Files"
+              action={
+                <Button variant="primary" size="sm" onClick={() => void handleOpenProject()}>
+                  Open Project
+                </Button>
+              }
+            />
+          ) : (
+            <p className="line-note">Files Of A Project Can Be Read In The Desktop App Only</p>
+          )}
+        </div>
+      </>
     );
   }
 
+  const showsFile = !oneColumn || (reading && selection !== null);
+  const opened = showsFile ? selection : null;
+
   return (
-    <div className="flex h-full overflow-hidden">
-      <div
-        id={treePaneId}
-        className="flex shrink-0 flex-col border-border border-r bg-surface-0/60 backdrop-blur-md w-(--sidebar-width)"
-        style={{ "--sidebar-width": `${sidebarWidth}px` }}
+    <>
+      <PageHeader
+        title="Workspace"
+        actions={
+          opened && (
+            <Reveal fallback={null}>
+              <FileFacts preview={opened.preview} />
+            </Reveal>
+          )
+        }
       >
-        <div className="flex items-center justify-between border-border border-b px-3 py-2.5">
-          <h2 className="font-display font-semibold text-fg-muted text-md tracking-tight">
-            Explorer
-          </h2>
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setTreeVersion((version) => version + 1)}
-              aria-label="Refresh Files"
-              title="Refresh Files"
-              className={HEADER_BUTTON}
-            >
-              <svg width={14} height={14} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path
-                  d="M2 8a6 6 0 0111.46-2.46M14 8a6 6 0 01-11.46 2.46"
-                  stroke="currentColor"
-                  strokeWidth={1.5}
-                  strokeLinecap="round"
-                />
-              </svg>
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleOpenProject()}
-              aria-label="Change Project Directory"
-              title="Change Project Directory"
-              className={HEADER_BUTTON}
-            >
-              <svg width={14} height={14} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path
-                  d="M2 12V4a1 1 0 011-1h3l1.5 2H13a1 1 0 011 1v6a1 1 0 01-1 1H3a1 1 0 01-1-1z"
-                  stroke="currentColor"
-                  strokeWidth={1.5}
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </button>
+        {opened && (
+          <div className="file-head">
+            {oneColumn && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={showTree}
+                ref={(el) => {
+                  if (!pressedRef.current) return;
+                  pressedRef.current = false;
+                  el?.focus();
+                }}
+              >
+                <svg className="file-back" viewBox="0 0 12 12" aria-hidden="true">
+                  <path d="M7.5 2.5 4 6l3.5 3.5" />
+                </svg>
+                Files
+              </Button>
+            )}
+            <FileAddress path={opened.path} />
           </div>
-        </div>
-        <div className="min-h-0 flex-1">
-          <FileTree
-            key={`${treeVersion}:${rootPath}`}
-            rootPath={rootPath}
-            onSelectFile={handleSelectFile}
-            selectedPath={selection?.path}
-          />
-        </div>
-      </div>
+        )}
+      </PageHeader>
 
-      <hr
-        tabIndex={0}
-        aria-orientation="vertical"
-        aria-controls={treePaneId}
-        aria-valuenow={sidebarWidth}
-        aria-valuemin={MIN_SIDEBAR_WIDTH}
-        aria-valuemax={MAX_SIDEBAR_WIDTH}
-        aria-label="Resize File Tree"
-        data-dragging={dragging || undefined}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onLostPointerCapture={handleLostPointerCapture}
-        onKeyDown={handleSeparatorKeyDown}
-        onWheel={(e) => {
-          e.currentTarget.nextElementSibling
-            ?.querySelector<HTMLElement>(".scroll-area")
-            ?.scrollBy(e.deltaX, e.deltaY);
-        }}
-        className="m-0 h-auto w-1 shrink-0 relative z-10 before:absolute before:inset-y-0 before:left-0 before:-right-5 before:content-[''] cursor-col-resize touch-none select-none border-0 bg-transparent transition-colors duration-150 hover:bg-plasma/20 data-dragging:bg-plasma/40"
-      />
-
-      <div className="min-w-0 flex-1 overflow-hidden">
-        {selection ? (
-          <Reveal
-            fallback={
-              <div className="flex h-full items-center justify-center">
-                <Spinner size="md" />
-              </div>
-            }
+      <div className="files">
+        <Activity mode={oneColumn && showsFile ? "hidden" : "visible"}>
+          <div
+            ref={treePaneRef}
+            id={treePaneId}
+            className="files-pane"
+            style={{ "--sidebar-width": `${sidebarWidth}px` }}
           >
-            <FileViewer selection={selection} pending={loadingFile} />
-          </Reveal>
-        ) : (
-          <p className="flex h-full items-center justify-center text-fg-dim text-lg">
-            Select A File To View
-          </p>
+            <div className="files-head">
+              <p title={escapePathForDisplay(rootPath)}>{escapeForDisplay(basename(rootPath))}</p>
+              <button
+                type="button"
+                onClick={() => setTreeVersion((version) => version + 1)}
+                aria-label="Refresh Files"
+                title="Refresh Files"
+                className="line-more"
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M13.2 6A5.6 5.6 0 0 0 3 5.5M2.8 10A5.6 5.6 0 0 0 13 10.5M3 2.5v3h3M13 13.5v-3h-3" />
+                </svg>
+              </button>
+              <button
+                ref={changeRef}
+                type="button"
+                onClick={() => void handleOpenProject()}
+                aria-label="Change Project Directory"
+                title="Change Project Directory"
+                className="line-more"
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M2 12V4a1 1 0 011-1h3l1.5 2H13a1 1 0 011 1v6a1 1 0 01-1 1H3a1 1 0 01-1-1z" />
+                </svg>
+              </button>
+            </div>
+            <FileTree
+              key={`${treeVersion}:${rootPath}`}
+              rootPath={rootPath}
+              onSelectFile={handleSelectFile}
+              selectedPath={selection?.path}
+            />
+          </div>
+        </Activity>
+
+        {!oneColumn && (
+          <hr
+            tabIndex={0}
+            aria-orientation="vertical"
+            aria-controls={treePaneId}
+            aria-valuenow={sidebarWidth}
+            aria-valuemin={MIN_SIDEBAR_WIDTH}
+            aria-valuemax={MAX_SIDEBAR_WIDTH}
+            aria-label="Resize File Tree"
+            data-dragging={dragging || undefined}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onLostPointerCapture={handleLostPointerCapture}
+            onKeyDown={handleSeparatorKeyDown}
+            onWheel={(e) => {
+              e.currentTarget.nextElementSibling
+                ?.querySelector<HTMLElement>(".scroll-area")
+                ?.scrollBy(e.deltaX, e.deltaY);
+            }}
+            className="files-edge"
+          />
+        )}
+
+        {showsFile && (
+          <div className="files-file">
+            {selection ? (
+              <Reveal
+                fallback={
+                  <div className="files-note">
+                    <Spinner size="md" />
+                  </div>
+                }
+              >
+                <FileViewer selection={selection} pending={loadingFile} />
+              </Reveal>
+            ) : (
+              <p className="files-note">Select A File To Read It</p>
+            )}
+          </div>
         )}
       </div>
-    </div>
+    </>
   );
 }

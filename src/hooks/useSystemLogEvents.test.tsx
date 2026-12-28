@@ -1,7 +1,7 @@
 // ── useSystemLogEvents ──────────────────────────────
 //
 // Backend system_log envelopes and the pulled startup notices (e.g. the
-// worktree-isolation probe) reach the Logs page's store, each once; the
+// worktree-isolation probe) reach the app's log, each once; the
 // bus and the command wrapper have already validated them.
 
 import { renderHook, waitFor } from "@testing-library/react";

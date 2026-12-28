@@ -50,7 +50,7 @@ describe("ToolCallDisplay", () => {
       "transition-[color]",
       "duration-150",
       "ease-(--ease-out)",
-      "group-hover/summary:text-fg-muted",
+      "group-hover/summary:text-fg",
     );
     // The open tint drew nothing (1.01:1 on the card), so the card has none.
     for (const element of container.querySelectorAll("*")) {
@@ -120,7 +120,7 @@ describe("ToolCallDisplay", () => {
   "command": "rm -rf /tmp/x\u202E\u2066 #safe\u2069",
   "note": "a\u200Bb\uFEFF"
 }`);
-      // Each spelled character is marked, and the string around it stays lime.
+      // Each spelled character is marked, and the string around it keeps its ink.
       const marked = [...(input?.querySelectorAll("[data-escape]") ?? [])];
       expect(marked.map((span) => span.getAttribute("title"))).toEqual(
         [0x202e, 0x2066, 0x2069, 0x200b, 0xfeff].map(
@@ -138,7 +138,7 @@ describe("ToolCallDisplay", () => {
         pieces.map((piece) =>
           piece instanceof HTMLElement ? piece.style.getPropertyValue("--token-color") : undefined,
         ),
-      ).toEqual(["var(--color-lime)", "var(--color-lime)", "var(--color-lime)"]);
+      ).toEqual(["var(--color-fg)", "var(--color-fg)", "var(--color-fg)"]);
     });
 
     it("marks a non-JSON result's spelled characters, and keeps a collapsed preview's ellipsis outside them", () => {

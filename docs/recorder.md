@@ -5,8 +5,8 @@
 ---
 
 The Recorder page (`src/pages/Recorder.tsx`) draws the persisted event log as one strip of time with a
-lane per worker. It is read-only: it calls `events_since`, listens to live events, and sends no command
-that changes anything.
+lane per worker, which the screen calls a thread. It is read-only: it calls `events_since`, listens to live
+events, and sends no command that changes anything.
 
 | Where | What it owns |
 | --- | --- |
@@ -86,8 +86,8 @@ inferred one.
   chat until its turn settles or a newer session list leaves it out, but not here (`ranOut`): a chat that has it
   from the session list asks the server again past its deadline, and then shows it as No Longer Open. That
   daemon never records the denial of a Claude Code sub-agent's request, so that one goes on counting here too,
-  as asking in its chat, for as long as the chat counts it. Open Worker goes to the chat only when the chat
-  holds the request.
+  as asking in its chat, for as long as the chat counts it. The button "Open" with a thread's name leads to that
+  thread; in the classic view it opens the worker, and its chat only when the chat holds the request.
 - **A shell that exits does not end the worker's agent session.** `worker_state: error` says only that the
   worker's terminal is gone. An agent's turns and requests go on after it, until `agent_session_exited` or
   `worker_killed`. The exit can also come first: a shell can die while its agent is still starting, and the
@@ -95,8 +95,8 @@ inferred one.
   (`LaneDraft.runs`), and the worker has ended with the second of the two exits, whichever that is.
 - **The adapters record one cause: the message.** Every event of a CLI turn names its `agent_turn_requested`
   in `causeSeq` (rows of 0.14.1 and older name none), which does not say what led to what inside the turn. So
-  a link in the details is either the log's own `causeSeq` or a join on an id both events carry (tool call,
-  turn, ship), and it always says which. An inferred link must never be drawn like a recorded one. Several
+  a link in the details, or in Why beside a [thread](threads.md#the-panel), is either the log's own `causeSeq` or a
+  join on an id both events carry (tool call, turn, ship), and it always says which. An inferred link must never be drawn like a recorded one. Several
   calls of a turn can share an id, so the rules for joining by one stand in two functions of `payload.ts`: `openCall` for
   a result, and `namedCall` for a question or a refusal. Where a call comes after its question or is not loaded, `#adopt`
   and `#askedUnloaded` in the fold, `calledSo` in `evidence.ts` and `callOfResult` in the store apply them. Where the
@@ -162,25 +162,34 @@ more is an absence. Do not reduce this to `visibilitychange`.
 
 - The lower canvas is drawn again only when the view changes, never when the playhead moves. The playhead,
   the veil and the grip are elements that move by `transform`. The upper canvas holds the selection and its
-  thread.
+  chain.
 - **The ruler's height follows from the view, never from the playhead** (`rulerOf`). The grip has a row of its
   own above the folds' tabs; a tab that made way for it in the same row would have to move under a drag.
 - While dragging, the lane headers follow on every frame, and what stands under the strip at most every
   60 ms (`desk` in `DeckState`). A component picks its pace through `useSwarmAt`.
-- **The veil is cut off by its box, not by `clip-path`.** A `clip-path` inside a group that has `opacity`
+- **The stage is cut off by its box, not by `clip-path`.** A `clip-path` inside a group that has `opacity`
   leaves the whole group blank in WebKit.
 - Canvas text is drawn in a fallback font until the fonts are in, and canvas colours do not follow a theme.
   `useInk` reads both again; a colour read once at mount goes stale. Under reduced motion every element has a
   transition of 0.01 ms (`animations.css`), so a probe that reads several colours has to turn its own off, or each
   read returns the colour before it.
 - **Shape carries the meaning, colour repeats it.** With protanopia the failed and the interrupted colour
-  look alike, so a new mark needs its own glyph in `marks.ts`, not only a new token.
+  look alike, so a new mark needs its own glyph in `src/lib/recorder/marks.ts`, not only a new token.
+- **A turn that the provider's limit ended did not fail.** Its mark is an hourglass in the colour of what
+  waits, because time mends it. `isLimit` in `src/lib/thread/status.ts` decides it, for the thread and the list too.
+- **By night the strip is a sheet a little lighter than the page and its folds are cut by shadow; by day it is
+  paper.** Every ink of it has a value for each (`--color-strip*` and the marks' in `tokens.css`), and its words and
+  marks are measured on both grounds of the strip in both themes (`tokens.browser.test.tsx`).
 
 ## Mounting It Elsewhere
 
-`Recorder` (`src/components/recorder/Recorder.tsx`) measures its own box and never the window. Its layout
-changes at 640 and 880 pixels of its own width, by container queries, so it works beside something else. From
-880 on there are three columns under the strip; below 1000 the last one gives width to the middle one, and
+`Recorder` (`src/components/recorder/Recorder.tsx`) measures its own box, so it works beside something else.
+Under 640 pixels of its own width it is `slim`: no gutter, a dock at the foot, a page that scrolls. It is so,
+too, wherever the window has one column (`oneColumnAtom`), because what a finger presses needs 44 pixels and
+lanes that share a height are too low for that. In a recorder of 800 pixels and more the lanes are at least 24
+high, the least a pointer needs, for up to seven tenths of its height; in a lower one they share what there is, down
+to 14, and the List has the same marks in higher rows.
+From 880 on there are three columns under the strip; below 1000 the last one gives width to the middle one, and
 below 1180 the buttons of the details stand under their title.
 `workers` narrows it to some workers, `names` names those whose spawn is not loaded, `asking` and `asks` bring
 what the chats know, and `source` gives it another log. Its box needs a height: the container is sized by its parent, not by its content.
@@ -203,7 +212,7 @@ After those drags and a garbage collection the JavaScript heap holds 13 MB with 
 50,000 (Chromium).
 
 - **WebKit's long frames are paint, not script.** Layout takes about 1 ms a frame. When text changes, WebKit
-  without a GPU also redoes the `backdrop-filter` of the app shell's `glass-panel` surfaces. Nine plain lines
+  without a GPU also redoes the `backdrop-filter` of the classic view's `glass-panel` surfaces. Nine plain lines
   of changing text in the same shell, with the Recorder removed, had a p99 of 59 to 152 ms on the busy machine,
   and 36 to 49 ms without the filter; the Recorder without the filter had 52 to 98 ms, the rest being its own
   text. How much of this a WKWebView or WebKitGTK window with a GPU shows is not measured.

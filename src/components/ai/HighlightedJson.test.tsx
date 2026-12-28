@@ -47,11 +47,11 @@ describe("HighlightedJson", () => {
       (span) => [span.textContent, span.style.getPropertyValue("--token-color")],
     );
 
-    expect(colors).toContainEqual(['"k"', "var(--color-plasma)"]);
-    expect(colors).toContainEqual(['"v', "var(--color-lime)"]);
-    expect(colors).toContainEqual(['"', "var(--color-lime)"]);
+    expect(colors).toContainEqual(['"k"', "var(--color-fg-bright)"]);
+    expect(colors).toContainEqual(['"v', "var(--color-fg)"]);
+    expect(colors).toContainEqual(['"', "var(--color-fg)"]);
     // A number keeps its own span and colour.
-    expect(colors).toContainEqual(["42", "var(--color-amber)"]);
+    expect(colors).toContainEqual(["42", "var(--color-fg-bright)"]);
   });
 
   it("marks each spelled character as an escape beside the string's colour, never inside it", () => {
@@ -63,11 +63,11 @@ describe("HighlightedJson", () => {
       [SPELLED_RLO, "Invisible Character U+202E"],
     ]);
     const [run] = marked;
-    // A sibling of the token spans, with the lime string on both sides of it.
+    // A sibling of the token spans, with the string on both sides of it.
     expect(run?.parentElement).toBe(pre);
     expect(run?.style.getPropertyValue("--token-color")).toBe("");
-    expect(painted(run?.previousElementSibling)).toEqual(['"invoice', "var(--color-lime)"]);
-    expect(painted(run?.nextElementSibling)).toEqual(['txt.exe"', "var(--color-lime)"]);
+    expect(painted(run?.previousElementSibling)).toEqual(['"invoice', "var(--color-fg)"]);
+    expect(painted(run?.nextElementSibling)).toEqual(['txt.exe"', "var(--color-fg)"]);
   });
 
   it("leaves a literal backslash-u in a string unmarked", () => {

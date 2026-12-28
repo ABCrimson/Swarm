@@ -1,7 +1,13 @@
 import { use } from "react";
 import { CodeText, paintSpelled } from "#components/ui/CodeText";
-import { escapeForDisplay, escapePathForDisplay, spellInvisibleInCode } from "#lib/display-escape";
+import {
+  escapeForDisplay,
+  escapePathForDisplay,
+  isWindowsPath,
+  spellInvisibleInCode,
+} from "#lib/display-escape";
 import { basename, type FilePreview, formatBytes, MAX_PREVIEW_BYTES } from "#lib/file-preview";
+import { pluralize } from "#lib/format";
 import { tokenizeJson } from "#lib/syntax-highlight";
 
 /** JSON above this size renders as plain text: one span per coloured token gets expensive. */
@@ -20,8 +26,48 @@ interface FileViewerProps {
 }
 
 /**
- * Read-only file viewer: a header with the file name, then the contents
- * with line numbers. JSON and JSONC files are syntax-highlighted, comments
+ * Where the open file is: its whole path as the page's second heading, the
+ * folders in a weaker ink than the name. A path that is longer than its place
+ * is cut at its start, never at the name (`direction: rtl` on the box, the
+ * path itself isolated in a `<bdi>`); its tooltip has all of it.
+ */
+export function FileAddress({ path }: { readonly path: string }): React.ReactElement {
+  const shown = escapePathForDisplay(path);
+  // Elsewhere than on Windows a backslash belongs to a name.
+  const end = Math.max(shown.lastIndexOf("/"), isWindowsPath(path) ? shown.lastIndexOf("\\") : -1);
+  return (
+    <h2 className="file-address" title={shown}>
+      <span>
+        <bdi dir="ltr">
+          {shown.slice(0, end + 1)}
+          <b className="file-name">{shown.slice(end + 1)}</b>
+        </bdi>
+      </span>
+    </h2>
+  );
+}
+
+/** "214 Lines, 6.1 KB": what a line break ends is a line, so one at the end begins no other. */
+function factsOf(preview: FilePreview): string | null {
+  if (preview.kind === "too-large") return formatBytes(preview.bytes);
+  if (preview.kind !== "text") return null;
+  const { text } = preview;
+  const lines = text.split("\n").length - (text === "" || text.endsWith("\n") ? 1 : 0);
+  return `${pluralize("Line", lines)}, ${formatBytes(new TextEncoder().encode(text).length)}`;
+}
+
+/** How long and how large the open file is, once it is read; suspends as `FileViewer` does. */
+export function FileFacts({
+  preview,
+}: {
+  readonly preview: Promise<FilePreview>;
+}): React.ReactElement | null {
+  const facts = factsOf(use(preview));
+  return facts === null ? null : <p className="file-facts">{facts}</p>;
+}
+
+/**
+ * Read-only file viewer: the contents with line numbers, on the page itself. JSON and JSONC files are syntax-highlighted, comments
  * included; the tokenizer is lossless, and `paintSpelled` still falls back
  * to plain text if its tokens ever failed to reproduce the text.
  *
@@ -29,8 +75,7 @@ interface FileViewerProps {
  * alert for a failed read, a status for a binary or too-large file
  * (`NoticeRegion`).
  *
- * The header (`escapeForDisplay`, `escapePathForDisplay` on its tooltip),
- * a read error (`escapeForDisplay`) and the contents
+ * The address (`escapePathForDisplay`), a read error (`escapeForDisplay`) and the contents
  * (`spellInvisibleInCode`, before line counting and tokenizing) all go
  * through `#lib/display-escape`, so a bidi control, zero-width character or
  * lone carriage return in a worker-written file shows as a visible escape
@@ -41,8 +86,8 @@ interface FileViewerProps {
  * a copy takes.
  *
  * Suspends on `selection.preview` via `use()`; render it inside a
- * `<Suspense>`. The header and body always come from the same
- * selection, so the old file never shows under the new name.
+ * `<Suspense>`. A new selection is made in a transition, so the address and
+ * the contents change together: the old file never shows under the new name.
  *
  * The body is one text node for the gutter and one for the text (or
  * one span per coloured JSON token, with whitespace as bare text), plus,
@@ -55,17 +100,7 @@ export function FileViewer({ selection, pending = false }: FileViewerProps): Rea
   const notice = noticeFor(preview);
 
   return (
-    <div
-      className="flex h-full flex-col bg-surface-0 transition-opacity data-pending:opacity-60"
-      data-pending={pending || undefined}
-      aria-busy={pending || undefined}
-    >
-      <p
-        className="truncate border-border border-b bg-surface-1/60 px-4 py-2 font-mono text-fg-muted text-sm"
-        title={escapePathForDisplay(selection.path)}
-      >
-        {escapeForDisplay(basename(selection.path))}
-      </p>
+    <div className="file" data-pending={pending || undefined} aria-busy={pending || undefined}>
       <NoticeRegion role="status" notice={notice} path={selection.path} />
       <NoticeRegion role="alert" notice={notice} path={selection.path} />
       {preview.kind === "text" && (
@@ -128,7 +163,7 @@ function NoticeRegion({
   return (
     <div role={role}>
       {notice?.role === role && (
-        <p key={path} className={`p-4 text-md ${role === "alert" ? "text-rose" : "text-fg-muted"}`}>
+        <p key={path} className={role === "alert" ? "files-note files-problem" : "files-note"}>
           {notice.text}
         </p>
       )}
@@ -159,27 +194,30 @@ function TextView({
     // The pane clips overflow and the sticky gutter paints over anything drawn
     // inside the scroller, so the section's focus ring is this non-scrolling
     // wrapper's overlay, above the gutter and inside the edge.
-    <div className="relative flex min-h-0 flex-1 after:pointer-events-none after:absolute after:inset-0 after:z-10 has-focus-visible:after:outline-2 has-focus-visible:after:-outline-offset-2 has-focus-visible:after:outline-plasma">
+    <div className="file-pane">
       <section
         aria-label={`Contents Of ${escapeForDisplay(name)}`}
         // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard-focusable so it can be scrolled without a mouse (WCAG 2.1.1).
         tabIndex={0}
-        className="scroll-area flex flex-1 overflow-auto font-mono text-md leading-relaxed focus-visible:outline-none"
+        className="scroll-area file-text"
       >
         <pre
           aria-hidden="true"
-          className="sticky left-0 min-h-full shrink-0 self-start select-none border-r border-border bg-surface-0 py-3 pr-3 pl-4 text-right text-fg-dim min-w-(--gutter-width)"
+          className="file-gutter"
           style={{ "--gutter-width": `${String(lineCount).length + 2}ch` }}
         >
           {gutter}
         </pre>
-        <pre className="py-3 pr-4 pl-3 text-fg">
+        <pre className="file-code">
           {tokens === null ? (
             <CodeText text={spelled} />
           ) : (
             paintSpelled(
               spelled,
-              tokens.map((token) => (token.type === "whitespace" ? { value: token.value } : token)),
+              tokens.map((token) => {
+                if (token.type === "whitespace") return { value: token.value };
+                return token.type === "comment" ? { ...token, className: "file-comment" } : token;
+              }),
             )
           )}
         </pre>

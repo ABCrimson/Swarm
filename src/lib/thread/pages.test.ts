@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PAGE_TURNS, pagesOf, type TurnPage } from "#lib/thread/pages";
+import { PAGE_TURNS, paged, pagesOf, type TurnPage } from "#lib/thread/pages";
 import { type ThreadTurn, turnsOf } from "#lib/thread/turns";
 import { THREADS, threadRecording } from "#test/threads-fixture";
 
@@ -11,6 +11,23 @@ const turnOf = (id: number): ThreadTurn => {
 };
 const all = Array.from({ length: 100 }, (_, id) => turnOf(id));
 const ids = (pages: readonly TurnPage[]) => pages.map((page) => page.map(({ turn }) => turn.id));
+
+describe("paged", () => {
+  const rowsOf = (count: number) => Array.from({ length: count }, (_, id) => ({ id, open: false }));
+  const nameOf = ({ id }: { readonly id: number }) => `${id}`;
+
+  it("costs a row that comes, or that changes, its own page alone", () => {
+    const before = paged(rowsOf(100), 40, nameOf);
+    expect(before.map(({ length }) => length)).toEqual([40, 40, 20]);
+    // Each row is made anew, and says the same.
+    expect(paged(rowsOf(100), 40, nameOf, before)).toBe(before);
+    const longer = paged(rowsOf(101), 40, nameOf, before);
+    expect(longer.map((page, index) => page === before[index])).toEqual([true, true, false]);
+    const opened = rowsOf(100).map((row) => (row.id === 50 ? { ...row, open: true } : row));
+    const other = paged(opened, 40, nameOf, before);
+    expect(other.map((page, index) => page === before[index])).toEqual([true, false, true]);
+  });
+});
 
 describe("pagesOf", () => {
   it("keeps every page but the one in which a turn changed", () => {

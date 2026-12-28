@@ -2,11 +2,11 @@
 
 import { describe, expect, it } from "vitest";
 import { asOf } from "#lib/recorder/as-of";
+import { momentAt } from "#lib/recorder/chain";
 import { clock, day, elapsed } from "#lib/recorder/clock";
 import { needs } from "#lib/recorder/digest";
 import { keyOf, markOf } from "#lib/recorder/marks";
 import { foldLog } from "#lib/recorder/recording";
-import { momentAt } from "#lib/recorder/thread";
 import {
   answerWords,
   callRow,
@@ -286,7 +286,14 @@ describe("tell, for events the night does not have", () => {
     ).toEqual(["Could Not Ship", "Turn Failed"]);
   });
 
-  it("tells the steps of a thread that the strip does not mark", () => {
+  it("says a limit where a limit ended the turn", () => {
+    const error = "You've hit your session limit · resets 3pm";
+    expect(lines(["agent_turn_settled", { turnId: "t", status: "error", error }])).toEqual([
+      `Limit Reached ${error}`,
+    ]);
+  });
+
+  it("tells the steps of a chain that the strip does not mark", () => {
     const { calls } = [...recording.turns.values()].find((turn) => turn.calls.length > 1) ?? {};
     const [call] = calls ?? [];
     const called = call && momentAt(recording, call.seq);
@@ -326,7 +333,7 @@ describe("answerWords", () => {
   it.each([
     ["allowed", /^Allowed\. .* Its Result Arrived 5 s Later$/],
     ["denied", /^You Denied It Within 5 s$/],
-    ["timedOut", /^Nobody Answered, So It Was Denied After 5 s$/],
+    ["timedOut", /^Auto-Denied After 5 s, Nobody Answered$/],
     ["abandoned", /^The Turn Ended Before/],
     ["unanswered", /^No Answer Is Recorded\. A Subagent Asked/],
     ["unclear", /After 5 s; The Log Does Not Say Who Decided$/],
@@ -491,7 +498,7 @@ describe("needLine", () => {
 
 describe("workerName", () => {
   it("falls back to the id and shows no control characters", () => {
-    expect(workerName(recording, "443b0807-aaaa")).toBe("Worker 443b0807");
+    expect(workerName(recording, "443b0807-aaaa")).toBe("Thread 443b0807");
     expect(workerName(recording, null)).toBe("Swarm");
   });
 });

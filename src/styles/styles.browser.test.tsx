@@ -9,17 +9,19 @@
 // fallback has no computed box, so its cases read a screenshot's pixels.
 
 import "#test/browser-styles";
+import "#styles/menu.css";
+import "#styles/view.css";
 import "#components/logs/LogViewer";
 import "#components/graph/WorkerDetail";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Button } from "#components/ui/Button";
+import { Input } from "#components/ui/Input";
 import { Pill, type PillTone } from "#components/ui/Pill";
-
-/** The calt-off value the `--font-mono--font-feature-settings` token holds, as both engines serialize it. */
-const CALT_OFF = '"calt" 0';
+import { SEGMENT_LIST_CLASS, SEGMENT_TAB_CLASS } from "#components/ui/Tabs";
+import { groundsOf, ratio, token } from "#test/contrast";
 
 let host: HTMLElement | undefined;
 let root: Root | undefined;
@@ -74,41 +76,29 @@ function probe(tag: string, className = ""): HTMLElement {
   return el;
 }
 
-describe("mono ligatures (calt off)", () => {
-  it("turns calt off on a font-mono element", () => {
-    expect(getComputedStyle(probe("div", "font-mono")).fontFeatureSettings).toContain(CALT_OFF);
+describe("the faces of the first screen", () => {
+  it.for([
+    ["Hanken Grotesk Variable", "font-sans"],
+    ["Hanken Grotesk Variable", "font-display"],
+    ["IBM Plex Mono", "font-mono"],
+  ] as const)("%s is what .%s asks for, and it loads", async ([family, utility]) => {
+    render(<p className={utility}>Threads -&gt; 0 != 1</p>);
+    const p = document.querySelector(`p.${utility}`);
+    if (p === null) throw new Error("Not drawn");
+    expect(getComputedStyle(p).fontFamily).toContain(family);
+    expect(getComputedStyle(p).fontVariantLigatures).toBe("none");
+    const faces = await document.fonts.load(`500 13px "${family}"`, "Threads");
+    expect(faces.map(({ status }) => status)).toContain("loaded");
   });
 
-  it("turns calt off on a bare pre through preflight", () => {
-    expect(getComputedStyle(probe("pre")).fontFeatureSettings).toContain(CALT_OFF);
-  });
-
-  it("turns calt off on a log row", () => {
-    expect(getComputedStyle(probe("div", "log-row")).fontFeatureSettings).toContain(CALT_OFF);
-  });
-
-  it("turns calt off on the graph's mono labels", () => {
-    expect(getComputedStyle(probe("span", "provenance-edge__count")).fontFeatureSettings).toContain(
-      CALT_OFF,
-    );
-    expect(
-      getComputedStyle(probe("div", "graph-context-menu__title")).fontFeatureSettings,
-    ).toContain(CALT_OFF);
-  });
-
-  it("turns calt off on the log filter's level buttons", () => {
-    expect(getComputedStyle(probe("button", "log-filter__level")).fontFeatureSettings).toContain(
-      CALT_OFF,
-    );
-  });
-
-  it("leaves the sans body text alone", () => {
-    expect(getComputedStyle(probe("p")).fontFeatureSettings).toBe("normal");
+  it("leaves no face of the old look behind", () => {
+    const families = new Set([...document.fonts].map(({ family }) => family.replaceAll('"', "")));
+    expect([...families].filter((name) => /DM Sans|Syne|JetBrains/.test(name))).toEqual([]);
   });
 });
 
 describe("button face", () => {
-  it("draws every Button variant and size in DM Sans inside a mono or display container", () => {
+  it("draws every Button variant and size in the face of the controls inside a mono or display container", () => {
     const variants = ["primary", "secondary", "ghost", "danger"] as const;
     const sizes = ["sm", "md"] as const;
     const target = render(
@@ -126,7 +116,7 @@ describe("button face", () => {
     );
     const buttons = target.querySelectorAll(".swarm-btn");
     expect(buttons).toHaveLength(16);
-    for (const button of buttons) expect(firstFamily(button)).toBe("DM Sans Variable");
+    for (const button of buttons) expect(firstFamily(button)).toBe("Hanken Grotesk Variable");
   });
 });
 
@@ -143,24 +133,6 @@ describe("interactive pill focus ring", () => {
     expect(pill?.matches(":focus-visible")).toBe(true);
     return pill ?? target;
   }
-
-  it("draws the house plasma ring on a neutral pill", async () => {
-    const pill = await focusedPill("neutral");
-    expect(getComputedStyle(pill).outlineColor).toBe(tokenColor("--color-plasma"));
-    expect(getComputedStyle(pill).outlineColor).not.toBe(tokenColor("--color-fg-dim"));
-  });
-
-  it("keeps a toned pill's own ring", async () => {
-    expect(getComputedStyle(await focusedPill("danger")).outlineColor).toBe(
-      tokenColor("--color-rose"),
-    );
-  });
-
-  it("keeps the info tone's plasma ring", async () => {
-    expect(getComputedStyle(await focusedPill("info")).outlineColor).toBe(
-      tokenColor("--color-plasma"),
-    );
-  });
 
   it("paints a focused pill above the caption that follows it", async () => {
     // Under forced colours a caption's text backplate covered the lower half
@@ -179,6 +151,211 @@ describe("interactive pill focus ring", () => {
     ).querySelector(".swarm-pill");
     expect(pill && getComputedStyle(pill).zIndex).toBe("auto");
   });
+});
+
+describe.for(["dark", "light"] as const)("the controls in the %s theme", (theme) => {
+  beforeEach(() => document.documentElement.setAttribute("data-theme", theme));
+  afterEach(() => document.documentElement.removeAttribute("data-theme"));
+
+  it("can be read on every ground they stand on, at rest and held", () => {
+    render(
+      <>
+        {["void", "surface-2"].map((ground) => (
+          <div key={ground} data-ground={ground} style={{ background: `var(--color-${ground})` }}>
+            {(["primary", "secondary", "ghost", "danger"] as const).map((variant) => (
+              <span key={variant}>
+                <Button variant={variant}>Press</Button>
+                <Button variant={variant} disabled>
+                  Held
+                </Button>
+                <Button variant={variant} loading>
+                  Busy
+                </Button>
+              </span>
+            ))}
+            {(["neutral", "info", "success", "warning", "danger"] as const).map((tone) => (
+              <span key={tone}>
+                <Pill tone={tone}>Says</Pill>
+                <Pill tone={tone} interactive onClick={() => {}}>
+                  Acts
+                </Pill>
+                <Pill tone={tone} interactive disabled>
+                  Held
+                </Pill>
+              </span>
+            ))}
+            <Input aria-label="Held" disabled defaultValue="1" />
+          </div>
+        ))}
+      </>,
+    );
+    const low = [...document.querySelectorAll(".swarm-btn, .swarm-pill, .swarm-input")].flatMap(
+      (el) => {
+        const { color, opacity } = getComputedStyle(el);
+        const is = ratio(color, groundsOf(el));
+        return is >= 4.5 && opacity === "1"
+          ? []
+          : [
+              `${el.outerHTML} on ${el.closest("[data-ground]")?.getAttribute("data-ground")}: ${is}`,
+            ];
+      },
+    );
+    expect(low).toEqual([]);
+  });
+
+  it("keeps the key and the reason of a menu's row readable on its tint", () => {
+    render(
+      <div className="menu">
+        <button type="button" className="menu-item">
+          Settings<span className="menu-key">Ctrl+,</span>
+        </button>
+        <button type="button" className="menu-item" aria-disabled="true">
+          <span>
+            Export As JSON<span className="menu-why">Available In The Desktop App Only</span>
+          </span>
+        </button>
+      </div>,
+    );
+    for (const item of document.querySelectorAll<HTMLElement>(".menu-item")) {
+      item.focus();
+      for (const el of [item, ...item.querySelectorAll("*")]) {
+        const is = ratio(getComputedStyle(el).color, groundsOf(el));
+        expect(is, el.outerHTML).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it("keeps every word of a line readable where the line has a tint", () => {
+    render(
+      <ul className="lines">
+        {[undefined, "true" as const].map((current) => (
+          <li key={String(current)} aria-current={current}>
+            <button type="button" className="line-title">
+              Dock
+            </button>
+            <span className="line-note">3 Threads</span>
+            <time className="line-end">14:02</time>
+          </li>
+        ))}
+      </ul>,
+    );
+    for (const line of document.querySelectorAll(".lines > li")) {
+      line.querySelector("button")?.focus();
+      expect(getComputedStyle(line).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+      for (const el of line.children) {
+        const is = ratio(getComputedStyle(el).color, groundsOf(el));
+        expect(is, el.outerHTML).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it("draws the ring of the focus in ink, whatever has it", async () => {
+    render(
+      <>
+        <Button variant="danger">Delete</Button>
+        <Pill interactive tone="info" onClick={() => {}}>
+          Edit
+        </Pill>
+        <Input aria-label="Name" />
+      </>,
+    );
+    for (const el of document.querySelectorAll("button, input")) {
+      await userEvent.tab();
+      expect(document.activeElement).toBe(el);
+      const { outlineColor, outlineStyle, outlineWidth } = getComputedStyle(el);
+      expect([outlineColor, outlineStyle, outlineWidth]).toEqual([
+        token("fg-bright"),
+        "solid",
+        "2px",
+      ]);
+    }
+  });
+
+  it("has no blur, no glow and no gradient in a floating thing", () => {
+    render(
+      <div className="swarm-cmdk-overlay">
+        <div className="swarm-cmdk-content">Commands</div>
+      </div>,
+    );
+    for (const el of document.querySelectorAll('[class^="swarm-cmdk"]')) {
+      const { backdropFilter, backgroundImage } = getComputedStyle(el);
+      expect([backdropFilter, backgroundImage]).toEqual(["none", "none"]);
+    }
+  });
+});
+
+describe("a button under a mouse and under a finger", () => {
+  afterEach(() => page.viewport(1280, 800));
+
+  it("is drawn whole, and under a finger is 44 px of which no more is drawn", async () => {
+    render(
+      (["primary", "secondary", "ghost", "danger"] as const).flatMap((variant) => [
+        <Button key={variant} variant={variant} size="sm">
+          Press
+        </Button>,
+        <Button key={`${variant}-held`} variant={variant} size="sm" disabled>
+          Held
+        </Button>,
+      ]),
+    );
+    const buttons = [...document.querySelectorAll(".swarm-btn")];
+    const drawn = () =>
+      buttons.map((el) => {
+        const { backgroundClip, height } = getComputedStyle(el);
+        return `${backgroundClip} ${height}`;
+      });
+    await page.viewport(1280, 800);
+    expect(drawn()).toEqual(buttons.map(() => "border-box 28px"));
+    await page.viewport(390, 844);
+    expect(drawn()).toEqual(buttons.map(() => "padding-box 44px"));
+  });
+});
+
+it("keeps a held pill of danger as it is under the pointer", async () => {
+  render(
+    <Pill tone="danger" interactive disabled>
+      Discard
+    </Pill>,
+  );
+  const pill = document.querySelector("[data-interactive]");
+  if (!(pill instanceof HTMLElement)) throw new Error("Not drawn");
+  const { backgroundColor } = getComputedStyle(pill);
+  await userEvent.hover(pill, { force: true });
+  expect(pill.matches(":hover")).toBe(true);
+  expect(getComputedStyle(pill).backgroundColor).toBe(backgroundColor);
+  expect(getComputedStyle(pill).color).toBe(token("fg-muted"));
+});
+
+describe("a segment", () => {
+  it.for(["selected", "pressed"] as const)(
+    "is chosen by a weight and a foot, and moves no neighbour: %s",
+    (state) => {
+      render(
+        <div className={SEGMENT_LIST_CLASS}>
+          {["Graph", "List"].map((label, index) => (
+            <button
+              key={label}
+              type="button"
+              className={SEGMENT_TAB_CLASS}
+              data-label={label}
+              {...{ [`aria-${state}`]: index === 0 }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>,
+      );
+      const [graph, list] = [...document.querySelectorAll<HTMLElement>(`.${SEGMENT_TAB_CLASS}`)];
+      if (!graph || !list) throw new Error("Not drawn");
+      const chosen = getComputedStyle(graph);
+      expect([chosen.fontWeight, chosen.color]).toEqual(["500", token("fg-bright")]);
+      expect(chosen.boxShadow).toMatch(/0px -2px 0px 0px inset|inset .*-2px/);
+      expect(getComputedStyle(list).fontWeight).toBe("400");
+      const { left } = list.getBoundingClientRect();
+      graph.setAttribute(`aria-${state}`, "false");
+      expect(list.getBoundingClientRect().left).toBe(left);
+    },
+  );
 });
 
 describe("approval argument fade", () => {
@@ -413,7 +590,7 @@ describe("house scrollbar", () => {
       (rule) => rule.selectorText === "::-webkit-scrollbar-thumb:hover",
     );
     expect(hovers).toHaveLength(1);
-    expect(hovers[0]?.style.getPropertyValue("background")).toContain("--color-fg-dim");
+    expect(hovers[0]?.style.getPropertyValue("background")).toContain("--color-fg-muted");
     const bars = styleRules().filter((rule) => rule.selectorText === "::-webkit-scrollbar");
     expect(bars).toHaveLength(1);
     expect(bars[0]?.style.getPropertyValue("width")).toBe("6px");
@@ -520,6 +697,62 @@ describe("house scrollbar", () => {
     async () => {
       const { at, w, h } = await fallbackBars("start");
       expect(at(w - 3, h - 3)).toBe(at(10, 10));
+    },
+  );
+});
+
+describe("the parts that an engine draws into a field", () => {
+  /**
+   * How far the bluest place of `el` is from grey, as the page shows it. A place is three by three
+   * pixels: the edge of a letter has a blue one and, beside it, a red one.
+   */
+  async function bluest(el: HTMLElement): Promise<number> {
+    const image = new Image();
+    image.src = `data:image/png;base64,${await page.screenshot({ element: el, save: false })}`;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext("2d");
+    if (context === null) throw new Error("No 2D context");
+    context.drawImage(image, 0, 0);
+    const { data } = context.getImageData(0, 0, image.width, image.height);
+    let most = 0;
+    for (let y = 1; y < image.height - 1; y++) {
+      for (let x = 1; x < image.width - 1; x++) {
+        let blue = 0;
+        for (let k = 0; k < 9; k++) {
+          const i = ((y + Math.floor(k / 3) - 1) * image.width + x + (k % 3) - 1) * 4;
+          blue += (data[i + 2] ?? 0) - (data[i] ?? 0);
+        }
+        most = Math.max(most, blue / 9);
+      }
+    }
+    return most;
+  }
+
+  afterEach(() => document.documentElement.removeAttribute("data-theme"));
+
+  it.each(["light", "dark"])(
+    "are in the ink of the page, not in the engine's blue: %s",
+    async (theme) => {
+      document.documentElement.setAttribute("data-theme", theme);
+      const at = render(
+        <div style={{ padding: 8, background: "var(--color-void)" }}>
+          <input type="search" className="swarm-input" aria-label="Search" defaultValue="tide" />
+          <input type="date" className="swarm-input" aria-label="From" defaultValue="2026-12-28" />
+        </div>,
+      );
+      const [search, date] = [
+        page.getByRole("searchbox", { name: "Search" }),
+        page.getByLabelText("From"),
+      ];
+      // It shows its cross under the pointer, the date its chosen part with the focus.
+      await userEvent.hover(search);
+      expect(await bluest(at)).toBeLessThan(80);
+      (date.element() as HTMLElement).focus();
+      await userEvent.keyboard("{ArrowUp}");
+      expect(await bluest(at)).toBeLessThan(80);
     },
   );
 });

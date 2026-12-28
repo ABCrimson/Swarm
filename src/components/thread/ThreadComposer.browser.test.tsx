@@ -3,6 +3,7 @@
 
 import "#test/browser-styles";
 import "#styles/shell.css";
+import "#styles/spine.css";
 import "#styles/rail.css";
 import { createStore, Provider } from "jotai";
 import { flushSync } from "react-dom";
@@ -60,6 +61,9 @@ async function draw(thread: ThreadRow, width: number, height: number): Promise<v
       <Provider store={createStore()}>
         <div data-frame="threads" data-depth="thread" className="shell">
           <ThreadTile
+            panel={{ open: false, tab: "why" }}
+            onPanel={() => {}}
+            onGo={() => {}}
             thread={thread}
             rows={new Map()}
             onBack={() => {}}
@@ -74,7 +78,7 @@ async function draw(thread: ThreadRow, width: number, height: number): Promise<v
 }
 
 beforeEach(async () => {
-  document.documentElement.setAttribute("data-shell", "");
+  document.documentElement.setAttribute("data-theme", "dark");
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -84,7 +88,7 @@ beforeEach(async () => {
 afterEach(async () => {
   root.unmount();
   host.remove();
-  document.documentElement.removeAttribute("data-shell");
+  document.documentElement.removeAttribute("data-theme");
   await page.viewport(1280, 800);
 });
 

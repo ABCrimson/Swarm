@@ -7,7 +7,7 @@ import { isAsleep, isPutAway } from "#lib/thread/rail";
 import type { ThreadRow } from "#lib/thread/threads";
 
 /** What a list asks the shell to do with a thread. */
-export type ThreadAct = "settle" | "snooze" | "pin" | "details";
+export type ThreadAct = "settle" | "snooze" | "pin" | "details" | "why";
 /** What the menu asks its host for: a title is changed where the menu was opened. */
 export type MenuAct = ThreadAct | "rename";
 

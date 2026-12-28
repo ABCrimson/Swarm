@@ -71,7 +71,7 @@ describe("the words over a turn", () => {
     const fix = { prompt: "Fix It", promptBytes: 6 };
     const recording = log(spawned, sent("a", fix), began("t", "a", 2));
     const [turn] = turnsOf(recording, A, null);
-    expect(turn?.prompt).toEqual({ text: "Fix It", seq: 2, cutFrom: null, own: null });
+    expect(turn?.prompt).toEqual({ text: "Fix It", seq: 2, at: 2000, cutFrom: null, own: null });
     const cut = { prompt: "Fix", promptBytes: 300_000, truncated: true };
     const long = log(sent("a", cut));
     expect(turnsOf(long, A, null)[0]?.prompt?.cutFrom).toBe(300_000);

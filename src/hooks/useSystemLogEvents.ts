@@ -33,7 +33,7 @@ function record({ timestamp, level, message, target }: EventPayload<"system_log"
 
 /**
  * Global `system_log` subscription: every backend log envelope becomes a
- * `backend` entry in the Logs page's store.
+ * `backend` entry in the app's log.
  *
  * `#lib/event-bus` has already validated the payload against the backend's
  * `SystemLogPayload`; this hook only maps the level.
@@ -59,7 +59,7 @@ export function pullStartupNotices(): Promise<void> {
       for (const notice of notices) {
         record(notice);
         // Work may be missing (sessions the backend could not read), so an
-        // error also shows outside the Logs page; a repeat replaces it.
+        // error also shows outside the log; a repeat replaces it.
         if (notice.level === "error") {
           toast.error(escapeForDisplay(notice.message), {
             id: `startup-notice-${notice.target}`,

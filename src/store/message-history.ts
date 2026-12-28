@@ -96,7 +96,7 @@ interface MessageHistoryState {
   readonly threads: ReadonlyMap<string, ChatThread>;
   /** Most recently used worker first. */
   readonly lruOrder: readonly string[];
-  /** Live LRU cap — driven by the Chat History Worker Cap setting. */
+  /** Live LRU cap — driven by the "Threads With Their Chat In Memory" setting. */
   readonly maxWorkers: number;
 }
 

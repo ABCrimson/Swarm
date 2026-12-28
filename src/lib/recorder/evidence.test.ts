@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { DomainEvent } from "#lib/event-bus";
 import {
   answerFor,
@@ -178,6 +178,25 @@ describe("what became of a call that has no result", () => {
       names.map((one) => (typeof one === "string" ? call(one) : one)),
       provider,
     );
+
+  it("is told of those after an event alone, by all that came before it", () => {
+    const at = (seq: number, one: JudgedCall): JudgedCall => ({
+      ...one,
+      call: { ...one.call, seq },
+    });
+    const unread = vi.fn(() => "Exit code 1");
+    const calls = [
+      at(1, { ...call("Bash", null, ""), result: unread }),
+      at(2, call("Bash")),
+      at(3, call("Bash")),
+      at(4, call("Bash", null, "Exit code 1")),
+    ];
+    const all = callStates(calls, "claude_code");
+    expect(all).toEqual(["ran", "began", "requested", "ran"]);
+    unread.mockClear();
+    expect(callStates(calls, "claude_code", false, 2)).toEqual(all.slice(2));
+    expect(unread).not.toHaveBeenCalled();
+  });
 
   it("began only as the first, or among those that only read", () => {
     expect(states("claude_code", "Bash", "Bash")).toEqual(["began", "requested"]);

@@ -85,6 +85,9 @@ function Frame({ id }: { readonly id: string }): React.ReactNode {
   const row = rows.get(id);
   return row === undefined ? null : (
     <ThreadTile
+      panel={{ open: false, tab: "why" }}
+      onPanel={() => {}}
+      onGo={() => {}}
       thread={row}
       rows={rows}
       onBack={() => {}}

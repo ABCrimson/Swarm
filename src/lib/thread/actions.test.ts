@@ -229,9 +229,10 @@ describe("snooze, pin and rename", () => {
     expect([at.getHours(), at.getMinutes()]).toEqual([9, 0]);
     expect(at.getDate()).not.toBe(new Date(NOW).getDate());
     expect(snooze(row("finished"), all())).toBe(true);
-    expect(facts()).toMatchObject({ snoozedUntil: tomorrow(NOW), seenSeq: 9 });
+    // How far it was read, and when: "New Since" names the time.
+    expect(facts()).toMatchObject({ snoozedUntil: tomorrow(NOW), seenSeq: 9, seenAt: NOW });
     undoLast();
-    expect(facts()).toMatchObject({ snoozedUntil: null, seenSeq: 0 });
+    expect(facts()).toMatchObject({ snoozedUntil: null, seenSeq: 0, seenAt: null });
     snooze(row(), all());
     snooze(row(), all());
     expect(said()).toBe("Woken: Tides");

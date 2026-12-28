@@ -207,7 +207,7 @@ describe("AiStore", () => {
 
     it("prunes history records older than the rate window when a new record arrives", () => {
       useAiStore.getState().addTokenUsage(usageRecord({ timestamp: T0 }));
-      // Exactly at the horizon (60s later) — the rate charts' strict `>`
+      // Exactly at the horizon (60s later) — the measures' strict `>`
       // cutoff already excludes it, so the store drops it too.
       useAiStore.getState().addTokenUsage(usageRecord({ timestamp: T0 + 60_000 }));
 

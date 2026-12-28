@@ -1,0 +1,880 @@
+/*
+ * The record beside a thread. Every row draws its own mark, so a mark cannot
+ * stand beside another row than its own. All marks stand off one line, 4 px from
+ * the tile's edge. What is out of sight is drawn by SpineEnds, on a canvas.
+ */
+@layer components {
+  .tile {
+    /* The width of the spine, and what a mark's length is multiplied with. */
+    --spine: 28px;
+    --scale: 1;
+  }
+
+  /* From a turn to the line of its marks. The axis is known here and not on the tile (shell.css). */
+  .scroller {
+    --edge: calc(4px - var(--axis));
+  }
+
+  /* A page of steps begins at the tile's edge. */
+  .steps {
+    --edge: 4px;
+  }
+
+  /* The middle of a row's first line. `placesIn` reads it, so that a pointer finds the mark where it is drawn. */
+  .prompt {
+    --level: 13px;
+  }
+
+  .step,
+  .fold {
+    --level: 14px;
+  }
+
+  .says {
+    --level: 20px;
+  }
+
+  .answer > .md,
+  .ending {
+    --level: 12px;
+  }
+
+  .now {
+    --level: 10px;
+  }
+
+  /* What stands over a row's words inside it: a mark begins under that. */
+  .says {
+    --over: 8px;
+  }
+
+  .fold {
+    --over: 4px;
+  }
+
+  /* That row has 3 px over its words (shell.css). */
+  .prompt[data-none] {
+    --over: 3px;
+  }
+
+  /* The words fade out at an edge beyond which they go on, and the line and its marks do not:
+     there they go on as well, on the canvas (SpineEnds). */
+  .scroller:is([data-above], [data-below]):not(:focus-visible) {
+    mask-image:
+      linear-gradient(black, black),
+      linear-gradient(transparent, black var(--above), black calc(100% - var(--below)), transparent);
+    mask-repeat: no-repeat;
+    mask-size:
+      var(--spine) 100%,
+      100% 100%;
+  }
+
+  /* A turn that is not drawn off the screen cuts what leaves its box, on the screen too. The ring of
+     its first and of its last row reaches 4 px past them, on room that moves nothing. */
+  .turn-row {
+    margin-block-end: -4px;
+    padding-block-end: 4px;
+
+    &[data-first] {
+      margin-block-start: -4px;
+      padding-block-start: 4px;
+    }
+  }
+
+  /* ── The line ──────────────────────────────────── */
+  .turn-row::before {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 4px;
+    width: 1px;
+    background: var(--color-spine);
+    content: "";
+    /* It is as high as the turn and stands before every row of it. A browser that keeps what is read in its
+       place would hold its upper end, and each page of steps that gets its height would push the words away. */
+    overflow-anchor: none;
+  }
+
+  .turn-row[data-first]::before {
+    inset-block-start: 17px;
+  }
+
+  .turn-row[data-last]::before {
+    inset-block-end: 15px;
+  }
+
+  @container tile (width < 600px) {
+    .turn-row[data-first]::before {
+      inset-block-start: 39px;
+    }
+  }
+
+  /* Something stands before the first turn that is here. */
+  .missing ~ .turn-row[data-first]::before {
+    inset-block-start: 0;
+  }
+
+  /* Where nothing was recorded for long it is open, between two short bars. */
+  .hush::before {
+    position: absolute;
+    inset-inline-start: calc(var(--edge) - 2px);
+    width: 5px;
+    height: 10px;
+    margin-block-start: 5px;
+    border-block: 1px solid var(--color-spine);
+    background: var(--color-void);
+    content: "";
+  }
+
+  /* ── The marks ─────────────────────────────────── */
+  .turn [data-mark]::before,
+  .prompt:not([data-mark])::before {
+    position: absolute;
+    /* Physical, here and below: a message may run from right to left, and the spine does not. */
+    left: var(--edge);
+    width: calc(var(--mark, 20px) * var(--scale));
+    height: var(--thick, 1px);
+    margin-block-start: calc(var(--level) - var(--over, 0px) - var(--thick, 1px) / 2);
+    background: var(--tone, var(--color-spine));
+    content: "";
+    pointer-events: none;
+  }
+
+  /* `:where` keeps it weaker than what follows: a failure that is new is red. */
+  [data-mark]:where([data-new], [data-mark="edit"], [data-mark="child"], [data-mark="stop"]) {
+    --tone: var(--color-spine-new);
+  }
+
+  [data-mark="you"] {
+    --thick: 2px;
+    --tone: var(--color-fg-bright);
+  }
+
+  [data-mark="stop"] {
+    --thick: 2px;
+  }
+
+  /* A square on a phone too, where the others are shorter. */
+  [data-mark="answer"] {
+    --thick: 3px;
+
+    &:not([data-picked]) {
+      --scale: 1;
+    }
+  }
+
+  [data-mark="failure"] {
+    --thick: 2px;
+    --tone: var(--color-rose);
+  }
+
+  [data-mark="wait"],
+  [data-mark][data-limited] {
+    --thick: 2px;
+    --tone: var(--color-amber);
+  }
+
+  /* It runs. A question that waits is amber as one that was answered: its row says which it is. */
+  [data-mark][data-live]:not([data-mark="wait"]) {
+    --tone: var(--color-live);
+  }
+
+  /* A thread of its own leaves the line to the other side too. */
+  .turn [data-mark="child"]::before {
+    margin-left: -4px;
+  }
+
+  /* The steps of a fold that is not open, or not yet. */
+  .body:not([data-open]) [data-mark]::before {
+    display: none;
+  }
+
+  .body[data-moves] [data-mark]::before {
+    transition: opacity 1ms var(--fold);
+
+    @starting-style {
+      opacity: 0;
+    }
+  }
+
+  /* Every row that stood while a question waited. A flex box gives its `::after` the place where the
+     row begins; a block gives it the place where its last line ends. */
+  .turn :is(.step, .says, .answer > .md)[data-waits] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .turn :is([data-waits], .now[data-mark="wait"])::after {
+    position: absolute;
+    left: var(--edge);
+    width: 8px;
+    height: 28px;
+    margin-block-start: calc(0px - var(--over, 0px));
+    background: repeating-linear-gradient(
+      135deg,
+      var(--color-amber) 0 1.25px,
+      var(--color-void) 1.25px 2.83px
+    );
+    content: "";
+    pointer-events: none;
+  }
+
+  /* A short mark would lie wholly under it. */
+  .turn [data-waits]::before {
+    z-index: 1;
+  }
+
+  /* A closed fold holds its marks on its own line. */
+  .packed {
+    position: absolute;
+    left: var(--edge);
+    margin-block-start: calc(var(--level) - var(--over));
+  }
+
+  /* With `.turn`: it has to win over the rule for every mark. */
+  .turn .packed > [data-mark]::before {
+    left: 0;
+    margin-block-start: calc(var(--line) - var(--thick, 1px) / 2);
+  }
+
+  /* ── What is selected or pointed at ────────────── */
+  .turn [data-picked]::before {
+    --thick: 2px;
+    --tone: var(--color-fg-bright);
+    --mark: 24px;
+  }
+
+  /* The time stands at its end then. */
+  .turn [data-picked][data-lined]::before {
+    --mark: 20px;
+  }
+
+  .prompt[data-picked],
+  .says[data-picked],
+  .answer > [data-picked],
+  .now[data-picked],
+  .ending[data-picked],
+  .step[data-picked] > .step-line {
+    anchor-name: --chosen;
+    border-radius: 6px;
+    background-color: var(--color-surface-1);
+    box-shadow: 0 0 0 4px var(--color-surface-1);
+  }
+
+  .step[data-picked] > .step-line {
+    box-shadow: none;
+  }
+
+  .turn [data-lined]:not(.step),
+  .step[data-lined] > .step-line {
+    border-radius: 6px;
+    outline: 1px solid var(--color-spine);
+    outline-offset: 2px;
+  }
+
+  /* A line reaches 8 px into the gutter, where the time stands now. Its ring begins where that of an
+     answer does, 3 px before the words, which stay in their place. */
+  .fold[data-lined] {
+    width: calc(100% + 8px);
+    margin-inline-start: 0;
+    padding-inline-start: 0;
+  }
+
+  .step[data-lined] > .step-line {
+    width: calc(100% + 11px);
+    margin-inline-start: -3px;
+    padding-inline-start: 3px;
+    outline-offset: -1px;
+  }
+
+  /* From the event back to the message that led to it, while Why is open. */
+  @supports (anchor-name: --chosen) {
+    .turn {
+      anchor-scope: --chosen;
+      /* From the upper edge of what is selected to the middle of its first line. */
+      --to: 14px;
+    }
+
+    .turn[data-way="says"] {
+      --to: 20px;
+    }
+
+    .turn[data-way="end"] {
+      --to: 12px;
+    }
+
+    .turn[data-way="now"] {
+      --to: 10px;
+    }
+
+    .turn[data-way]::after {
+      position: absolute;
+      inset-block: 13px calc(anchor(--chosen top, 100%) - var(--to));
+      inset-inline-start: var(--edge);
+      width: 2px;
+      background: var(--color-fg-bright);
+      content: "";
+      pointer-events: none;
+    }
+
+    /* There the time stands over the message. */
+    @container tile (width < 600px) {
+      .turn[data-way]::after {
+        inset-block-start: 35px;
+      }
+    }
+  }
+
+  /* ── The slider and its words ──────────────────── */
+  .spine,
+  .spine-ends {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    width: var(--spine);
+    height: 100%;
+  }
+
+  .spine {
+    z-index: 2;
+    cursor: pointer;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+
+    /* Its ring leaves the gutter to the time beside it (`.spine-tip`). */
+    &:focus-visible {
+      outline: none;
+
+      &::after {
+        position: absolute;
+        inset-block: 0;
+        inset-inline-start: 0;
+        width: min(24px, 100%);
+        border-radius: 6px;
+        outline: 2px solid var(--color-fg-bright);
+        outline-offset: -2px;
+        content: "";
+      }
+    }
+  }
+
+  .spine-ends {
+    pointer-events: none;
+  }
+
+  .loupe,
+  .spine-tip {
+    position: absolute;
+    z-index: 8;
+    font-size: 12px;
+    pointer-events: none;
+  }
+
+  .loupe {
+    inset-inline-start: 36px;
+    background: var(--color-surface-2);
+    width: min(340px, 100% - 48px);
+    padding: 6px 14px 8px;
+    border-radius: 12px;
+    box-shadow: var(--shadow-lift);
+
+    > p {
+      display: flex;
+      gap: 12px;
+      height: 24px;
+      color: var(--color-fg-muted);
+      line-height: 24px;
+
+      > span {
+        min-width: 0;
+        overflow: hidden;
+        color: var(--said, inherit);
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      &[data-tone="wait"] {
+        --said: var(--color-amber);
+      }
+
+      &[data-tone="fail"] {
+        --said: var(--color-rose);
+      }
+
+      &[data-here] {
+        color: var(--color-fg-bright);
+        font-weight: 500;
+      }
+    }
+
+    > .loupe-foot {
+      display: block;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+
+  /* The moment stands in the gutter beside its row, over the time of a message, and on no word. It
+     ends 5 px before the ring of the row, which begins at 73, and begins after that of the slider. */
+  .spine-tip {
+    top: var(--y);
+    right: calc(100% - 68px);
+    translate: 0 -50%;
+    background: var(--color-void);
+    color: var(--color-fg);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    line-height: 20px;
+    white-space: nowrap;
+
+    /* In the free middle of a fold's line it says the words too. */
+    &[data-words] {
+      right: auto;
+      padding: 0 8px;
+      overflow: hidden;
+      border-radius: 4px;
+      background: var(--color-surface-2);
+      font-size: 12px;
+      text-overflow: ellipsis;
+    }
+  }
+
+  /* Without that gutter it stands on the ring of the row, at its end, as a legend does. */
+  @container tile (width < 600px) {
+    .spine-tip:not([data-words]) {
+      top: min(var(--ring), var(--y));
+      right: calc(var(--end) + 8px);
+      padding: 0 4px;
+      line-height: 14px;
+    }
+  }
+
+  .new-since {
+    margin-block: 8px 4px;
+    color: var(--color-fg);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 20px;
+  }
+
+  /* In the space between two turns, on the line of the quiet, so that it moves no text. */
+  .turn-row + .turn-row > .new-since {
+    position: absolute;
+    inset-block-start: 18px;
+    inset-inline-start: var(--axis);
+    margin: 0;
+  }
+
+  .turn-row + .turn-row > .hush + .new-since {
+    inset-inline-start: calc(var(--axis) + 128px);
+  }
+
+  /* Right after the words of the quiet, however long they are. */
+  @supports (anchor-name: --quiet) {
+    .turn-row {
+      anchor-scope: --quiet;
+
+      > .hush {
+        anchor-name: --quiet;
+      }
+    }
+
+    .turn-row + .turn-row > .hush + .new-since {
+      inset-inline-start: calc(anchor(--quiet end) + 12px);
+    }
+  }
+
+  /* ── The panel ─────────────────────────────────── */
+  .panel {
+    display: flex;
+    position: absolute;
+    z-index: 11;
+    inset-block: 0;
+    inset-inline-end: 0;
+    flex-direction: column;
+    width: clamp(320px, 100cqi - 696px, 480px);
+    max-width: calc(100% - 48px);
+    background: var(--color-void);
+  }
+
+  /* With less room it lies over the thread, and never over a question: it ends where the dock begins. */
+  .tile:has(> .dock > .ask) > .dock {
+    anchor-name: --dock;
+  }
+
+  @container tile (width < 1016px) {
+    .panel {
+      background: var(--color-surface-2);
+      box-shadow: var(--shadow-lift);
+    }
+
+    /* WebKit first lays it out without the anchor. With `0` it would be so high then that nothing
+       in it scrolls, and what was read in it would be back at its beginning after every change. */
+    .tile:has(> .dock > .ask) > .panel {
+      inset-block-end: anchor(--dock top, 100%);
+    }
+
+    /* An engine without anchors draws the dock over the panel. */
+    @supports not (anchor-name: --dock) {
+      .tile:has(> .dock > .ask) > .dock {
+        position: relative;
+        z-index: 12;
+        background: var(--color-void);
+      }
+    }
+  }
+
+  @container tile (width >= 1016px) {
+    .tile[data-panel] > .tile-head {
+      max-width: calc(100% - clamp(320px, 100cqi - 696px, 480px));
+
+      .tile-line > h1 {
+        flex: 9999 1 88px;
+        max-width: max-content;
+      }
+
+      .tile-line > h1 + span {
+        margin-inline-start: auto;
+      }
+    }
+  }
+
+  .panel-head {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    height: 48px;
+    padding-inline: 12px 8px;
+
+    > [role="tablist"] {
+      display: flex;
+      gap: 4px;
+    }
+  }
+
+  /* With room for both the thread stands beside it, and nobody has to go back. */
+  @media (width >= 760px) {
+    .panel-head > .back {
+      display: none;
+    }
+  }
+
+  .tab {
+    height: 28px;
+    padding-inline: 8px;
+    border-radius: 6px;
+    color: var(--color-fg-muted);
+    font-size: 13px;
+    cursor: pointer;
+
+    &:hover {
+      color: var(--color-fg-bright);
+    }
+
+    &[aria-selected="true"] {
+      background-color: color-mix(in oklab, var(--color-fg-bright) 8%, transparent);
+      color: var(--color-fg-bright);
+    }
+  }
+
+  .panel-body {
+    flex: 1 1 0;
+    min-height: 0;
+    padding: 8px 20px 24px;
+    overflow: hidden auto;
+    /* An entry that a key reached stands clear of the fade. */
+    scroll-padding-block-end: 24px;
+    font-size: 13px;
+    line-height: 20px;
+
+    &:focus-visible {
+      outline-offset: -2px;
+    }
+
+    h3 {
+      margin-block: 28px 4px;
+      font-size: 14px;
+      font-weight: 600;
+
+      &:first-child {
+        margin-block-start: 0;
+      }
+    }
+
+    summary {
+      width: fit-content;
+      margin-block-start: 24px;
+      color: var(--color-fg-muted);
+      line-height: 24px;
+      list-style: none;
+      text-decoration: underline;
+      text-decoration-color: var(--color-spine);
+      text-underline-offset: 3px;
+      cursor: pointer;
+
+      &::-webkit-details-marker {
+        display: none;
+      }
+    }
+  }
+
+  /* What goes on below its edge fades out there, as in the list (`--rail-more`, shell.css). The
+     ring of the focus would fade too, so then there is no mask. */
+  @supports (animation-timeline: scroll()) {
+    .panel-body:not(:focus-visible) {
+      mask-image: linear-gradient(to top, transparent, black var(--rail-more));
+      animation-name: rail-more;
+      animation-timing-function: linear;
+      animation-fill-mode: both;
+      animation-timeline: scroll(self);
+    }
+  }
+
+  .chain {
+    display: block;
+    position: relative;
+    /* The ring of the focus stands as far from the words at the sides as it does above them. */
+    width: calc(100% + 16px);
+    margin-inline: -8px;
+    padding: 8px 8px 8px 24px;
+    border-radius: 6px;
+    text-align: start;
+
+    &::before {
+      position: absolute;
+      inset-block-start: 17px;
+      inset-inline-start: 8px;
+      width: 8px;
+      height: 1px;
+      background: var(--color-spine);
+      content: "";
+    }
+
+    &[aria-current]::before {
+      width: 12px;
+      height: 2px;
+      background: var(--color-fg-bright);
+    }
+
+    + .said {
+      padding-inline-start: 16px;
+    }
+  }
+
+  /* What was not recorded is no button: there is nothing to go to. */
+  button.chain {
+    cursor: pointer;
+  }
+
+  .chain-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+  }
+
+  .chain-text {
+    display: -webkit-box;
+    overflow: hidden;
+    color: var(--color-fg);
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+
+    :is(button.chain:hover, .chain[aria-current]) > & {
+      color: var(--color-fg-bright);
+    }
+  }
+
+  .chain-said {
+    color: var(--color-fg);
+  }
+
+  .kin {
+    display: flex;
+    gap: 10px;
+    width: calc(100% + 16px);
+    margin-inline: -8px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    text-align: start;
+    cursor: pointer;
+
+    > .mark {
+      flex: none;
+      margin-block-start: 4px;
+    }
+
+    > :last-child {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+
+    &:hover,
+    &[aria-current] {
+      background-color: color-mix(in oklab, var(--color-fg-bright) 6%, transparent);
+    }
+  }
+
+  .kin-detail {
+    display: block;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+  }
+
+  .kin-list + .acts {
+    margin-block-start: 12px;
+  }
+
+  .kin-list ul {
+    margin-inline-start: 5px;
+    padding-inline-start: 17px;
+    border-inline-start: 1px solid var(--color-spine);
+  }
+
+  @media (width < 760px) {
+    .tile {
+      --spine: 20px;
+      --scale: 0.72;
+    }
+
+    /* A row is 44 px high here, with 12 px over its words (shell.css). */
+    .step,
+    .fold {
+      --level: 22px;
+    }
+
+    .fold {
+      --over: 12px;
+    }
+
+    /* The way back lies over the upper end of the spine. */
+    .tile-head > .back {
+      position: relative;
+      z-index: 3;
+    }
+
+    /* What is drawn of the last button ends where the padding begins (shell.css). */
+    .tile-head > [aria-haspopup="menu"]:not(:last-child) {
+      margin-inline-end: 0;
+    }
+
+    /* The question and the message box begin nearer to the edge than the spine is wide. Never the
+       dock itself: it would lie over the way back to the end. */
+    .dock > :is(.ask, .composer) {
+      position: relative;
+      z-index: 3;
+    }
+
+    .turn {
+      --to: 22px;
+    }
+
+    /* The third place of the way in: list, thread, panel. The thread keeps its scroll position under it. */
+    .panel {
+      inset: 0;
+      width: auto;
+      max-width: none;
+      background: var(--color-void);
+      box-shadow: none;
+    }
+
+    /* But for a question, which is said and stays to be answered. */
+    .tile[data-panel] > :not(.panel, [role="status"]) {
+      visibility: hidden;
+    }
+
+    .tile[data-panel] > .dock:has(> .ask) {
+      visibility: visible;
+    }
+
+    .panel-head {
+      gap: 4px;
+      justify-content: flex-start;
+      padding-inline: 0 8px;
+    }
+
+    .panel .back {
+      margin-inline: 0;
+    }
+
+    .panel-close {
+      display: none;
+    }
+
+    /* 28 px drawn of the 44 to press, as of the other buttons. */
+    .tab {
+      height: 44px;
+      padding-inline: 12px;
+      border: 0 solid transparent;
+      border-block-width: 8px;
+      border-radius: 6px / 14px;
+      background-clip: padding-box;
+
+      &:focus-visible {
+        outline-offset: -6px;
+      }
+    }
+
+    /* The line about the server stands over its words (shell.css). */
+    .panel-body {
+      padding: 22px 28px 24px;
+
+      summary {
+        line-height: 44px;
+      }
+    }
+
+    .kin {
+      padding-block: 12px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    /* What names no transition has one of every property, and here that takes a moment (animations.css).
+       What comes back from under a phone's panel would be hidden for it, and take no focus. */
+    :where(.tile, .tile *) {
+      transition-property: none;
+    }
+
+    .body[data-moves] [data-mark]::before {
+      transition: none;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .spine-ends {
+      --color-spine-faint: CanvasText;
+      --color-fg-bright: Highlight;
+      --color-amber: CanvasText;
+      --color-rose: CanvasText;
+    }
+
+    .turn-row::before,
+    .turn [data-mark]::before,
+    .prompt:not([data-mark])::before,
+    .turn[data-way]::after,
+    .chain::before {
+      forced-color-adjust: none;
+      background: CanvasText;
+    }
+
+    .turn [data-picked]::before,
+    .turn[data-way]::after,
+    .chain[aria-current]::before {
+      background: Highlight;
+    }
+
+    .panel,
+    .loupe {
+      border: 1px solid CanvasText;
+    }
+
+    .tab[aria-selected="true"] {
+      outline: 1px solid Highlight;
+    }
+  }
+}

@@ -17,10 +17,8 @@
         "!src/**/*.test.ts",
         "!src/**/*.test.tsx",
         "!src/hooks/useTerminal.ts",
-        "!src/lib/chart-theme.ts",
         "!src/lib/particles.ts",
-        "!src/lib/postprocess.ts",
-        "!src/lib/syntax-highlight.ts"
+        "!src/lib/postprocess.ts"
       ]
     },
     {

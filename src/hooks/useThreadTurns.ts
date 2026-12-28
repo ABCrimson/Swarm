@@ -67,6 +67,21 @@ function readerOf(thread: string): ThreadHistory {
   return reader;
 }
 
+/** The newest event of `thread` in what is made of `recording` and of its own read; 0 when none is here. */
+export const newestIn = (recording: Recording | null, thread: string): number =>
+  recording?.lanes.get(thread)?.heard.at(-1) ?? 0;
+
+/**
+ * The same of what the thread's own read brought, for a thread that is being left: the list knows only
+ * the log that all threads `shared`, which may hold nothing of an old one. Null when it brought nothing
+ * more, and when what came after that event is missing.
+ */
+export function newestRead(shared: Recording | null, thread: string): number | null {
+  const recording = readers.get(thread)?.over(shared).recording ?? null;
+  const newest = newestIn(recording, thread);
+  return recording === null || recording === shared || tornAfter(recording, newest) ? null : newest;
+}
+
 /** What stands for the log until it is read: nothing, since this module was loaded. */
 const NO_EVENTS = foldLog([], Date.now());
 

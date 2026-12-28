@@ -82,8 +82,9 @@ const ASSETS = [
 ] as const;
 
 /**
- * The faces of src/components/shell/ThreadShell.tsx that the site sets, from the
- * installed packages into dist-site/fonts/, each package with its licence.
+ * The faces of src/main.tsx and src/components/shell/ThreadShell.tsx that the site
+ * sets, from the installed packages into dist-site/fonts/, each package with its
+ * licence.
  */
 const FONTS = {
   "@fontsource-variable/hanken-grotesk": [

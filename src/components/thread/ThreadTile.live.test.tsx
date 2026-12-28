@@ -3,6 +3,7 @@
 // that cannot be read. Over the real stores; only the feed is a stand-in.
 
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { getDefaultStore } from "jotai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThreadTile } from "#components/thread/ThreadTile";
 import { useThreads } from "#hooks/useThreads";
@@ -19,6 +20,7 @@ import { RpcTimeoutError } from "#lib/transport";
 import { type AgentTranscriptEvent, useAgentSessionStore } from "#store/agent-sessions";
 import { useAnswers } from "#store/answers";
 import { useCompose } from "#store/compose";
+import { selectedEventAtom } from "#store/selection";
 import { useWorkerStore } from "#store/workers";
 import { DENIED_PATH, MOVED_AWAY, SHELL_LOST } from "#test/claude-refusals";
 import { DECLINED, PATCH, retryOf } from "#test/codex-retry";
@@ -119,6 +121,9 @@ function Thread(): React.ReactNode {
     <>
       <output aria-label="State">{row.status.kind}</output>
       <ThreadTile
+        panel={{ open: false, tab: "why" }}
+        onPanel={() => {}}
+        onGo={() => {}}
         thread={row}
         rows={new Map()}
         onBack={() => {}}
@@ -153,6 +158,8 @@ describe("the tile while its thread lives", () => {
     log = [];
     useAnswers.setState({ answers: new Map(), reasons: new Map() });
     localStorage.clear();
+    // One for the window, and the turns of these cases share their ids.
+    getDefaultStore().set(selectedEventAtom, null);
     useCompose.setState({ drafts: new Map(), refusals: new Map(), queues: new Map() });
     useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
     useWorkerStore.setState({
@@ -841,6 +848,12 @@ describe("the tile while its thread lives", () => {
     expect(turns()).toHaveLength(2);
     expect(screen.getByText("What It Changed Is Not Wholly Known.")).toBeVisible();
     expect(screen.queryByText(/So Far|No Price Reported|In What Is Loaded/)).toBeNull();
+    // The record says it too, though nobody knows when it was.
+    const ending = document.querySelector(".ending");
+    expect(ending).toHaveAttribute("data-mark", "failure");
+    expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toMatch(
+      /The Turn Ended With An Error$/,
+    );
   });
 
   it.each([

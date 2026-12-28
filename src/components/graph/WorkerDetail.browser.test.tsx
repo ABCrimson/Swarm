@@ -47,7 +47,7 @@ it("wraps a long unbroken worker name instead of scrolling sideways", async () =
   const content = document.querySelector("[data-worker-detail] .scroll-area");
   if (content === null) throw new Error("No Panel Content");
   // The fallback face is narrow enough to fit; the app's own is what overflows.
-  await document.fonts.load('600 16px "Syne Variable"');
+  await document.fonts.load('600 16px "Hanken Grotesk Variable"');
   expect(content.clientWidth).toBeGreaterThan(0);
   expect(content.scrollWidth).toBeLessThanOrEqual(content.clientWidth);
 });

@@ -106,7 +106,10 @@ interface FactsStore {
   readonly gaveWay: ReadonlyMap<string, Meanwhile>;
   /** Returns its own undo, which gives back only what it changed and nobody changed since. */
   readonly update: (id: string, change: FactChange) => () => void;
-  /** Called when a thread is left, never when it is opened. It only moves forward. */
+  /**
+   * Called when a thread is left, never when it is opened. It only moves forward: a visit in which
+   * nothing came writes nothing, and `seenAt` stays the time of the one that saw `seq` first.
+   */
   readonly markSeen: (id: string, seq: number, at: number) => void;
 }
 

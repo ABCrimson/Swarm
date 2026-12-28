@@ -6,7 +6,7 @@ import { titled } from "#lib/recorder/marks";
 import { providerName } from "#lib/recorder/words";
 import { rename } from "#lib/thread/actions";
 import type { ThreadRow } from "#lib/thread/threads";
-import { modelName } from "#lib/thread/words";
+import { modelName, needs } from "#lib/thread/words";
 
 /** How a branch ends: the last eight of its thread's id and the dash before them. */
 const BRANCH_END = 9;
@@ -23,16 +23,21 @@ export function ThreadHeader({
   thread,
   rows,
   waiting = 0,
+  panelOpen,
   onBack,
   onAct,
+  onPanel,
 }: {
   readonly thread: ThreadRow;
   /** All threads, for the menu (`ThreadMenu`). */
   readonly rows: ReadonlyMap<string, ThreadRow>;
   /** How many other threads need you: where one column hides the rail, the way back to it says so. */
   readonly waiting?: number;
+  readonly panelOpen: boolean;
   readonly onBack: () => void;
   readonly onAct: (thread: ThreadRow, act: ThreadAct) => void;
+  /** Opens the panel, or closes it. */
+  readonly onPanel: () => void;
 }): React.ReactElement {
   const menuRef = useRef<HTMLButtonElement>(null);
   /** The button that its menu hangs on, while that is open. */
@@ -46,7 +51,6 @@ export function ThreadHeader({
     provider === null ? null : providerName(provider),
     model === null ? null : escapeForDisplay(modelName(model)),
   ].filter((one) => one !== null);
-  const back = `Back To Threads${waiting === 0 ? "" : `, ${waiting} ${waiting === 1 ? "Needs" : "Need"} You`}`;
   const branch = thread.branch === null ? null : escapeForDisplay(thread.branch);
   const cut = branch === null || branch.length <= BRANCH_LEAST ? 0 : branch.length - BRANCH_END;
   const act = (row: ThreadRow, what: MenuAct): void => {
@@ -55,7 +59,12 @@ export function ThreadHeader({
   };
   return (
     <header className="tile-head">
-      <button type="button" className="quiet back" aria-label={back} onClick={onBack}>
+      <button
+        type="button"
+        className="quiet back"
+        aria-label={`Back To Threads${needs(waiting)}`}
+        onClick={onBack}
+      >
         <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
           <path d="M10 3 5 8l5 5" />
         </svg>
@@ -121,6 +130,9 @@ export function ThreadHeader({
           onClose={() => setSource(null)}
         />
       )}
+      <button type="button" className="button" aria-expanded={panelOpen} onClick={onPanel}>
+        Panel
+      </button>
     </header>
   );
 }

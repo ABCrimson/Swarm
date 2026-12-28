@@ -1,5 +1,5 @@
 import { renderHook } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentSessionStartedPayload } from "#lib/agent-events";
 import {
   type AgentTranscriptEvent,
@@ -43,6 +43,24 @@ const settle = (seq: number, turnId: string): AgentTranscriptEvent => ({
 
 beforeEach(() => store().setSession(W, SESSION));
 afterEach(() => store().removeSession(W));
+
+describe("a long turn", () => {
+  it("has no row copied for a result but that of its call", () => {
+    const of = { workerId: W, turnId: "t1" };
+    for (let at = 0; at < 300; at++) {
+      const payload = { ...of, toolUseId: `${at}`, name: "Bash", input: { command: `${at}` } };
+      store().applyEvent({ type: "agent_tool_call", seq: at + 1, payload });
+    }
+    // Immer makes a proxy of each object that it hands out to be written to.
+    const proxies = vi.spyOn(Proxy, "revocable");
+    const payload = { ...of, toolUseId: "7", isError: false, content: "ok" };
+    store().applyEvent({ type: "agent_tool_result", seq: 301, payload });
+    const drafted = proxies.mock.calls.length;
+    proxies.mockRestore();
+    expect(store().transcripts.get(W)?.items[7]).toMatchObject({ result: payload });
+    expect(drafted).toBeLessThan(20);
+  });
+});
 
 describe("waitingApprovals", () => {
   const waiting = () => store().transcripts.get(W)?.waitingApprovals;

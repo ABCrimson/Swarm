@@ -1,6 +1,6 @@
 // CodeText's marked escapes in real Chromium and WebKit (vitest.config.ts,
 // project `browser`), with the app's stylesheets from `#test/browser-styles`:
-// the computed decoration of a run (amber text, a 1 px dotted amber underline
+// the computed decoration of a run (a 1 px dotted underline in the quiet ink,
 // 3 px below), a run that takes exactly the cells of its spelling, and what a
 // selection over marked text holds (the spelled characters, never the
 // invisible one).
@@ -68,27 +68,25 @@ function selectedText(node: Node): string {
 }
 
 describe("CodeText in a real engine", () => {
-  it("draws a run in amber with a 1px dotted amber underline 3px below, on one line", () => {
+  it("leaves a run its line's ink over a 1px dotted line 3px below, on one line", () => {
     const container = render(
       <pre className="font-mono text-fg">
         <CodeText text={spellInvisibleInCode(`user${RLO} admin`)} />
       </pre>,
     );
     const style = getComputedStyle(escapeSpan(container));
-    const amber = tokenColor("--color-amber");
 
-    expect(amber).not.toBe(tokenColor("--color-fg"));
-    expect(style.color).toBe(amber);
+    expect(style.color).toBe(tokenColor("--color-fg"));
     expect(style.textDecorationLine).toBe("underline");
     expect(style.textDecorationStyle).toBe("dotted");
-    expect(style.textDecorationColor).toBe(amber);
+    expect(style.textDecorationColor).toBe(tokenColor("--color-fg-muted"));
     expect(style.textDecorationThickness).toBe("1px");
     expect(style.textUnderlineOffset).toBe("3px");
     expect(style.getPropertyValue("text-wrap-mode")).toBe("nowrap");
   });
 
   it("takes exactly the cells of its spelling: no padding, margin or border", async () => {
-    await document.fonts.load('16px "JetBrains Mono Variable"', "u202E");
+    await document.fonts.load('16px "IBM Plex Mono"', "u202E");
     const container = render(
       <pre className="font-mono text-md">
         <CodeText text={spellInvisibleInCode(RLO)} />

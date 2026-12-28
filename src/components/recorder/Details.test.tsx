@@ -8,10 +8,10 @@ import { Details, InsideTurn } from "#components/recorder/Details";
 import { StepRow } from "#components/thread/StepRow";
 import type { DomainEvent } from "#lib/event-bus";
 import { turnStart } from "#lib/recorder/as-of";
+import { momentAt } from "#lib/recorder/chain";
 import { Deck } from "#lib/recorder/deck";
 import type { LogSource } from "#lib/recorder/feed";
 import { foldLog, LogFold, type Moment, type Recording } from "#lib/recorder/recording";
-import { momentAt } from "#lib/recorder/thread";
 import { spoken, tell } from "#lib/recorder/words";
 import { turnsOf } from "#lib/thread/turns";
 import { DENIED_EDIT, DENIED_PATH, MOVED_AWAY, SHELL_LOST } from "#test/claude-refusals";
@@ -308,8 +308,8 @@ describe("a cause that is not loaded", () => {
     expect(chain()[0]).toMatch(/^Reading Its Cause/);
     await screen.findByText("Agent Turn Started");
     expect(chain()).toEqual([
-      expect.stringMatching(/^Agent Turn StartedWorker 00000000 Dec 24, .*Caused$/),
-      expect.stringMatching(/^Tool WishedWorker 00000000 Dec 24, .*Caused$/),
+      expect.stringMatching(/^Agent Turn StartedThread 00000000 Dec 24, .*Caused$/),
+      expect.stringMatching(/^Tool WishedThread 00000000 Dec 24, .*Caused$/),
       expect.stringMatching(/^Killed/),
     ]);
   });
@@ -374,10 +374,7 @@ describe("the card of a moment", () => {
     });
     expect(answers).toEqual([
       ["pnpm add iconv-lite@0.7.2", expect.stringMatching(/^Allowed\. The Answer Itself Is Not/)],
-      [
-        expect.any(String),
-        expect.stringMatching(/^Nobody Answered, So It Was Denied After 10 min$/),
-      ],
+      [expect.any(String), expect.stringMatching(/^Auto-Denied After 10 min, Nobody Answered$/)],
       ["pnpm migrate --database harbor_dev", "No Answer Is Recorded Yet"],
     ]);
   });
@@ -646,9 +643,9 @@ describe("the card of a moment", () => {
     }
   });
 
-  it("zooms to its thread", () => {
+  it("zooms to its chain", () => {
     const { deck } = card(named("pushRejected"), { from: nightTime("23:00:00") });
-    fireEvent.click(screen.getByRole("button", { name: "Zoom To Thread" }));
-    expect(deck.store.getState().said).toMatch(/In View, The Whole Thread$/);
+    fireEvent.click(screen.getByRole("button", { name: "Zoom To Chain" }));
+    expect(deck.store.getState().said).toMatch(/In View, The Whole Chain$/);
   });
 });

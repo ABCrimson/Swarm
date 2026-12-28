@@ -48,19 +48,28 @@ describe("ErrorBoundary", () => {
     expect(retryButton()).toHaveTextContent(`Retry (${MAX_RETRIES} Remaining)`);
   });
 
-  it("shows and toasts the error's message escaped", () => {
+  it("shows the error's message escaped", () => {
     failure.thrown = new Error("bad\u202E\nrender");
     renderBoundary();
 
     expect(screen.getByRole("alert")).toHaveTextContent(String.raw`bad\u202E\nrender`);
     expect(screen.getByRole("alert").textContent).not.toContain("\u202E");
-    expect(toast.error).toHaveBeenCalledExactlyOnceWith(String.raw`bad\u202E\nrender`);
   });
 
-  it("toasts a plain Error with its own message", () => {
+  it("says it once: no toast repeats what stands where the children were", () => {
     renderBoundary();
 
-    expect(toast.error).toHaveBeenCalledExactlyOnceWith("Test Render Error");
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("sets the way out beside its own button", () => {
+    failure.thrown = new Error("Test Render Error");
+    render(
+      <ErrorBoundary wayOut={<button type="button">Back</button>}>
+        <Child />
+      </ErrorBoundary>,
+    );
+    expect(screen.getByRole("button", { name: "Back" }).previousElementSibling).toBe(retryButton());
   });
 
   it("normalizes a thrown non-Error value into a readable message", () => {
@@ -75,7 +84,7 @@ describe("ErrorBoundary", () => {
     renderBoundary();
 
     fireEvent.click(retryButton());
-    expect(toast.info).toHaveBeenCalledExactlyOnceWith("Retrying In 1s…");
+    expect(toast.info).toHaveBeenCalledExactlyOnceWith("Retrying In 1 s…");
     expect(retryButton()).toHaveAttribute("aria-busy", "true");
 
     failure.thrown = null;
@@ -108,7 +117,7 @@ describe("ErrorBoundary", () => {
 
     for (const [attempt, delay] of [1000, 2000, 4000].entries()) {
       fireEvent.click(retryButton());
-      expect(toast.info).toHaveBeenLastCalledWith(`Retrying In ${delay / 1000}s…`);
+      expect(toast.info).toHaveBeenLastCalledWith(`Retrying In ${delay / 1000} s…`);
       act(() => vi.advanceTimersByTime(delay));
       if (attempt < MAX_RETRIES - 1) {
         expect(retryButton()).toHaveTextContent(`Retry (${MAX_RETRIES - attempt - 1} Remaining)`);

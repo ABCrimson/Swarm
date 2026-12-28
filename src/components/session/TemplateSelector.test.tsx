@@ -44,11 +44,10 @@ async function renderSelector(result: UserTemplatesResult) {
   mockResource.mockReturnValue(Promise.resolve(result));
   const onSelect = vi.fn();
   const onDelete = vi.fn();
-  const onClose = vi.fn();
   await act(async () => {
-    render(<TemplateSelector onSelect={onSelect} onDelete={onDelete} onClose={onClose} />);
+    render(<TemplateSelector onSelect={onSelect} onDelete={onDelete} />);
   });
-  return { onSelect, onDelete, onClose };
+  return { onSelect, onDelete };
 }
 
 describe("TemplateSelector", () => {
@@ -57,23 +56,23 @@ describe("TemplateSelector", () => {
     vi.unstubAllGlobals();
     const onSelect = vi.fn();
     await act(async () => {
-      render(<TemplateSelector onSelect={onSelect} onDelete={vi.fn()} onClose={vi.fn()} />);
+      render(<TemplateSelector onSelect={onSelect} onDelete={vi.fn()} />);
     });
 
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    const yours = screen.getByRole("region", { name: "Your Templates" });
+    const yours = screen.getByRole("region", { name: "Yours" });
     expect(within(yours).getByText("Available In The Desktop App Only")).toBeVisible();
     expect(mockResource).not.toHaveBeenCalled();
-    expect(screen.getByRole("region", { name: "Built-In Templates" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Built In" })).toBeInTheDocument();
   });
 
   it("shows the desktop-only reason and never reads the store in the browser build", async () => {
     web.on = true;
     await act(async () => {
-      render(<TemplateSelector onSelect={vi.fn()} onDelete={vi.fn()} onClose={vi.fn()} />);
+      render(<TemplateSelector onSelect={vi.fn()} onDelete={vi.fn()} />);
     });
 
-    const yours = screen.getByRole("region", { name: "Your Templates" });
+    const yours = screen.getByRole("region", { name: "Yours" });
     expect(within(yours).getByText("Available In The Desktop App Only")).toBeVisible();
     expect(mockResource).not.toHaveBeenCalled();
   });
@@ -82,13 +81,17 @@ describe("TemplateSelector", () => {
     const user = userEvent.setup();
     const { onSelect } = await renderSelector({ templates: [USER_TEMPLATE], failed: false });
 
-    const builtIns = screen.getByRole("region", { name: "Built-In Templates" });
+    const builtIns = screen.getByRole("region", { name: "Built In" });
     expect(within(builtIns).getAllByRole("button")).toHaveLength(BUILT_IN_TEMPLATES.length);
 
-    const yours = await screen.findByRole("region", { name: "Your Templates" });
-    await user.click(within(yours).getByRole("button", { name: /^My Review Crew/ }));
+    const yours = await screen.findByRole("region", { name: "Yours" });
+    await user.click(within(yours).getByRole("button", { name: "Start My Review Crew" }));
     expect(onSelect).toHaveBeenCalledExactlyOnceWith(USER_TEMPLATE);
-    expect(within(yours).getByText("2 Workers")).toBeInTheDocument();
+    expect(within(yours).getByText("2 Threads: Reviewer, Second Reviewer")).toBeInTheDocument();
+    const names = screen
+      .getAllByRole("heading", { level: 2 })
+      .map((heading) => heading.textContent);
+    expect(names).toEqual(["Yours", "Built In"]);
   });
 
   it("asks to delete a user template from its own button, without selecting it", async () => {
@@ -111,7 +114,7 @@ describe("TemplateSelector", () => {
     await renderSelector({ templates: [], failed: true });
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Could Not Load Your Templates.");
-    expect(screen.getByRole("region", { name: "Built-In Templates" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Built In" })).toBeInTheDocument();
   });
 
   it("shows no user section when there are no user templates", async () => {
@@ -120,54 +123,46 @@ describe("TemplateSelector", () => {
     await vi.waitFor(() => {
       expect(screen.queryByText("Loading Your Templates…")).not.toBeInTheDocument();
     });
-    expect(screen.queryByRole("region", { name: "Your Templates" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Yours" })).not.toBeInTheDocument();
   });
 
   // It stays mounted inside a hidden <Activity> on the Sessions page, so a
   // template saved meanwhile must show up without a remount.
   it("re-reads the user templates after a template write, while staying mounted", async () => {
     await renderSelector({ templates: [], failed: false });
-    expect(screen.queryByRole("region", { name: "Your Templates" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Yours" })).not.toBeInTheDocument();
 
     mockResource.mockReturnValue(Promise.resolve({ templates: [USER_TEMPLATE], failed: false }));
     await act(async () => {
       invalidateUserTemplates();
     });
 
-    expect(await screen.findByRole("button", { name: /^My Review Crew/ })).toBeInTheDocument();
-  });
-
-  it("closes from its labelled close button", async () => {
-    const user = userEvent.setup();
-    const { onClose } = await renderSelector({ templates: [], failed: false });
-
-    await user.click(screen.getByRole("button", { name: "Close Template Selector" }));
-    expect(onClose).toHaveBeenCalledOnce();
+    expect(await screen.findByRole("button", { name: "Start My Review Crew" })).toBeInTheDocument();
   });
 });
 
 describe("TemplateSelector — browser build", () => {
-  it("disables every template that spawns workers, with the reason, and selects nothing", async () => {
+  it("holds every template that starts threads, with the reason, and selects nothing", async () => {
     web.on = true;
     const user = userEvent.setup();
     const { onSelect } = await renderSelector({ templates: [], failed: false });
 
-    const builtIns = screen.getByRole("region", { name: "Built-In Templates" });
-    const cards = within(builtIns).getAllByRole("button");
-    expect(cards).toHaveLength(BUILT_IN_TEMPLATES.length);
-    for (const card of cards) {
-      expect(card).toBeDisabled();
-      expect(card).toHaveAccessibleDescription("Available In The Desktop App Only");
-      await user.click(card);
+    const builtIns = screen.getByRole("region", { name: "Built In" });
+    const starts = within(builtIns).getAllByRole("button", { name: /^Start / });
+    expect(starts).toHaveLength(BUILT_IN_TEMPLATES.length);
+    for (const start of starts) {
+      expect(start).toBeDisabled();
+      expect(start).toHaveAccessibleDescription("Available In The Desktop App Only");
+      await user.click(start);
     }
     expect(onSelect).not.toHaveBeenCalled();
   });
 
-  it("leaves the cards enabled on the desktop", async () => {
+  it("leaves every template free on the desktop", async () => {
     await renderSelector({ templates: [], failed: false });
 
-    const builtIns = screen.getByRole("region", { name: "Built-In Templates" });
-    for (const card of within(builtIns).getAllByRole("button")) expect(card).toBeEnabled();
+    const builtIns = screen.getByRole("region", { name: "Built In" });
+    for (const start of within(builtIns).getAllByRole("button")) expect(start).toBeEnabled();
     expect(
       within(builtIns).queryByText("Available In The Desktop App Only"),
     ).not.toBeInTheDocument();

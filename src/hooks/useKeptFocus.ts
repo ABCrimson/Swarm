@@ -1,15 +1,16 @@
 import { type RefObject, useEffect } from "react";
 import { focusRail } from "#components/shell/Rail";
-import { focusTile } from "#hooks/useHandOff";
+import { focusTile, focusView } from "#hooks/useHandOff";
+import { isDrawn } from "#hooks/usePageKeys";
 
 /** Where a press that hits no control does nothing, and so must not take the focus either. */
 const BLANK = ".rail, .notice, .tile-head, .under";
 /** Whatever takes the focus of a press, but for the tile itself, whose focus only catches what would drop to `<body>`. */
-const CONTROL = "a, button, input, textarea, summary, [tabindex]:not(.tile)";
+const CONTROL = "a, button, input, select, textarea, summary, [tabindex]:not(.tile)";
 
 /**
  * Whether a press at `x`, `y` hits words of `element`, which it may be about to
- * select. The rest of a tile, beside its words, is as blank as the rail.
+ * select. The rest of a tile or a page, beside its words, is as blank as the rail.
  */
 function hitsWords(element: Element, x: number, y: number): boolean {
   const range = document.createRange();
@@ -18,9 +19,6 @@ function hitsWords(element: Element, x: number, y: number): boolean {
     ({ left, right, top, bottom }) => x >= left && x <= right && y >= top && y <= bottom,
   );
 }
-
-const drawn = (element: Element | null): boolean =>
-  element !== null && element.getClientRects().length > 0;
 
 /**
  * Keeps the focus in the frame through a window that changes its size and
@@ -31,7 +29,8 @@ const drawn = (element: Element | null): boolean =>
  * is remembered here and not asked for then.
  *
  * WebKit gives a button that is pressed no focus, and drops the one there was.
- * The tile catches it there; a button of the rail or of a notice is given it here.
+ * The tile catches it there; a button of the rail or of a notice is given it
+ * here, and what is pressed on a page by usePageKeys.
  */
 export function useKeptFocus(frameRef: RefObject<HTMLElement | null>): void {
   useEffect(() => {
@@ -47,17 +46,17 @@ export function useKeptFocus(frameRef: RefObject<HTMLElement | null>): void {
     };
     const onFocusOut = ({ target, relatedTarget }: FocusEvent): void => {
       // Let go on purpose: it is still drawn, and nothing else took the focus.
-      if (relatedTarget === null && document.activeElement !== target && drawn(inFrame(target)))
+      if (relatedTarget === null && document.activeElement !== target && isDrawn(inFrame(target)))
         holder = null;
     };
     const onResize = (): void => {
       if (holder === null) return;
       const from = lent?.to === holder ? lent.from : holder;
-      if (from !== holder && drawn(from)) from.focus({ preventScroll: true });
-      else if (!drawn(holder)) {
+      if (from !== holder && isDrawn(from)) from.focus({ preventScroll: true });
+      else if (!isDrawn(holder)) {
         const tile = frame.querySelector("[data-tile]");
-        if (drawn(tile)) focusTile(tile);
-        else focusRail(frame.querySelector(".rail"));
+        if (isDrawn(tile)) focusTile(tile);
+        else if (!focusView(frame)) focusRail(frame.querySelector(".rail"));
       }
       lent = holder === from ? null : { from, to: holder };
     };
@@ -75,7 +74,7 @@ export function useKeptFocus(frameRef: RefObject<HTMLElement | null>): void {
     };
     // Before the click, which may take the focus elsewhere.
     const onMouseUp = (): void => {
-      if (document.activeElement === document.body && drawn(pressed)) {
+      if (document.activeElement === document.body && isDrawn(pressed)) {
         pressed?.focus({ preventScroll: true, focusVisible: false });
       }
       pressed = null;

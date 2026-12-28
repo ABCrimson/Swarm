@@ -30,7 +30,16 @@ const row: ThreadRow = {
 
 describe("ThreadHeader", () => {
   it("names the thread, what runs it and its branch, spelled", () => {
-    render(<ThreadHeader thread={row} rows={new Map()} onBack={vi.fn()} onAct={vi.fn()} />);
+    render(
+      <ThreadHeader
+        panelOpen={false}
+        onPanel={() => {}}
+        thread={row}
+        rows={new Map()}
+        onBack={vi.fn()}
+        onAct={vi.fn()}
+      />,
+    );
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Tides\\u202E");
     const header = screen.getByRole("banner");
     expect(header).toHaveTextContent("Claude Code Opus 5.6");
@@ -41,6 +50,8 @@ describe("ThreadHeader", () => {
   it("claims nothing that was not recorded", () => {
     render(
       <ThreadHeader
+        panelOpen={false}
+        onPanel={() => {}}
         thread={{ ...row, provider: null, model: null, branch: null }}
         rows={new Map()}
         onBack={vi.fn()}
@@ -53,7 +64,16 @@ describe("ThreadHeader", () => {
 
   it("leads back to the list where one column is all there is", async () => {
     const onBack = vi.fn();
-    render(<ThreadHeader thread={row} rows={new Map()} onBack={onBack} onAct={vi.fn()} />);
+    render(
+      <ThreadHeader
+        panelOpen={false}
+        onPanel={() => {}}
+        thread={row}
+        rows={new Map()}
+        onBack={onBack}
+        onAct={vi.fn()}
+      />,
+    );
     await userEvent.setup().click(screen.getByRole("button", { name: "Back To Threads" }));
     expect(onBack).toHaveBeenCalledOnce();
   });

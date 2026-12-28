@@ -1,0 +1,384 @@
+/*
+ * The forms that more than one page uses: the head, the body, a section, a
+ * list of lines, a well. They load with the pages, never with the first
+ * screen, and in both frames. Where a page stands beside the list of threads
+ * is said in shell.css, next to the tile whose place it takes.
+ */
+@layer components {
+  .view {
+    container: view / inline-size;
+
+    /* It takes the focus of a press on its words, which no ring needs to say. */
+    &:focus {
+      outline: 0;
+    }
+  }
+
+  /* A page has a ground of its own: in the classic frame it lies over the particles. */
+  .page {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    overflow: hidden;
+    background: var(--color-void);
+  }
+
+  /* The thread's axis (`.tile-head` in shell.css), so a title moves for nothing. */
+  .page-head,
+  .page-bar,
+  .page-body,
+  .view-wait,
+  .view > .broken {
+    --axis: 76px;
+    padding-inline: var(--axis) 32px;
+  }
+
+  @container view (width < 600px) {
+    .page-head,
+    .page-bar,
+    .page-body,
+    .view-wait,
+    .view > .broken {
+      --axis: 44px;
+    }
+  }
+
+  /* Home is no view: its .page-body stands in a tile (shell.css), whose container has that name. */
+  @container tile (width < 600px) {
+    .page-body {
+      --axis: 44px;
+    }
+  }
+
+  /* ── The head ──────────────────────────────────── */
+  .page-head {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 4px;
+    min-height: 48px;
+
+    > h1 {
+      color: var(--color-fg-bright);
+      font-size: 13px;
+      line-height: 28px;
+      font-weight: 600;
+
+      /* It takes the focus so that the page is said and Tab goes on from here. It is no control. */
+      &:focus-visible {
+        outline: none;
+      }
+    }
+
+    > p {
+      flex: 1 1 0;
+      min-width: 0;
+      margin-inline-start: 8px;
+      color: var(--color-fg-muted);
+      font-size: 13px;
+      line-height: 20px;
+    }
+  }
+
+  .page-acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-inline-start: auto;
+  }
+
+  /* What stands between the head and what scrolls: which part of the page is shown. */
+  .page-bar {
+    flex: none;
+    padding-block: 4px 12px;
+  }
+
+  /* A window with room for the list needs no way back to it. Both classes: either sheet may load last. */
+  @media (width >= 760px) {
+    .quiet.page-back {
+      display: none;
+    }
+  }
+
+  /* ── The body ──────────────────────────────────── */
+  .page-body {
+    flex: 1 1 0;
+    min-height: 0;
+    padding-block: 8px 48px;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+  }
+
+  /* Inside its edge: the page would cut a ring around it. */
+  .page-body:focus-visible {
+    outline-offset: -2px;
+  }
+
+  /* The body has the axis already, in both frames. */
+  .page-body .empty {
+    padding-inline: 0;
+  }
+
+  .part,
+  .lines,
+  .well {
+    max-width: 960px;
+  }
+
+  .part + .part {
+    margin-block-start: 40px;
+  }
+
+  .part > h2 {
+    margin-block-end: 8px;
+    color: var(--color-fg-bright);
+    font-size: 13px;
+    line-height: 20px;
+    font-weight: 600;
+  }
+
+  /* The tint reaches 8 px out of the words on both sides, the line between two of them does not. */
+  .lines > li {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 32px;
+    margin-inline: -8px;
+    padding-inline: 8px;
+    border-radius: 6px;
+
+    & + &::before {
+      position: absolute;
+      inset: 0 8px auto;
+      border-block-start: 1px solid var(--color-border);
+      content: "";
+    }
+  }
+
+  .line-title {
+    min-width: 0;
+    color: var(--color-fg-bright);
+    font-size: 13px;
+    line-height: 20px;
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+
+  .line-note {
+    min-width: 0;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    line-height: 16px;
+    overflow-wrap: anywhere;
+  }
+
+  /* The menu of a line. */
+  .line-more {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 4px;
+    color: var(--color-fg);
+    cursor: pointer;
+
+    &:is(:hover, [aria-expanded="true"]) {
+      background-color: color-mix(in oklab, var(--color-fg-bright) 9%, transparent);
+      color: var(--color-fg-bright);
+    }
+
+    > svg {
+      width: 16px;
+      height: 16px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2.5;
+      stroke-linecap: round;
+    }
+
+    /* A finger's target, of which no more is drawn. */
+    @media (width < 760px) {
+      width: 44px;
+      height: 44px;
+      border: 8px solid transparent;
+      border-radius: 12px;
+      background-clip: padding-box;
+    }
+  }
+
+  .line-end {
+    flex: none;
+    margin-inline-start: auto;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* fg-muted has 4.5 on a bare ground and less on a tint. */
+  .lines > :is(:hover, :focus-within, [aria-current], :has([aria-current])) {
+    background-color: color-mix(in oklab, var(--color-fg-bright) 6%, transparent);
+
+    :is(.line-note, .line-end) {
+      color: var(--color-fg);
+    }
+  }
+
+  .lines > :is([aria-current], :has([aria-current])) {
+    background-color: color-mix(in oklab, var(--color-fg-bright) 9%, transparent);
+  }
+
+  .well {
+    padding: 12px 16px;
+    border-radius: 8px;
+    background: var(--color-surface-0);
+    font: 400 12px / 20px var(--font-mono);
+    /* `font` sets it back, and the face draws an arrow for `->`. */
+    font-variant-ligatures: none;
+  }
+
+  /* ── A page on its way, and one that broke ─────── */
+  .view-wait {
+    padding-block: 14px;
+    color: var(--color-fg-muted);
+    font-size: 13px;
+    line-height: 20px;
+    /* A page that is there at once says nothing of it. */
+    animation: view-wait 200ms step-end backwards;
+  }
+
+  .view > .broken {
+    max-width: calc(var(--axis) + 48ch + 32px);
+    padding-block: 12px;
+  }
+
+  /* ── What an engine draws into a field ──────────── */
+
+  /* Its cross and the chosen part of a date are the engine's blue. No image: the policy of the window
+     takes none from the sheet, so the cross is two strokes of a gradient. */
+  .swarm-input {
+    &::-webkit-search-cancel-button {
+      width: 16px;
+      height: 16px;
+      margin-inline-start: 4px;
+      appearance: none;
+      background: var(--color-fg);
+      mask:
+        linear-gradient(
+          45deg,
+          transparent calc(50% - 0.75px),
+          var(--color-fg) calc(50% - 0.75px) calc(50% + 0.75px),
+          transparent calc(50% + 0.75px)
+        ),
+        linear-gradient(
+          -45deg,
+          transparent calc(50% - 0.75px),
+          var(--color-fg) calc(50% - 0.75px) calc(50% + 0.75px),
+          transparent calc(50% + 0.75px)
+        );
+      mask-position: center;
+      mask-size: 9px 9px;
+      mask-repeat: no-repeat;
+      cursor: pointer;
+    }
+
+    /* Chromium matches `:focus-within` here and no `:focus`. */
+    &::-webkit-datetime-edit-year-field:is(:focus, :focus-within),
+    &::-webkit-datetime-edit-month-field:is(:focus, :focus-within),
+    &::-webkit-datetime-edit-day-field:is(:focus, :focus-within) {
+      background: color-mix(in oklab, var(--color-fg-bright) 9%, transparent);
+      color: var(--color-fg-bright);
+    }
+
+    /* WebKit gives the part itself the focus and its own ring, and the field none. */
+    &::-webkit-datetime-edit-year-field:focus,
+    &::-webkit-datetime-edit-month-field:focus,
+    &::-webkit-datetime-edit-day-field:focus {
+      outline: 1px solid var(--color-fg-bright);
+    }
+  }
+
+  /* ── One column ────────────────────────────────── */
+  @media (width < 760px) {
+    .page-head,
+    .page-bar,
+    .page-body,
+    .view-wait,
+    .view > .broken {
+      padding-inline-end: 16px;
+    }
+
+    @container view (width < 600px) {
+      .page-head,
+      .page-bar,
+      .page-body,
+      .view-wait,
+      .view > .broken {
+        --axis: 28px;
+      }
+    }
+
+    @container tile (width < 600px) {
+      .page-body {
+        --axis: 28px;
+      }
+    }
+
+    /* The line about the server stands under the title; what has no room beside that goes under both. */
+    .page-head {
+      row-gap: 14px;
+
+      > p {
+        flex: 1 0 100%;
+        order: 1;
+        margin-inline-start: 0;
+      }
+    }
+
+    /* As the thread's: the title stands at 28 always, what is under it on a phone only. */
+    .view .page-head {
+      padding-block-end: 14px;
+      padding-inline-start: 28px;
+
+      /* No margin: the line is as wide as the head, and would stand past its end by it. */
+      > p {
+        padding-inline-start: calc(var(--axis) - 28px);
+      }
+    }
+
+    /* A low or a narrow window gives that room away, as over a thread. */
+    @media (height < 600px) or (width < 360px) {
+      .page-head {
+        row-gap: 0;
+      }
+
+      .view .page-head {
+        padding-block-end: 0;
+      }
+    }
+
+    .lines > li {
+      min-height: 44px;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .lines > :is([aria-current], :has([aria-current])) {
+      outline: 1px solid;
+      outline-offset: -1px;
+    }
+
+    .well {
+      border: 1px solid;
+    }
+  }
+}
+
+@keyframes view-wait {
+  from {
+    visibility: hidden;
+  }
+}

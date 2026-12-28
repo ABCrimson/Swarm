@@ -41,16 +41,11 @@
     color: var(--color-fg);
   }
 
-  .row-digit,
-  .menu-key {
-    flex: none;
-    color: var(--color-fg-muted);
-    font: 500 11px / 16px var(--font-sans);
-  }
-
   .row-digit {
+    flex: none;
     width: 16px;
     color: var(--color-fg-bright);
+    font: 500 11px / 16px var(--font-sans);
     text-align: center;
   }
 
@@ -373,89 +368,7 @@
     position: relative;
   }
 
-  /* ── Menus ─────────────────────────────────────── */
-  .menu {
-    position: fixed;
-    inset: auto;
-    margin: 4px 0;
-    width: max-content;
-    min-width: 220px;
-    max-width: min(360px, calc(100vw - 16px));
-    max-height: calc(100dvh - 16px);
-    padding: 4px;
-    overflow: auto;
-    border-radius: 12px;
-    background: var(--color-surface-2);
-    box-shadow:
-      var(--shadow-lift),
-      0 0 0 1px var(--color-border);
-    color: var(--color-fg-bright);
-    font-size: 13px;
-    line-height: 20px;
-    position-area: block-end span-inline-end;
-    position-try-fallbacks:
-      flip-block,
-      flip-inline,
-      flip-block flip-inline;
-
-    hr {
-      height: 8px;
-      border: 0;
-    }
-  }
-
-  .menu-item {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 20px;
-    width: 100%;
-    padding: 6px 12px;
-    border-radius: 8px;
-    text-align: start;
-    cursor: pointer;
-
-    &:is(:hover, :focus) {
-      background: color-mix(in oklab, var(--color-fg-bright) 8%, transparent);
-    }
-
-    &:focus-visible {
-      border-radius: 8px;
-      outline-offset: -2px;
-    }
-
-    &[aria-disabled="true"] {
-      color: var(--color-fg-muted);
-      cursor: default;
-    }
-
-    &[data-danger]:not([aria-disabled="true"]) {
-      color: var(--color-rose);
-    }
-
-    &[aria-checked="true"]::after {
-      content: "✓" / "";
-    }
-
-    /* On the lighter ground of the entry that has the focus. */
-    &:is(:hover, :focus) > .menu-key {
-      color: var(--color-fg);
-    }
-  }
-
-  /* Whoever has no pointer but a finger has no such key. */
-  @media (pointer: coarse) {
-    .menu-key {
-      display: none;
-    }
-  }
-
-  .menu-why {
-    display: block;
-    color: var(--color-fg-muted);
-    font-size: 12px;
-  }
-
+  /* ── A dialog ──────────────────────────────────── */
   .details {
     width: max-content;
     max-width: min(560px, calc(100vw - 32px));
@@ -611,9 +524,12 @@
   }
 
   .quote {
+    display: flex;
     position: absolute;
     z-index: 10;
+    gap: 2px;
     margin-top: 4px;
+    border-radius: 6px;
     background: var(--color-surface-2);
     box-shadow:
       var(--shadow-lift),
@@ -900,20 +816,20 @@
       width: auto;
     }
 
-    /* The message box has the place at the foot of a thread. */
+    /* The message box has the place at the foot of a thread, and the line about the server the first 62 px. */
     [data-depth="thread"] > .notice {
-      top: 52px;
+      top: 66px;
       bottom: auto;
     }
 
     :is(.rail-ask-acts, .queue, .notice, .new-thread, .details, .over) .button,
-    .button.quote {
+    .quote > .button {
       min-width: 44px;
       height: 44px;
       line-height: 44px;
     }
 
-    :is(.rail-more, .rail-fold, .menu-item) {
+    :is(.rail-more, .rail-fold) {
       min-height: 44px;
     }
 
@@ -955,6 +871,11 @@
 
     .new-thread {
       padding: 0 0 24px var(--axis);
+
+      /* The room of the line about the server, as under the head of a thread. */
+      > .back {
+        margin-block-end: 14px;
+      }
 
       /* As under the message box of an open thread. */
       > .composer::after {
@@ -1001,7 +922,7 @@
 
   @media (forced-colors: active) {
     /* Not round one line of a question: it would take its room, and the line would never be whole on screen. */
-    :is(.menu, .details, .notice > p, [data-open] > .rail-exact, .new-track, .new-field) {
+    :is(.details, .notice > p, [data-open] > .rail-exact, .new-track, .new-field) {
       border: 1px solid;
     }
 

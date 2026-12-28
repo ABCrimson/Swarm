@@ -1,6 +1,4 @@
 import "#test/browser-styles";
-import "@fontsource-variable/hanken-grotesk/index.css";
-import "@fontsource/ibm-plex-mono/400.css";
 import "#styles/shell.css";
 import "#styles/rail.css";
 import { createStore, Provider } from "jotai";
@@ -119,6 +117,7 @@ function Frame({ rows }: { readonly rows: ReadonlyMap<string, ThreadRow> }) {
         }}
         onNew={() => {}}
         onHome={() => {}}
+        onView={() => {}}
         onClassic={() => {}}
       />
     </div>
@@ -146,7 +145,7 @@ beforeEach(async () => {
   useAnswers.setState({ answers: new Map(), reasons: new Map() });
   localStorage.clear();
   await page.viewport(1000, 900);
-  document.documentElement.setAttribute("data-shell", "");
+  document.documentElement.setAttribute("data-theme", "dark");
   host = document.createElement("div");
   document.body.append(host);
   store = createStore();
@@ -165,7 +164,7 @@ beforeEach(async () => {
 afterEach(() => {
   root.unmount();
   host.remove();
-  document.documentElement.removeAttribute("data-shell");
+  document.documentElement.removeAttribute("data-theme");
 });
 
 it("closes a row's menu by the press on its button that opened it", async () => {
@@ -259,7 +258,7 @@ it.each([1000, 390])(
   "fits a second line into a row of the same height, %i px wide",
   async (width) => {
     await page.viewport(width, 844);
-    store.set(frameAtom, { dense: true, byProject: false });
+    store.set(frameAtom, (was) => ({ ...was, dense: true, byProject: false }));
     await expect.poll(() => host.querySelector(".row-note")).not.toBeNull();
     const rows = [...host.querySelectorAll<HTMLElement>(".row")];
     expect(new Set(rows.map(({ offsetHeight }) => offsetHeight)).size).toBe(1);
@@ -278,7 +277,7 @@ it.each([1000, 390])(
     }
     // The field of a title takes a row's place, and nothing under it moves.
     for (const dense of [true, false]) {
-      store.set(frameAtom, { dense, byProject: false });
+      store.set(frameAtom, (was) => ({ ...was, dense, byProject: false }));
       await expect.poll(() => host.querySelector(".row-note") !== null).toBe(dense);
       const row = rowOf(hebrew.id);
       const { offsetHeight } = row;

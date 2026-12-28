@@ -96,7 +96,7 @@ export function snooze(row: ThreadRow, rows: Rows, back?: () => void): boolean {
   }
   // Only what fails from here on wakes it.
   const { seq } = newestOf(row, rows);
-  const change = { snoozedUntil: tomorrow(now), settledAt: null, seenSeq: seq };
+  const change = { snoozedUntil: tomorrow(now), settledAt: null, seenSeq: seq, seenAt: now };
   put(row, change, "Snoozed Until Tomorrow, 09:00", back);
   return true;
 }

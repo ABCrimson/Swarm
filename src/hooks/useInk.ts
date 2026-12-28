@@ -1,4 +1,5 @@
 import { type RefObject, useLayoutEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import { type Ink, readInk } from "#lib/recorder/paint";
 
 /**
@@ -18,7 +19,8 @@ export function useInk(host: RefObject<Element | null>): Ink | null {
       matchMedia(query),
     );
     for (const query of queries) query.addEventListener("change", read);
-    const theme = new MutationObserver(read);
+    // In the frame of the attribute, in which the page around the strip has changed already.
+    const theme = new MutationObserver(() => flushSync(read));
     theme.observe(document.documentElement, {
       attributeFilter: ["class", "data-theme", "style"],
     });

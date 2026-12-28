@@ -1,6 +1,6 @@
 import type { StatusKind } from "#lib/thread/status";
 
-const WORDS: Readonly<Record<StatusKind, string>> = {
+export const WORDS: Readonly<Record<StatusKind, string>> = {
   needs_you: "Needs You",
   failed: "Failed",
   limited: "Limited",

@@ -234,16 +234,18 @@ function resulted(known: JudgedCall, calls: readonly JudgedCall[]): CallState {
  * What became of each of `calls`, which are those of one turn in their order. One without a result
  * has begun only if `provider` reports calls as they start, as Codex does, if it is the first that has
  * none, or if it and all before it that have none only read and wait for no answer. Where the turn is
- * only `partial`ly loaded, one that has none may stand before the first of them.
+ * only `partial`ly loaded, one that has none may stand before the first of them. Only those after the
+ * event `newest` are told of: what came back for the others is not read.
  */
 export function callStates(
   calls: readonly JudgedCall[],
   provider: string | null,
   partial = false,
+  newest = -1,
 ): CallState[] {
   let first = !partial;
   let onlyReads = !partial;
-  return calls.map((known) => {
+  const stateOf = (known: JudgedCall): CallState => {
     const { call, asked } = known;
     if (call.end !== null) return resulted(known, calls);
     onlyReads &&= ONLY_READS.has(call.name) && (asked === null || asked === "allowed");
@@ -253,6 +255,13 @@ export function callStates(
     if (asked === "denied") return "notRun";
     if (asked === "begun") return "began";
     return begun && asked !== "untold" && asked !== "maybeAsked" ? "began" : "requested";
+  };
+  return calls.flatMap((known) => {
+    const isOld = known.call.seq <= newest;
+    // One without a result still says of those after it whether they began.
+    if (isOld && known.call.end !== null) return [];
+    const state = stateOf(known);
+    return isOld ? [] : [state];
   });
 }
 

@@ -48,6 +48,26 @@ describe("opening", () => {
     expect(scale.at(offset)).toBeGreaterThan(nightTime("06:00:00"));
     expect(scale.at(offset)).toBeLessThan(nightTime("06:20:00"));
   });
+
+  it("opens anew at every width until the reader moves the strip", () => {
+    const from = nightTime("06:20:00");
+    const opened = (...widths: readonly number[]) => {
+      deck = new Deck(input, { from });
+      for (const width of widths) {
+        deck.load(input);
+        deck.resize(width);
+      }
+      return { ppm: state().scale.ppm, offset: state().offset };
+    };
+    // The first width is of a page that has its gutter still.
+    expect(opened(173, 390)).toEqual(opened(390));
+    const reach = xOf(recording.to);
+    expect(reach).toBeCloseTo(390 - 40, 0);
+    deck.stretch(2, 100);
+    const { ppm } = state().scale;
+    deck.resize(500);
+    expect(state().scale.ppm).toBe(ppm);
+  });
 });
 
 describe("who asks in a chat", () => {
@@ -273,7 +293,7 @@ describe("stepping", () => {
     deck.clear();
     expect(state()).toMatchObject({ picked: null, lane: night.workers["Night Desk"] });
     deck.clear();
-    expect(state()).toMatchObject({ lane: null, said: "All Workers" });
+    expect(state()).toMatchObject({ lane: null, said: "All Threads" });
   });
 
   it("walks a count around and says its place in it", () => {
@@ -295,15 +315,15 @@ describe("stepping", () => {
 });
 
 describe("selecting", () => {
-  it("puts the playhead on the mark and lights its thread", () => {
+  it("puts the playhead on the mark and lights its chain", () => {
     deck.pick(momentOf("pushRejected"));
     expect(state().head).toEqual({
       at: momentOf("pushRejected").at,
       seq: night.seqOf("pushRejected"),
     });
     expect(state().lit?.moments.size).toBeGreaterThan(1);
-    deck.zoomToThread();
-    expect(state().said).toMatch(/ In View, The Whole Thread$/);
+    deck.zoomToChain();
+    expect(state().said).toMatch(/ In View, The Whole Chain$/);
     deck.drag(100);
     expect(state()).toMatchObject({ picked: null, lit: null, atNow: false });
   });
@@ -406,7 +426,7 @@ describe("the window by keys and wheel", () => {
     expect(state().said).toMatch(/ In View, Squeezed$/);
     deck.stretchStep(-1);
     expect(state().said).toBe("All Of The Recording Is In View");
-    deck.zoomToThread();
+    deck.zoomToChain();
     expect(state().said).toBe("Select A Mark First");
   });
 
@@ -459,7 +479,7 @@ describe("all folds at once", () => {
 });
 
 describe("a log that grows under a selection", () => {
-  it("keeps the mark, and lights the thread of the newer recording", () => {
+  it("keeps the mark, and lights the chain of the newer recording", () => {
     const upTo = night.events.filter(({ seq }) => seq <= night.seqOf("pushRejected"));
     const early = foldLog(upTo);
     deck = new Deck({ ...input, recording: early, now: early.to }, { from: null });
@@ -470,7 +490,7 @@ describe("a log that grows under a selection", () => {
     deck.load(input);
     expect(state().picked).toMatchObject({ kind: "commit", seq: picked.seq });
     expect(state().picked).not.toBe(picked);
-    expect(state().thread?.moment).toBe(state().picked);
+    expect(state().chain?.moment).toBe(state().picked);
   });
 
   it("steps within a count, and keeps counting", () => {

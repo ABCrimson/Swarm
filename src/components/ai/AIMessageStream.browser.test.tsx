@@ -66,8 +66,8 @@ function monoFamily(): string {
 
 /** Loads the prose and mono faces, so a line is measured in them and not in a fallback. */
 async function loadFaces(): Promise<void> {
-  await document.fonts.load('13px "DM Sans Variable"', "Prose");
-  await document.fonts.load('13px "JetBrains Mono Variable"', "u202E");
+  await document.fonts.load('13px "Hanken Grotesk Variable"', "Prose");
+  await document.fonts.load('13px "IBM Plex Mono"', "u202E");
 }
 
 describe("AIMessageStream code in a real engine", () => {
@@ -95,7 +95,7 @@ describe("AIMessageStream code in a real engine", () => {
     expect(getComputedStyle(numberRun).textDecorationStyle).toBe("dotted");
     expect([stringBefore.textContent, getComputedStyle(stringBefore).color]).toEqual(['"x', lime]);
     expect([stringAfter.textContent, getComputedStyle(stringAfter).color]).toEqual(['y"', lime]);
-    expect(getComputedStyle(stringRun).color).toBe(amber);
+    expect(getComputedStyle(stringRun).color).toBe(getComputedStyle(code).color);
 
     const range = document.createRange();
     range.selectNodeContents(code);

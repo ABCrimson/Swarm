@@ -41,6 +41,42 @@
 
 The drag of the Recorder's playhead over a 50,000-event log, by engine, and what its long frames in WebKit are: [Measuring It](recorder.md#measuring-it).
 
+### The Record Of A Thread
+
+The slider beside a thread, pulled from its foot to its head over 100 turns with 4,201 events, in the built desktop bundle: a median of 16.7 ms and a p99 of 16.8 ms a frame in Chromium, the same in three runs (2026-12-27, Intel Core Ultra 9 290HX Plus, 1280 x 720). WebKit was not measured. `SWARM_MEASURE=1 pnpm test:e2e --project=chromium e2e/panel.spec.ts -g "Two thousand events"` measures it again, on the dev server; with `CI=1` on the built bundle.
+
+A thread whose open turn holds 2,000 steps and gets 45 to 50 more a second, each a call and its result, at 1440 x 900 in Chromium. The built browser bundle is served by a real `swarmd`, with a stand-in for the provider's CLI; the reader presses a step or scrolls once a second (2026-12-27, Intel Core Ultra 9 290HX Plus, while other work took 80 % of the processor):
+
+| Processor | What is open | Worst task | Frame, median / p99 | Slowest press |
+|-----------|--------------|------------|---------------------|---------------|
+| As it is | Why and the fold, 30 s | none over 50 ms | 16.7 / 33.4 ms | 64 ms |
+| As it is | The same with ten other threads working | none over 50 ms | 16.7 / 33.3 ms | 64 ms |
+| As it is | Why and the fold, scrolled up | none over 50 ms | 16.7 / 16.8 ms | 56 ms |
+| As it is | No panel, or Family, with the fold closed | none over 50 ms | 16.7 / 16.8 ms | not pressed |
+| Slowed 4 times | Why and the fold, 30 s | 161 ms | 83 / 183 ms | 184 ms |
+| Slowed 4 times | The same with ten other threads working | 242 ms | 83 / 267 ms | 264 ms |
+| Slowed 4 times | No panel / Family | 115 / 128 ms | 17 / 100 and 50 / 167 ms | not pressed |
+
+Claude Code measures as Codex does (190 ms slowed). How long after its event a step stands in the page, at worst in 20 to 30 s of that stream with Why and the fold open (2026-12-28, same machine):
+
+| Processor | Codex | Claude Code |
+|-----------|-------|-------------|
+| As it is | 20 ms | 27 ms |
+| Slowed 4 times | 0.3 s | 0.2 to 0.8 s |
+| Slowed 4 times, ten other threads working | 0.3 s | 0.7 s |
+| Slowed 4 times, all of the processor taken by other work | 1.2 s | 4.6 s, and growing |
+| Slowed 7 times | not measured | 4 to 5.3 s, and growing |
+
+In the last two rows the main thread is full and the page falls behind for as long as the agent goes on that fast; tasks, frames and presses stay as they are, because the events wait. Two things stand in the way. Each render walks over the whole turn (`pairTurns`, `loggedItems`, `receiptOf`, `paged`, `FoldedSteps`), which takes about as long for one new step as for ten. And a frame gives the events a part of its time only: a quarter and 50 ms at most, or half and 100 ms at most while the oldest of them has waited for more than 250 ms (`frame-queue.ts`). With a quarter alone the page was 5.9 to 9.1 s behind on the processor slowed 7 times.
+
+The slowed rows move with what else the machine does: with all of it taken the worst task was 327 ms. One press costs 72 to 192 ms on the slowed processor also where nothing streams and 40 steps are loaded, for the render of the row and of Why, one layout and one paint, so 100 ms is not reached there.
+
+What keeps it so, and what tests hold by counting: events reach the page once a frame (`frame-queue.test.ts`), an event is a new row and no other (`turns.test.ts`, `agent-sessions.test.ts`), only the pages of steps near the window are laid out, and only rows in sight are measured, once a frame (`Spine.browser.test.tsx`, `places.test.ts`), and no style rule looks through a whole tile ([What Was Recorded](threads.md#what-was-recorded)).
+
+The command above measures this again too, without a daemon: events come through the stand-in for Tauri's IPC, and `SWARM_MEASURE=4` in place of `1` slows the processor four times.
+
+The panel beside a thread is a chunk of its own. `ThreadShell` reads it with `onIdle`, after its first paint, so that neither the first screen nor a press waits for it. What the first screen may weigh is a gate, `pnpm check:first-screen`.
+
 ### Boot
 
 `index.html` loads `src/boot.ts`, which awaits `ensureTemporal()` and only then imports `main.tsx`. WebView2 144, WKWebView with Safari 27.3 and WebKitGTK 2.54, or newer, have `Temporal` and never fetch the polyfill chunk; older ones (the floors are Chromium 136 and WebKit 18.4) load `temporal-polyfill` before the first app module evaluates.
@@ -223,13 +259,11 @@ Vendor code is split into dedicated chunks by `rolldownOptions.output.codeSplitt
 |-------|----------|
 | `react-vendor` | `react`, `react-dom`, `scheduler` |
 | `state` | `zustand`, `immer`, `jotai` |
-| `d3-shared` | `d3-color`, `d3-interpolate` (used by both `graph` and `charts`) |
-| `graph` | `@xyflow/react` with its other d3 modules (`d3-zoom`, `d3-selection`, `d3-drag`, `d3-transition`, `d3-dispatch`, `d3-ease`, `d3-timer`), `elkjs` |
+| `graph` | `@xyflow/react` with its d3 modules (`d3-zoom`, `d3-selection`, `d3-drag`, `d3-transition`, `d3-dispatch`, `d3-ease`, `d3-timer`, `d3-interpolate`, `d3-color`), `elkjs` |
 | `terminal` | `@xterm/xterm`, `@xterm/addon-fit`, `@xterm/addon-webgl` |
-| `charts` | `recharts` and its other `d3-*` |
 | `live` | From `src/store/`: `agent-sessions.ts`, `ai.ts`, `logs.ts`, `message-history.ts`, `system.ts`, `worker-agents.ts`, `workers.ts`. From `src/lib/`: `ansi.ts`, `format.ts`, `memory.ts`, `metrics-aggregation.ts`, `project-root.ts`, `tool-approvals.ts`. From `src/hooks/`: `useNavigate.ts`, `useRequestKill.ts`, `useWaitingWorkers.ts`. The first screen loads them all and the threads and the pages some of them, and each of those would be a file of its own |
 
-The order matters: a vendor group also takes its modules' dependencies and the first match wins, so `state` and `d3-shared` come before `graph`, and only the lazy Workers page loads `graph`.
+The order matters: a vendor group also takes its modules' dependencies and the first match wins, so `state` comes before `graph`, which would else take zustand's core with it. Only the pages that draw the graph load `graph`, and both are lazy: Swarm and Workers.
 
 `@anthropic-ai/sdk` has no vendor group. Only `src/lib/anthropic.ts` imports it at runtime, with an `import()` that runs on the first webview request that has an API key, so Rolldown gives the SDK its own chunk and no page loads it: the swarmd web build, which has no webview chat, never downloads it. A static import of the SDK, there or in a module a page imports, would put it back in that page's chunks. `zodToTool` lives in `src/lib/tool-schema.ts` so that the Tools page needs neither the SDK nor the API client.
 

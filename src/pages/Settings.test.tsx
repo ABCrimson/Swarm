@@ -5,7 +5,8 @@ import { Activity, StrictMode } from "react";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useSettingsBridge } from "#hooks/useSettingsBridge";
-import { alertThresholdsAtom } from "#lib/alerts";
+import { alertThresholdsAtom, DEFAULT_THRESHOLDS } from "#lib/alerts";
+import { DEFAULT_KEYBINDINGS } from "#lib/keybindings";
 import { CLAUDE_MODELS } from "#lib/models";
 import {
   checkForUpdates,
@@ -19,14 +20,18 @@ import {
   writeConfig,
 } from "#lib/tauri";
 import { Settings } from "#pages/Settings";
+import { colorThemeAtom } from "#store/color-theme";
 import {
   agentConcurrencySyncAtom,
   appSettingsAtom,
   DEFAULT_APP_SETTINGS,
   DEFAULT_MAX_WORKERS,
+  DEFAULT_THEME_PREFS,
+  keybindingsAtom,
   maxWorkersAtom,
   maxWorkersSyncAtom,
   selectedModelAtom,
+  themeAtom,
 } from "#store/ui";
 
 vi.mock(import("#lib/tauri"), async (importOriginal) => ({
@@ -60,7 +65,6 @@ async function renderPage(ui: React.ReactElement) {
 }
 
 const store = getDefaultStore();
-const DEFAULT_THRESHOLDS = store.get(alertThresholdsAtom);
 
 beforeEach(() => {
   vi.mocked(readConfig).mockResolvedValue(null);
@@ -77,6 +81,9 @@ beforeEach(() => {
   store.set(alertThresholdsAtom, DEFAULT_THRESHOLDS);
   store.set(appSettingsAtom, DEFAULT_APP_SETTINGS);
   store.set(selectedModelAtom, "sonnet");
+  store.set(colorThemeAtom, "system");
+  store.set(keybindingsAtom, DEFAULT_KEYBINDINGS);
+  store.set(themeAtom, DEFAULT_THEME_PREFS);
 });
 
 describe("Settings — header subtitle", () => {
@@ -92,7 +99,7 @@ describe("Settings — header subtitle", () => {
     await renderPage(<Settings />);
     expect(
       screen.getByText(
-        "Saved In This Browser. The Stream Limit And Registry Cap Are Saved On The Server",
+        "Saved In This Browser. Streams At Once And Threads At Most Are Saved On The Server",
       ),
     ).toBeInTheDocument();
   });
@@ -103,14 +110,154 @@ describe("Settings — header subtitle", () => {
   });
 });
 
+describe("Settings — the theme", () => {
+  it("is a choice of three that holds at once", async () => {
+    const user = userEvent.setup();
+    store.set(colorThemeAtom, "system");
+    await renderPage(<Settings />);
+    const themes = within(screen.getByRole("radiogroup", { name: "Theme" }));
+    expect(themes.getAllByRole("radio").map((one) => one.getAttribute("value"))).toEqual([
+      "system",
+      "dark",
+      "light",
+    ]);
+    expect(themes.getByRole("radio", { name: "System" })).toBeChecked();
+    await user.click(themes.getByRole("radio", { name: "Light" }));
+    expect(store.get(colorThemeAtom)).toBe("light");
+  });
+});
+
+describe("Settings — what was changed", () => {
+  it("marks it, says the default, and puts it back without losing the focus", async () => {
+    const user = userEvent.setup();
+    store.set(appSettingsAtom, { ...DEFAULT_APP_SETTINGS, logMaxEntries: 1234 });
+    await renderPage(<Settings />);
+    const field = screen.getByRole("spinbutton", { name: "Log Retention" });
+    expect(field.closest("[data-changed]")).toHaveTextContent("Default 10,000");
+    await user.click(screen.getByRole("button", { name: "Put Back Log Retention" }));
+    expect(store.get(appSettingsAtom).logMaxEntries).toBe(DEFAULT_APP_SETTINGS.logMaxEntries);
+    expect(field).toHaveFocus();
+    expect(field.closest("[data-changed]")).toBeNull();
+  });
+
+  it("marks nothing that is as it came", async () => {
+    await renderPage(<Settings />);
+    expect(document.querySelector("[data-changed]")).toBeNull();
+  });
+
+  it("puts back a choice, a switch and a key, and leaves the focus on each", async () => {
+    const user = userEvent.setup();
+    store.set(colorThemeAtom, "light");
+    store.set(selectedModelAtom, "haiku");
+    store.set(themeAtom, { ...DEFAULT_THEME_PREFS, particlesEnabled: false });
+    store.set(keybindingsAtom, { ...DEFAULT_KEYBINDINGS, graphToggle: "alt+g" });
+    await renderPage(<Settings />);
+    const changed = [...document.querySelectorAll("[data-changed]")];
+    expect(changed.map((row) => /Default .*(?=Put Back)/.exec(row.textContent)?.[0])).toEqual([
+      "Default System",
+      "Default On",
+      "Default Claude Sonnet 5.6",
+      "Default Ctrl+Shift+G",
+    ]);
+
+    await user.click(screen.getByRole("button", { name: "Put Back Theme" }));
+    expect(screen.getByRole("radio", { name: "System" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Put Back Particle Background" }));
+    expect(screen.getByRole("switch", { name: "Particle Background" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Put Back Model" }));
+    expect(screen.getByRole("radio", { name: "Claude Sonnet 5.6" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Put Back Graph / List Toggle" }));
+    expect(
+      screen.getByRole("button", { name: /Change Shortcut For Graph \/ List Toggle$/ }),
+    ).toHaveFocus();
+
+    expect(document.querySelector("[data-changed]")).toBeNull();
+    expect(store.get(colorThemeAtom)).toBe("system");
+    expect(store.get(selectedModelAtom)).toBe("sonnet");
+    expect(store.get(themeAtom)).toEqual(DEFAULT_THEME_PREFS);
+    expect(store.get(keybindingsAtom)).toEqual(DEFAULT_KEYBINDINGS);
+  });
+
+  it("asks the server when Threads At Most is put back, and shows what it answers", async () => {
+    const user = userEvent.setup();
+    vi.mocked(hasTransport).mockReturnValue(true);
+    vi.mocked(readConfig).mockImplementation(async (key) => (key === "max_workers" ? 8 : null));
+    vi.mocked(setMaxWorkers).mockResolvedValue(40);
+    await renderPage(<SettingsWithBridge />);
+    await user.click(await screen.findByRole("button", { name: "Put Back Threads At Most" }));
+    expect(setMaxWorkers).toHaveBeenCalledExactlyOnceWith(DEFAULT_MAX_WORKERS);
+    await waitFor(() => expect(screen.getByLabelText("Threads At Most")).toHaveValue(40));
+    expect(screen.getByRole("button", { name: "Put Back Threads At Most" })).toBeInTheDocument();
+  });
+
+  it("puts one threshold back, but not over the level it has to stay under", async () => {
+    const user = userEvent.setup();
+    const low = { ...DEFAULT_THRESHOLDS, cpuWarning: 20, cpuCritical: 30 };
+    store.set(alertThresholdsAtom, low);
+    await renderPage(<Settings />);
+    await user.click(screen.getByRole("button", { name: "Put Back CPU Warning" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("CPU Warning Must Be Below CPU Critical");
+    expect(store.get(alertThresholdsAtom)).toEqual(low);
+
+    await user.click(screen.getByRole("button", { name: "Put Back CPU Critical" }));
+    await user.click(screen.getByRole("button", { name: "Put Back CPU Warning" }));
+    expect(store.get(alertThresholdsAtom)).toEqual(DEFAULT_THRESHOLDS);
+    expect(screen.queryByRole("alert")).toBeNull();
+    // Its own field is at rest until it is edited.
+    expect(screen.getByRole("button", { name: "Edit Thresholds" })).toHaveFocus();
+  });
+
+  it("offers nothing to put back where this build cannot change it", async () => {
+    vi.mocked(hasCapability).mockReturnValue(false);
+    store.set(appSettingsAtom, { ...DEFAULT_APP_SETTINGS, snapshotIntervalMin: 9 });
+    await renderPage(<Settings />);
+    expect(screen.queryByRole("button", { name: "Put Back Auto-Snapshot Interval" })).toBeNull();
+  });
+});
+
+it("can stand twice in one document, once for each frame", async () => {
+  await renderPage(
+    <>
+      <Settings />
+      <Settings />
+    </>,
+  );
+  const ids = [...document.querySelectorAll("[id]")].map(({ id }) => id);
+  expect(ids).toHaveLength(new Set(ids).size);
+});
+
+it("gives the heading of a section the focus when its name is pressed", async () => {
+  const user = userEvent.setup();
+  await renderPage(<Settings />);
+  const names = within(screen.getByRole("navigation", { name: "Sections Of Settings" }));
+  const buttons = names.getAllByRole("button", { hidden: true });
+  const headings = screen.getAllByRole("heading", { level: 2 });
+  expect(buttons.map((one) => one.textContent)).toEqual(headings.map((one) => one.textContent));
+  expect(headings.map((one) => one.textContent)).toEqual([
+    "Look",
+    "Claude API Key",
+    "Model Of The Built-In Chat",
+    "Limits",
+    "Sessions And Logs",
+    "Alerts",
+    "Keys",
+    "Reading Aloud",
+    "About",
+  ]);
+  const alerts = names.getByRole("button", { name: "Alerts" });
+  await user.click(alerts);
+  expect(screen.getByRole("heading", { level: 2, name: "Alerts" })).toHaveFocus();
+  expect(alerts).toHaveAttribute("aria-current", "true");
+});
+
 describe("Settings — what the log keeps", () => {
   it.each([
     [true, "On This Computer"],
     [false, "On The Computer That Runs The Daemon"],
-  ])("says so, and where, first under Sessions & Logs: desktop %s", async (desktop, where) => {
+  ])("says so, and where, first under Sessions And Logs: desktop %s", async (desktop, where) => {
     vi.mocked(isTauri).mockReturnValue(desktop);
     await renderPage(<Settings />);
-    const section = screen.getByRole("region", { name: "Sessions & Logs" });
+    const section = screen.getByRole("region", { name: "Sessions And Logs" });
     const label = within(section).getByText("What The Log Keeps");
     expect(
       within(section).getByText(
@@ -277,7 +424,7 @@ describe("Settings — AI model", () => {
     const user = userEvent.setup();
     await renderPage(<Settings />);
 
-    const group = screen.getByRole("radiogroup", { name: "AI Model" });
+    const group = screen.getByRole("radiogroup", { name: "Model Of The Built-In Chat" });
     const sonnet = within(group).getByRole("radio", { name: "Claude Sonnet 5.6" });
     const haiku = within(group).getByRole("radio", { name: "Claude Haiku 5.5" });
     expect(sonnet).toBeChecked();
@@ -364,19 +511,17 @@ describe("Settings — switches and number fields", () => {
   });
 });
 
-describe("Settings — worker registry cap", () => {
+describe("Settings — threads at most", () => {
   it("applies a new cap through set_max_workers", async () => {
     const user = userEvent.setup();
     await renderPage(<SettingsWithBridge />);
 
-    const cap = screen.getByLabelText("Worker Registry Cap");
+    const cap = screen.getByLabelText("Threads At Most");
     await user.clear(cap);
     await user.type(cap, "12{Enter}");
 
     await waitFor(() => expect(setMaxWorkers).toHaveBeenCalledWith(12));
-    await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith("Worker Registry Cap Set To 12"),
-    );
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Threads At Most Set To 12"));
     expect(cap).toHaveValue(12);
   });
 
@@ -384,7 +529,7 @@ describe("Settings — worker registry cap", () => {
     const user = userEvent.setup();
     await renderPage(<SettingsWithBridge />);
 
-    const cap = screen.getByLabelText("Worker Registry Cap");
+    const cap = screen.getByLabelText("Threads At Most");
     await user.clear(cap);
     await user.type(cap, "2.6{Enter}");
 
@@ -398,13 +543,11 @@ describe("Settings — worker registry cap", () => {
     const user = userEvent.setup();
     await renderPage(<SettingsWithBridge />);
 
-    const cap = screen.getByLabelText("Worker Registry Cap");
+    const cap = screen.getByLabelText("Threads At Most");
     await user.clear(cap);
     await user.type(cap, "12{Enter}");
 
-    await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith("Worker Registry Cap Set To 10"),
-    );
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Threads At Most Set To 10"));
     expect(cap).toHaveValue(10);
   });
 
@@ -413,13 +556,13 @@ describe("Settings — worker registry cap", () => {
     vi.mocked(setMaxWorkers).mockRejectedValue(new Error("refused"));
     await renderPage(<SettingsWithBridge />);
 
-    const cap = screen.getByLabelText("Worker Registry Cap");
+    const cap = screen.getByLabelText("Threads At Most");
     await user.clear(cap);
     await user.type(cap, "12{Enter}");
 
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(
-        "Failed To Update Worker Registry Cap",
+        "Failed To Change Threads At Most",
         expect.objectContaining({ description: "refused" }),
       ),
     );
@@ -437,7 +580,7 @@ function Host({ mode }: { readonly mode: "visible" | "hidden" }): React.ReactEle
   );
 }
 
-describe("Settings — worker registry cap, one call in flight", () => {
+describe("Settings — threads at most, one call in flight", () => {
   /** Matches the sync's acknowledgement deadline. */
   const ACK_TIMEOUT_MS = 10_000;
 
@@ -447,7 +590,7 @@ describe("Settings — worker registry cap, one call in flight", () => {
 
   /** Commits `value` the way a keyboard user does: type, then Enter. */
   function commitCap(value: number): HTMLElement {
-    const cap = screen.getByLabelText("Worker Registry Cap");
+    const cap = screen.getByLabelText("Threads At Most");
     fireEvent.change(cap, { target: { value: String(value) } });
     fireEvent.keyDown(cap, { key: "Enter" });
     return cap;
@@ -457,7 +600,7 @@ describe("Settings — worker registry cap, one call in flight", () => {
     vi.mocked(hasTransport).mockReturnValue(true);
     vi.mocked(readConfig).mockImplementation(async (key) => (key === "max_workers" ? 8 : null));
     await renderPage(<SettingsWithBridge />);
-    await waitFor(() => expect(screen.getByLabelText("Worker Registry Cap")).toHaveValue(8));
+    await waitFor(() => expect(screen.getByLabelText("Threads At Most")).toHaveValue(8));
     expect(setMaxWorkers).not.toHaveBeenCalled();
   });
 
@@ -498,7 +641,7 @@ describe("Settings — worker registry cap, one call in flight", () => {
     const cap = commitCap(12);
 
     await waitFor(() => expect(cap).toHaveValue(9));
-    expect(toast.success).toHaveBeenCalledWith("Worker Registry Cap Set To 9");
+    expect(toast.success).toHaveBeenCalledWith("Threads At Most Set To 9");
   });
 
   it("rolls back with a visible error after the acknowledgement timeout and Retry sends again", async () => {
@@ -514,7 +657,7 @@ describe("Settings — worker registry cap, one call in flight", () => {
 
     expect(cap).toHaveValue(64);
     const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent("Could Not Apply 12 Workers");
+    expect(alert).toHaveTextContent("Could Not Apply 12 Threads");
 
     fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
     await act(async () => {});
@@ -657,12 +800,15 @@ describe("Settings — keybindings", () => {
     const user = userEvent.setup();
     await renderPage(<Settings />);
 
-    const chip = screen.getByRole("button", { name: "Change Shortcut For Performance Overlay" });
+    const chip = screen.getByRole("button", { name: /Change Shortcut For Performance Overlay$/ });
     await user.click(chip);
     expect(chip).toHaveTextContent("Press Keys…");
+    expect(chip).toHaveAccessibleName("Press Keys…, Change Shortcut For Performance Overlay");
     await user.keyboard("{Alt>}j{/Alt}");
 
     expect(chip).toHaveTextContent("Alt+J");
+    // Who speaks to the screen says the words that stand there.
+    expect(chip).toHaveAccessibleName("Alt+J, Change Shortcut For Performance Overlay");
     expect(toast.success).toHaveBeenCalledTimes(1);
     expect(toast.success).toHaveBeenCalledWith("Performance Overlay Bound To Alt+J");
   });
@@ -670,8 +816,12 @@ describe("Settings — keybindings", () => {
   // fireEvent.click moves no focus, like a mouse click on a button in WebKit on macOS.
   it("focuses the clicked chip, so clicking another one ends its capture", async () => {
     await renderPage(<Settings />);
-    const overlay = screen.getByRole("button", { name: "Change Shortcut For Performance Overlay" });
-    const toggle = screen.getByRole("button", { name: "Change Shortcut For Graph / List Toggle" });
+    const overlay = screen.getByRole("button", {
+      name: /Change Shortcut For Performance Overlay$/,
+    });
+    const toggle = screen.getByRole("button", {
+      name: /Change Shortcut For Graph \/ List Toggle$/,
+    });
     const binding = overlay.textContent;
 
     fireEvent.click(overlay);
@@ -687,7 +837,7 @@ describe("Settings — keybindings", () => {
     const user = userEvent.setup();
     await renderPage(<Settings />);
 
-    const chip = screen.getByRole("button", { name: "Change Shortcut For Graph / List Toggle" });
+    const chip = screen.getByRole("button", { name: /Change Shortcut For Graph \/ List Toggle$/ });
     await user.click(chip);
     await user.keyboard("{Control>}k{/Control}");
 
@@ -739,14 +889,14 @@ function SettingsWithBridge(): React.ReactElement {
   return <Settings />;
 }
 
-describe("Settings — AI concurrent stream limit acknowledgement", () => {
+describe("Settings — streams at once, acknowledged", () => {
   it("rolls the field back to the last acknowledged value and offers Retry when the push is rejected", async () => {
     const user = userEvent.setup();
     using _consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     vi.mocked(setAgentConcurrency).mockRejectedValueOnce(new Error("limit out of range"));
     await renderPage(<SettingsWithBridge />);
 
-    const field = screen.getByLabelText("AI Concurrent Stream Limit");
+    const field = screen.getByLabelText("Streams At Once");
     await user.clear(field);
     await user.type(field, "8{Enter}");
 
@@ -769,7 +919,7 @@ describe("Settings — AI concurrent stream limit acknowledgement", () => {
     vi.mocked(setAgentConcurrency).mockReturnValueOnce(ack.promise);
     await renderPage(<SettingsWithBridge />);
 
-    const field = screen.getByLabelText("AI Concurrent Stream Limit");
+    const field = screen.getByLabelText("Streams At Once");
     await user.clear(field);
     await user.type(field, "6{Enter}");
 

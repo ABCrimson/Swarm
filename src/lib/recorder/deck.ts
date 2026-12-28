@@ -7,6 +7,7 @@
 
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { asOf, type LiveWorkers, type SwarmAt } from "#lib/recorder/as-of";
+import { type Chain, chain } from "#lib/recorder/chain";
 import { DAY_MS, day, elapsed } from "#lib/recorder/clock";
 import { type Needs, needs } from "#lib/recorder/digest";
 import {
@@ -21,7 +22,6 @@ import { keyOf } from "#lib/recorder/marks";
 import type { Lit } from "#lib/recorder/paint";
 import { type Moment, type Recording, search, tornAfter } from "#lib/recorder/recording";
 import { fitScale, foldsOf, Scale, type Tape } from "#lib/recorder/scale";
-import { type Thread, thread } from "#lib/recorder/thread";
 import { spoken, stamp, stateLine, tell, workerName } from "#lib/recorder/words";
 
 /** Playing covers this much recorded time a second, and a fold in this long. */
@@ -70,7 +70,7 @@ export interface DeckState {
   readonly desk: Head;
   readonly playing: boolean;
   readonly picked: Moment | null;
-  readonly thread: Thread | null;
+  readonly chain: Chain | null;
   /** The time the playhead had when an unfinished turn was selected: it says "still running" as of then. */
   readonly pickedFrom: number | null;
   readonly walk: Walk | null;
@@ -135,8 +135,8 @@ function tapeOf(recording: Recording, now: number, open: Tape["open"]): Tape {
   return { from: recording.from, to: now, folds: foldsOf(recording, now), open };
 }
 
-/** What a selected moment lights besides its thread: the turn it happened in. */
-function litBy(recording: Recording, found: Thread): Lit {
+/** What a selected moment lights besides its chain: the turn it happened in. */
+function litBy(recording: Recording, found: Chain): Lit {
   const moments = [
     ...found.before.map(({ moment }) => moment),
     found.moment,
@@ -157,7 +157,7 @@ export class Deck {
   readonly store: StoreApi<DeckState>;
   /** The stretch factor at which the whole strip is in view follows the window and the log. */
   #fitted = true;
-  /** What to open on, until the window's true width is known. */
+  /** What to open on at every width that the strip gets before the reader moves it. */
   #opening: Opening | null;
   /** Ends a fold's tween at once. */
   #finish: (() => void) | null = null;
@@ -188,7 +188,7 @@ export class Deck {
       desk: { at: now, seq: null },
       playing: false,
       picked: null,
-      thread: null,
+      chain: null,
       pickedFrom: null,
       walk: null,
       lit: null,
@@ -197,6 +197,7 @@ export class Deck {
       said: "",
     }));
     this.#open(opening);
+    this.#opening = opening;
   }
 
   get #state(): DeckState {
@@ -244,7 +245,7 @@ export class Deck {
         ? (recording.moments.find((moment) => keyOf(moment) === keyOf(before.picked ?? moment)) ??
           before.picked)
         : before.picked;
-    const found = picked === null ? null : changed ? thread(recording, picked) : before.thread;
+    const found = picked === null ? null : changed ? chain(recording, picked) : before.chain;
     this.store.setState({
       recording,
       live,
@@ -253,10 +254,11 @@ export class Deck {
       ...(changed && { marks: marksByLane(recording) }),
       scale: new Scale(tape, scale.ppm),
       picked,
-      thread: found,
+      chain: found,
       ...(changed && before.walk === null && { lit: found && litBy(recording, found) }),
       ...(atNow && { head: { at: now, seq: null }, desk: { at: now, seq: null } }),
     });
+    const opening = this.#opening;
     const grewInFront = recording.from < before.recording.from;
     if (grewInFront) this.show(window[0], window[1]);
     else if (this.#fitted) this.showAll(false);
@@ -267,18 +269,20 @@ export class Deck {
       this.#place(next, following ? next.width : next.x(window[0]) + Math.min(0, offset));
       this.#chooseRows();
     }
+    this.#opening = opening;
   }
 
   resize(width: number): void {
     const { scale, offset, width: before } = this.#state;
     // A page that is hidden has no width.
-    if (width <= 0 || (width === before && this.#opening === null)) return;
+    if (width <= 0 || width === before) return;
     const middle = scale.at(offset + before / 2);
     this.store.setState({ width });
     const opening = this.#opening;
-    this.#opening = null;
-    if (opening !== null) this.#open(opening);
-    else if (this.#fitted) this.showAll(false);
+    if (opening !== null) {
+      this.#open(opening);
+      this.#opening = opening;
+    } else if (this.#fitted) this.showAll(false);
     else {
       this.#place(scale, scale.x(middle) - width / 2);
       this.#chooseRows();
@@ -294,6 +298,7 @@ export class Deck {
 
   /** Sets scale and offset, never past the strip's ends. */
   #place(scale: Scale, offset: number): void {
+    this.#opening = null;
     const { width } = this.#state;
     const all = scale.width + PAD_LEFT + PAD_RIGHT <= width + 1;
     const held = all
@@ -387,7 +392,8 @@ export class Deck {
     const fitted = fitScale(scale.tape, from, Math.max(to, from + 20_000), room);
     this.#fitted = fitted.ppm <= whole.ppm;
     const next = this.#fitted ? whole : fitted;
-    this.#place(next, (next.x(from) + next.x(to) - width) / 2);
+    // In the middle of the room between the strip's ends: the grip hangs over the right one.
+    this.#place(next, (next.x(from) + next.x(to) - width - PAD_LEFT + PAD_RIGHT) / 2);
     this.#chooseRows();
   }
 
@@ -397,15 +403,15 @@ export class Deck {
     this.#say(`${day(from)}, ${elapsed(to - from)} In View`);
   }
 
-  zoomToThread(): void {
-    const { thread: found } = this.#state;
+  zoomToChain(): void {
+    const { chain: found } = this.#state;
     if (found === null) {
       this.#say("Select A Mark First");
       return;
     }
     const times = [...found.before, found, ...found.after].map(({ moment }) => moment.at);
     this.show(Math.min(...times), Math.max(...times), 0.14);
-    this.#say(`${elapsed(Math.max(...times) - Math.min(...times))} In View, The Whole Thread`);
+    this.#say(`${elapsed(Math.max(...times) - Math.min(...times))} In View, The Whole Chain`);
   }
 
   // ── Folds ──
@@ -560,12 +566,12 @@ export class Deck {
   #select(moment: Moment, walk: Walk | null): void {
     this.pause();
     const { recording, head, picked, pickedFrom } = this.#state;
-    const found = thread(recording, moment);
+    const found = chain(recording, moment);
     // A turn's inferred start and a silence are not at the time of the event they name.
     const seq = recording.log.timeOf(moment.seq) === moment.at ? moment.seq : null;
     this.store.setState({
       picked: moment,
-      thread: found,
+      chain: found,
       pickedFrom: picked !== null && keyOf(picked) === keyOf(moment) ? pickedFrom : head.at,
       walk,
       lit: walk === null ? litBy(recording, found) : litAll(recording, walk.list),
@@ -580,7 +586,7 @@ export class Deck {
 
   #release(): void {
     if (this.#state.picked === null && this.#state.lit === null) return;
-    this.store.setState({ picked: null, thread: null, pickedFrom: null, walk: null, lit: null });
+    this.store.setState({ picked: null, chain: null, pickedFrom: null, walk: null, lit: null });
   }
 
   /** Escape: the selection goes first, then the kept lane. */
@@ -593,7 +599,7 @@ export class Deck {
     }
     if (lane === null) return;
     this.store.setState({ lane: null });
-    this.#say("All Workers");
+    this.#say("All Threads");
   }
 
   /** The first press on a count selects its first mark, each later one the next. */
@@ -655,7 +661,7 @@ export class Deck {
       ({ lane: { id } }) => id === next,
     );
     if (next === null || state === undefined) {
-      this.#say("All Workers");
+      this.#say("All Threads");
       return;
     }
     const words = spoken(stateLine(recording, state, head.at));

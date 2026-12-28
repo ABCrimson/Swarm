@@ -23,9 +23,10 @@ function renderCard(overrides: Partial<React.ComponentProps<typeof SessionCard>>
   const props: React.ComponentProps<typeof SessionCard> = {
     session: createSession(),
     isActive: false,
-    now: Date.parse("2026-01-15T10:30:00.000Z"),
     onActivate: vi.fn(),
-    onExport: vi.fn(),
+    onSnapshot: vi.fn(),
+    onExportMarkdown: vi.fn(),
+    onExportJson: vi.fn(),
     onCreateTemplate: vi.fn(),
     onDelete: vi.fn(),
     ...overrides,
@@ -54,39 +55,44 @@ describe("SessionCard", () => {
     web.on = false;
   });
 
-  it("marks Save As Template unavailable, with the reason, in the browser build", async () => {
-    web.on = true;
+  it.each([
+    ["Take A Snapshot", "onSnapshot"],
+    ["Export As Markdown", "onExportMarkdown"],
+    ["Export As JSON", "onExportJson"],
+    ["Save As Template", "onCreateTemplate"],
+  ] as const)(
+    "keeps %s in the menu, with the reason, where the build cannot do it",
+    async (name, act) => {
+      web.on = true;
+      const user = userEvent.setup();
+      const props = renderCard();
+
+      await user.click(screen.getByRole("button", { name: 'Actions For Session "Test Session"' }));
+      const item = screen.getByRole("menuitem", { name: new RegExp(`^${name}`) });
+
+      expect(item).toHaveAttribute("aria-disabled", "true");
+      expect(item).toHaveTextContent("Available In The Desktop App Only");
+      await user.click(item);
+      expect(props[act]).not.toHaveBeenCalled();
+    },
+  );
+
+  it("says in the menu of the session in use why it cannot be used again", async () => {
     const user = userEvent.setup();
-    const props = renderCard();
+    const props = renderCard({ isActive: true });
 
-    await user.click(screen.getByRole("button", { name: 'Actions For Session "Test Session"' }));
-    const item = screen.getByRole("menuitem", { name: "Save As Template" });
+    await user.click(screen.getByRole("button", { name: /^Actions For Session/ }));
+    const item = screen.getByRole("menuitem", { name: /^Use This Session/ });
 
-    expect(item).toHaveAttribute("aria-disabled", "true");
-    expect(item).toHaveAccessibleDescription("Available In The Desktop App Only");
+    expect(item).toHaveTextContent("New Threads Join It Already");
     await user.click(item);
-    expect(props.onCreateTemplate).not.toHaveBeenCalled();
+    expect(props.onActivate).not.toHaveBeenCalled();
   });
 
-  it("marks Export As JSON unavailable, with the reason, when the transport cannot browse files", async () => {
-    web.on = true;
-    const user = userEvent.setup();
-    const props = renderCard();
-
-    await user.click(screen.getByRole("button", { name: 'Actions For Session "Test Session"' }));
-    const item = screen.getByRole("menuitem", { name: "Export As JSON" });
-
-    expect(item).toHaveAttribute("aria-disabled", "true");
-    expect(item).toHaveAccessibleDescription("Available In The Desktop App Only");
-    expect(item).toHaveFocus();
-    await user.click(item);
-    expect(props.onExport).not.toHaveBeenCalled();
-  });
-
-  // ── live worker count ──
-  // `session.workerIds` can name workers that are gone: pruning via
-  // `session_remove_worker` is asynchronous and best-effort. The card
-  // counts only workers still in the live worker store.
+  // ── live threads ──
+  // `session.workerIds` can name threads that are gone: pruning via
+  // `session_remove_worker` is asynchronous and best-effort. The line
+  // counts only what is still in the live worker store.
 
   it("counts only the workerIds that still exist in the live worker store", () => {
     const liveId = "11111111-2222-4333-8444-555555555555";
@@ -107,8 +113,8 @@ describe("SessionCard", () => {
       }),
     });
 
-    expect(screen.getByText("1 Worker")).toBeInTheDocument();
-    expect(screen.queryByText("3 Workers")).not.toBeInTheDocument();
+    expect(screen.getByText("1 Thread")).toBeInTheDocument();
+    expect(screen.queryByText("3 Threads")).not.toBeInTheDocument();
   });
 
   it("shows zero when every worker in the session has since been killed", () => {
@@ -118,16 +124,16 @@ describe("SessionCard", () => {
       }),
     });
 
-    expect(screen.getByText("0 Workers")).toBeInTheDocument();
+    expect(screen.getByText("0 Threads")).toBeInTheDocument();
   });
 
   // ── activation ──
 
-  it("activates the session on click and marks the active one with aria-current", async () => {
+  it("uses the session on a press and marks the active one with aria-current", async () => {
     const user = userEvent.setup();
     const props = renderCard({ isActive: true });
 
-    const card = screen.getByRole("button", { name: /^Test Session/ });
+    const card = screen.getByRole("button", { name: /^\d\d:\d\d ?Test Session/ });
     expect(card).toHaveAttribute("aria-current", "true");
     await user.click(card);
     expect(props.onActivate).toHaveBeenCalledExactlyOnceWith(SESSION_ID);
@@ -135,7 +141,8 @@ describe("SessionCard", () => {
 
   it("does not mark an inactive session as current", () => {
     renderCard();
-    expect(screen.getByRole("button", { name: /^Test Session/ })).not.toHaveAttribute(
+    expect(screen.queryByText("In Use")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^\d\d:\d\d ?Test Session/ })).not.toHaveAttribute(
       "aria-current",
     );
   });
@@ -152,7 +159,7 @@ describe("SessionCard", () => {
 
     const menu = screen.getByRole("menu", { name: 'Actions For Session "Test Session"' });
     expect(menu.matches(":popover-open")).toBe(true);
-    expect(within(menu).getByRole("menuitem", { name: "Export As JSON" })).toHaveFocus();
+    expect(within(menu).getByRole("menuitem", { name: "Use This Session" })).toHaveFocus();
   });
 
   it("moves focus with the arrow keys (wrapping), Home and End", async () => {
@@ -161,18 +168,23 @@ describe("SessionCard", () => {
     await user.click(screen.getByRole("button", { name: /^Actions For Session/ }));
     const item = (name: string) => screen.getByRole("menuitem", { name });
 
-    await user.keyboard("{ArrowDown}");
-    expect(item("Save As Template")).toHaveFocus();
-    await user.keyboard("{ArrowDown}");
-    expect(item("Delete Session")).toHaveFocus();
-    await user.keyboard("{ArrowDown}");
-    expect(item("Export As JSON")).toHaveFocus();
+    for (const name of [
+      "Take A Snapshot",
+      "Export As Markdown",
+      "Export As JSON",
+      "Save As Template",
+      "Delete This Session",
+      "Use This Session",
+    ]) {
+      await user.keyboard("{ArrowDown}");
+      expect(item(name)).toHaveFocus();
+    }
     await user.keyboard("{ArrowUp}");
-    expect(item("Delete Session")).toHaveFocus();
+    expect(item("Delete This Session")).toHaveFocus();
     await user.keyboard("{Home}");
-    expect(item("Export As JSON")).toHaveFocus();
+    expect(item("Use This Session")).toHaveFocus();
     await user.keyboard("{End}");
-    expect(item("Delete Session")).toHaveFocus();
+    expect(item("Delete This Session")).toHaveFocus();
   });
 
   it("runs the chosen action for this session and closes the menu", async () => {
@@ -183,8 +195,10 @@ describe("SessionCard", () => {
     await user.keyboard("{End}{Enter}");
 
     expect(props.onDelete).toHaveBeenCalledExactlyOnceWith(SESSION_ID);
-    expect(props.onExport).not.toHaveBeenCalled();
-    expect(screen.getByRole("menu", { hidden: true }).matches(":popover-open")).toBe(false);
+    // The focus was back before the entry ran, so what it opens can hand it back.
+    expect(screen.getByRole("button", { name: /^Actions For Session/ })).toHaveFocus();
+    expect(props.onExportJson).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole("menu", { hidden: true })).toBeNull());
   });
 
   it("closes the menu on Tab", async () => {
@@ -194,18 +208,20 @@ describe("SessionCard", () => {
 
     await user.keyboard("{Tab}");
 
-    expect(screen.getByRole("menu", { hidden: true }).matches(":popover-open")).toBe(false);
+    await waitFor(() => expect(screen.queryByRole("menu", { hidden: true })).toBeNull());
   });
 
   it("opens the same menu at once on a contextmenu with no button held (the menu key, Shift+F10, a release-time right-click)", async () => {
     const user = userEvent.setup();
     const props = renderCard();
 
-    fireEvent.contextMenu(screen.getByRole("button", { name: /^Test Session/ }), { buttons: 0 });
+    fireEvent.contextMenu(screen.getByRole("button", { name: /^\d\d:\d\d ?Test Session/ }), {
+      buttons: 0,
+    });
     const menu = screen.getByRole("menu");
     expect(menu.matches(":popover-open")).toBe(true);
     await waitFor(() =>
-      expect(within(menu).getByRole("menuitem", { name: "Export As JSON" })).toHaveFocus(),
+      expect(within(menu).getByRole("menuitem", { name: "Use This Session" })).toHaveFocus(),
     );
 
     await user.click(within(menu).getByRole("menuitem", { name: "Save As Template" }));
@@ -215,7 +231,9 @@ describe("SessionCard", () => {
   it("opens the menu only after the release on a contextmenu raised by a held right button", async () => {
     renderCard();
 
-    fireEvent.contextMenu(screen.getByRole("button", { name: /^Test Session/ }), { buttons: 2 });
+    fireEvent.contextMenu(screen.getByRole("button", { name: /^\d\d:\d\d ?Test Session/ }), {
+      buttons: 2,
+    });
     const menu = screen.getByRole("menu", { hidden: true });
     expect(menu.matches(":popover-open")).toBe(false);
 
@@ -225,19 +243,21 @@ describe("SessionCard", () => {
 
     expect(menu.matches(":popover-open")).toBe(true);
     await waitFor(() =>
-      expect(within(menu).getByRole("menuitem", { name: "Export As JSON" })).toHaveFocus(),
+      expect(within(menu).getByRole("menuitem", { name: "Use This Session" })).toHaveFocus(),
     );
   });
 
   it("opens nothing on a later release once the held right-click's gesture was cancelled", async () => {
     renderCard();
 
-    fireEvent.contextMenu(screen.getByRole("button", { name: /^Test Session/ }), { buttons: 2 });
+    fireEvent.contextMenu(screen.getByRole("button", { name: /^\d\d:\d\d ?Test Session/ }), {
+      buttons: 2,
+    });
     fireEvent.pointerCancel(window);
     fireEvent.pointerUp(window);
     await act(() => new Promise((resolve) => setTimeout(resolve)));
 
-    expect(screen.getByRole("menu", { hidden: true }).matches(":popover-open")).toBe(false);
+    await waitFor(() => expect(screen.queryByRole("menu", { hidden: true })).toBeNull());
   });
 });
 

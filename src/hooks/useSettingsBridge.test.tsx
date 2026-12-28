@@ -174,7 +174,7 @@ describe("useSettingsBridge — agent concurrency acknowledgement", () => {
     // The rollback is not itself a change to push.
     expect(mockSetAgentConcurrency.mock.calls).toStrictEqual([[9]]);
     expect(toast.error).toHaveBeenCalledWith(
-      "Agent Concurrency Not Applied",
+      "Failed To Change Streams At Once",
       expect.objectContaining({ description: "limit out of range" }),
     );
     expect(lastToastAction().label).toBe("Retry");

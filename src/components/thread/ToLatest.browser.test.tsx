@@ -4,6 +4,7 @@
 
 import "#test/browser-styles";
 import "#styles/shell.css";
+import "#styles/spine.css";
 import { createStore, Provider } from "jotai";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
@@ -67,6 +68,9 @@ async function draw(row: ThreadRow, width: number, height: number): Promise<void
       <Provider store={createStore()}>
         <div data-frame="threads" data-depth="thread" className="shell">
           <ThreadTile
+            panel={{ open: false, tab: "why" }}
+            onPanel={() => {}}
+            onGo={() => {}}
             thread={row}
             rows={new Map()}
             onBack={() => {}}
@@ -93,7 +97,7 @@ const leaveEnd = (by = 400): void => {
 beforeEach(async () => {
   localStorage.clear();
   useCompose.setState({ drafts: new Map(), refusals: new Map(), queues: new Map() });
-  document.documentElement.setAttribute("data-shell", "");
+  document.documentElement.setAttribute("data-theme", "dark");
   vi.mocked(agentSendTurn).mockReset().mockResolvedValue({ requestId: "r", seq: 1 });
   host = document.createElement("div");
   document.body.append(host);
@@ -104,7 +108,7 @@ beforeEach(async () => {
 afterEach(async () => {
   root.unmount();
   host.remove();
-  document.documentElement.removeAttribute("data-shell");
+  document.documentElement.removeAttribute("data-theme");
   await page.viewport(1280, 800);
 });
 

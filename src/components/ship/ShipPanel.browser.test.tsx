@@ -158,9 +158,9 @@ function insidePanel(notice: HTMLElement): boolean {
 }
 
 beforeEach(async () => {
-  // Git Output's geometry is JetBrains Mono's: 2ch is 13.2 px at 11 px, or
+  // Git Output's geometry is IBM Plex Mono's: 2ch is 13.2 px at 11 px, or
   // 14 px in Chromium on Linux, which sets each 6.6 px advance on a whole 7 px.
-  await document.fonts.load('11px "JetBrains Mono Variable"', "Probe");
+  await document.fonts.load('11px "IBM Plex Mono"', "Probe");
   ipc.preflight.mockResolvedValue(PREFLIGHT);
   ipc.context.mockImplementation(async (workerId) => ({
     workerId,
@@ -348,7 +348,7 @@ describe("ShipPanel Git Output (real browser)", () => {
   // scrolls sideways. The step is held to the engine's own 2ch in the
   // output's style, read from a probe box: 13.2 px at 11 px where advances
   // are fractional (Windows, WebKit), 14 px in Chromium on Linux, whose
-  // JetBrains Mono advance there is a whole 7 px, so 2ch is still two
+  // IBM Plex Mono advance there is a whole 7 px, so 2ch is still two
   // columns of the text it indents.
   it("wraps a 226-character line with a 2ch hanging indent and no sideways scroll", async () => {
     const line =

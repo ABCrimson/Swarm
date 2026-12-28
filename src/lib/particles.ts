@@ -276,11 +276,10 @@ const simParamsF32 = new Float32Array(simParamsBytes);
 const simParamsU32 = new Uint32Array(simParamsBytes);
 
 /**
- * sRGB-encoded clear colour of oklch(0.06 0.02 220) (the `--color-void`
- * token), written as-is into the non-sRGB canvas format. Its red channel
- * is just outside sRGB and clips to 0.
+ * sRGB-encoded clear colour of oklch(0.188 0.004 230) (the `--color-void`
+ * token), written as-is into the non-sRGB canvas format.
  */
-const VOID_CLEAR: GPUColor = { r: 0, g: 0.0039, b: 0.0082, a: 1 };
+const VOID_CLEAR: GPUColor = { r: 0.069, g: 0.0772, b: 0.0815, a: 1 };
 
 /** GPU resource handles comprising the full particle simulation + render system. */
 export interface ParticleSystem {

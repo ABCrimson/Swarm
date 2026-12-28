@@ -4,10 +4,10 @@
 import { describe, expect, it } from "vitest";
 import type { DomainEvent } from "#lib/event-bus";
 import { asOf } from "#lib/recorder/as-of";
+import { chain, momentAt } from "#lib/recorder/chain";
 import { answered, digest, needs } from "#lib/recorder/digest";
 import { markOf } from "#lib/recorder/marks";
 import { foldLog, isWaiting, LogFold } from "#lib/recorder/recording";
-import { momentAt, thread } from "#lib/recorder/thread";
 import { answerWords, spoken, stateLine, tell } from "#lib/recorder/words";
 import { recordedNight } from "#test/recorded-night";
 
@@ -451,7 +451,7 @@ describe("a question", () => {
       "denied",
       "You Denied It After 1 s: Not\\u202E Now.\nUse The Copy",
     ],
-    ["timeout", {}, "timedOut", "Nobody Answered, So It Was Denied After 1 s"],
+    ["timeout", {}, "timedOut", "Auto-Denied After 1 s, Nobody Answered"],
     ["turn_cancelled", {}, "abandoned", "The Turn Was Stopped Before Anybody Answered"],
     ["provider", {}, "abandoned", "The Agent Withdrew It After 1 s"],
     ["turn_ended", {}, "abandoned", "The Turn Ended Before Anybody Answered"],
@@ -632,7 +632,7 @@ describe("folding in pieces", () => {
   });
 });
 
-describe("the thread of causes", () => {
+describe("the chain of causes", () => {
   const rows = log(
     sent("a", { prompt: "Fix It\u202E" }),
     began("t", "a", 1),
@@ -642,11 +642,11 @@ describe("the thread of causes", () => {
     result("c", 1),
     settled("t", "a", 1),
   );
-  const chain = (events: readonly DomainEvent[], seq: number) => {
+  const chainAt = (events: readonly DomainEvent[], seq: number) => {
     const recording = foldLog(events);
     const moment = momentAt(recording, seq);
     if (moment === null) throw new Error("not loaded");
-    const { before, after, missing } = thread(recording, moment);
+    const { before, after, missing } = chain(recording, moment);
     return {
       before: before.map((step) => `${step.moment.kind} by ${step.link}`),
       after: after.map((step) => `${step.moment.kind} by ${step.link}`),
@@ -655,13 +655,13 @@ describe("the thread of causes", () => {
   };
 
   it("leads from what a turn did, through its start, to the message", () => {
-    expect(chain(rows, 7).before).toEqual(["sent by recordedCause", "running by sameTurn"]);
-    expect(chain(rows, 4)).toEqual({
+    expect(chainAt(rows, 7).before).toEqual(["sent by recordedCause", "running by sameTurn"]);
+    expect(chainAt(rows, 4)).toEqual({
       before: ["sent by recordedCause", "running by sameTurn", "called by sameCall"],
       after: ["result by sameCall", "finished by sameTurn"],
       missing: null,
     });
-    expect(chain(rows, 1).after).toEqual(["running by recordedCause"]);
+    expect(chainAt(rows, 1).after).toEqual(["running by recordedCause"]);
   });
 
   it("keeps two calls of one id apart: each has its own question, result and words", () => {
@@ -691,7 +691,7 @@ describe("the thread of causes", () => {
       expect(tell(recording, called).quote).toBe(command);
       expect(tell(recording, came).quote).toBe(command);
       const near = (moment: typeof called) => {
-        const { before, after } = thread(recording, moment);
+        const { before, after } = chain(recording, moment);
         return [...before, ...after].flatMap(({ link, moment: { seq } }) =>
           link === "sameCall" ? [seq] : [],
         );
@@ -721,17 +721,20 @@ describe("the thread of causes", () => {
     expect(moments.filter(({ kind }) => kind === "subagents").map(({ seq }) => seq)).toEqual([
       3, 6,
     ]);
-    expect(chain(events, 3).after).toEqual(["result by sameCall"]);
+    expect(chainAt(events, 3).after).toEqual(["result by sameCall"]);
   });
 
   it("leads from a message that was never sent to its end, and back", () => {
     const refused = log(sent("a"), settled("f", "a", 1, { status: "error", error: "No" }));
-    expect(chain(refused, 1).after).toEqual(["unsent by recordedCause"]);
-    expect(chain(refused, 2).before).toEqual(["sent by recordedCause"]);
+    expect(chainAt(refused, 1).after).toEqual(["unsent by recordedCause"]);
+    expect(chainAt(refused, 2).before).toEqual(["sent by recordedCause"]);
   });
 
   it("names the message as missing where it is not loaded", () => {
-    expect(chain(rows.slice(1), 7)).toMatchObject({ before: ["running by sameTurn"], missing: 1 });
+    expect(chainAt(rows.slice(1), 7)).toMatchObject({
+      before: ["running by sameTurn"],
+      missing: 1,
+    });
   });
 
   it("tells the message with its text spelled, and a refused one with its reason", () => {

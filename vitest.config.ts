@@ -30,8 +30,8 @@ export default defineConfig({
   test: {
     // `pnpm test:coverage` (CI runs it on every push and PR) measures the
     // unit project only. The thresholds are a ratchet, not a target: the
-    // measured floor, rounded down (2026-12-25, Vitest 5.2.0-beta.3: 95.52%
-    // statements, 90.15% branches, 93.66% functions, 96.85% lines), so
+    // measured floor, rounded down (2026-12-28, Vitest 5.2.0-beta.3: 95.87%
+    // statements, 92.46% branches, 95.12% functions, 97.07% lines), so
     // coverage can only go up. Raise them whenever a change lifts the numbers.
     coverage: {
       provider: "v8",
@@ -41,9 +41,9 @@ export default defineConfig({
       reporter: ["text", "html"],
       thresholds: {
         statements: 95,
-        branches: 90,
-        functions: 93,
-        lines: 96,
+        branches: 92,
+        functions: 95,
+        lines: 97,
       },
     },
     projects: [

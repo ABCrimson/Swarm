@@ -1,32 +1,30 @@
 /*
- * Workers graph styles: the xyflow dark theme, worker nodes, provenance
- * edges, the floating controls, the node context menu, the causality
- * inspector dialog and the worker detail panel.
+ * The graph of who started whom, beside the threads and on the classic page:
+ * xyflow's theme, the nodes, the lines, the legend, the controls, and the
+ * classic page's node menu, causality inspector and worker detail panel.
  *
- * In `@layer components` like the other component sheets. xyflow's own
- * base stylesheet (panel/handle/minimap positioning, its --xy-* theme) is
- * imported as the nested `components.xyflow` layer (its own `@layer xyflow`
- * nests one level deeper), which ranks below
- * the rules written directly in `components` — so the overrides here win
- * without specificity games. Every infinite or decorative animation is
- * declared only under `prefers-reduced-motion: no-preference`, so a
- * reduced-motion user never gets it (inline animation styles would beat
- * the global override).
+ * xyflow's own stylesheet is imported as the nested `components.xyflow`
+ * layer, which ranks below the rules written directly in `components`, so
+ * these win without specificity games. Every colour is a token, so the graph
+ * follows the theme of the page.
  */
 @import "@xyflow/react/style.css" layer(components.xyflow);
 
 @layer components {
-  /* ── xyflow theme (ReactFlow forceColorMode="dark") ───────────────────── */
+  /* ── xyflow's theme ────────────────────────────── */
   .worker-graph .react-flow {
-    --xy-background-color: var(--color-surface-0);
-    --xy-edge-stroke: oklch(0.72 0.02 220 / 0.8);
-    --xy-edge-stroke-selected: oklch(0.85 0.2 205);
-    --xy-connectionline-stroke: oklch(0.72 0.02 220 / 0.8);
-    --xy-connectionline-stroke-width: 2;
-    --xy-minimap-background-color: oklch(0.1 0.03 220);
-    --xy-minimap-mask-background-color: oklch(from var(--color-void) l c h / 0.8);
-    --xy-selection-background-color: oklch(from var(--color-plasma) l c h / 0.08);
-    --xy-selection-border: 1px dotted oklch(from var(--color-plasma) l c h / 0.8);
+    --xy-background-color: var(--color-void);
+    --xy-background-pattern-color: var(--color-border);
+    --xy-edge-stroke: var(--color-fg);
+    --xy-edge-stroke-selected: var(--color-fg-bright);
+    --xy-connectionline-stroke: var(--color-fg-muted);
+    --xy-connectionline-stroke-width: 1.5;
+    --xy-minimap-background-color: var(--color-surface-0);
+    --xy-minimap-mask-stroke-color: var(--color-border-control);
+    --xy-minimap-mask-background-color: oklch(from var(--color-void) l c h / 0.6);
+    --xy-selection-background-color: oklch(from var(--color-fg-bright) l c h / 0.06);
+    --xy-selection-border: 1px dotted var(--color-border-control);
+    --xy-handle-background-color: var(--color-border-control);
     --xy-handle-border-color: transparent;
   }
 
@@ -38,135 +36,169 @@
 
   /* The node wrapper is the single tab stop per node. */
   .worker-graph .react-flow__node:focus-visible {
-    outline: 2px solid var(--color-plasma);
-    outline-offset: 3px;
+    outline: 2px solid var(--color-fg-bright);
+    outline-offset: 2px;
     border-radius: var(--radius-lg);
   }
 
-  /* The armed annotation-link source: dashed, so it stays distinct from the
-     solid focus ring even while the armed node holds focus. */
+  /* The source of a note that is being drawn: dashed, so it stays apart from the
+     solid focus ring even while the node has the focus. */
   .worker-graph .worker-graph__node--link-source,
   .worker-graph .react-flow__node.worker-graph__node--link-source:focus-visible {
-    outline: 2px dashed var(--color-plasma);
-    outline-offset: 3px;
+    outline: 2px dashed var(--color-fg-bright);
+    outline-offset: 2px;
     border-radius: var(--radius-lg);
   }
 
-  /* Colour, width and dash pattern arrive as custom properties so the focus rule below can override them. */
-  .provenance-edge__path {
-    stroke: var(--edge-stroke);
-    stroke-width: var(--edge-width);
-    stroke-dasharray: var(--edge-dash, none);
-  }
-
-  .worker-graph .react-flow__edge:focus-visible .provenance-edge__path {
-    stroke: oklch(0.95 0.1 205);
-    stroke-width: calc(var(--edge-width) + 2px);
-    filter: drop-shadow(0 0 4px oklch(0.85 0.2 205));
-  }
-
-  /* ── Worker node ───────────────────────────────────────────────── */
-  /* The border and glow say the worker's state, in the colours its pill uses,
-     and amber while it waits for an approval (the minimap fills with the same ones: STATE_COLOR in WorkerGraph.tsx).
-     The worker's own colour is on its two handles only. */
+  /* ── The nodes ─────────────────────────────────── */
   .worker-node {
-    --node-color: var(--color-border-3);
-    --node-border: oklch(from var(--node-color) l c h / 0.5);
-    --node-glow: oklch(from var(--node-color) l c h / 0.3);
-    --node-glow-far: oklch(from var(--node-color) l c h / 0.15);
-    position: relative;
     width: 220px;
     min-height: 100px;
     display: flex;
     flex-direction: column;
     gap: 8px;
     padding: 16px;
+    border: 1px solid var(--color-border);
     border-radius: var(--radius-lg);
-    background: oklch(0.12 0.03 220 / 0.7);
-    backdrop-filter: blur(12px) saturate(1.5);
-    border: 1px solid var(--node-border);
-    box-shadow: 0 0 0 1px var(--node-border);
+    background: var(--color-surface-2);
     cursor: pointer;
-    transition:
-      box-shadow 0.3s var(--ease-out),
-      border-color 0.3s var(--ease-out),
-      scale 0.15s var(--ease-out);
   }
 
-  .worker-node[data-state="paused"] {
-    --node-color: var(--color-amber);
-  }
-
-  .worker-node[data-state="error"] {
-    --node-color: var(--color-rose);
+  /* On the classic page the border has the colour of the state, which the pill says in
+     words, as the overview map has (STATE_COLOR and inkOf in WorkerGraph.tsx). */
+  .worker-node[data-state] {
+    border-color: var(--color-border-control);
   }
 
   .worker-node[data-state="running"] {
-    --node-color: var(--color-plasma);
-    box-shadow:
-      0 0 0 1px var(--node-border),
-      0 0 20px var(--node-glow),
-      0 0 40px var(--node-glow-far);
+    border-color: var(--color-fg-bright);
   }
 
-  /* After the state rules: a running worker blocked on an approval is amber. */
-  .worker-node[data-waiting] {
-    --node-color: var(--color-amber);
+  .worker-node:is([data-state="paused"], [data-waiting]) {
+    border-color: var(--color-amber);
   }
 
-  .worker-node__glow {
-    position: absolute;
-    inset: -1px;
-    border-radius: var(--radius-lg);
-    pointer-events: none;
-    box-shadow: 0 0 20px var(--node-glow);
-    opacity: 0.3;
+  .worker-node[data-state="error"] {
+    border-color: var(--color-rose);
   }
 
-  @media (prefers-reduced-motion: no-preference) {
-    .react-flow__node:hover > .worker-node {
-      scale: 1.02;
+  /* A thread: its state is a mark and words, and the box says nothing. */
+  .worker-node[data-thread] {
+    gap: 0;
+    min-height: 0;
+    padding: 8px 12px 10px;
+  }
+
+  .react-flow__node:is(:hover, .selected) > .worker-node[data-thread] {
+    border-color: var(--color-border-control);
+  }
+
+  .worker-node__title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--color-fg-bright);
+    font-size: 13px;
+    line-height: 20px;
+    font-weight: 500;
+  }
+
+  .worker-node__title > span,
+  .worker-node__state,
+  .worker-node__branch {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .worker-node__state,
+  .worker-node__branch {
+    color: var(--color-fg);
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .worker-node__state[data-asks] {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .worker-node__branch {
+    color: var(--color-fg-muted);
+    font-family: var(--font-mono);
+  }
+
+  /* The field stands in the line of the title: the lines under it stay where they are. */
+  .worker-node .row-rename {
+    display: block;
+    height: 24px;
+    margin: -4px -8px 0;
+    width: calc(100% + 16px);
+    padding-inline: 8px;
+    background: var(--color-surface-0);
+  }
+
+  .worker-graph .react-flow__handle {
+    width: 6px;
+    min-width: 0;
+    height: 6px;
+    min-height: 0;
+    border: 0;
+  }
+
+  /* Inside the border, so that a line begins and ends at the node itself. */
+  .worker-graph .react-flow__handle-top {
+    top: 3px;
+  }
+
+  .worker-graph .react-flow__handle-bottom {
+    bottom: 3px;
+  }
+
+  /* Where a note begins and ends: shown to whoever points at the node. */
+  @media (hover: hover) {
+    .react-flow__node:not(:hover, :focus-visible) [data-thread] > .react-flow__handle {
+      opacity: 0;
     }
-
-    .worker-node__glow {
-      animation: worker-node-glow 2s ease-in-out infinite;
-    }
   }
 
-  @keyframes worker-node-glow {
-    0%,
-    100% {
-      opacity: 0.3;
-    }
-    50% {
-      opacity: 0.8;
-    }
+  /* ── The lines ─────────────────────────────────── */
+  /* Colour, width and dash come as custom properties, so the rules below can override them. */
+  .provenance-edge__path {
+    stroke: var(--edge-stroke);
+    stroke-width: var(--edge-width);
+    stroke-dasharray: var(--edge-dash, none);
   }
 
-  /* ── Provenance edges ──────────────────────────────────────────── */
-  .provenance-edge__path[data-selected="true"] {
-    filter: drop-shadow(0 0 4px var(--edge-stroke));
+  .worker-graph .react-flow__edge:is(:hover, :focus-visible) .provenance-edge__path {
+    stroke: var(--color-fg-bright);
+    stroke-width: calc(var(--edge-width) + 1px);
+  }
+
+  .worker-graph .react-flow__edge:focus-visible .provenance-edge__path {
+    stroke-width: calc(var(--edge-width) + 2px);
   }
 
   /*
-   * A measured edge pulses (dash flow + glow) for a few cycles when it
-   * first renders and again on each new occurrence — the path is keyed on
-   * the occurrence's seq — then rests. An idle graph repaints nothing.
+   * A line is drawn from its start when it appears, and again when the same
+   * happens again: the path is keyed on the event's seq. The room round it is
+   * for its arrow, which is not in its box.
    */
   @media (prefers-reduced-motion: no-preference) {
     .provenance-edge__path[data-measured="true"] {
-      animation: provenance-edge-pulse 1.2s linear 3;
+      animation: provenance-edge-drawn 120ms ease-out;
     }
   }
 
-  @keyframes provenance-edge-pulse {
+  @keyframes provenance-edge-drawn {
     from {
-      stroke-dashoffset: 24;
-      filter: drop-shadow(0 0 4px var(--edge-stroke));
+      clip-path: inset(-12px -12px 100%);
     }
     to {
-      stroke-dashoffset: 0;
-      filter: drop-shadow(0 0 0 transparent);
+      clip-path: inset(-12px);
     }
   }
 
@@ -176,41 +208,100 @@
     left: var(--label-x);
     translate: -50% -50%;
     pointer-events: none;
-    padding: 1px 5px;
-    border: 1px solid var(--edge-stroke);
-    border-radius: var(--radius-sm);
-    background: oklch(0.1 0.03 220 / 0.85);
+    padding-inline: 4px;
+    background: var(--color-void);
     color: var(--color-fg-bright);
-    font-family: var(--font-mono);
-    font-feature-settings: var(--font-mono--font-feature-settings);
-    font-size: var(--text-2xs);
-    font-weight: 600;
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
   }
 
-  /* ── Floating controls ─────────────────────────────────────────── */
-  .graph-control {
-    width: 36px;
-    height: 36px;
+  /* Every ink is one there (tokens.css), so only its width tells the way to the chosen thread. */
+  @media (forced-colors: active) {
+    .provenance-edge__path[data-standing="line"] {
+      stroke-width: 4px;
+    }
+  }
+
+  /* ── What lies over the canvas ─────────────────── */
+  .graph-legend,
+  .graph-hint {
+    background: var(--color-void);
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .graph-legend {
     display: flex;
-    align-items: center;
-    justify-content: center;
-    border: 1px solid var(--color-border-2);
+    flex-direction: column;
+    gap: 6px;
+    max-width: calc(100% - 30px);
+    padding: 9px;
+    color: var(--color-fg);
+
+    hr {
+      height: 1px;
+      margin-block: 2px;
+      border: 0;
+      background: var(--color-border);
+    }
+  }
+
+  /* Beside the controls, whatever the width. */
+  .worker-graph .graph-hint {
+    inset-inline: 0;
+    width: fit-content;
+    max-width: calc(100% - 144px);
+    margin-inline: auto;
+    /* xyflow centres it by a half, on which an engine may draw a seam beside its ground. */
+    transform: none;
+    padding: 4px 8px;
+    color: var(--color-fg-muted);
+    text-align: center;
+    text-wrap: balance;
+  }
+
+  .graph-controls {
+    position: absolute;
+    right: 16px;
+    bottom: 16px;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    padding: 2px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    background: var(--color-surface-2);
+  }
+
+  .graph-control {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
     border-radius: var(--radius-md);
-    background: oklch(0.12 0.03 220 / 0.7);
-    backdrop-filter: blur(12px) saturate(1.5);
     color: var(--color-fg);
     cursor: pointer;
-    transition:
-      background-color 0.15s ease,
-      border-color 0.15s ease;
+
+    &:hover {
+      background: oklch(from var(--color-fg-bright) l c h / 0.06);
+      color: var(--color-fg-bright);
+    }
+
+    &:focus-visible {
+      outline-offset: -2px;
+    }
   }
 
-  .graph-control:hover {
-    background: var(--color-surface-3);
-    border-color: var(--color-border-3);
+  @media (width < 760px) {
+    .graph-control {
+      width: 44px;
+      height: 44px;
+    }
   }
 
-  /* ── Node context menu (popover="auto") ────────────────────────── */
+  /* ── The classic page's node menu (popover="auto") ─ */
   .graph-context-menu__anchor {
     position: fixed;
     top: var(--menu-y);
@@ -230,14 +321,11 @@
     margin: 0;
     min-width: 160px;
     padding: 4px;
-    border: 1px solid var(--color-border-2);
-    border-radius: var(--radius-md);
-    background: oklch(0.12 0.03 220 / 0.85);
-    backdrop-filter: blur(16px) saturate(1.5);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    background: var(--color-surface-2);
     color: var(--color-fg);
-    box-shadow:
-      0 0 0 1px oklch(from var(--color-plasma) l c h / 0.1),
-      0 12px 32px oklch(from var(--color-void) l c h / 0.6);
+    box-shadow: var(--shadow-lift);
   }
 
   /* Collision-aware placement: below-right of the cursor, flipping at the viewport edges. */
@@ -257,9 +345,8 @@
   .graph-context-menu__title {
     padding: 4px 12px 6px;
     font-family: var(--font-mono);
-    font-feature-settings: var(--font-mono--font-feature-settings);
     font-size: var(--text-xs);
-    color: var(--color-fg-dim);
+    color: var(--color-fg-muted);
     user-select: text;
   }
 
@@ -283,11 +370,11 @@
   }
 
   .graph-context-menu__item:is(:hover, :focus-visible):not([aria-disabled="true"]) {
-    background: oklch(from var(--color-plasma) l c h / 0.12);
+    background: oklch(from var(--color-fg-bright) l c h / 0.06);
   }
 
   .graph-context-menu__item:focus-visible:not([aria-disabled="true"]) {
-    outline: 2px solid var(--color-plasma);
+    outline: 2px solid var(--color-fg-bright);
     outline-offset: -2px;
   }
 
@@ -301,11 +388,11 @@
 
   .graph-context-menu__item[aria-disabled="true"] {
     cursor: not-allowed;
-    opacity: 0.5;
+    color: var(--color-fg-muted);
   }
 
   .graph-context-menu__item[aria-disabled="true"]:focus-visible {
-    outline: 1px dashed oklch(0.55 0.04 220);
+    outline: 1px dashed var(--color-border-control);
     outline-offset: -2px;
   }
 
@@ -314,6 +401,67 @@
     margin: 4px 0;
     border: none;
     background: var(--color-border);
+  }
+
+  /* ── The bar over the canvas, beside the threads ─ */
+  .view .worker-graph {
+    display: flex;
+    flex-direction: column;
+
+    /* The canvas ends here, and with it a card that the view has moved past its edge. */
+    > .react-flow {
+      flex: 1 1 0;
+      min-height: 0;
+      border-block-start: 1px solid var(--color-border);
+    }
+
+    .react-flow__minimap {
+      margin-inline-start: 76px;
+    }
+  }
+
+  /* What the lines say, or why there are none, and what moves the view. Under each other where the
+     words would be left with less than a sentence. */
+  .graph-bar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px 24px;
+
+    > :is(.graph-legend, .graph-why) {
+      flex: 1 1 260px;
+      min-width: 0;
+      padding: 6px 0;
+    }
+
+    > .graph-why {
+      color: var(--color-fg-muted);
+      font-size: 12px;
+      line-height: 16px;
+    }
+
+    > .graph-legend {
+      flex-flow: row wrap;
+      gap: 4px 20px;
+      max-width: none;
+
+      > hr {
+        width: 1px;
+        height: 16px;
+        margin: 0;
+      }
+    }
+
+    /* The last sign ends where the words of the page do. */
+    > .graph-controls {
+      position: static;
+      flex-direction: row;
+      align-self: flex-start;
+      margin-inline-end: -6px;
+      padding: 0;
+      border: 0;
+      background: none;
+    }
   }
 
   /* ── Causality inspector (modal <dialog>) ──────────────────────── */
@@ -325,13 +473,11 @@
     width: min(420px, calc(100vw - 32px));
     max-height: 70vh;
     padding: 0;
-    border: 1px solid var(--color-border-2);
+    border: 1px solid var(--color-border);
     border-radius: var(--radius-lg);
-    background: oklch(0.1 0.03 220);
-    color: oklch(0.85 0.03 220);
-    box-shadow:
-      0 0 0 1px oklch(from var(--color-plasma) l c h / 0.1),
-      0 16px 48px oklch(from var(--color-void) l c h / 0.6);
+    background: var(--color-surface-2);
+    color: var(--color-fg);
+    box-shadow: var(--shadow-lift);
     overflow: hidden;
   }
 
@@ -341,8 +487,7 @@
   }
 
   .causality-panel::backdrop {
-    background: oklch(0.04 0.01 220 / 0.55);
-    backdrop-filter: blur(2px);
+    background: var(--color-veil);
   }
 
   /* Square icon-only button (panel close buttons). */
@@ -355,17 +500,17 @@
     border: none;
     border-radius: var(--radius-md);
     background: transparent;
-    color: oklch(0.55 0.04 220);
+    color: var(--color-fg-muted);
     cursor: pointer;
   }
 
   .graph-icon-button:hover {
-    background: var(--color-surface-3);
+    background: oklch(from var(--color-fg-bright) l c h / 0.06);
     color: var(--color-fg);
   }
 
   .causality-panel__row:hover {
-    border-color: var(--color-border-3);
+    border-color: var(--color-border-control);
   }
 
   /* Worktree path in the detail panel: a link-styled button (desktop) or plain text. */
@@ -376,7 +521,7 @@
     padding: 0;
     border: none;
     background: none;
-    color: var(--color-plasma);
+    color: var(--color-fg-bright);
     font: inherit;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -409,7 +554,7 @@
   .causality-panel__arrow {
     align-self: center;
     padding: 2px 0;
-    color: oklch(0.45 0.04 220);
+    color: var(--color-fg-muted);
     font-size: 0.875rem;
     line-height: 1;
   }

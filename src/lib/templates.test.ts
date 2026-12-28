@@ -71,6 +71,13 @@ function builtIn(name: string): SessionTemplate {
   return template;
 }
 
+it("calls what a built-in template starts a thread, as the page does", () => {
+  for (const { name, description, workerConfigs } of BUILT_IN_TEMPLATES) {
+    const shown = [name, description, ...workerConfigs.map((config) => config.name)];
+    expect(shown.join(" ")).not.toMatch(/worker/i);
+  }
+});
+
 function mockSession(id: string, name: string): Session {
   return {
     id,

@@ -14,6 +14,8 @@ export interface Asked {
   readonly text: string;
   /** Null while only this window's own copy is known. */
   readonly seq: number | null;
+  /** When it was recorded; null while only this window's own copy is known. The turn that answers it may begin much later. */
+  readonly at: number | null;
   /** The bytes of all of it, where the log holds only its start and this window has no copy. */
   readonly cutFrom: number | null;
   /** The id of this window's own copy; null for a message of another window, or from before this one. */
@@ -167,12 +169,14 @@ export function fateOf({ failure, requestId }: UserRow): Unstarted | null {
 
 /** The words of a message that the log holds. This window's own come first: the log's may be cut or redacted. */
 export function wordsOfMessage(
-  { client, seq, text: kept, truncated, bytes }: Prompt,
+  { client, seq, at, text: kept, truncated, bytes }: Prompt,
   copies: ReadonlyMap<string, UserRow>,
 ): Asked | null {
   const copy = copies.get(client ?? "");
-  if (copy !== undefined) return { text: copy.text, seq, cutFrom: null, own: copy.id };
-  return kept === null ? null : { text: kept, seq, cutFrom: truncated ? bytes : null, own: null };
+  if (copy !== undefined) return { text: copy.text, seq, at, cutFrom: null, own: copy.id };
+  return kept === null
+    ? null
+    : { text: kept, seq, at, cutFrom: truncated ? bytes : null, own: null };
 }
 
 /** Why `turn` has no words over it. */
@@ -185,4 +189,8 @@ export function wordlessOf({ log, prompts }: Recording, { prompt, seq }: Turn): 
 }
 
 export const sameWords = (a: Asked | null, b: Asked | null): boolean =>
-  a?.text === b?.text && a?.seq === b?.seq && a?.cutFrom === b?.cutFrom && a?.own === b?.own;
+  a?.text === b?.text &&
+  a?.seq === b?.seq &&
+  a?.at === b?.at &&
+  a?.cutFrom === b?.cutFrom &&
+  a?.own === b?.own;

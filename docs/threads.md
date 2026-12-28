@@ -10,12 +10,13 @@ Recorder](recorder.md), whose list of what the log does not say holds here too.
 
 | Where | What it owns |
 | --- | --- |
-| `src/lib/thread/` | Everything that decides: a thread's state, its turns, its receipts, what a question asks for, the words for money. No React, and only `hold.ts`, `read-on.ts` and `start.ts` touch the browser. |
-| `src/components/thread/`, `shell/`, `home/` | What is on screen: the open thread, the frame with its rail, what stands there while nothing is open, and the page that starts a thread. `shell.css` and `rail.css` style all three. |
+| `src/lib/thread/` | Everything that decides: a thread's state, its turns, its receipts, what a question asks for, the words for money. No React, and only `hold.ts`, `places.ts`, `read-on.ts` and `start.ts` touch the browser. |
+| `src/components/thread/`, `spine/`, `panel/`, `shell/`, `home/` | What is on screen: the open thread, its record and the panel beside it, the frame with its rail, what stands there while nothing is open, and the page that starts a thread. `shell.css`, `rail.css` and `spine.css` style them all. |
 | `src/store/answers.ts` | The one place of this view that sends an answer to a provider. |
 | `src/store/compose.ts` | Drafts, the queue of each thread, and the one way a message goes out (`sendNow`). |
 | `src/store/beginnings.ts` | What a thread's own read told of its beginning. |
 | `src/store/thread-facts.ts` | What a person did to a thread: its title, pinned, settled, snoozed, and how far it was read. |
+| `src/store/places.ts`, `shell/FullView.tsx` | Which thread or page is open, and the seven pages beside the threads ([Two Frames](#two-frames)). `view.css` styles them, and the pages of the classic view. |
 
 ## One State For Each Thread
 
@@ -70,12 +71,12 @@ waiting, queued, finished, silent, stopped, new, idle, ended. A new state needs 
 Only a page that `swarmd` serves has a connection to lose. The transport reports it on `swarm://link` (`LINK_CHANNEL`),
 which Tauri never serves, so the desktop app draws none of this. `src/store/link.ts` holds what the frame says of it.
 
-- **One line says it, in the head of the list,** and of the thread where one column hides the list (`ServerLine`). It
-  stands under the name there, in 14 px that the head always has, and takes no press. Nothing may move when it comes or
-  goes: a line that took a row's height would put the next row under a pointer that is about to press
-  (`ThreadShell.browser.test.tsx`). So its words have to fit at 320 px, and what has no room is gone and not cut. Its box
-  is a `role="status"` that stands before its words, so they are read out once, and they name the time of the last frame
-  and never a count that runs.
+- **One line says it, in the head of the list,** and where one column hides the list in that of the thread, or of the
+  panel over it (`ServerLine`). It stands under the name there, in 14 px that the head always has, and takes no press.
+  Nothing may move when it comes or goes: a line that took a row's height would put the next row under a pointer that is
+  about to press (`ThreadShell.browser.test.tsx`). So its words have to fit at 320 px, and what has no room is gone and
+  not cut. Its box is a `role="status"` that stands before its words, so they are read out once, and they name the time
+  of the last frame and never a count that runs.
 - **A loss shorter than 2 s is not said** (`GRACE_MS`): the first attempts come after about half a second and a second.
   A dead link that nobody closed is noticed 5 to 10 s after its last frame (`IDLE_SILENCE_MS`), and until then the page
   still says what it said. A refused token is said at once, because no attempt mends it.
@@ -84,7 +85,7 @@ which Tauri never serves, so the desktop app draws none of this. `src/store/link
 - **What only the server can know is said as it was last heard** (`lastHeard` and `heardKind` in `status.ts`). A turn
   that ran is "Last Heard ..., In The Middle Of This Turn", its row has the mark of a silent thread and a time in place
   of a length, its section is "Was Working", an automatic denial says for when it is set, and a queue "Waits. The Server
-  Is Away".
+  Is Away". A step that ran is "Began" and not "Running", on its row and in the record beside it (`away` in `Over`).
 - **Those are words and marks alone.** `threadStatus` does not know of the connection, so no row changes its place, and
   Stop and the answers work by the same rules as before. Only the queue tries nothing meanwhile
   ([Who Sends What Waits](#who-sends-what-waits)).
@@ -263,8 +264,8 @@ A press counts only when all that applies to it holds. The cases named here are 
   a receipt that is a whole turn and names nobody (`onlyReceipt`), so `unheardReceipts` gives those out in order. A
   server that dies says no end at all: there a newer list of sessions that leaves the worker out is the end (`isGone`).
 - **Only a turn that finished is headed "Answered".** The words of any other may be a part of an answer, or the error
-  itself, so its line says how it ended: "Turn Failed", "Cut Off", "Interrupted" or "Stopped", as its mark in the Recorder
-  does. The second line of a row in the list has the same word where such a turn is the last (`spokenLabel` in
+  itself, so its line says how it ended: "Turn Failed", "Limit Reached", "Cut Off", "Interrupted" or "Stopped", as
+  its mark in the Recorder does. The second line of a row in the list has the same word where such a turn is the last (`spokenLabel` in
   `marks.ts`). Without an end in the log the line is left out.
 - **Words that a stop cut short stand once, as "Cut Off Here".** `agent_block.partial` marks them. Claude Code can write
   an interrupted answer as a block without that mark; then only the end of the turn says that it was stopped.
@@ -447,7 +448,8 @@ own (`ThreadHistory` in `history.ts`), which pages back through `worker_events` 
 - **What was learned is kept for as long as the window lives** (`beginnings.ts`), also when the pages of the thread were
   let go, for the 1,000 threads that were open last or whose worker left the list last. A thread whose beginning could
   not be read has it only from the shared log, its worker and the live session.
-- **A row whose thread was named before the loaded log asks for the name once it is in view** (`names.ts`): the one
+- **A row whose thread was named before the loaded log asks for the name once it is in view** (`useAskedName`, in
+  the list and in Family; `names.ts`): the one
   `worker_spawned`, which the server finds by its type. One row asks at a time, while the page is idle, the newest first,
   at most 200 in the life of a window, and never again after an answer, also one without a name. None asks while the
   shared log still reads, earlier events or what a tear lacks, because that may bring the name. A read that failed is
@@ -455,7 +457,102 @@ own (`ThreadHistory` in `history.ts`), which pages back through `worker_events` 
 - **Only the name is taken from it** (`noteName`). The repository and the parent of the thread would move its row to
   another group while somebody aims at it; they come when the thread is opened. Until the name is here the row says
   what the thread was asked first of what is loaded (`nameOf`, which names a new thread), or "Older Thread". A worker
-  that was started without a name is an "Unnamed Thread" where nothing says what it was asked.
+  that was started without a name is an "Unnamed Thread" where nothing says what it was asked. Why and Family call each
+  thread what the list calls it.
+
+## What Was Recorded
+
+The record of a thread stands at the left edge of its tile: a line with a mark for each thing that happened, and over it
+a slider, "What Was Recorded" (`Spine.tsx`), that says what a mark is and leads to it.
+
+- **A row draws its own mark,** as a `::before` that starts from the turn (`spine.css`), so that a mark cannot stand
+  beside another row than its own. A row, or anything between it and its `.turn`, may therefore not get a `position`:
+  the mark would start from there.
+- **`--level` is the one source of the height at which a mark stands:** the middle of the row's first line, for the
+  stylesheet and for `places.ts`, which finds the mark under a pointer. A new kind of row needs a `data-seq`, what
+  `rowMarks` gives for it, and a `--level`.
+- **A mark stands by a physical `left`.** A message may run from right to left, and the record does not.
+- **The marks have the order of the page, which is not that of `seq`:** a message that waited stands over the turn that
+  answered it, after events that came later (`marksOf`). Go along the marks, never along the numbers.
+- **Out of sight there is only an order.** A turn that was never drawn (`content-visibility`) answers with a guessed
+  height, or with its real one if the turn itself is asked. So only its `.turn-row` may be asked where it stands
+  (`standsIn`), and what lies above or below the window is pressed into the ends one after another, on a canvas
+  (`SpineEnds.tsx`). `--color-spine-faint` is used there alone, because every event of the ends is also said in words. A
+  question or a failure that nobody has seen keeps its colour.
+- **The steps of an open fold stand in pages of 40** (`FoldedSteps` in `Steps.tsx`), and farther than a screen away the
+  browser lays out none of them. `data-from` and `data-to` on a page say which steps it holds, so `places.ts` finds the few that are
+  in sight and asks no other row for its box: a box asked of a row in a page that is not drawn lays that whole page out.
+  A page cuts what reaches past it, so it is as wide as the line at the left and the ring of a row are.
+- **What is read stays when a box above it gets its real height,** by the browser's own scroll anchoring, which holds the
+  first box that it finds in the window. So whatever is as high as a turn and stands before its rows needs
+  `overflow-anchor: none`, as the line of the record has, and a page or a turn is drawn a screen before it comes into sight
+  (`drawnAhead` in `ahead.ts`): WebKit skips it up to the edge, and would hold its upper end.
+- **Where things stand is read once a frame,** after the browser has laid the page out: `onReach` in `useBeyond.ts` tells
+  of it from a `ResizeObserver`. A read in a layout effect lays out the whole transcript once for each event.
+- **No rule may look through all of a tile** (`.tile:has(.x)`) **or style whatever follows a sibling** (`* + *`): for
+  either one the browser matches every row again when one row comes. Name each step of the way (`:has(> .dock > .x)`),
+  or set an attribute. "The rules of a tile" in `Spine.browser.test.tsx` fails on both.
+- **A press selects, and opens no panel.** One that is open shows the new event. A finger that stays for 250 ms reads,
+  and one that lifts before that has tapped.
+- **A pull goes by how far the thread went,** not by the hand: a scroll position holds whole pixels, and what is left
+  over counts with the next move.
+- **On a phone the slider is 20 px wide, where any other control has 44.** It is as high as the window, everything it
+  does can be done in the transcript, and the rest would be taken from the words.
+- **"New Since" is decided once for each opening** (`useNewSince`): what comes under a reader's eyes is not new to them.
+  Whoever comes back to the window, or from the classic view, is asked for once more, and what comes in the first 5 s
+  then counts as missed (`CATCHES_UP_MS`), because the log of a window that slept catches up only after it is there. A
+  visit in which nothing came does not move the time (`markSeen`). A snooze counts as having seen the thread.
+- **A thread opens at the event it was opened for.** Else one that asks opens at its end, and any other where its reader
+  left it; else at "New Since", unless it works; else at its end.
+
+## The Panel
+
+Beside the thread stands a panel with tabs: Why, which tells what led to the selected event and what followed it, and
+Family, which tells who started whom.
+
+- **What is not here is named by why it is not, and these are never merged:** each leaves a person something else to
+  do. The words are in `Why.tsx`, `Family.tsx` and `Lack.tsx`.
+
+  | It says | What is so | A press |
+  | --- | --- | --- |
+  | "Cause Not Recorded" | The log is here and names no cause. Two entries may still belong together, and then it says by what: "Same Turn" | None: nothing would bring one |
+  | "Message Not Recorded" | The log is here and has no message for the turn that it starts with. It stands for "Cause Not Recorded", so that one thing that is missing is said once | None |
+  | "Its Cause Is Not In The Log Any More" | The log names a cause that it does not hold | None |
+  | "Lies Before What Is Loaded" | It is in a part of this thread that is not loaded | Loads earlier turns |
+  | "Lies In Another Thread" | No page of this thread would bring it | Goes there |
+  | "Could Not Be Read" | A read failed | Reads it again |
+  | "The Server Is Away" | Nothing can be read now | None until the server is back |
+  | "Nothing Is Heard Now" | The whole log is here and the server is away: other threads go on without this page | None until the server is back |
+  | "No Family" | The whole log is here, the server is heard, and no thread started this one or was started by it | None |
+  | "Family Not Known" | A part of the log is not here, the server is away, or the thread that started this one is not in the list | Loads or reads that part |
+
+- **Why tells what the Recorder tells.** Both go by [the same chain](recorder.md#what-the-log-does-not-say) of causes
+  (`src/lib/recorder/chain.ts`), and a link that the log does not name is called one here as well.
+- **A thread's own read holds only its own events.** What another thread did because of one of them is only in the log
+  of all threads, which may begin later. What Followed takes it from there, and says when a part of it is not here.
+- **W on a row asks for what the state of the thread rests on** (`restsOn` in `threads.ts`), never for the last event:
+  after a stop or an end that is the exit of the agent, which nothing in the log caused.
+- **The panel moves no line of the thread and covers no question.** It stands inside the tile, so that the tile keeps
+  its width, and every `cqi` in it its size. It takes the free room beside the text; in a tile narrower than 1,016 px it
+  lies over the thread and ends where the dock begins while a question is open. In a window of one column it is a third
+  place after the list and the thread, and a question stays under it. From 1,120 px on the day of a turn stands beside
+  the text, where the panel goes, so it stands under the time while the panel is open
+  (`.turn-margin[data-beside="false"]`). What else comes to stand beside a turn needs such a second place.
+- **`anchor(--dock top, 100%)` errs to the small side on purpose.** WebKit lays the panel out without the anchor first.
+  A fallback that made the panel high then would let nothing in it scroll, and put what is read back to its beginning.
+- **Every change of the panel goes through `usePanel`.** It holds the line that is read, gives the focus back to what had
+  it before the panel, and on a phone, where the panel covers its own button, puts the focus into it, but never takes it
+  from a question. What goes away inside the panel with the focus on it gives it to the selected tab (`useHandOff`).
+- **One thing at a time has the scroller** (`hold.ts`): a jump goes through `bringTo`, and whatever opens or closes
+  around a line through `holdLine` or `holdReading`. Each takes over from the one before, and a reader who scrolls ends
+  it. Whoever sets `scrollTop` calls `letGo` first, or two pull at one transcript.
+- **`focusTile` alone says where the focus of a tile goes,** also when the panel covers the tile (`coverOf`). Whoever
+  gives it to the message box directly gives it to something that a phone does not show.
+- **The panel is a chunk of its own** (`PanelPart.tsx`), read when the page is idle, so that no thread and no press waits
+  for it. A press that is faster opens an empty panel, which can already be closed.
+- **A new tab** gets a name in `PANEL_TABS` (`src/store/places.ts`), its words in `NAMES` and its body in `Panel.tsx`. It
+  stands there once there is something in it: a tab with nothing to say yet is not one. A tab that was visited stays
+  mounted in a hidden `<Activity>` and keeps its place.
 
 ## Who Sends What Waits
 
@@ -541,7 +638,9 @@ that was done twice cannot.
   comes out when it asks or fails anew. It has no place under Settled or Snoozed, which hold whole families, so in a
   family that is open its row says "Settled" or "Snoozed" itself, and is as quiet as one that rests.
 - **A thread is seen when it is left,** or when the window is hidden, and not when it is opened: a row that changed its
-  place at the press would move the next one under the pointer.
+  place at the press would move the next one under the pointer. Up to which event it is seen is what stood in it: the row
+  of the list knows only the shared log, which may hold nothing of an old thread, so what the thread's own read brought
+  counts too (`newestRead`).
 - **The list stands still while a pointer is at work in it** (`useSteadyList`): 1.5 s after a move, 0.5 s after a press,
   and for as long as a button is down, a menu is open, a title is changed or the digits show. A question that was
   answered keeps its room meanwhile, and only a thread that is gone leaves. What the rows say goes on. A test that
@@ -558,9 +657,18 @@ that was done twice cannot.
 | Ctrl+J | Anywhere in the frame | Opens the next thread that needs you |
 | Alt+1 to Alt+9 | Anywhere in the frame | Opens the row at that place; the digits show while Alt is held |
 | Ctrl+Z | Outside a text field | Takes back what the notice says |
+| Ctrl+. | Anywhere in the frame, with a thread open | Opens or closes the panel |
+| Ctrl+, | Anywhere in the frame, but not in a browser on a Mac, which keeps it | Opens Settings, and leads back from there |
+| F6, Shift+F6 | Anywhere in the frame | Goes to the next part, or the one before: list, thread or page, panel |
+| Escape | Outside a text field and the slider | Closes the panel |
 | Up, Down, Home, End | On a row | Moves over the rows |
 | A, D | On a row | Presses Allow Once or Deny of its question |
 | S, P, Z, F2 | On a row | Settles, pins, snoozes until tomorrow, renames |
+| W | On a row, a step of the thread, or the slider | Opens Why: of what a row's thread rests on, of the step, of the mark |
+| Up, Down, Page Up, Page Down, Home, End | On the slider | Goes one mark, ten marks, or to the first or last one |
+| Enter, Space | On the slider | Selects the event of the mark |
+| Escape | On the slider | Goes back to the thread |
+| Left, Right, Home, End | On a tab of the panel | Goes to another tab; Down goes into it |
 
 Command does what Ctrl does. No key is heard under a dialog or a menu, a key that is held down is one press, also when
 it leads into the box of another thread (`muteWhileDown`), and a key that a person gave to a shortcut of the app is that
@@ -614,8 +722,10 @@ their stylesheet are a chunk of their own that loads with the first visit.
   (`store/persisted.ts`): in a browser each tab keeps its own in `sessionStorage`, and a new tab begins with what was set
   last in any. The classic view begins with its Dashboard. Until the chunk of the threads is there the window is empty,
   on the ground of the threads' own theme.
-- **`ShellColors` sets `data-shell` and `data-theme` on `<html>`, and its cleanup takes them off.** The page's
-  `theme-color` follows them, for the browser's own bars; `index.html` states the classic view's. They stand on the
+- **The seven pages beside the threads are places, as a thread is,** and stay mounted once they were opened
+  ([Pages and components](architecture.md#pages-and-components)).
+- **`ShellColors` sets `data-theme` on `<html>`, and its cleanup takes it off.** The page's `theme-color` follows it, for
+  the browser's own bars; `index.html` states the classic view's, which has one theme and no attribute. It stands on the
   root because dialogs and toasts are drawn outside both frames and need the colours of the one on screen. A rule of
   `shell.css` that reaches outside `[data-frame="threads"]` changes the classic view. `useThemeCommands` gives the
   command palette its theme commands (`frameCommandsAtom`) while the threads are on screen: they load with the threads.
@@ -630,6 +740,10 @@ their stylesheet are a chunk of their own that loads with the first visit.
   and takes it from the one that had it, so `useKeptFocus` focuses a pressed button of the rail itself. A thread that
   has ended has no message box, so its transcript gets the focus and the keys scroll it. A line at its side marks that,
   because a ring there would frame the whole window.
+- **On a page the keys scroll the box that was pressed last,** or before any press the first one that has more than it
+  shows (`usePageKeys`, for both frames). An engine scrolls from what has the focus, so the box takes it while such a key
+  goes down. `data-box` says that nobody chose it, and `tokens.css` draws no ring there. A page needs no code for this,
+  but a box of its own that scrolls has to be a real scroller (`overflow-y`), or it is not found.
 - **A thread that comes to wait is said where the rail is not heard or not seen:** by a `role="status"` line of
   `ThreadShell`, which counts the others, and by the number beside the way back in a window of one column. The line is
   in the shell and not in `App`, because every byte there is on the first screen; so it is silent in the classic view,
@@ -637,9 +751,10 @@ their stylesheet are a chunk of their own that loads with the first visit.
 - **A transcript keeps a reader's place while the window lives:** the turn at its top edge and how far away it was,
   not a scroll offset, because what is above and below may have grown (`Scroller` in `ThreadTile.tsx`).
 - **A sent message brings the end of the transcript into sight,** wherever its reader was, because its turn begins
-  there. Nothing else moves a reader. Whoever is 80 px or more from the end has a way back (`ToLatest.tsx`): in the row
-  of the cost, under the button that sends. Where a question takes that row in a low window, or no message box is there,
-  it stands over the foot of the transcript, and never on the card or on the last line (`ToLatest.browser.test.tsx`).
+  there. Else only a jump that a person asks for moves a reader: to an event, to its cause, to the end. Whoever is 80 px
+  or more from the end has a way back (`ToLatest.tsx`): in the row of the cost, under the button that sends. Where a
+  question takes that row in a low window, or no message box is there, it stands over the foot of the transcript, and
+  never on the card or on the last line (`ToLatest.browser.test.tsx`).
 - **A question leaves 100 px of its thread in sight, two lines of its command with a part of the third, and both
   answers.** Nothing lies over what scrolls: what is asked is one part of the card and the answers are another, and
   only the first gives way (`.ask-body` and `.ask-foot` in `shell.css`). A draft gives way before the command does, down
@@ -652,9 +767,10 @@ their stylesheet are a chunk of their own that loads with the first visit.
 
 ## Colours
 
-The frame's tokens are in `src/styles/tokens.css`, under `:root[data-shell]` for dark and
-`:root[data-shell][data-theme="light"]` for light. This is the lowest contrast of each against the four grounds
-(`void`, `surface-0`, `surface-1`, `surface-2`), by WCAG 2:
+Both frames draw with the tokens of `src/styles/tokens.css`: `@theme static` has the dark ones, which the classic view
+always has, and `:root[data-theme="light"]` the light ones. A second name for a token under "Names of the classic frame"
+is for that frame alone. This is the lowest contrast of each against the four grounds (`void`, `surface-0`, `surface-1`,
+`surface-2`), by WCAG 2:
 
 | Token | Used for | Dark | Light |
 | --- | --- | --- | --- |
@@ -665,8 +781,8 @@ The frame's tokens are in `src/styles/tokens.css`, under `:root[data-shell]` for
 | `--color-rose` | Failed | 6.34 | 5.23 |
 | `--color-live` | Working | 9.30 | 4.83 |
 | `--color-border-control` | The outline of a control | 3.48 | 3.28 |
-| `--color-spine` | A link's underline | 3.05 | 3.04 |
+| `--color-spine` | The line of the record and its marks, a link's underline | 3.05 | 3.04 |
 
-`shell.browser.test.tsx` holds 4.5:1 for words and 3:1 for marks and controls in both themes and both engines.
+`tokens.browser.test.tsx` and `shell.browser.test.tsx` hold 4.5:1 for words and 3:1 for marks and controls in both themes and both engines.
 `--color-fg-muted` on `surface-0` in light has the least room of the words: a darker ground there needs a darker token.
 `--color-spine-faint` is below 3:1 on every ground, so it may only repeat what something else says.

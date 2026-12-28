@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { memoryFreeMb, memPercent, memSeverity } from "#lib/memory";
+import { memPercent, memSeverity } from "#lib/memory";
 
 /** The alert system's default memory bands (see DEFAULT_THRESHOLDS in #lib/alerts). */
 const BANDS = { warning: 80, critical: 90 };
@@ -68,21 +68,5 @@ describe("memSeverity", () => {
   it("returns 'good' when total is negative or non-finite", () => {
     expect(memSeverity(1024, -1, BANDS)).toBe("good");
     expect(memSeverity(1024, Number.NaN, BANDS)).toBe("good");
-  });
-});
-
-// ── memoryFreeMb ────────────────────────────────────
-
-describe("memoryFreeMb", () => {
-  it("is exactly total minus used — nothing estimated", () => {
-    expect(memoryFreeMb(1000, 16_384)).toBe(15_384);
-  });
-
-  it("clamps to 0 rather than going negative", () => {
-    expect(memoryFreeMb(1000, 500)).toBe(0);
-  });
-
-  it("returns 0 when total is unknown (no fictitious ceiling)", () => {
-    expect(memoryFreeMb(1000, 0)).toBe(0);
   });
 });

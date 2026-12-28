@@ -1,28 +1,29 @@
+import { PageHeader } from "#components/layout/PageHeader";
 import { useDeck } from "#hooks/useDeck";
 import { Deck } from "#lib/recorder/deck";
 
-/** The heading every state of the recorder has. */
+/** The one head of a page, with the time that the strip covers in the line of its title. */
 export function RecorderTitle({
   title,
   range,
-  note = null,
+  note,
+  shownRef,
   children,
 }: {
   readonly title: string;
   readonly range: string;
   /** What the strip does not hold. */
-  readonly note?: React.ReactNode;
-  readonly children?: React.ReactNode;
+  readonly note: React.ReactNode;
+  readonly shownRef: React.RefObject<boolean>;
+  readonly children: React.ReactNode;
 }): React.ReactElement {
   return (
-    <header className="rec-head">
-      <h1>{title}</h1>
+    <PageHeader title={title} actions={children} shownRef={shownRef}>
       <p>
         {range}
         {note !== null && <>. {note}</>}
       </p>
-      {children}
-    </header>
+    </PageHeader>
   );
 }
 
@@ -39,6 +40,20 @@ export function RecorderTools({
   const folded = useDeck(deck, Deck.folded);
   return (
     <div className="rec-tools">
+      <fieldset className="rec-group">
+        <legend className="sr-only">View</legend>
+        {[false, true].map((on) => (
+          <button
+            key={String(on)}
+            type="button"
+            className="rec-btn"
+            aria-pressed={list === on}
+            onClick={() => onList(on)}
+          >
+            {on ? "List" : "Strip"}
+          </button>
+        ))}
+      </fieldset>
       {!list && (
         <>
           <button
@@ -84,20 +99,6 @@ export function RecorderTools({
           </fieldset>
         </>
       )}
-      <fieldset className="rec-group">
-        <legend className="sr-only">View</legend>
-        <button
-          type="button"
-          className="rec-btn"
-          aria-pressed={!list}
-          onClick={() => onList(false)}
-        >
-          Strip
-        </button>
-        <button type="button" className="rec-btn" aria-pressed={list} onClick={() => onList(true)}>
-          List
-        </button>
-      </fieldset>
     </div>
   );
 }
