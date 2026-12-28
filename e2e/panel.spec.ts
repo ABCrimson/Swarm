@@ -235,7 +235,8 @@ test.describe("One column", () => {
 });
 
 test.describe("Two thousand events", () => {
-  // A measure, not a gate: a loaded machine would make it lie. `SWARM_MEASURE=1` runs it.
+  // Measures, not gates: a loaded machine would make them lie. `SWARM_MEASURE=1` runs them, and
+  // `SWARM_MEASURE=4` runs them with the processor slowed four times, which only Chromium can.
   const { SWARM_MEASURE } = process.env;
   test.skip(SWARM_MEASURE === undefined, "Measured on request");
 
@@ -306,5 +307,99 @@ test.describe("Two thousand events", () => {
       description: `median ${median.toFixed(1)} ms, p99 ${p99.toFixed(1)} ms a frame`,
     });
     expect(p99).toBeLessThanOrEqual(20);
+  });
+
+  test("a turn that has them gets 50 steps more a second, with Why and its fold open", async ({
+    page,
+    browserName,
+  }, info) => {
+    test.skip(browserName !== "chromium", "Only Chromium tells of its long tasks");
+    test.setTimeout(120_000);
+    const slow = Number(SWARM_MEASURE);
+    const STEPS = 2000;
+    const SECONDS = 30;
+    const workerId = "f0000000-0000-4000-8000-000000000001";
+    const turnId = "f0000000-0000-4000-8000-100000000001";
+    const step = (at: number) => {
+      const of = { workerId, turnId, toolUseId: `call-${at}` };
+      const input = { command: `pnpm test ${at}` };
+      return [
+        { type: "agent_tool_call", payload: { ...of, name: "Bash", input } },
+        { type: "agent_tool_result", payload: { ...of, isError: false, content: "ok" } },
+      ];
+    };
+    const spawn = { name: "Long One", pid: 6000, isolation: "worktree" };
+    const more = [
+      { type: "worker_spawned", payload: { workerId, ...spawn } },
+      ...Array.from({ length: STEPS }, (_, at) => step(at)).flat(),
+    ];
+    const shell = await openShell(page, { more });
+    await shell.open("Long One");
+    await expect(spine(shell)).toHaveAttribute("aria-valuemax", String(STEPS));
+    // The selected step opens the fold that holds it.
+    await spine(shell).focus();
+    for (let i = 0; i < 12; i++) await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("w");
+    await expect(panel(shell).getByRole("heading", { name: "What Led To This" })).toBeVisible();
+    await expect(shell.tile.locator(".steps").first()).toBeAttached();
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: slow });
+
+    const coming = Array.from({ length: 50 * SECONDS }, (_, at) => step(STEPS + at));
+    const first = shell.lastSeq + 1;
+    const measured = page.evaluate(
+      async ({ steps, seq, ms }) => {
+        const tasks: number[] = [];
+        const presses: number[] = [];
+        const frames: number[] = [];
+        new PerformanceObserver((list) => {
+          for (const { duration } of list.getEntries()) tasks.push(duration);
+        }).observe({ type: "longtask" });
+        const events = { type: "event", durationThreshold: 16 } as const;
+        new PerformanceObserver((list) => {
+          for (const { name, duration } of list.getEntries()) {
+            if (name === "click") presses.push(duration);
+          }
+        }).observe(events);
+        const began = performance.now();
+        let next = 0;
+        // Each event is a task of its own, as the shell and the socket bring them.
+        const emit = () => {
+          const due = Math.min(steps.length, ((performance.now() - began) / ms) * steps.length);
+          for (; next < due; next++) {
+            for (const [i, event] of (steps[next] ?? []).entries()) {
+              const frame = { ...event, seq: seq + 2 * next + i, ts: Date.now() };
+              setTimeout(() => window.__swarmIpc?.emit("swarm://events", frame));
+            }
+          }
+        };
+        const timer = setInterval(emit, 20);
+        let last = began;
+        while (last - began < ms) {
+          const now = await new Promise(requestAnimationFrame);
+          frames.push(now - last);
+          last = now;
+        }
+        clearInterval(timer);
+        return { tasks, presses, frames: frames.sort((a, b) => a - b) };
+      },
+      { steps: coming, seq: first, ms: SECONDS * 1000 },
+    );
+    const until = Date.now() + (SECONDS - 2) * 1000;
+    while (Date.now() < until) {
+      const box = await shell.tile.getByRole("log").boundingBox();
+      if (box === null) throw new Error("No transcript");
+      await page.mouse.click(box.x + 200, box.y + box.height * 0.6);
+      await page.waitForTimeout(700);
+    }
+    const { tasks, presses, frames } = await measured;
+    const worst = Math.max(0, ...tasks);
+    const p99 = frames[Math.floor(frames.length * 0.99)] ?? 0;
+    info.annotations.push({
+      type: "budget",
+      description: `worst task ${worst.toFixed(0)} ms, slowest press ${Math.max(0, ...presses).toFixed(0)} ms, p99 ${p99.toFixed(1)} ms a frame`,
+    });
+    expect(presses.length).toBeGreaterThan(5);
+    expect(worst).toBeLessThanOrEqual(slow > 1 ? 250 : 100);
   });
 });

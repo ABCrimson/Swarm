@@ -45,6 +45,24 @@ The drag of the Recorder's playhead over a 50,000-event log, by engine, and what
 
 The slider beside a thread, pulled from its foot to its head over 100 turns with 4,201 events, in the built desktop bundle: a median of 16.7 ms and a p99 of 16.8 ms a frame in Chromium, the same in three runs (2026-12-27, Intel Core Ultra 9 290HX Plus, 1280 x 720). WebKit was not measured. `SWARM_MEASURE=1 pnpm test:e2e --project=chromium e2e/panel.spec.ts -g "Two thousand events"` measures it again, on the dev server; with `CI=1` on the built bundle.
 
+A thread whose open turn holds 2,000 steps and gets 45 to 50 more a second, each a call and its result, at 1440 x 900 in Chromium. The built browser bundle is served by a real `swarmd`, with a stand-in for the provider's CLI; the reader presses a step or scrolls once a second (2026-12-27, Intel Core Ultra 9 290HX Plus, while other work took 80 % of the processor):
+
+| Processor | What is open | Worst task | Frame, median / p99 | Slowest press |
+|-----------|--------------|------------|---------------------|---------------|
+| As it is | Why and the fold, 30 s | none over 50 ms | 16.7 / 33.4 ms | 64 ms |
+| As it is | The same with ten other threads working | none over 50 ms | 16.7 / 33.3 ms | 64 ms |
+| As it is | Why and the fold, scrolled up | none over 50 ms | 16.7 / 16.8 ms | 56 ms |
+| As it is | No panel, or Family, with the fold closed | none over 50 ms | 16.7 / 16.8 ms | not pressed |
+| Slowed 4 times | Why and the fold, 30 s | 161 ms | 83 / 183 ms | 184 ms |
+| Slowed 4 times | The same with ten other threads working | 242 ms | 83 / 267 ms | 264 ms |
+| Slowed 4 times | No panel / Family | 115 / 128 ms | 17 / 100 and 50 / 167 ms | not pressed |
+
+Claude Code measures as Codex does (190 ms slowed). The slowed rows move with what else the machine does: with all of it taken the worst task was 327 ms. One press costs 72 to 192 ms on the slowed processor also where nothing streams and 40 steps are loaded, for the render of the row and of Why, one layout and one paint, so 100 ms is not reached there.
+
+What keeps it so, and what tests hold by counting: events reach the page once a frame (`frame-queue.test.ts`), an event is a new row and no other (`turns.test.ts`, `agent-sessions.test.ts`), only rows in sight are laid out and measured, once a frame (`places.test.ts`, `Spine.browser.test.tsx`), and no style rule looks through a whole tile ([What Was Recorded](threads.md#what-was-recorded)).
+
+The command above measures this again too, without a daemon: events come through the stand-in for Tauri's IPC, and `SWARM_MEASURE=4` in place of `1` slows the processor four times.
+
 The panel beside a thread is a chunk of its own. `ThreadShell` reads it with `onIdle`, after its first paint, so that neither the first screen nor a press waits for it. What the first screen may weigh is a gate, `pnpm check:first-screen`.
 
 ### Boot
