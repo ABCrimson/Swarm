@@ -4,6 +4,7 @@ import {
   escapeForDisplay,
   escapeInvisibleInCode,
   escapePathForDisplay,
+  isWindowsPath,
   nameInSentence,
   type SpelledText,
   settledStreamText,
@@ -76,31 +77,40 @@ describe("escapePathForDisplay", () => {
     expect(escapePathForDisplay("C:\\dir\\")).toBe("C:\\dir\\");
   });
 
-  it("doubles a backslash that would otherwise start an escape the function emits", () => {
-    expect(escapePathForDisplay(String.raw`C:\new\table\run`)).toBe(
-      String.raw`C:\\new\\table\\run`,
+  it("leaves every path with a drive or a server and no hidden character as it is", () => {
+    for (const path of [
+      String.raw`C:\new\table\run`,
+      String.raw`c:/new\table`,
+      String.raw`C:\u202E`,
+      String.raw`\\server\share\new`,
+      String.raw`\\?\C:\new`,
+      String.raw`C:new`,
+    ]) {
+      expect(escapePathForDisplay(path)).toBe(path);
+    }
+  });
+
+  it("doubles a backslash in any other path where it would otherwise start an escape", () => {
+    expect(escapePathForDisplay(String.raw`src\new\table\run`)).toBe(
+      String.raw`src\\new\\table\\run`,
     );
-    expect(escapePathForDisplay(String.raw`C:\u202E`)).toBe(String.raw`C:\\u202E`);
-    expect(escapePathForDisplay(String.raw`C:\u{1F600}`)).toBe(String.raw`C:\\u{1F600}`);
+    expect(escapePathForDisplay(String.raw`/a\u202E`)).toBe(String.raw`/a\\u202E`);
+    expect(escapePathForDisplay(String.raw`/a\u{1F600}`)).toBe(String.raw`/a\\u{1F600}`);
+    expect(escapePathForDisplay(String.raw`a\\b`)).toBe(String.raw`a\\\b`);
+    // Two at the beginning would name a server.
+    expect(escapePathForDisplay(String.raw`\nas\share`)).toBe(String.raw`\u005Cnas\share`);
   });
 
   it("leaves a backslash before u alone when no hex escape follows", () => {
     expect(escapePathForDisplay(String.raw`C:\users\me`)).toBe(String.raw`C:\users\me`);
   });
 
-  it("doubles a backslash that precedes another, so a UNC prefix stays decodable", () => {
-    expect(escapePathForDisplay(String.raw`\\server\share\dir`)).toBe(
-      String.raw`\\\server\share\dir`,
-    );
-  });
-
   it("tells a path segment that spells an escape from the escape itself", () => {
-    expect(escapePathForDisplay(String.raw`C:\new\table\u202E`)).toBe(
-      String.raw`C:\\new\\table\\u202E`,
-    );
-    expect(escapePathForDisplay("C:\\a\u202E")).toBe(String.raw`C:\a\u202E`);
-    expect(escapePathForDisplay("C:\\\u202E")).toBe(String.raw`C:\\\u202E`);
-    expect(escapePathForDisplay("C:\\\n")).toBe(String.raw`C:\\\n`);
+    expect(escapePathForDisplay("C:\\a\u202E")).toBe(String.raw`C:\a<U+202E>`);
+    expect(escapePathForDisplay("C:\\\n")).toBe(String.raw`C:\<U+000A>`);
+    expect(escapePathForDisplay("C:\\\u{E0041}")).toBe(String.raw`C:\<U+E0041>`);
+    expect(escapePathForDisplay(String.raw`C:\<U+202E>`)).toBe(String.raw`C:\<U+003C>U+202E>`);
+    expect(escapePathForDisplay("/a\\\u202E")).toBe(String.raw`/a\\\u202E`);
   });
 
   it("escapes bidi, zero-width, control, tag and separator characters exactly as the strict form does", () => {
@@ -139,16 +149,22 @@ describe("escapePathForDisplay", () => {
       const path = `/p/a${char}b`;
       expect(escapePathForDisplay(path)).toBe(escapeForDisplay(path));
     }
-    expect(escapePathForDisplay("C:\\proj\\a\u202Eb.js")).toBe(String.raw`C:\proj\a\u202Eb.js`);
+    expect(escapePathForDisplay("C:\\proj\\a\u202Eb.js")).toBe(String.raw`C:\proj\a<U+202E>b.js`);
   });
 
   it("shows an ANSI escape sequence inert", () => {
-    expect(escapePathForDisplay("C:\\x\u001B[31mred")).toBe(String.raw`C:\x\u001B[31mred`);
+    expect(escapePathForDisplay("C:\\x\u001B[31mred")).toBe(String.raw`C:\x<U+001B>[31mred`);
   });
 
-  // The reader's decoder: `\\` is one backslash, `\n` `\r` `\t` `\uXXXX` and
+  // The reader's decoder. In a path with a drive or a server `<U+XXXX>` is a character and a
+  // backslash is one. In any other: `\\` is one backslash, `\n` `\r` `\t` `\uXXXX` and
   // `\u{X…}` are the escapes, and any other backslash is literal.
   function decode(shown: string): string {
+    if (isWindowsPath(shown)) {
+      return shown.replace(/<U\+([0-9A-F]{4,6})>/g, (_, hex: string) =>
+        String.fromCodePoint(Number.parseInt(hex, 16)),
+      );
+    }
     let out = "";
     let i = 0;
     while (i < shown.length) {
@@ -176,9 +192,11 @@ describe("escapePathForDisplay", () => {
   }
 
   it("is lossless: decoding the output returns the input, for every short string over a hostile alphabet", () => {
-    const alphabet = ["\\", "n", "r", "t", "u", "0", "A", "{", "\n", "\u202E", "/"];
+    const alphabet = ["\\", "n", "r", "t", "u", "0", "A", "{", "\n", "\u202E", "/", "<U+"];
     const walk = (prefix: string, depth: number): void => {
-      expect(decode(escapePathForDisplay(prefix))).toBe(prefix);
+      for (const path of [prefix, `C:\\${prefix}`]) {
+        expect(decode(escapePathForDisplay(path))).toBe(path);
+      }
       if (depth === 0) return;
       for (const char of alphabet) walk(prefix + char, depth - 1);
     };
@@ -188,6 +206,7 @@ describe("escapePathForDisplay", () => {
       String.raw`C:\u{1F600}x`,
       "C:\\u12\u200B34",
       String.raw`\\?\C:\new`,
+      String.raw`C:\<U+202E><U+<U+003C>`,
     ]) {
       expect(decode(escapePathForDisplay(path))).toBe(path);
     }
