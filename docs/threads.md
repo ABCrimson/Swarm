@@ -553,11 +553,17 @@ which lists what it ran and how that ended; and Family, which tells who started 
   from what each call sent and what Codex answered (`edits.ts`). A file that Claude Code writes whole has no count,
   because what stood there before is not in the log. What git finds no difference in any more is no row of Changes, so a
   file beside a turn then leads to the step that wrote it.
+- **No ship is offered while one may still run** (`shipStand`). The log is asked, because another window may have begun
+  it, and while a part of the log is missing the button is held. What the log cannot say yet this window knows of its own
+  ship alone (`own-ships.ts`): that it runs, that an answer to it was lost, or that it is over. A ship of another window
+  whose commit or push failed has no receipt either, and the failed step is its end. The header and the foot read the
+  same functions, so neither offers what the other holds.
 - **`anchor(--dock top, 100%)` errs to the small side on purpose.** WebKit lays the panel out without the anchor first.
   A fallback that made the panel high then would let nothing in it scroll, and put what is read back to its beginning.
 - **Every change of the panel goes through `usePanel`.** It holds the line that is read, gives the focus back to what had
-  it before the panel, and on a phone, where the panel covers its own button, puts the focus into it, but never takes it
-  from a question. What goes away inside the panel with the focus on it gives it to the selected tab (`useHandOff`).
+  it before the panel, and puts the focus into a panel that opens over what has it (`coverOf`): over everything on a
+  phone, and over the end of the header in a tile narrower than 1,016 px. It never takes it from a question. What goes
+  away inside the panel with the focus on it gives it to the selected tab (`useHandOff`).
 - **One thing at a time has the scroller** (`hold.ts`): a jump goes through `bringTo`, and whatever opens or closes
   around a line through `holdLine` or `holdReading`. Each takes over from the one before, and a reader who scrolls ends
   it. Whoever sets `scrollTop` calls `letGo` first, or two pull at one transcript.

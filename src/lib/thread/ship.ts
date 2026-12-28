@@ -1,6 +1,7 @@
 // How the newest ship of a thread stands, and whether what is on screen may be
-// sent. The log is asked and not this window's memory: another window may have
-// shipped, and this one may have been closed while it did.
+// sent. The log is asked first: another window may have shipped, and this one
+// may have been closed while it did. Of its own ship this window knows what the
+// log cannot say yet (`OwnShip`).
 
 import { shippableCandidatePaths } from "#lib/ship-message";
 import { rpcDeadlineMs } from "#lib/transport";
