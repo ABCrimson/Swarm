@@ -2593,14 +2593,21 @@ fn test_a_hook_that_changes_the_message_is_told() {
     // What a hook adds after it is shown on the receipt, and holds nothing up.
     let hooks = [
         ("echo 'Ticket: 1' >> \"$1\"", true),
-        ("sed -i '2i\\Ticket: 1' \"$1\"", true),
-        ("sed -i '1s/$/ [T-1]/' \"$1\"", false),
-        ("sed -i '1s/^/T-1 /' \"$1\"", false),
-        ("sed -i '/^Swarm-/d' \"$1\"", false),
+        (
+            "{ head -n 1 \"$1\"; echo 'Ticket: 1'; tail -n +2 \"$1\"; } > \"$1.new\"",
+            true,
+        ),
+        ("sed '1s/$/ [T-1]/' \"$1\" > \"$1.new\"", false),
+        ("sed '1s/^/T-1 /' \"$1\" > \"$1.new\"", false),
+        ("sed '/^Swarm-/d' \"$1\" > \"$1.new\"", false),
         ("echo 'gone' > \"$1\"", false),
     ];
     for (nth, (hook, as_shown)) in hooks.into_iter().enumerate() {
-        install_hook(&repo, "commit-msg", &format!("#!/bin/sh\n{hook}\n"));
+        // `sed -i` takes other arguments on macOS.
+        let script = format!(
+            "#!/bin/sh\nset -e\n{hook}\nif [ -f \"$1.new\" ]; then mv \"$1.new\" \"$1\"; fi\n"
+        );
+        install_hook(&repo, "commit-msg", &script);
         write_file(&worktree, "README.md", &format!("changed again {nth}\n"));
         let (_, request) = sealed(&registry, id, StagingMode::All);
         let outcome = commit(&registry, id, &request).unwrap();
@@ -2753,6 +2760,24 @@ fn test_a_repository_that_leads_to_another_machine_stops_the_ship() {
         }
         assert_eq!(repo::head_sha(&worktree).unwrap(), head);
     }
+}
+
+/// A git that trusts every directory goes to the share, finds nobody, and says
+/// nothing of the folder. The runners of GitHub are set up like that.
+#[cfg(windows)]
+#[test]
+fn test_a_git_that_trusts_every_directory_still_names_the_folder_that_leads_away() {
+    let (_repo, worktree, _registry, _id) = fixture("ship-trust", "swarm/trust");
+    write_file(&worktree, "new/.git", &format!("gitdir: {AWAY}\n"));
+    let listed = |more: &[&str]| {
+        let ask = ["ls-files", "--others", "--exclude-standard"];
+        let args = [&["-c", "safe.directory=*"], more, &ask[..]].concat();
+        git_in(&worktree, &args)
+    };
+    assert_eq!(listed(&[]).stdout_trimmed(), "", "what is to be avoided");
+    let trust = super::status::trusting_only(&worktree);
+    let trust = trust.each_ref().map(String::as_str);
+    assert_eq!(listed(&trust).stdout_trimmed(), "new/");
 }
 
 #[test]

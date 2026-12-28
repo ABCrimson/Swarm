@@ -214,7 +214,8 @@ const MAX_REFRESH: usize = 64 * 1024 * 1024;
 const REFRESH_SAYS: [&[u8]; 2] = [b": needs update", b": needs merge"];
 
 /// The first git that lists what it does not know without going where the `.git`
-/// file of an unknown folder leads, on Windows also to another machine.
+/// file of an unknown folder leads, on Windows also to another machine. It does go
+/// there when `safe.directory` allows it, which a run of [`Sealed`] never reads.
 const LISTS_IN_PLACE: (u32, u32, u32) = (2, 55, 0);
 
 /// For a run that loads the index and is to look for no file of it. With the
