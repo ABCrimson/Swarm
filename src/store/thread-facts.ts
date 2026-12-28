@@ -387,10 +387,10 @@ function layAll(all: ReadonlyMap<string, unknown>, acts: readonly Act[]) {
       }
       if (verdict !== "stands") continue;
     }
-    const isWhole = kind !== "seen" && hasWaited(act, now);
-    backs.set(act, isWhole ? beforeIt(act) : pick(row, Object.keys(part)));
     const laid = laidOver(row, act, now);
     if (laid === row) continue;
+    const isWhole = kind !== "seen" && hasWaited(act, now);
+    backs.set(act, isWhole ? beforeIt(act) : pick(row, Object.keys(part)));
     next.set(id, { ...laid, changedAt: Math.max(factsOf(row).changedAt, now) });
   }
   const told = new Map<string, Meanwhile>();

@@ -280,10 +280,9 @@ async function world(hasLocks: boolean) {
       all.push({ act, did: wordFor(pick(act.part, names)) });
     }
     for (const move of seen) {
+      if (move.takes === null ? move.to <= next.seenSeq : move.takes !== next.seenSeq) continue;
       from.set(move, next.seenSeq);
-      if (move.takes === null ? move.to > next.seenSeq : move.takes === next.seenSeq) {
-        next.seenSeq = move.to;
-      }
+      next.seenSeq = move.to;
     }
     const told = KINDS.flatMap((kind): Untold[] => {
       const last = [...gaveWay].findLast((act) => act.kind === kind && !act.isTaken);
@@ -1186,6 +1185,18 @@ describe("an act on the list", () => {
       expect(await play(ops)).toMatchObject({ pinned: true, snoozedUntil: TOMORROW, said: [] });
     },
   );
+
+  it("does not set back how far a thread was read twice, and takes it back after a lost reply", async () => {
+    const ops: Op[] = [
+      [0, "lost after"],
+      [0, "snooze"],
+      ["pass", 400],
+      [0, "read"],
+      [0, "undo", 0],
+      ["pass", 1000],
+    ];
+    expect(await play(ops)).toMatchObject({ snoozedUntil: null, seenSeq: 0 });
+  });
 
   it("stands where another window acted while the clock was ahead", async () => {
     const ops: Op[] = [
