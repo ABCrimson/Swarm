@@ -116,8 +116,8 @@ function hasMore(preflight: ShipPreflight): boolean {
   return commitPaths(preflight, "all").length > 0 || waiting(preflight) > 0;
 }
 
-/** How many commits wait. What the thread took over from its base branch waits for nobody. */
-function waiting({ unpushed, unpushedElsewhere, ahead }: ShipPreflight): number {
+/** How many commits a push would send. What the thread took over from its base branch waits for nobody. */
+export function waiting({ unpushed, unpushedElsewhere, ahead }: ShipPreflight): number {
   return unpushed === undefined ? ahead : unpushed.length + (unpushedElsewhere?.waiting ?? 0);
 }
 

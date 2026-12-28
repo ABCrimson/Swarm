@@ -1,14 +1,15 @@
 import { flushSync } from "react-dom";
+import { type Counted, Counts, NUMBER } from "#components/panel/Counts";
 import { FileDiff } from "#components/panel/FileDiff";
+import { ShipFoot } from "#components/panel/ShipFoot";
 import { PassingButton } from "#components/thread/PassingButton";
 import type { OpenFile, Changes as ThreadChanges } from "#hooks/useChanges";
 import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
 import { clock, day } from "#lib/recorder/clock";
 import type { FileWrite, Recording } from "#lib/recorder/recording";
 import type { ChangedFile, WorkerChanges } from "#lib/thread/changes";
+import { commitPaths, type ShipStand } from "#lib/thread/ship";
 import type { ThreadRow } from "#lib/thread/threads";
-
-const NUMBER = new Intl.NumberFormat("en-US");
 
 /** The most paths that are named of what was not compared. */
 const NAMED = 20;
@@ -20,27 +21,10 @@ const WORDS: Readonly<Record<ChangedFile["status"], string | null>> = {
   renamed: "Renamed",
 };
 
+const OUT = "Not In This Commit";
+
 /** A reason of git or of the server, as the end of a sentence. */
 const reason = (error: string): string => `${escapeForDisplay(error).replace(/\.$/, "")}.`;
-
-/** Lines that came and went; null on a side that nobody counted. */
-interface Counted {
-  readonly insertions: number | null;
-  readonly deletions: number | null;
-}
-
-function Counts({ insertions, deletions }: Counted): React.ReactElement {
-  if (insertions === null || deletions === null)
-    return <span className="changed-counts">Not Counted</span>;
-  if (insertions === 0 && deletions === 0) return <span className="changed-counts">0 Lines</span>;
-  return (
-    <span className="changed-counts">
-      {insertions > 0 && <span data-kind="add">{`+${NUMBER.format(insertions)}`}</span>}
-      {insertions > 0 && deletions > 0 && " "}
-      {deletions > 0 && <span data-kind="del">{`\u2212${NUMBER.format(deletions)}`}</span>}
-    </span>
-  );
-}
 
 function countWords({ insertions, deletions }: Counted): string {
   if (insertions === null || deletions === null) return "Not Counted";
@@ -154,10 +138,13 @@ function FileRow({
   file,
   open,
   wide,
+  isOut,
   onToggle,
   children,
 }: {
   readonly file: ChangedFile;
+  /** It is listed, and what would be committed now does not hold it. */
+  readonly isOut: boolean;
   /** Null while it is closed. */
   readonly open: OpenFile | null;
   readonly wide: boolean;
@@ -173,6 +160,7 @@ function FileRow({
     <>
       <Path shown={shown} />
       {word !== null && <span className="changed-word">{word}</span>}
+      {isOut && <span className="changed-word">{OUT}</span>}
       <Counts {...{ insertions, deletions }} />
     </>
   );
@@ -189,6 +177,7 @@ function FileRow({
   const label = [
     folder === "" ? name : `${name} In ${folder.slice(0, -1)}`,
     word,
+    isOut ? OUT : null,
     countWords(file),
   ].filter((one) => one !== null);
   return (
@@ -290,7 +279,7 @@ function NotCompared({
   );
 }
 
-/** What the thread changed, by file, with the lines of those that are open. */
+/** What the thread changed, by file, with the lines of those that are open, and under it the way out. */
 export function Changes({
   thread,
   changes,
@@ -298,6 +287,9 @@ export function Changes({
   isPart,
   wide,
   onStep,
+  stand,
+  busy,
+  onDraft,
 }: {
   readonly thread: ThreadRow;
   readonly changes: ThreadChanges;
@@ -307,13 +299,30 @@ export function Changes({
   readonly wide: boolean;
   /** To the step at `seq` of this thread. */
   readonly onStep: (seq: number) => void;
+  /** How its newest ship stands. */
+  readonly stand: ShipStand;
+  /** What it is at, which no ship may cut into. */
+  readonly busy: "turn" | "question" | null;
+  /** To its message box. */
+  readonly onDraft: () => void;
 }): React.ReactElement {
   const { list, open, toggle, reading, error, offered, read } = changes;
   if (!offered) return <p className="hollow">This Server Does Not Show Changes Yet</p>;
   const failure = error !== null && (
     <Failure {...{ error, thread, reading }} onRead={() => void read()} />
   );
-  if (list === null) return failure || <p className="hollow">Reading The Changes</p>;
+  // One element in both, so that a ship outlives the first reading.
+  const foot = thread.worktreePath !== null && (
+    <ShipFoot key={thread.id} {...{ thread, changes, stand, busy, onDraft }} />
+  );
+  if (list === null) {
+    return (
+      <>
+        {failure || <p className="hollow">Reading The Changes</p>}
+        {foot}
+      </>
+    );
+  }
   const { files, notCompared, truncated } = list;
   const writes = Map.groupBy(
     recording?.files.filter(({ worker }) => worker === thread.id) ?? [],
@@ -324,6 +333,10 @@ export function Changes({
       ...(writes.get(path) ?? []),
       ...((previousPath === null ? null : writes.get(previousPath)) ?? []),
     ].sort((a, b) => a.seq - b.seq);
+  const staged =
+    changes.mode === "staged" && changes.preflight !== null
+      ? new Set(commitPaths(changes.preflight, "staged"))
+      : null;
   return (
     <>
       {failure}
@@ -341,6 +354,7 @@ export function Changes({
             <FileRow
               key={file.path}
               {...{ file, wide }}
+              isOut={staged !== null && !staged.has(file.path)}
               open={open.get(file.path) ?? null}
               onToggle={toggle}
             >
@@ -355,6 +369,7 @@ export function Changes({
       {files.length > 0 && (
         <p className="said changed-foot">The Record Ties A File To Its Edits, Not A Line.</p>
       )}
+      {foot}
     </>
   );
 }

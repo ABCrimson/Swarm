@@ -666,8 +666,9 @@ export function ThreadTile({
 
   // It is read here and not in the panel, which may be closed.
   const begun = known.turns.findLast(({ unstarted }) => unstarted === null);
+  const turn = begun?.turn.outcome === "open" ? begun.id : null;
   const changes = useChanges(thread, {
-    turn: begun?.turn.outcome === "open" ? begun.id : null,
+    turn,
     ship: "none",
     wrote: recording?.files.findLast(({ worker }) => worker === id)?.seq ?? null,
     seen: panel.open && panel.tab === "changes",
@@ -795,6 +796,8 @@ export function ThreadTile({
           {...{ thread, rows, recording, log, swarm, changes }}
           turns={log.turns}
           tab={panel.tab}
+          stand={{ kind: "none" }}
+          busy={asks ? "question" : turn === null ? null : "turn"}
           selected={own?.seq ?? null}
           wide={panel.wide === true}
           onWide={(wide) => onPanel({ ...panel, wide })}
@@ -802,6 +805,10 @@ export function ThreadTile({
           onGo={(to, seq) => {
             if (to !== id) onGo(to, seq);
             else if (seq !== null) select(seq);
+          }}
+          onDraft={() => {
+            if (coverOf(tileRef.current) !== null) onPanel({ ...panel, open: false });
+            focusTile(tileRef.current);
           }}
           onClose={() => onPanel({ ...panel, open: false })}
         />

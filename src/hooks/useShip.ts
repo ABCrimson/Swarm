@@ -676,9 +676,9 @@ async function generateProse(
  * recorder and the terminal transition live here once. The guard is held
  * until the attempt has fully ended, including an unconfirmed one (see
  * `reconcileUnconfirmed`), so a second request for the same worker is
- * dropped meanwhile; it says so with an info toast only when the first
- * is awaiting confirmation, since a plain double-click needs no
- * explanation. After a failure the worktree may still have changed (a
+ * dropped meanwhile; it says so with an info toast when the first is
+ * awaiting confirmation, and beside a page always. Without a page a plain
+ * double-click needs no explanation. After a failure the worktree may still have changed (a
  * commit landed, then the push was rejected), so preflight and the
  * causal record are refreshed silently before the guard is released:
  * a retry then starts from the real state (B2's recovery needs a
@@ -701,6 +701,8 @@ async function runAction(
 ): Promise<void> {
   if (inFlightWorkers.has(workerId)) {
     if (awaitingConfirmation.has(workerId)) toast.info(STILL_AWAITING_NOTICE);
+    // Beside a page the button waits for the end of its own attempt, so this is one of a view that is gone.
+    else if (draft.page !== null) toast.info(STILL_ENDING_NOTICE);
     return;
   }
   inFlightWorkers.add(workerId);
@@ -818,6 +820,9 @@ const UNCONFIRMED_NOTICE =
 
 const STILL_AWAITING_NOTICE =
   "A Ship For This Worker Is Still Awaiting The Daemon's Confirmation. Try Again Once It Settles.";
+
+const STILL_ENDING_NOTICE =
+  "Nothing Was Sent: The Last Ship Of This Thread Is Still Ending. Press Again In A Moment.";
 
 /** The receipt of a ship whose reply was ok arrived late or not at all. */
 const RECEIPT_MISSING_NOTICE =

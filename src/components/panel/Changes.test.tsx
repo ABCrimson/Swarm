@@ -8,6 +8,7 @@ import type { FileWrite, Recording } from "#lib/recorder/recording";
 import { foldLog } from "#lib/recorder/recording";
 import type { ChangedFile, WorkerChanges } from "#lib/thread/changes";
 import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
+import { at as readUnder } from "#test/ship-fixture";
 
 const thread: ThreadRow = {
   id: "a",
@@ -77,6 +78,7 @@ const recordingOf = (...files: readonly FileWrite[]): Recording => ({
 });
 
 const read = vi.fn(async () => {});
+const QUIET = { stand: { kind: "none" }, busy: null, onDraft: () => {} } as const;
 const onStep = vi.fn();
 const NOTHING: ThreadChanges = {
   list: null,
@@ -104,6 +106,7 @@ const draw = (
       isPart={false}
       wide={false}
       onStep={onStep}
+      {...QUIET}
       {...props}
     />,
   );
@@ -290,6 +293,7 @@ function Live({ files }: { readonly files: readonly ChangedFile[] }) {
       isPart={false}
       wide={false}
       onStep={onStep}
+      {...QUIET}
     />
   );
 }
@@ -379,5 +383,83 @@ describe("a file", () => {
   it("says once, under the list, what the record ties", () => {
     draw({ list: listOf(FILES), open: opened("harmonics/fit.py") });
     expect(screen.getAllByText("The Record Ties A File To Its Edits, Not A Line.")).toHaveLength(1);
+  });
+});
+
+describe("the way out below it", () => {
+  const ship = () => screen.getByRole("button", { name: /^Commit .* And Push$/ });
+  /** Two files of a commit, of which one is staged, all of it read under `s1`. */
+  const staged = (mode: ThreadChanges["mode"]) => ({
+    ...readUnder(
+      "s1",
+      { staged: ["fit.py"], unstaged: ["new.py"], skipped: [] },
+      listOf([file("fit.py"), file("new.py", { previousPath: "old.py" }), file("c.py")]),
+    ),
+    mode,
+  });
+  const rows = () =>
+    within(screen.getAllByRole("list")[0] ?? document.body)
+      .getAllByRole("button")
+      .map((one) => one.getAttribute("aria-label"));
+
+  it("says of each listed file whether it is in the commit, where only what is staged goes", () => {
+    draw(staged("staged"));
+    expect(rows()).toEqual([
+      "fit.py, 15 Added, 6 Removed",
+      "new.py, Not In This Commit, 15 Added, 6 Removed",
+      "c.py, Not In This Commit, 15 Added, 6 Removed",
+    ]);
+    expect(screen.getAllByText("Not In This Commit")).toHaveLength(2);
+    expect(ship()).toHaveTextContent("Commit 1 File And Push");
+  });
+
+  it("says nothing of it where everything goes, and names a file once with why it stays", () => {
+    const changes = staged("all");
+    const reason = "Skipped \u2014 Looks Like A Credential";
+    const preflight = changes.preflight && {
+      ...changes.preflight,
+      skipped: [{ path: "c.py", reason }],
+    };
+    draw({ ...changes, preflight });
+    expect(screen.queryByText("Not In This Commit")).toBeNull();
+    expect(screen.getAllByText(reason)).toHaveLength(1);
+    expect(ship()).toHaveTextContent("Commit 2 Files And Push");
+  });
+
+  it("holds while the list, or one open file, is older than the seal", () => {
+    const now = readUnder("s1", {}, listOf([file("fit.py")]));
+    const { unmount } = draw({ ...now, open: opened("fit.py") });
+    expect(ship()).toBeEnabled();
+    unmount();
+    const older = draw({ ...now, seal: "s0" });
+    expect(ship()).toBeDisabled();
+    older.unmount();
+    draw({ ...now, open: opened("fit.py", { seal: "s0" }) });
+    expect(ship()).toBeDisabled();
+    expect(ship()).toHaveAccessibleDescription("Reading The Changes Again");
+  });
+
+  it("is of its thread: another one begins with its own", async () => {
+    const props = { isPart: false, wide: false, onStep, recording: recordingOf(), ...QUIET };
+    const changes = readUnder("s1", {}, listOf([file("fit.py")]));
+    const { rerender } = render(<Changes {...{ thread, changes }} {...props} />);
+    const field = () => screen.getByLabelText<HTMLTextAreaElement>("Commit Message");
+    await userEvent.setup().type(field(), "Typed ");
+    expect(field().value).toMatch(/Typed/);
+    rerender(<Changes thread={{ ...thread, id: "b" }} changes={changes} {...props} />);
+    expect(field().value).not.toMatch(/Typed/);
+  });
+
+  it("is not there for a thread without a worktree, nor before anything was read", () => {
+    draw({ ...readUnder("s1"), list: null });
+    expect(shown()).toBe("Reading The Changes");
+    draw(readUnder("s1"), { thread: { ...thread, worktreePath: null } });
+    expect(screen.queryByRole("region", { name: "Ship" })).toBeNull();
+  });
+
+  it("has no scroller of its own", () => {
+    draw(readUnder("s1"));
+    const inside = [...screen.getByRole("region", { name: "Ship" }).querySelectorAll("*")];
+    expect(inside.filter(({ className }) => /overflow|scroll/.test(String(className)))).toEqual([]);
   });
 });

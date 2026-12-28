@@ -522,7 +522,7 @@ predicate known_raw_oklch($color) {
       $color <: r"(?s)0\.80_0\.15_25\).*"
     },
     and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]ship[/\x5C]ShipPreview\.tsx",
+      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]ship[/\x5C]CausalRecord\.tsx",
       $color <: r"(?s)0\.11_0\.02_220\).*"
     },
     and {

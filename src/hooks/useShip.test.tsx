@@ -1876,7 +1876,7 @@ describe("a ship beside the page that shows it", () => {
       expect(mockGitStageCommit).toHaveBeenCalledTimes(2);
       if (state === "idle") {
         expect(result.current.shipId).toBeNull();
-        expect(toast.info).not.toHaveBeenCalled();
+        expect(toast.info).not.toHaveBeenCalledWith(expect.stringContaining("Awaiting"));
       }
     },
   );
@@ -1933,6 +1933,25 @@ describe("a ship beside the page that shows it", () => {
       expect(result.current.message).toContain("next.ts");
       unmount();
     }
+  });
+
+  it("says why a press sends nothing while the ship of a view that is gone still ends", async () => {
+    const gone = await beside();
+    const release = heldPush();
+    const running = gone.result.current.commitAndPush();
+    await act(async () => {});
+    gone.unmount();
+    const { result } = await beside();
+    await act(() => result.current.commitAndPush());
+    expect(mockGitStageCommit).toHaveBeenCalledOnce();
+    expect(result.current.state).toBe("idle");
+    expect(toast.info).toHaveBeenCalledExactlyOnceWith(
+      "Nothing Was Sent: The Last Ship Of This Thread Is Still Ending. Press Again In A Moment.",
+    );
+    await act(async () => {
+      release();
+      await running;
+    });
   });
 
   it("what was typed goes when the view was left before the ship ended, also from the view that came after it", async () => {

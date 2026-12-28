@@ -1,0 +1,449 @@
+/* The way out of the house (ShipFoot.tsx): what a ship would send, under the files of a thread, in the
+   page's own ink. The one filled thing is the button that sends it. */
+
+@layer components {
+  .ship {
+    margin-block-start: 32px;
+    padding-block-start: 20px;
+    border-block-start: 1px solid var(--color-border);
+
+    > :is(h3, .ship-notice, .ship-lead, .said, .acts, .ship-words) {
+      margin-block: 0 12px;
+    }
+
+    > h3:focus-visible {
+      outline-offset: 4px;
+    }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-variant-ligatures: none;
+      overflow-wrap: anywhere;
+    }
+  }
+
+  .ship-lead {
+    overflow-wrap: anywhere;
+  }
+
+  /* ── What the last ship left ───────────────────── */
+  .ship-notice {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+    /* It comes into view clear of the bar at the lower edge. */
+    scroll-margin-block: 12px 96px;
+    padding-inline-start: 12px;
+    border-inline-start: 1px solid var(--color-spine);
+
+    .ship > & {
+      margin-block-end: 24px;
+    }
+
+    > strong {
+      color: var(--color-fg-bright);
+      font-weight: 600;
+    }
+
+    &:has(> .ship-output, > .ship-command, > .acts) > strong {
+      color: var(--color-rose);
+    }
+
+    &:focus-visible {
+      outline-offset: 4px;
+    }
+  }
+
+  .ship-command,
+  .ship-output,
+  .ship-words {
+    padding: 8px 12px;
+    border-radius: 6px;
+    background: var(--color-surface-0);
+    color: var(--color-fg);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-variant-ligatures: none;
+    line-height: 20px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .ship-command {
+    display: block;
+    user-select: all;
+  }
+
+  /* What git printed: its columns stay, and a line that goes on steps in. */
+  .ship-output {
+    align-self: stretch;
+    max-height: 240px;
+    overflow: auto;
+
+    &:focus-visible {
+      outline-offset: -2px;
+    }
+
+    > pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      tab-size: 8;
+      text-indent: 2ch hanging each-line;
+    }
+  }
+
+  /* As wide as the longer of its two words, so nothing beside it moves. */
+  .ship-copy {
+    display: inline-grid;
+
+    > span {
+      grid-area: 1 / 1;
+
+      &[data-off] {
+        visibility: hidden;
+      }
+    }
+  }
+
+  /* ── The fields ────────────────────────────────── */
+  .ship-field {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 4px 12px;
+    margin-block-end: 20px;
+
+    > :is(label, span, p) {
+      color: var(--color-fg-muted);
+      font-size: 12px;
+    }
+
+    > span {
+      font-variant-numeric: tabular-nums;
+    }
+
+    > textarea {
+      field-sizing: content;
+      flex: 1 1 100%;
+      width: 100%;
+      min-width: 0;
+      min-height: calc(3lh + 18px);
+      max-height: calc(12lh + 18px);
+      padding: 8px 12px;
+      border: 1px solid var(--color-border-control);
+      border-radius: 6px;
+      background: var(--color-surface-0);
+      color: var(--color-fg-bright);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 20px;
+      resize: none;
+
+      &::placeholder {
+        color: var(--color-fg-muted);
+      }
+    }
+  }
+
+  .ship-mode {
+    display: flex;
+    gap: 4px;
+    margin-block-end: 20px;
+
+    > legend {
+      margin-block-end: 4px;
+      color: var(--color-fg-muted);
+      font-size: 12px;
+    }
+
+    > label {
+      display: inline-flex;
+      align-items: center;
+      height: 28px;
+      padding-inline: 12px;
+      border-radius: 6px;
+      color: var(--color-fg-muted);
+      cursor: pointer;
+
+      &:hover {
+        color: var(--color-fg-bright);
+      }
+
+      &:has(:checked) {
+        background: color-mix(in oklab, var(--color-fg-bright) 9%, transparent);
+        color: var(--color-fg-bright);
+      }
+
+      &:has(:focus-visible) {
+        outline: 2px solid var(--color-fg-bright);
+        outline-offset: 2px;
+      }
+    }
+  }
+
+  /* ── From, To, Holds, Left Out ─────────────────── */
+  .ship-names {
+    display: grid;
+    gap: 8px;
+    margin-block-end: 20px;
+
+    > div {
+      display: grid;
+      grid-template-columns: 72px minmax(0, 1fr);
+      gap: 0 12px;
+    }
+
+    dt {
+      color: var(--color-fg-muted);
+    }
+
+    dd {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 0 8px;
+      min-width: 0;
+      color: var(--color-fg-bright);
+      font-variant-numeric: tabular-nums;
+
+      > :is(p, ul) {
+        flex: 1 1 100%;
+      }
+    }
+
+    li {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 0 8px;
+      padding-block: 2px;
+
+      > pre {
+        flex: 1 1 100%;
+      }
+    }
+
+    :is(code, li) {
+      color: var(--color-fg);
+    }
+  }
+
+  .ship-behind {
+    color: var(--color-fg);
+  }
+
+  .ship-names .ship-behind > strong {
+    color: var(--color-rose);
+    font-weight: 500;
+  }
+
+  .ship-names .ship-bad {
+    flex: 1 1 100%;
+
+    :is(li, code) {
+      color: var(--color-rose);
+    }
+  }
+
+  .ship-commit {
+    display: flex;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 8px;
+    overflow-wrap: anywhere;
+
+    > code {
+      color: var(--color-fg-muted);
+    }
+
+    > button {
+      min-height: 24px;
+      color: var(--color-fg-muted);
+      font-size: 12px;
+      text-decoration: underline;
+      text-decoration-color: var(--color-spine);
+      text-underline-offset: 3px;
+      cursor: pointer;
+
+      &:hover {
+        color: var(--color-fg-bright);
+      }
+    }
+  }
+
+  /* ── The steps ─────────────────────────────────── */
+  .ship-steps {
+    display: grid;
+    gap: 6px;
+    margin-block: 8px 20px;
+
+    > li {
+      display: grid;
+      grid-template-columns: 14px 50px minmax(0, 1fr);
+      gap: 0 8px;
+      align-items: start;
+    }
+
+    > li > :is(code, .said) {
+      grid-column: 3;
+      color: var(--color-fg);
+      line-height: 20px;
+    }
+
+    > li > .said {
+      color: var(--color-fg-muted);
+    }
+
+    /* A step that has no command has its row for its words. */
+    > li:not(:has(> code)) > .ship-step {
+      grid-column: 2 / -1;
+    }
+  }
+
+  .ship-mark {
+    width: 14px;
+    height: 14px;
+    margin-block-start: 3px;
+    fill: none;
+    stroke: var(--color-spine);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+
+    /* Half a ring that turns while its step runs. */
+    &[data-how="running"] {
+      stroke: var(--color-fg-bright);
+      stroke-dasharray: 16.5;
+      animation: ship-turn 1.2s linear infinite;
+    }
+
+    &[data-how="ok"] > circle {
+      fill: var(--color-fg);
+      stroke: var(--color-fg);
+    }
+
+    &[data-how="ok"] > path {
+      stroke: var(--ground);
+    }
+
+    &[data-how="error"] {
+      stroke: var(--color-rose);
+    }
+  }
+
+  .ship-summary > summary {
+    margin-block: 0 12px;
+  }
+
+  .ship-summary > .acts {
+    margin-block-end: 16px;
+  }
+
+  .ship-summary[open] {
+    margin-block-end: 24px;
+  }
+
+  /* ── The button ────────────────────────────────── */
+  /* It holds to the lower edge once the foot is reached, and never lies over the lines before that: it
+     is no taller a way than its own block. What scrolls has 24 px under it, which it stands on. */
+  .ship-bar {
+    position: sticky;
+    z-index: 1;
+    inset-block-end: -24px;
+    margin-inline: calc(-1 * var(--panel-side));
+    margin-block-end: -24px;
+    padding: 12px var(--panel-side) 16px;
+    border-block-start: 1px solid var(--color-border);
+    background: var(--ground);
+
+    > .acts:last-of-type {
+      flex-wrap: nowrap;
+      gap: 4px;
+    }
+
+    > .acts:not(:last-of-type) {
+      margin-block-end: 12px;
+    }
+
+    .button.main {
+      min-width: 0;
+    }
+  }
+
+  .ship-why {
+    margin-block-end: 8px;
+    color: var(--color-fg);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .ship-more {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  /* The fade at the lower edge of what goes on (spine.css) would take the button with it. */
+  .panel-body:has(.ship-bar) {
+    mask-image: none;
+  }
+
+  @media (width < 760px) {
+    /* From 16 px on a phone leaves the page as large as it is when the field is entered. */
+    .ship-field > textarea {
+      font-size: 16px;
+      line-height: 24px;
+    }
+
+    .ship-commit > button {
+      min-height: 44px;
+    }
+
+    /* 44 px to press, and drawn as high as before, as a button is (shell.css). */
+    .ship-mode > label {
+      height: 44px;
+      border-block: 8px solid transparent;
+      border-radius: 6px / 14px;
+      background-clip: padding-box;
+    }
+
+    .ship-bar {
+      padding-block-end: calc(12px + env(safe-area-inset-bottom));
+
+      .button.main {
+        flex: 1 1 auto;
+      }
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ship-mark[data-how="running"] {
+      animation: none;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .ship-command,
+    .ship-output,
+    .ship-words {
+      border: 1px solid;
+    }
+
+    .ship-mode > label:has(:checked) {
+      outline: 1px solid Highlight;
+    }
+  }
+}
+
+@keyframes ship-turn {
+  to {
+    rotate: 1turn;
+  }
+}

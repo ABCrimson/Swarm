@@ -48,7 +48,7 @@ const OUTPUT_TEXT_CLASS =
   "whitespace-pre-wrap wrap-anywhere font-mono text-[0.6875rem] text-fg [text-indent:2ch_hanging_each-line] [tab-size:8]";
 
 /** A Title Case heading per failure kind, so the notice says *what* failed before the backend's own sentence says why. */
-const ERROR_TITLES = {
+export const ERROR_TITLES = {
   workerNotFound: "Worker Not Found",
   noWorktree: "No Worktree To Ship",
   primaryCheckout: "Primary Checkout Is Protected",
@@ -69,12 +69,12 @@ const ERROR_TITLES = {
 const SHELL_SAFE_BRANCH = /^[A-Za-z0-9._/][A-Za-z0-9._/-]*$/;
 
 /** `branch` when it is inert in a pasted shell command, else the `<branch>` placeholder. */
-function shellSafeBranch(branch: string | undefined): string {
+export function shellSafeBranch(branch: string | undefined): string {
   return branch != null && SHELL_SAFE_BRANCH.test(branch) ? branch : "<branch>";
 }
 
 /** What to do about each backend remedy: a Title Case hint plus the concrete command(s), run in the worker's worktree. */
-function remedyInstructions(
+export function remedyInstructions(
   remedy: ShipRemedy,
   preflight: ShipPreflight | null,
 ): { readonly hint: string; readonly command: string } {
@@ -105,7 +105,7 @@ function remedyInstructions(
  * capability's scope) is surfaced as an error toast — never left as an
  * unhandled rejection from a click handler.
  */
-async function openComparePage(url: string): Promise<void> {
+export async function openComparePage(url: string): Promise<void> {
   // The opener plugin needs the Tauri bridge; a browser page opens the link
   // itself (this runs from a click, so no popup blocker applies).
   if (!isTauri()) {
@@ -252,7 +252,7 @@ function WorkerShipFlow({ workerId }: ShipPanelProps): React.ReactElement {
  * text. React never sets `tabIndex` on the block, so nothing fights the
  * observer, and React runs the returned cleanup on unmount.
  */
-function overflowTabStop(el: HTMLElement | null): (() => void) | undefined {
+export function overflowTabStop(el: HTMLElement | null): (() => void) | undefined {
   if (el == null) return undefined;
   const sync = (): void => {
     if (el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth) el.tabIndex = 0;
@@ -262,6 +262,31 @@ function overflowTabStop(el: HTMLElement | null): (() => void) | undefined {
   observer.observe(el);
   for (const child of el.children) observer.observe(child);
   return () => observer.disconnect();
+}
+
+/**
+ * Copies git's output exactly as received. `copies` counts them since the button last offered to copy, and
+ * is `null` while it does: each copy changes it, so a second one restarts the 2 s and keys a new status node.
+ */
+export function useGitCopy(): {
+  readonly copies: number | null;
+  readonly copy: (output: string) => Promise<void>;
+} {
+  const [copies, setCopies] = useState<number | null>(null);
+  useEffect(() => {
+    if (copies === null) return;
+    const timer = setTimeout(() => setCopies(null), COPIED_MS);
+    return () => clearTimeout(timer);
+  }, [copies]);
+  const copy = async (output: string): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(output);
+      setCopies((count) => (count ?? 0) + 1);
+    } catch {
+      toast.error("Could Not Copy The Git Output — Select It In The Notice And Copy It.");
+    }
+  };
+  return { copies, copy };
 }
 
 /**
@@ -300,23 +325,7 @@ function ShipErrorNotice({
   const lead =
     error?.message ?? "The Ship Failed Without Saying Why — Refresh Preflight To See What Landed.";
   const output = error?.output ?? null;
-  // Copies counted since the label last read Copy Git Output (`null` while it
-  // does): each copy changes it, so a second copy restarts the 2 s and keys a
-  // new status node.
-  const [copies, setCopies] = useState<number | null>(null);
-  useEffect(() => {
-    if (copies === null) return;
-    const timer = setTimeout(() => setCopies(null), COPIED_MS);
-    return () => clearTimeout(timer);
-  }, [copies]);
-  const copy = async (text: string): Promise<void> => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopies((count) => (count ?? 0) + 1);
-    } catch {
-      toast.error("Could Not Copy The Git Output — Select It In The Notice And Copy It.");
-    }
-  };
+  const { copies, copy } = useGitCopy();
   return (
     <>
       <div

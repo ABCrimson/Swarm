@@ -16,6 +16,7 @@ import { Why } from "#components/panel/Why";
 import { ErrorBoundary } from "#components/ui/ErrorBoundary";
 import type { Changes as ThreadChanges } from "#hooks/useChanges";
 import type { ThreadTurns } from "#hooks/useThreadTurns";
+import type { ShipStand } from "#lib/thread/ship";
 import type { ThreadRow } from "#lib/thread/threads";
 import { PANEL_TABS, type PanelTab } from "#store/places";
 
@@ -72,11 +73,14 @@ export function Panel({
   log,
   swarm,
   changes,
+  stand,
+  busy,
   selected,
   wide,
   onTab,
   onWide,
   onGo,
+  onDraft,
   onClose,
 }: {
   readonly thread: ThreadRow;
@@ -91,6 +95,9 @@ export function Panel({
   readonly swarm: Swarm;
   /** What the thread changed (`useChanges`). The tile reads it: it outlives the panel. */
   readonly changes: ThreadChanges;
+  /** How its newest ship stands, and what the thread is at: a ship waits for both. */
+  readonly stand: ShipStand;
+  readonly busy: "turn" | "question" | null;
   /** The selected event of this thread. */
   readonly selected: number | null;
   readonly wide: boolean;
@@ -98,6 +105,8 @@ export function Panel({
   readonly onWide: (wide: boolean) => void;
   /** To an event of this thread or of another one; without an event to the thread. */
   readonly onGo: (thread: string, seq: number | null) => void;
+  /** To the message box, where words now wait. */
+  readonly onDraft: () => void;
   readonly onClose: () => void;
 }): React.ReactElement {
   const id = useId();
@@ -145,7 +154,7 @@ export function Panel({
           <ErrorBoundary>
             <Suspense fallback={<p className="hollow">Reading The Changes</p>}>
               <Changes
-                {...{ thread, changes, recording, wide }}
+                {...{ thread, changes, recording, wide, stand, busy, onDraft }}
                 isPart={log.earlier || log.torn}
                 onStep={(seq) => onGo(thread.id, seq)}
               />
