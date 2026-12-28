@@ -143,6 +143,8 @@ test.describe("The queue", () => {
     const queue = shell.tile.getByRole("region", { name: "Queued Messages" });
     await box.fill("Then the port of Lorient");
     await box.press("Enter");
+    // It is said to wait before the window goes, as a person sees it.
+    await expect(queue).toContainText("Then the port of Lorient");
     await page.reload();
     await shell.app.waitUntilReady();
     await shell.open(TIDES);
