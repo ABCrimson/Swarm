@@ -2797,15 +2797,13 @@ fn test_a_worktree_that_leads_to_another_repository_is_not_shipped() {
 fn test_a_git_that_trusts_every_directory_still_names_the_folder_that_leads_away() {
     let (_repo, worktree, _registry, _id) = fixture("ship-trust", "swarm/trust");
     write_file(&worktree, "new/.git", &format!("gitdir: {AWAY}\n"));
-    let listed = |more: &[&str]| {
-        let ask = ["ls-files", "--others", "--exclude-standard"];
-        let args = [&["-c", "safe.directory=*"], more, &ask[..]].concat();
-        git_in(&worktree, &args)
-    };
-    assert_eq!(listed(&[]).stdout_trimmed(), "", "what is to be avoided");
-    let trust = super::status::trusting_only(&worktree);
-    let trust = trust.each_ref().map(String::as_str);
-    assert_eq!(listed(&trust).stdout_trimmed(), "new/");
+    let listed =
+        |ask: &[&str]| git_in(&worktree, &[&["-c", "safe.directory=*"], ask].concat()).stdout;
+    let ask = super::status::ask_for_others(&worktree);
+    let ask = ask.each_ref().map(String::as_str);
+    let from = ask.iter().position(|&arg| arg == "ls-files").unwrap();
+    assert_eq!(listed(&ask[from..]), b"", "what is to be avoided");
+    assert_eq!(listed(&ask), b"new/\0");
 }
 
 #[test]

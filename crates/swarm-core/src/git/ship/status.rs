@@ -46,11 +46,15 @@ const MAX_LISTING: usize = 256 * 1024 * 1024;
 /// No option of git's stops it, so this comes before the first command that looks
 /// at the worktree.
 ///
-/// What finds the folders goes nowhere: `git ls-files --stage` loads the index
-/// alone, `git ls-files --others` is told the shared directory
+/// The worktree's own `.git` is not looked at here: it belongs to the repository
+/// ([`crate::git::belongs`]).
+///
+/// What finds the folders goes nowhere that a folder says: `git ls-files --stage`
+/// loads the index alone, `git ls-files --others` is told the shared directory
 /// (`GIT_COMMON_DIR`), so it does not ask a folder for its own, and that it may
-/// trust no repository but this one ([`trusting_only`]), and below a submodule
-/// nothing but directories is listed.
+/// trust no repository but this one ([`ask_for_others`]), and below a submodule
+/// nothing but directories is listed. Only a machine that the user's own
+/// `safe.directory` names is looked up, because git compares the folder with it.
 ///
 /// What it does not see: a drive letter that stands for a share, a link inside a
 /// local path that leads to one, a link below a submodule, what the
@@ -140,9 +144,7 @@ fn folders_with_a_repository(
         meta.starts_with(b"160000 ").then(|| path.to_vec())
     });
     let unknown = if may_list_others() {
-        let trust = trusting_only(worktree);
-        let ask = ["ls-files", "--others", "--exclude-standard", "-z"];
-        let others = list(&[&trust.each_ref().map(String::as_str)[..], &ask[..]].concat())?;
+        let others = list(&ask_for_others(worktree).each_ref().map(String::as_str))?;
         let folders = others.iter().filter_map(|path| path.strip_suffix(b"/"));
         folders.map(<[u8]>::to_vec).collect()
     } else {
@@ -151,15 +153,26 @@ fn folders_with_a_repository(
     Ok((submodules.collect(), unknown))
 }
 
-/// Options with which git trusts `worktree` alone, whatever the user's
-/// `safe.directory` says. Git for Windows goes to a share that a `.git` file names
-/// when that setting allows it, and `*`, which many people have, allows every one.
-/// The folder is then no repository to git if nobody answers there, so it is not
-/// even listed. An empty value takes back what stood before it. The worktree gets
-/// no trust by this that it did not have: git was asked about it before.
-pub(super) fn trusting_only(worktree: &Path) -> [String; 4] {
+/// Lists what git does not know in `worktree`, a repository as `folder/`, and trusts
+/// `worktree` alone, whatever the user's `safe.directory` says. Git for Windows goes
+/// to a share that a `.git` file names when that setting allows it, and `*`, which
+/// many people have, allows every one. The folder is then no repository to git if
+/// nobody answers there, so it is not even listed. An empty value takes back what
+/// stood before it. The worktree gets no trust by this that it did not have: git
+/// was asked about it before.
+pub(super) fn ask_for_others(worktree: &Path) -> [String; 8] {
     let own = format!("safe.directory={}", worktree.display());
-    ["-c".into(), "safe.directory=".into(), "-c".into(), own]
+    [
+        "-c",
+        "safe.directory=",
+        "-c",
+        &own,
+        "ls-files",
+        "--others",
+        "--exclude-standard",
+        "-z",
+    ]
+    .map(str::to_owned)
 }
 
 /// The folders below `top`, a folder of `root` or `root` itself (empty), that
