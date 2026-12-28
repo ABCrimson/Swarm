@@ -70,26 +70,53 @@ export function topOf(row: HTMLElement, view: DOMRect): number {
   return row.getBoundingClientRect().top;
 }
 
-/** The pages of steps of an open fold in `turn`: those over `view`, those in it, and those under it. */
+/**
+ * What `is` says of what is in `root`, from top to bottom, and nothing of what
+ * those hold: a selector would go through every row of every page for that.
+ * What a fold holds that is closing is on its way out.
+ */
+function* outermost(
+  root: Element,
+  is: (one: HTMLElement) => boolean,
+): Generator<HTMLElement, void> {
+  for (const one of root.children) {
+    if (!(one instanceof HTMLElement)) continue;
+    if (is(one)) yield one;
+    else if (!one.matches(".body:not([data-open])")) yield* outermost(one, is);
+  }
+}
+
+/** What `turn` is made of: pages of steps, the rows that stand in none, and the lines of its folds. */
+interface Parts {
+  readonly pages: readonly HTMLElement[];
+  /** The rows and the lines, from top to bottom. */
+  readonly loose: readonly HTMLElement[];
+}
+function partsOf(turn: HTMLElement): Parts {
+  const { pages = [], loose = [] } = Object.groupBy(
+    outermost(turn, (one) => one.matches(".steps, .fold, [data-seq]")),
+    ({ classList }) => (classList.contains("steps") ? "pages" : "loose"),
+  );
+  return { pages, loose };
+}
+
+/** Which of `pages` lie over `view`, which in it, and which under it. */
 function pagesAround(
-  turn: HTMLElement,
+  pages: readonly HTMLElement[],
   view: DOMRect,
 ): Record<"over" | "near" | "under", readonly HTMLElement[]> {
-  const pages = [...turn.querySelectorAll<HTMLElement>(".body[data-open] .steps")];
   const from = firstOf(pages, (page) => page.getBoundingClientRect().bottom > view.top);
   const to = firstOf(pages, (page) => page.getBoundingClientRect().top >= view.bottom);
   return { over: pages.slice(0, from), near: pages.slice(from, to), under: pages.slice(to) };
 }
 
-/** What stands in `turn` besides its pages of steps. The steps of a fold that is closing are on their way out. */
-const LOOSE = "[data-seq]:not(.steps [data-seq], .body:not([data-open]) [data-seq])";
+const rowsOf = (page: HTMLElement): Iterable<HTMLElement> =>
+  page.querySelectorAll<HTMLElement>("[data-seq]");
 
 /** The rows of `turn` that may be in `view`, and the lines of its folds. */
 export function rowsNear(turn: HTMLElement, view: DOMRect): readonly HTMLElement[] {
-  const paged = pagesAround(turn, view).near.flatMap((page) => [
-    ...page.querySelectorAll<HTMLElement>("[data-seq]"),
-  ]);
-  return [...turn.querySelectorAll<HTMLElement>(`${LOOSE}, .fold`), ...paged];
+  const { pages, loose } = partsOf(turn);
+  return [...loose, ...pagesAround(pages, view).near.flatMap((page) => [...rowsOf(page)])];
 }
 
 /**
@@ -129,12 +156,10 @@ function placesOf(
   view: DOMRect,
   levels: Map<string, number>,
 ): readonly Place[] {
-  const { over, near, under } = pagesAround(turn, view);
+  const { pages, loose } = partsOf(turn);
+  const { over, near, under } = pagesAround(pages, view);
   const rows = new Map<string | undefined, HTMLElement>();
-  for (const row of [
-    ...turn.querySelectorAll<HTMLElement>(LOOSE),
-    ...near.flatMap((page) => [...page.querySelectorAll<HTMLElement>("[data-seq]")]),
-  ]) {
+  for (const row of [...loose, ...near.flatMap((page) => [...rowsOf(page)])]) {
     rows.set(row.dataset["seq"], row);
   }
   const out = [
@@ -172,7 +197,7 @@ export function placesIn(tile: HTMLElement, marks: readonly SpineMark[]): Spread
   const view = scroller.getBoundingClientRect();
   const top = view.top - frame;
   const bottom = view.bottom - frame;
-  const turns = [...scroller.querySelectorAll<HTMLElement>(".turn[data-turn]")];
+  const turns = [...outermost(scroller, (one) => one.matches(".turn[data-turn]"))];
   const from = firstOf(turns, (turn) => standsIn(turn).bottom > view.top);
   const to = firstOf(turns, (turn) => standsIn(turn).top >= view.bottom);
   const byTurn = Map.groupBy(marks, ({ turn }) => turn);

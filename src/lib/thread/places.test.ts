@@ -156,6 +156,17 @@ describe("an open fold", () => {
     expect(places.filter(({ y }) => y > bottom)).toHaveLength(80 - here.length);
   });
 
+  it("looks for rows in the pages that are in sight alone", () => {
+    const marks = fold(50);
+    const looked = vi.spyOn(Element.prototype, "querySelectorAll");
+    placesIn(tile, marks);
+    // A selector that is asked of the turn, or of the transcript, goes through every step of every page.
+    const roots = looked.mock.contexts.filter((one) => one instanceof HTMLElement);
+    looked.mockRestore();
+    expect(roots.length).toBeGreaterThan(0);
+    expect(roots.filter((one) => !one.matches(".steps"))).toEqual([]);
+  });
+
   it("asks no row of a page that is not drawn for its place, and hardly more for ten times as many", () => {
     const count = (pages: number): number => {
       log.replaceChildren();
