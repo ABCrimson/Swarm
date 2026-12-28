@@ -307,6 +307,7 @@ function Page({
   foreign,
   ended,
   root,
+  inHome,
   provider,
   seen,
   way,
@@ -333,6 +334,7 @@ function Page({
     readonly foreign: boolean;
     readonly ended: boolean;
     readonly root: string | null;
+    readonly inHome: boolean;
     readonly provider: string | null;
   }): React.ReactElement {
   return (
@@ -356,6 +358,7 @@ function Page({
           foreign={foreign}
           ended={ended}
           root={root}
+          inHome={inHome}
           provider={provider}
         />
       ))}
@@ -372,7 +375,7 @@ interface Paged {
 
 /** What the thread did, turn by turn. */
 function Transcript({
-  thread: { id, kind, status, open, provider },
+  thread: { id, kind, status, open, provider, inHome },
   log,
   common,
   own,
@@ -422,6 +425,7 @@ function Transcript({
             foreign={over && end.by !== null}
             ended={open === false}
             root={root}
+            inHome={inHome}
             provider={provider}
           />
         );

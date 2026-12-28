@@ -154,6 +154,8 @@ interface WhyProps {
 interface Known {
   readonly thread: ThreadRow;
   readonly turns: readonly ThreadTurn[];
+  /** What the list calls a thread: the log may have no name for one that began before it. Null for one that the list lacks. */
+  readonly titleOf: (worker: string) => string | null;
   /** The log that holds an event: this thread's, or for one that it lacks that of all threads. */
   readonly logOf: (seq: number) => Recording;
   readonly overOf: (turn: ThreadTurn) => Over;
@@ -245,16 +247,18 @@ function Entry({
   readonly here?: boolean;
   readonly onGo: (thread: string, seq: number | null) => void;
 }): React.ReactElement {
-  const { thread, logOf } = known;
+  const { thread, logOf, titleOf } = known;
   const { moment, name } = entry;
   const { worker, at, seq } = moment;
   const recording = logOf(seq);
   const of = day(at);
   const other = worker !== null && worker !== thread.id;
+  const title = worker === null ? null : titleOf(worker);
+  const who = title === null ? workerName(recording, worker) : escapeForDisplay(title);
   const inside = (
     <>
       <span className="chain-head">
-        <span dir="auto">{other ? `${workerName(recording, worker)}, ${name}` : name}</span>
+        <span dir="auto">{other ? `${who}, ${name}` : name}</span>
         {!isInferred(moment, recording) && (
           <time dateTime={new Date(at).toISOString()}>
             {of === on ? clockSeconds(at) : `${of}, ${clockSeconds(at)}`}
@@ -312,6 +316,7 @@ export function Why(props: WhyProps): React.ReactElement {
   const known: Known = {
     thread,
     turns,
+    titleOf: (worker) => rows.get(worker)?.title ?? null,
     logOf,
     overOf: (turn) => {
       const { worker, seq: of } = turn.turn;

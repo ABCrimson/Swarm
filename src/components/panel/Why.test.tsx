@@ -1,5 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { cloneElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Why } from "#components/panel/Why";
 import type { CausalityWalkResult } from "#lib/causality-walk";
@@ -197,6 +198,27 @@ describe("Why", () => {
     expect(parent).toHaveTextContent("Parent \\u202E, Start");
     await userEvent.setup().click(parent);
     expect(onGo).toHaveBeenCalledExactlyOnceWith(OTHER, 1);
+  });
+
+  it("calls another thread what the list calls it, where the log that is here has no name for it", () => {
+    const recording = logOf(
+      1,
+      ["agent_tool_call", { ...call("ls"), workerId: OTHER }],
+      ["worker_spawned", { name: "Tides" }, 1],
+    );
+    const { rerender } = show(recording, 2);
+    expect(within(led()).getByRole("button", { name: /, Step/ })).toHaveTextContent(
+      /^Worker 00000000, Step/,
+    );
+    const other = { ...thread, id: OTHER, title: "Name The Buoys \u202E" };
+    const rows = new Map([
+      [ID, thread],
+      [OTHER, other],
+    ]);
+    rerender(cloneElement(why(recording, 2), { rows }));
+    expect(within(led()).getByRole("button", { name: /, Step/ })).toHaveTextContent(
+      /^Name The Buoys \\u202E, Step/,
+    );
   });
 
   it("spells what an agent wrote", () => {

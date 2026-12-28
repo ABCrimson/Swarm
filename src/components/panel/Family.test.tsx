@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Family } from "#components/panel/Family";
@@ -8,6 +8,9 @@ import { foldLog } from "#lib/recorder/recording";
 import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
 import { loseServer, serverIsBack } from "#test/server-link";
 import { threadRecording } from "#test/threads-fixture";
+
+const lookForName = vi.hoisted(() => vi.fn());
+vi.mock("#lib/thread/names", () => ({ lookForName }));
 
 const row = (id: string, more: Partial<ThreadRow> = {}): ThreadRow => ({
   id,
@@ -99,6 +102,18 @@ describe("Family", () => {
     expect(screen.getByRole("button", { current: true })).toHaveTextContent("Backfill \\u202E");
     await userEvent.setup().click(parent);
     expect(onOpen).toHaveBeenCalledExactlyOnceWith("Top");
+  });
+
+  it("asks for the name of one that began before the loaded log, and gives its end no time", async () => {
+    const ended = { kind: "ended", since: 0 } as const;
+    const old = row("Older Thread", { titleFrom: "log", status: ended, parent: "Top", lastSeq: 7 });
+    const top = row("Top", { children: [old.id] });
+    show(top, [top, old]);
+    const line = screen.getByRole("button", { name: /Older Thread/ });
+    expect(line).toHaveTextContent(/^Older ThreadEnded$/);
+    await waitFor(() => expect(lookForName).toHaveBeenCalledOnce());
+    const item = line.closest("li");
+    expect(lookForName).toHaveBeenCalledWith(old.id, item, 7, expect.any(AbortSignal));
   });
 
   it("says of each what it does itself, and not what its children ask", () => {

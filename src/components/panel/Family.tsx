@@ -1,5 +1,6 @@
 import { Lack, type Swarm, swarmLack } from "#components/panel/Lack";
 import { StatusMark, WORDS } from "#components/thread/StatusMark";
+import { useAskedName } from "#hooks/useAskedName";
 import { useNow } from "#hooks/useNow";
 import { escapeForDisplay } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
@@ -14,6 +15,8 @@ import { useLostAt } from "#store/link";
 function doing(row: ThreadRow, now: number, heardAt: number | null): string {
   const status = lastHeard(row.status, heardAt);
   const { kind, since } = status;
+  // It ended before what is loaded.
+  if (since === 0) return WORDS[kind];
   const age = elapsed(now - since);
   switch (kind) {
     case "needs_you":
@@ -50,47 +53,55 @@ function Detail({ row }: { readonly row: ThreadRow }): React.ReactElement {
   return <>{doing(row, useNow(60_000), useLostAt())}</>;
 }
 
-function KinList({
-  kin,
-  here,
-  isRead,
-  isTop = false,
-  onOpen,
-}: {
-  readonly kin: readonly Kin[];
+interface KinProps {
   readonly here: string;
   /** Whether the log is read: without it nothing is known of a thread that only its server named. */
   readonly isRead: boolean;
+  readonly onOpen: (id: string) => void;
+}
+
+/** One thread, and what it started. */
+function KinRow({ row, children, here, isRead, onOpen }: KinProps & Kin): React.ReactElement {
+  const isAway = useLostAt() !== null;
+  // The list may not show it: it can stand in a part that is folded.
+  const lineRef = useAskedName<HTMLLIElement>(row);
+  const unread = !isRead && row.lastSeq === 0;
+  return (
+    <li ref={lineRef}>
+      <button
+        type="button"
+        className="kin"
+        aria-current={row.id === here ? "true" : undefined}
+        onClick={() => onOpen(row.id)}
+      >
+        {/* Its own state: a parent that rests would seem to ask what its child asks. */}
+        {!row.unheard && !unread && <StatusMark kind={heardKind(row.status.kind, isAway)} />}
+        <span>
+          <span dir="auto">{escapeForDisplay(row.title)}</span>
+          <span className="kin-detail">
+            {unread ? "Not Read Yet" : row.unheard ? "Not Read" : <Detail row={row} />}
+          </span>
+        </span>
+      </button>
+      {children.length > 0 && <KinList {...{ here, isRead, onOpen }} kin={children} />}
+    </li>
+  );
+}
+
+function KinList({
+  kin,
+  isTop = false,
+  ...props
+}: KinProps & {
+  readonly kin: readonly Kin[];
   /** The first thread stands at the edge: a line leads only to what was started. */
   readonly isTop?: boolean;
-  readonly onOpen: (id: string) => void;
 }): React.ReactElement {
-  const isAway = useLostAt() !== null;
   return (
     <ul className={isTop ? "kin-list" : undefined}>
-      {kin.map(({ row, children }) => {
-        const unread = !isRead && row.lastSeq === 0;
-        return (
-          <li key={row.id}>
-            <button
-              type="button"
-              className="kin"
-              aria-current={row.id === here ? "true" : undefined}
-              onClick={() => onOpen(row.id)}
-            >
-              {/* Its own state: a parent that rests would seem to ask what its child asks. */}
-              {!row.unheard && !unread && <StatusMark kind={heardKind(row.status.kind, isAway)} />}
-              <span>
-                <span dir="auto">{escapeForDisplay(row.title)}</span>
-                <span className="kin-detail">
-                  {unread ? "Not Read Yet" : row.unheard ? "Not Read" : <Detail row={row} />}
-                </span>
-              </span>
-            </button>
-            {children.length > 0 && <KinList {...{ here, isRead, onOpen }} kin={children} />}
-          </li>
-        );
-      })}
+      {kin.map((one) => (
+        <KinRow key={one.row.id} {...props} {...one} />
+      ))}
     </ul>
   );
 }

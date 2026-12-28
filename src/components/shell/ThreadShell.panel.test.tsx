@@ -1,16 +1,18 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createStore, Provider } from "jotai";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { loadPanel } from "#components/panel/PanelPart";
 import { ThreadShell } from "#components/shell/ThreadShell";
 import type { CausalityWalkResult } from "#lib/causality-walk";
 import type { FeedState } from "#lib/recorder/feed";
+import { fields } from "#lib/recorder/payload";
 import { foldLog } from "#lib/recorder/recording";
 import { marksOf } from "#lib/thread/spine";
 import { NO_FACTS } from "#lib/thread/threads";
 import { turnsOf } from "#lib/thread/turns";
 import { useAnswers } from "#store/answers";
+import { keepLeavers, noteName } from "#store/beginnings";
 import { useNotices } from "#store/notices";
 import { frameAtom, readingPlacesAtom, tilesAtom } from "#store/places";
 import { selectedEventAtom } from "#store/selection";
@@ -18,7 +20,7 @@ import { useThreadFacts } from "#store/thread-facts";
 import { shellCommandsAtom } from "#store/ui";
 import { useWorkerStore } from "#store/workers";
 import { installIntersectionObserver } from "#test/intersection-observer";
-import { NOW, THREADS, threadRecording } from "#test/threads-fixture";
+import { NOW, THREADS, threadEvents, threadRecording } from "#test/threads-fixture";
 import "#test/top-layer-shim";
 
 const recording = threadRecording();
@@ -33,12 +35,12 @@ vi.mock("#hooks/useCauses", () => ({ useCauses: () => walked.result }));
 const { backfill, harmonics, loader, tides } = THREADS;
 const limiter = THREADS["rate-limiter"];
 let store: ReturnType<typeof createStore>;
-const show = () =>
-  render(
-    <Provider store={store}>
-      <ThreadShell />
-    </Provider>,
-  );
+const tree = () => (
+  <Provider store={store}>
+    <ThreadShell />
+  </Provider>
+);
+const show = () => render(tree());
 const open = (id: string) =>
   act(() => store.set(tilesAtom, { open: [{ kind: "thread", id }], focus: 0, sizes: [1] }));
 const panel = () => screen.queryByRole("complementary", { name: "Panel" });
@@ -182,6 +184,87 @@ describe("the panel in the frame", () => {
       const slider = screen.getByRole("slider");
       expect(slider).toHaveAttribute("aria-valuenow", slider.getAttribute("aria-valuemax"));
     }
+  });
+
+  it("keeps the record, the panel, the selection and New Since of a thread whose server was started again without it", () => {
+    onTestFinished(keepLeavers());
+    const { id } = harmonics;
+    const turns = turnsOf(recording, id, null);
+    const step = turns.flatMap(({ items }) => items).find(({ kind }) => kind === "step");
+    if (step === undefined) throw new Error("It did nothing");
+    const seen = { ...NO_FACTS, seenSeq: step.seq, seenAt: step.at };
+    useThreadFacts.setState({ facts: new Map([[id, seen]]) });
+    const { container, rerender } = show();
+    open(id);
+    act(() => {
+      store.set(frameAtom, (was) => ({ ...was, panel: { open: true, tab: "why" } }));
+      store.set(selectedEventAtom, { thread: id, seq: step.seq });
+    });
+    const read = () => ({
+      tile: container.querySelector("[data-tile]"),
+      picked: container.querySelector("[data-picked]")?.getAttribute("data-seq"),
+      since: container.querySelector(".new-since")?.textContent,
+      marks: screen.getByRole("slider").getAttribute("aria-valuemax"),
+      at: screen.getByRole("slider").getAttribute("aria-valuenow"),
+      why: within(panel() ?? document.body).getByRole("button", { current: true }).textContent,
+    });
+    const before = read();
+    expect(before.picked).toBe(`${step.seq}`);
+    expect(before.since).toMatch(/^New Since/);
+    // The log is read anew, and what of it is loaded then begins after the thread.
+    const known = feed.state;
+    if (known === null) throw new Error("No log");
+    const later = foldLog(
+      threadEvents.filter(({ payload }) => fields(payload).workerId !== id),
+      NOW,
+    );
+    for (const next of [
+      { ...known, status: "loading" as const, recording: null },
+      { ...known, recording: { ...later, earlier: true }, earlier: { seq: 1, at: 1 } },
+    ]) {
+      feed.state = next;
+      act(() => useWorkerStore.getState().removeWorker(id));
+      rerender(tree());
+      expect(read()).toEqual(before);
+    }
+    act(() => store.set(frameAtom, (was) => ({ ...was, panel: { open: true, tab: "family" } })));
+    expect(panel()).toHaveTextContent(/Family Not Known/);
+    // It has ended, and the list says so without a time that nobody knows.
+    expect(rowOf(id).closest("li")?.querySelector(".row-age")).toBeEmptyDOMElement();
+  });
+
+  it("asks a thread why that began before the loaded log, and calls it by its name once that is read", async () => {
+    const user = userEvent.setup();
+    const old = "00000000-0000-4000-8000-0000000000aa";
+    const end = recording.log.seqAt(NOW) + 1;
+    const killed = {
+      seq: end,
+      ts: NOW,
+      type: "worker_killed",
+      payload: { workerId: old, state: "completed" },
+    };
+    const known = feed.state;
+    if (known === null) throw new Error("No log");
+    const part = { ...threadRecording([killed]), earlier: true };
+    feed.state = { ...known, recording: part, earlier: { seq: 1, at: 1 } };
+    show();
+    open(old);
+    rowOf(old).focus();
+    await user.keyboard("w");
+    expect(store.get(selectedEventAtom)).toEqual({ thread: old, seq: end });
+    const tile = document.querySelector("[data-tile]");
+    const why = panel();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Older Thread");
+    act(() => noteName(old, "Name The Buoys"));
+    expect(document.querySelector("[data-tile]")).toBe(tile);
+    expect(panel()).toBe(why);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Name The Buoys");
+    expect(rowOf(old)).toHaveTextContent("Name The Buoys");
+    expect(store.get(selectedEventAtom)).toEqual({ thread: old, seq: end });
+    const head = document.querySelector<HTMLElement>(".tile-head") ?? document.body;
+    await user.click(within(head).getByRole("button", { name: "Thread Menu" }));
+    await user.click(screen.getByRole("menuitem", { name: "Thread Details" }));
+    expect(screen.getByRole("dialog", { name: "Name The Buoys" })).toBeVisible();
   });
 
   it("finds the event again from which Why led to another thread", async () => {

@@ -72,6 +72,8 @@ export interface TurnProps {
   readonly killed?: boolean;
   /** Whether it was another worker that killed it, and no person. */
   readonly foreign?: boolean;
+  /** Whether its thread works in the home folder, which is no worktree. */
+  readonly inHome?: boolean;
   /** Whether its thread has ended: then nothing of it runs, also when no end of the turn was recorded. */
   readonly ended?: boolean;
 }
@@ -206,6 +208,7 @@ const isHalfPatched = (item: TurnItem): boolean =>
 function filesLine(
   { files: { length }, items: own, later, turn }: ThreadTurn,
   partial: boolean,
+  inHome: boolean,
 ): string {
   const items = [...own, ...later];
   // Of a call that was only requested nobody knows that it did not run.
@@ -214,7 +217,7 @@ function filesLine(
   const unknown = partial || mayHaveRun(turn) || ran.some(isHalfWritten) || may.some(isHalfPatched);
   if (length > 0) {
     const atLeast = unknown || may.some(asksToEdit) ? "At Least " : "";
-    return `${atLeast}${pluralize("Changed File", length)} Kept In The Worktree.`;
+    return `${atLeast}${pluralize("Changed File", length)} Kept In The ${inHome ? "Home Folder" : "Worktree"}.`;
   }
   if (unknown) return "What It Changed Is Not Wholly Known.";
   return may.length > 0 || ran.some(({ step }) => step !== "edit" && !CHANGES_NOTHING.has(step))
@@ -549,6 +552,7 @@ export function Turn({
   upTo,
   killed = false,
   foreign = false,
+  inHome = false,
   ended = false,
 }: TurnProps): React.ReactElement {
   const articleRef = useRef<HTMLElement>(null);
@@ -749,7 +753,7 @@ export function Turn({
         <Ending
           {...ending}
           spoke={hasWords(turn.items)}
-          files={ending.ran ? filesLine(turn, partial) : ""}
+          files={ending.ran ? filesLine(turn, partial, inHome) : ""}
           seq={endSeq}
           markAt={markAt}
         />

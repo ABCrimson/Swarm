@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { StatusMark } from "#components/thread/StatusMark";
+import { useAskedName } from "#hooks/useAskedName";
 import { useRecorderFeed } from "#hooks/useRecorderFeed";
 import { escapeForDisplay } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
@@ -145,16 +146,6 @@ function RowNote({
   );
 }
 
-/** Asks for the name of the thread `id` once its row `line` is in view, until the answer is called. */
-function askForName(id: string, line: Element, lastSeq: number): () => void {
-  const named = new AbortController();
-  import("#lib/thread/names").then(
-    ({ lookForName }) => lookForName(id, line, lastSeq, named.signal),
-    (error: unknown) => console.error("RailRow: could not load what names a thread", error),
-  );
-  return () => named.abort();
-}
-
 /**
  * One thread on one line: its mark, its title and its age. A list with room for it says under them what it
  * asks (`asks`), and the rail puts the question itself there (`children`), beside the button and not in it.
@@ -206,14 +197,7 @@ export function RailRow({
   readonly children?: React.ReactNode;
 }): React.ReactElement {
   const { id, status, unheard } = row;
-  const lineRef = useRef<HTMLLIElement>(null);
-  // It began before the loaded log, which would have named it.
-  const isInLog = row.titleFrom === "log";
-  const { lastSeq } = row;
-  useEffect(() => {
-    if (isInLog && lineRef.current !== null) return askForName(id, lineRef.current, lastSeq);
-    return undefined;
-  }, [id, isInLog, lastSeq]);
+  const lineRef = useAskedName<HTMLLIElement>(row);
   const isAway = useLostAt() !== null;
   const family = heardKind(row.family, isAway);
   const own = heardKind(status.kind, isAway);

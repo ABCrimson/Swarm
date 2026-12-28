@@ -447,7 +447,8 @@ own (`ThreadHistory` in `history.ts`), which pages back through `worker_events` 
 - **What was learned is kept for as long as the window lives** (`beginnings.ts`), also when the pages of the thread were
   let go, for the 1,000 threads that were open last or whose worker left the list last. A thread whose beginning could
   not be read has it only from the shared log, its worker and the live session.
-- **A row whose thread was named before the loaded log asks for the name once it is in view** (`names.ts`): the one
+- **A row whose thread was named before the loaded log asks for the name once it is in view** (`useAskedName`, in
+  the list and in Family; `names.ts`): the one
   `worker_spawned`, which the server finds by its type. One row asks at a time, while the page is idle, the newest first,
   at most 200 in the life of a window, and never again after an answer, also one without a name. None asks while the
   shared log still reads, earlier events or what a tear lacks, because that may bring the name. A read that failed is
@@ -455,7 +456,8 @@ own (`ThreadHistory` in `history.ts`), which pages back through `worker_events` 
 - **Only the name is taken from it** (`noteName`). The repository and the parent of the thread would move its row to
   another group while somebody aims at it; they come when the thread is opened. Until the name is here the row says
   what the thread was asked first of what is loaded (`nameOf`, which names a new thread), or "Older Thread". A worker
-  that was started without a name is an "Unnamed Thread" where nothing says what it was asked.
+  that was started without a name is an "Unnamed Thread" where nothing says what it was asked. Why and Family call each
+  thread what the list calls it.
 
 ## What Was Recorded
 

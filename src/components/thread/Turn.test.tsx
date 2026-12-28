@@ -447,6 +447,12 @@ describe("Turn", () => {
     expect(screen.getByText(/2 Changed Files Kept In The Worktree\.$/)).toBeVisible();
   });
 
+  it("calls the home folder no worktree", () => {
+    const turn = { ...done.turn, outcome: "lost" as const };
+    show({ ...done, turn, files: ["a"] }, { inHome: true });
+    expect(screen.getByText(/1 Changed File Kept In The Home Folder\.$/)).toBeVisible();
+  });
+
   it("cuts a long request until all of it is asked for", async () => {
     const text = "word ".repeat(200);
     show({ ...done, prompt: { text, seq: 1, at: null, cutFrom: null, own: null } });
