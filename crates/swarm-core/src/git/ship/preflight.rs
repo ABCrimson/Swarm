@@ -9,13 +9,15 @@ use uuid::Uuid;
 
 use super::commit::{StagingMode, deletions, size_basis, staging_candidates};
 use super::deny::{self, SkippedFile};
+use super::elsewhere::Elsewhere;
+use super::seal::{self, Has, Seal, Unpushed, UnpushedCommit};
 use super::status::{self, DiffStat, NUMSTAT_ARGS, StatusSnapshot};
 use super::{
     NOT_A_WORKTREE, PRIMARY_CHECKOUT, ShipError, git, is_protected_branch, many_push_urls,
     preview_remote, push_urls, resolve_base_branch, single_value, worktree_info_for_worker,
 };
 use crate::error::AppError;
-use crate::git::cli::SCAN_TIMEOUT;
+use crate::git::cli::{READ_TIMEOUT, SCAN_TIMEOUT};
 use crate::git::{remote, repo};
 use crate::worker::registry::{WorkerId, WorkerRegistry};
 
@@ -64,6 +66,26 @@ pub struct ShipPreflight {
     pub can_ship: bool,
     /// Title Case reasons shipping is refused.
     pub blockers: Vec<String>,
+    /// The commit checked out; `None` on a branch without one.
+    pub head_sha: Option<String>,
+    /// The digest of what a commit in `mode` would hold. A caller that shows the
+    /// changes *after* it has this gives it back as
+    /// [`CommitRequest::expected_seal`](super::CommitRequest::expected_seal).
+    pub seal: String,
+    /// What the commit takes away beside the files that are not skipped: a
+    /// removal that is staged is committed whatever the deny list says of the
+    /// name (`git rm --cached .env`, the old name of a file that was renamed into
+    /// one that is skipped).
+    pub gone: Vec<String>,
+    /// The newest commits that a push would send and that no branch of `origin` has,
+    /// also those older than the worktree. When `origin` is pushed to another repository than it is fetched
+    /// from, they are all that `HEAD` has.
+    pub unpushed: Vec<UnpushedCommit>,
+    /// Whether more of them wait.
+    pub unpushed_more: bool,
+    /// The commits that a push would send beside those, because another branch of
+    /// `origin` has them and the thread's own does not.
+    pub unpushed_elsewhere: Elsewhere,
 }
 
 /// Computes the ship preflight for `id`, evaluated for staging `mode`
@@ -84,6 +106,11 @@ pub struct ShipPreflight {
 ///   [`super::worktree_info_for_worker`].
 /// * [`super::ShipErrorKind::Unknown`] / [`super::ShipErrorKind::Timeout`]
 ///   — `git status` itself failed (e.g. the worktree was deleted).
+/// * [`super::ShipErrorKind::Unknown`] — a repository inside the worktree
+///   leads git to another machine (`status::stays_on_this_machine`).
+/// * [`super::ShipErrorKind::Unknown`] / [`super::ShipErrorKind::Timeout`]
+///   — the seal could not be taken, or the commits that wait to be pushed
+///   could not be listed.
 /// * [`super::ShipErrorKind::Unknown`] / [`super::ShipErrorKind::Timeout`]
 ///   — with no upstream, the commit count since the base commit failed
 ///   (e.g. that commit no longer exists).
@@ -123,6 +150,7 @@ pub fn preflight(
         Err(_) => blockers.extend([NOT_A_WORKTREE.to_owned(), PRIMARY_CHECKOUT.to_owned()]),
     }
 
+    status::stays_on_this_machine(wt)?;
     let snapshot = StatusSnapshot::read(wt)?;
 
     let branch = snapshot.head.clone().unwrap_or_else(|| {
@@ -196,6 +224,37 @@ pub fn preflight(
         size_basis(mode),
     )?;
     let diff_stat = preview_diff_stat(wt, mode, &snapshot, &survivors, &skipped, &untracked);
+    let sealed = seal::sealed_paths(&snapshot, &survivors);
+    let gone = seal::gone(&snapshot)
+        .difference(&sealed)
+        .map(|&path| path.to_owned())
+        .collect();
+    let seal = Seal::take(wt, &snapshot, mode, &sealed)?.to_string();
+    let waiting = match &snapshot.oid {
+        Some(oid) => {
+            // The refs of `origin` tell of the place that is fetched from.
+            let fetched = git(wt, &["remote", "get-url", "origin"], READ_TIMEOUT)?;
+            let is_one_place = push_url
+                .zip(single_value(&fetched))
+                .is_some_and(|(push, fetch)| remote::same_repository(push, &fetch));
+            // Without one address to push to nothing goes anywhere, and a page that
+            // says so needs no list of all that the repository has.
+            let has = if is_one_place || push_url.is_none() {
+                Has::Origin {
+                    base_commit: &info.base_commit,
+                    branches: [&branch, &base_branch],
+                }
+            } else {
+                Has::Unknown
+            };
+            seal::unpushed(wt, oid, &has)?
+        }
+        None => Unpushed {
+            commits: Vec::new(),
+            more: false,
+            elsewhere: Elsewhere::nothing(),
+        },
+    };
 
     Ok(ShipPreflight {
         worker_id: id,
@@ -214,6 +273,12 @@ pub fn preflight(
         diff_stat,
         can_ship: blockers.is_empty(),
         blockers,
+        head_sha: snapshot.oid,
+        seal,
+        gone,
+        unpushed: waiting.commits,
+        unpushed_more: waiting.more,
+        unpushed_elsewhere: waiting.elsewhere,
     })
 }
 
@@ -287,14 +352,22 @@ fn preview_diff_stat(
     // `--` ends the revisions: without it a file named `HEAD` at the
     // worktree root makes `HEAD` ambiguous and git exits 128.
     args.push("--");
-    let mut stat = if counted.is_empty() {
-        DiffStat::default()
-    } else {
-        status::numstat(worktree, &args, |path| counted.contains(path)).unwrap_or_else(|err| {
+    let count = |args: &[&str], counted: &HashSet<&str>| {
+        if counted.is_empty() {
+            return DiffStat::default();
+        }
+        status::numstat(worktree, args, |path| counted.contains(path)).unwrap_or_else(|err| {
             tracing::warn!(error = %err, "ship: preflight could not read the tracked diff stat");
             DiffStat::default()
         })
     };
+    // `diff HEAD` takes these for deleted.
+    let from_index = counted
+        .extract_if(|path| snapshot.left_out.contains(*path))
+        .collect();
+    let mut stat = count(&args, &counted);
+    args[1] = "--cached";
+    stat += count(&args, &from_index);
     for path in from_disk {
         status::add_untracked(&mut stat, worktree, path);
     }

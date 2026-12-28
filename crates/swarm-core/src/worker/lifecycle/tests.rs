@@ -10,6 +10,7 @@ use super::*;
 use crate::events::emitter::WriterMsg;
 use crate::git::test_support::{TempRepo, git_in};
 use crate::test_support::{SharedBuf, capture_logs};
+use crate::worker::registry::WorkerId;
 
 /// How long a test waits for a real shell to react.
 const SHELL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -107,6 +108,7 @@ fn type_into(sink: &EventSink, registry: &WorkerRegistry, id: Uuid, data: &str) 
         data.as_bytes(),
         InputSource::Terminal,
         Provenance::default(),
+        None,
     )
     .expect("the worker accepts input");
 }
@@ -255,7 +257,15 @@ fn test_every_operation_reports_an_unknown_worker() {
         Err(AppError::WorkerNotFound { .. })
     );
     assert_matches!(
-        do_worker_input(&sink, &registry, id, b"x", InputSource::Terminal, none()),
+        do_worker_input(
+            &sink,
+            &registry,
+            id,
+            b"x",
+            InputSource::Terminal,
+            none(),
+            None
+        ),
         Err(AppError::WorkerNotFound { .. })
     );
     assert_matches!(
@@ -281,6 +291,7 @@ fn test_worker_input_no_pty_writer() {
         b"hello",
         InputSource::Terminal,
         Provenance::default(),
+        None,
     )
     .unwrap_err();
     assert!(err.to_string().contains("no PTY writer"), "{err}");
@@ -300,6 +311,7 @@ fn test_worker_input_rejects_a_worker_whose_shell_exited() {
         b"ls\n",
         InputSource::Tool,
         Provenance::default(),
+        None,
     )
     .unwrap_err();
     assert!(err.to_string().contains("has exited"), "{err}");
@@ -327,6 +339,7 @@ fn test_worker_input_writes_then_emits_stamped_event() {
             origin_worker: Some(origin),
             cause_seq: Some(41),
         },
+        None,
     )
     .expect("write should succeed");
 
@@ -372,6 +385,7 @@ fn test_worker_input_failed_write_emits_nothing() {
         b"ls\n",
         InputSource::Tool,
         Provenance::default(),
+        None,
     )
     .unwrap_err();
     assert_matches!(err, AppError::Ipc(_));
@@ -394,6 +408,7 @@ fn test_worker_input_terminal_source_has_no_preview() {
         b"super-secret-password\n",
         InputSource::Terminal,
         Provenance::default(),
+        None,
     )
     .unwrap();
 
@@ -422,6 +437,7 @@ fn test_worker_input_preview_flattens_line_ends_and_truncates() {
         &data,
         InputSource::Automation,
         Provenance::default(),
+        None,
     )
     .unwrap();
 
@@ -453,6 +469,7 @@ fn test_worker_input_preview_redacts_credentials() {
         b"export K=sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789\n",
         InputSource::Tool,
         Provenance::default(),
+        None,
     )
     .unwrap();
 
@@ -482,6 +499,7 @@ fn test_worker_input_preview_redacts_credentials() {
             input,
             InputSource::Tool,
             Provenance::default(),
+            None,
         )
         .unwrap();
         let SwarmEvent::WorkerInput(p) = rx.recv().unwrap().event else {
@@ -539,6 +557,7 @@ fn test_kill_is_not_blocked_by_an_input_write_in_progress() {
                 b"a large paste",
                 InputSource::Terminal,
                 Provenance::default(),
+                None,
             )
         });
         entered
@@ -868,6 +887,7 @@ fn test_a_shell_that_exits_on_its_own_marks_its_worker_errored() {
         b"echo hi\r",
         InputSource::Terminal,
         Provenance::default(),
+        None,
     )
     .unwrap_err();
     assert!(err.to_string().contains("has exited"), "{err}");
@@ -1462,4 +1482,158 @@ fn test_preview_plain_credential_redacted_and_plain_text_unchanged() {
         stamped_preview("a".repeat(300).as_bytes()).chars().count(),
         120
     );
+}
+
+/// A running worker, what is queued for the log, and what reached its PTY.
+struct InputFixture {
+    sink: EventSink,
+    events: Receiver<WriterMsg>,
+    registry: WorkerRegistry,
+    id: WorkerId,
+    written: Arc<Mutex<Vec<u8>>>,
+}
+
+fn input_fixture() -> InputFixture {
+    let (sink, events) = test_sink();
+    let registry = WorkerRegistry::new();
+    let (handle, written) = make_handle_with_pty(WorkerState::Running);
+    let id = registry.register(handle).unwrap();
+    InputFixture {
+        sink,
+        events,
+        registry,
+        id,
+        written,
+    }
+}
+
+fn input_events(events: &Receiver<WriterMsg>) -> usize {
+    queued_events(events)
+        .iter()
+        .filter(|event| matches!(event, SwarmEvent::WorkerInput(_)))
+        .count()
+}
+
+/// Two windows show one terminal, and both answer the program's question.
+#[test]
+fn test_an_answer_to_the_same_output_is_written_once() {
+    let InputFixture {
+        sink,
+        events,
+        registry,
+        id,
+        written,
+    } = input_fixture();
+    let answer = |seq, index| {
+        do_worker_input(
+            &sink,
+            &registry,
+            id,
+            b"\x1b[1;1R",
+            InputSource::Terminal,
+            Provenance::default(),
+            Some(Answers { seq, index }),
+        )
+        .unwrap();
+    };
+    answer(7, 0);
+    answer(7, 0); // the other window
+    answer(7, 1); // a second question in the same output
+    answer(6, 0); // a window that is behind
+    answer(9, 0);
+    assert_eq!(written.lock().as_slice(), b"\x1b[1;1R\x1b[1;1R\x1b[1;1R");
+    assert_eq!(input_events(&events), 3, "what was not written is no input");
+
+    // What a person types is never an answer, however often it is the same.
+    for _ in 0..2 {
+        do_worker_input(
+            &sink,
+            &registry,
+            id,
+            b"y",
+            InputSource::Terminal,
+            Provenance::default(),
+            None,
+        )
+        .unwrap();
+    }
+    assert!(written.lock().ends_with(b"yy"));
+}
+
+#[test]
+fn test_the_answers_of_a_worker_go_with_it() {
+    let InputFixture { registry, id, .. } = input_fixture();
+    assert!(registry.claim_answer(&id, Answers { seq: 7, index: 0 }));
+    registry.remove_worker(&id).unwrap();
+    assert!(registry.claim_answer(&id, Answers { seq: 1, index: 0 }));
+}
+
+/// An answer is claimed when it can be written and not before: one that claims
+/// first and then waits for the writer lets a later answer go ahead of it.
+#[test]
+fn test_an_answer_that_waits_for_the_writer_has_claimed_nothing() {
+    let InputFixture {
+        sink,
+        registry,
+        id,
+        written,
+        ..
+    } = input_fixture();
+    let writer = registry.workers.get(&id).unwrap().pty_writer.clone();
+    let writer = writer.unwrap();
+    let answers = Answers { seq: 7, index: 0 };
+    std::thread::scope(|scope| {
+        let held = writer.lock();
+        let nobody_waits = Arc::strong_count(&writer);
+        scope.spawn(|| {
+            let from = Provenance::default();
+            let source = InputSource::Terminal;
+            do_worker_input(&sink, &registry, id, b"late", source, from, Some(answers)).unwrap();
+        });
+        while Arc::strong_count(&writer) == nobody_waits {
+            std::thread::yield_now();
+        }
+        // It holds the writer now, and has one step to go to the lock.
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(registry.claim_answer(&id, answers), "still free");
+        drop(held);
+    });
+    assert!(written.lock().is_empty(), "somebody else had answered");
+}
+
+#[test]
+fn test_windows_that_answer_at_the_same_time_write_one_answer() {
+    let InputFixture {
+        sink,
+        events,
+        registry,
+        id,
+        written,
+    } = input_fixture();
+    let barrier = std::sync::Barrier::new(8);
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                for seq in 1..=50 {
+                    barrier.wait();
+                    do_worker_input(
+                        &sink,
+                        &registry,
+                        id,
+                        format!("{seq};").as_bytes(),
+                        InputSource::Terminal,
+                        Provenance::default(),
+                        Some(Answers { seq, index: 0 }),
+                    )
+                    .unwrap();
+                }
+            });
+        }
+    });
+    let once: Vec<_> = (1..=50).map(|seq| format!("{seq};")).collect();
+    assert_eq!(
+        String::from_utf8(written.lock().clone()).unwrap(),
+        once.concat()
+    );
+    assert_eq!(input_events(&events), 50);
 }

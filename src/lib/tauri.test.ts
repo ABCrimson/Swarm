@@ -14,6 +14,8 @@ import {
   createSession,
   DESKTOP_ONLY_REASON,
   gitPush,
+  gitShipPreflight,
+  gitStageCommit,
   hasCapability,
   listAgentSessions,
   listSessions,
@@ -28,6 +30,7 @@ import {
   startupNotices,
   validateRepoRoot,
 } from "#lib/tauri";
+import type { UnpushedCommit } from "#store/types";
 
 /** `true` swaps the active transport's capabilities for `wsTransport`'s (the `build:web` page: nothing desktop-only). */
 const web = vi.hoisted(() => ({ on: false }));
@@ -192,6 +195,149 @@ describe("gitPush", () => {
       shipId: SESSION_UUID,
       finalStep: false,
     });
+  });
+
+  it("sends what was shown only when there is something to compare", async () => {
+    vi.mocked(tauriInvoke).mockResolvedValue(outcome);
+    const shown = { branch: "swarm/x-abcd1234", sha: "c".repeat(40) };
+
+    await gitPush(WORKER_UUID, SESSION_UUID, true, "https://github.com/example/repo.git", shown);
+
+    expect(tauriInvoke).toHaveBeenLastCalledWith("git_push", {
+      workerId: WORKER_UUID,
+      shipId: SESSION_UUID,
+      finalStep: true,
+      expectedRemote: "https://github.com/example/repo.git",
+      expectedBranch: shown.branch,
+      expectedSha: shown.sha,
+    });
+
+    await gitPush(WORKER_UUID, SESSION_UUID, true, null);
+
+    const args = vi.mocked(tauriInvoke).mock.lastCall?.[1];
+    expect(Object.keys(args ?? {})).toEqual(["workerId", "shipId", "finalStep", "expectedRemote"]);
+  });
+});
+
+describe("gitStageCommit", () => {
+  const made = {
+    sha: "a".repeat(40),
+    filesChanged: 1,
+    insertions: 1,
+    deletions: 0,
+    seqFrom: 0,
+    seqTo: 0,
+    skipped: [],
+  };
+
+  it("gives the seal back, and answers whether the commit is what was shown", async () => {
+    const told = { ...made, asShown: false, message: "feat: x\n\nChange-Id: I1" };
+    vi.mocked(tauriInvoke).mockResolvedValueOnce(told);
+
+    const outcome = await gitStageCommit(
+      WORKER_UUID,
+      SESSION_UUID,
+      "feat: x",
+      "all",
+      true,
+      "c0ffee.all.1.2",
+    );
+
+    expect(outcome).toStrictEqual(told);
+    expect(tauriInvoke).toHaveBeenCalledWith("git_stage_commit", {
+      workerId: WORKER_UUID,
+      shipId: SESSION_UUID,
+      message: "feat: x",
+      mode: "all",
+      finalStep: true,
+      expectedSeal: "c0ffee.all.1.2",
+    });
+  });
+
+  // An older daemon sends no `asShown`; one that got no seal sends `null`.
+  it.each([made, { ...made, asShown: null, message: null }])(
+    "sends no seal that was not given, and reads the answer %#",
+    async (answer) => {
+      vi.mocked(tauriInvoke).mockResolvedValueOnce(answer);
+
+      const outcome = await gitStageCommit(WORKER_UUID, SESSION_UUID, "feat: x", "staged", false);
+
+      expect(outcome).toStrictEqual(answer);
+      const args = vi.mocked(tauriInvoke).mock.lastCall?.[1];
+      expect(Object.keys(args ?? {})).toEqual([
+        "workerId",
+        "shipId",
+        "message",
+        "mode",
+        "finalStep",
+      ]);
+    },
+  );
+});
+
+describe("gitShipPreflight", () => {
+  const older = {
+    workerId: WORKER_UUID,
+    branch: "swarm/x-abcd1234",
+    baseBranch: "main",
+    remote: null,
+    host: null,
+    hostSupportsCompare: false,
+    upstream: null,
+    ahead: 1,
+    behind: 0,
+    staged: [],
+    unstaged: [],
+    untracked: [],
+    skipped: [],
+    diffStat: { filesChanged: 0, insertions: 0, deletions: 0 },
+    canShip: false,
+    blockers: [],
+  };
+  const sha = "a".repeat(40);
+  const withheld = [{ path: ".env", reason: "Looks Like A Credential" }];
+  const waiting: UnpushedCommit = {
+    sha,
+    subject: "feat: x",
+    message: "feat: x",
+    files: 2,
+    withheld,
+  };
+
+  it.each([
+    [
+      "with what a commit and a push would send",
+      {
+        ...older,
+        headSha: sha,
+        seal: `${sha}.all.1.2`,
+        gone: [".env"],
+        unpushed: [waiting],
+        unpushedMore: false,
+        unpushedElsewhere: {
+          branches: [{ branch: "origin/develop", commits: 63 }],
+          moreBranches: 0,
+          waiting: 63,
+          withheld: [{ sha, subject: "feat: x", branch: "origin/develop", files: withheld }],
+          allRead: true,
+        },
+      },
+    ],
+    [
+      "of a branch without a commit",
+      {
+        ...older,
+        headSha: null,
+        seal: ".all.1.2",
+        gone: [],
+        unpushed: [],
+        unpushedMore: false,
+      },
+    ],
+    ["of an older daemon", older],
+  ])("reads the answer %s", async (_name, answer) => {
+    vi.mocked(tauriInvoke).mockResolvedValueOnce(answer);
+    expect(await gitShipPreflight(WORKER_UUID, "all")).toStrictEqual(answer);
   });
 });
 

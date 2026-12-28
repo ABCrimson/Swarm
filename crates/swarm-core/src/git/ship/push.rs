@@ -17,6 +17,18 @@ use crate::git::remote;
 use crate::git::repo;
 use crate::worker::registry::{PushRecord, WorkerId, WorkerRegistry};
 
+/// What the caller showed before the push: comparisons, never a source. A `None`
+/// is not compared.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Expected<'a> {
+    /// The `ShipPreflight.remote`.
+    pub remote: Option<&'a str>,
+    /// The branch checked out.
+    pub branch: Option<&'a str>,
+    /// Its tip.
+    pub sha: Option<&'a str>,
+}
+
 /// A push [`push`] made — `git_push`'s IPC result, which the frontend
 /// validates with `PushOutcomeSchema` (`src/store/types.ts`).
 #[derive(Debug, Clone, Serialize)]
@@ -35,9 +47,12 @@ pub struct PushOutcome {
     pub sha: String,
 }
 
-/// Argv for `git push --end-of-options origin
-/// <sha>:refs/heads/<branch>` — fixed shape, with no
-/// `--force`/`-f`/`--force-with-lease` or `--no-verify` token. The source
+/// Argv for `git push --no-follow-tags --no-recurse-submodules
+/// --end-of-options origin <sha>:refs/heads/<branch>` — fixed shape, with no
+/// `--force`/`-f`/`--force-with-lease` or `--no-verify` token. The two `--no-`
+/// options overrule `push.followTags` and `push.recurseSubmodules` in
+/// somebody's configuration, which would send tags and the commits of other
+/// repositories that no preview has named. The source
 /// is the commit id itself, never a branch name, so what the remote
 /// receives is the commit that was read, whatever lands on the branch
 /// afterwards. A refspec starting with `+` would force the update; the
@@ -56,7 +71,17 @@ pub struct PushOutcome {
 /// does it after the push.
 fn push_args(worktree: &Path, sha: &str, branch: &str) -> Vec<String> {
     let refspec = format!("{sha}:refs/heads/{branch}");
-    args_in(worktree, &["push", "--end-of-options", "origin", &refspec])
+    args_in(
+        worktree,
+        &[
+            "push",
+            "--no-follow-tags",
+            "--no-recurse-submodules",
+            "--end-of-options",
+            "origin",
+            &refspec,
+        ],
+    )
 }
 
 /// Argv for `git branch --set-upstream-to=refs/remotes/origin/<branch>
@@ -71,7 +96,7 @@ fn set_upstream_args(worktree: &Path, branch: &str) -> Vec<String> {
 
 /// `true` for a full SHA-1 or SHA-256 object id in lowercase hex — the
 /// only shape [`push_args`] accepts as a refspec source.
-fn is_object_id(sha: &str) -> bool {
+pub(super) fn is_object_id(sha: &str) -> bool {
     matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
@@ -152,13 +177,15 @@ fn classify_push_error(raw_stderr: &str, surfaced_stderr: &str) -> ShipError {
 /// commits (`ShipPreflight.ahead > 0`, e.g. from an earlier "Commit
 /// Only") goes straight here.
 ///
-/// `expected_remote` is the `ShipPreflight.remote` the caller showed
-/// (redacted push URL). When it is given, `origin`'s push URLs are
+/// `expected` is what the caller showed. It is only compared, and never what
+/// is pushed. A `branch` that is not the one checked out now, or a `sha` that
+/// is not its tip, is [`ShipErrorKind::Changed`] before anything is sent.
+/// `remote` is the `ShipPreflight.remote` (redacted push URL). When it is given, `origin`'s push URLs are
 /// re-read in the same lock hold, immediately before the push, and must
 /// still redact to it, so an `origin` re-pointed after the preview is
 /// refused ([`RepoLocks`] does not serialize a re-point by another
 /// process in the moment between that read and git's own lookup).
-/// `None` skips that comparison (a caller that predates it).
+/// Each comparison is skipped for a `None` (a caller that predates it).
 ///
 /// # Errors
 ///
@@ -167,10 +194,11 @@ fn classify_push_error(raw_stderr: &str, surfaced_stderr: &str) -> ShipError {
 /// * [`ShipErrorKind::PrimaryCheckout`] — the guard fired.
 /// * [`ShipErrorKind::InvalidBranch`] — detached `HEAD`, a protected
 ///   branch, or the base branch.
+/// * [`ShipErrorKind::Changed`] — the branch is no longer the expected one.
 /// * [`ShipErrorKind::NoRemote`] — no `origin` remote configured.
 /// * [`ShipErrorKind::PushRejected`] — `origin` has more than one push
 ///   URL, so `git push origin` would send the branch to every one of them;
-///   `origin`'s push URL no longer matches `expected_remote`
+///   `origin`'s push URL no longer matches `expected.remote`
 ///   (`ORIGIN_CHANGED`); or the remote refused a non-fast-forward (the
 ///   one with a remedy).
 /// * [`ShipErrorKind::AuthExpired`] / [`ShipErrorKind::Timeout`] /
@@ -180,7 +208,7 @@ pub fn push(
     registry: &WorkerRegistry,
     repo_locks: &RepoLocks,
     id: WorkerId,
-    expected_remote: Option<&str>,
+    expected: Expected<'_>,
 ) -> Result<PushOutcome, ShipError> {
     let info = worktree_info_for_worker(registry, id)?;
     let wt = info.worktree_path.as_path();
@@ -204,15 +232,15 @@ pub fn push(
         ));
     }
     let sha = resolve_push_sha(wt, &branch)?;
-    push_commit(
-        registry,
-        id,
-        repo_locks,
-        &info,
-        &branch,
-        &sha,
-        expected_remote,
-    )
+    if expected.branch.is_some_and(|shown| shown != branch)
+        || expected.sha.is_some_and(|shown| shown != sha)
+    {
+        return Err(ShipError::new(
+            ShipErrorKind::Changed,
+            "The Branch Moved After You Read It, So Nothing Was Pushed — Read The Changes Again, Then Ship.",
+        ));
+    }
+    push_commit(registry, id, repo_locks, &info, &branch, &sha, expected)
 }
 
 /// The [`ShipErrorKind::PushRejected`] lead for an `origin` whose push
@@ -279,7 +307,7 @@ pub(super) fn push_commit(
     info: &ShipWorktreeInfo,
     branch: &str,
     sha: &str,
-    expected_remote: Option<&str>,
+    expected: Expected<'_>,
 ) -> Result<PushOutcome, ShipError> {
     if !is_object_id(sha) {
         return Err(ShipError::new(
@@ -291,7 +319,7 @@ pub(super) fn push_commit(
     }
     let (repo_root, wt) = (info.repo_root.as_path(), info.worktree_path.as_path());
     let output = repo_locks.run_serialized(repo_root, || {
-        if let Err(refusal) = check_destination(&push_urls(wt, "origin")?, expected_remote) {
+        if let Err(refusal) = check_destination(&push_urls(wt, "origin")?, expected.remote) {
             return Ok(Err(refusal));
         }
         run_mutation(&push_args(wt, sha, branch), None, PUSH_TIMEOUT).map(Ok)
@@ -465,6 +493,8 @@ mod tests {
             args[4..],
             [
                 "push",
+                "--no-follow-tags",
+                "--no-recurse-submodules",
                 "--end-of-options",
                 "origin",
                 "0123456789abcdef0123456789abcdef01234567:refs/heads/swarm/agent-abcd1234"
@@ -479,6 +509,8 @@ mod tests {
             args[4..],
             [
                 "push",
+                "--no-follow-tags",
+                "--no-recurse-submodules",
                 "--end-of-options",
                 "origin",
                 "0123456789abcdef0123456789abcdef01234567:refs/heads/--force"

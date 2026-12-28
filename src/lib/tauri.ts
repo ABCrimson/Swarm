@@ -535,6 +535,17 @@ export async function workerInput(
  */
 export const TERMINAL_INPUT_CHUNK = 65_536;
 
+/**
+ * The question of a program that input answers: the `seq` of the
+ * `worker_output` event it stood in and its place among the questions there,
+ * from 0. The same for every client that shows the output, so the backend
+ * writes the first answer and lets every other one fall (Rust's `Answers`).
+ */
+interface AnsweredQuestion {
+  readonly seq: number;
+  readonly index: number;
+}
+
 /** Human keystrokes for one worker's PTY; see {@link openTerminalInput}. */
 export interface TerminalInput {
   /**
@@ -544,8 +555,12 @@ export interface TerminalInput {
    * with an `AbortError` when this terminal closed before all of `data`
    * went out; only a paste longer than {@link TERMINAL_INPUT_CHUNK} can
    * have been partly sent then.
+   *
+   * With `answers`, `data` is what the terminal says to a program's
+   * question. It goes out in its order but alone, and resolves also when
+   * the backend dropped it because another terminal answered first.
    */
-  write(data: string): Promise<void>;
+  write(data: string, answers?: AnsweredQuestion): Promise<void>;
   /** Discards this terminal's queued input; nothing more of it is sent. A write already in flight completes. */
   close(): void;
 }
@@ -554,6 +569,7 @@ interface QueuedInput {
   readonly owner: TerminalInput;
   /** Not yet sent; shrinks from the front when a large paste is chunked. */
   data: string;
+  readonly answers: AnsweredQuestion | undefined;
   readonly reply: PromiseWithResolvers<void>;
 }
 
@@ -570,16 +586,29 @@ function closedTerminalError(): DOMException {
   return new DOMException("The Terminal Is Closed.", "AbortError");
 }
 
+/** One `worker_input` of a lane, and the queued entries it completes. */
+interface InputChunk {
+  readonly data: string;
+  readonly answers?: AnsweredQuestion;
+  readonly completed: readonly QueuedInput[];
+}
+
 /**
- * Takes the next write off the front of `queue`: everything queued, up
- * to {@link TERMINAL_INPUT_CHUNK} code units, never splitting a
- * surrogate pair. Returns the text and the entries it completes; an entry
- * cut short keeps its remainder at the front.
+ * Takes the next write off the front of `queue`: an answer to a program
+ * alone, or everything queued before the next answer, up to
+ * {@link TERMINAL_INPUT_CHUNK} code units, never splitting a surrogate pair.
+ * An entry cut short keeps its remainder at the front.
  */
-function takeChunk(queue: QueuedInput[]): { data: string; completed: QueuedInput[] } {
+function takeChunk(queue: QueuedInput[]): InputChunk {
+  const [first] = queue;
+  if (first?.answers !== undefined) {
+    queue.shift();
+    return { data: first.data, answers: first.answers, completed: [first] };
+  }
   let data = "";
   const completed: QueuedInput[] = [];
   for (const entry of queue) {
+    if (entry.answers !== undefined) break;
     const room = TERMINAL_INPUT_CHUNK - data.length;
     if (entry.data.length <= room) {
       data += entry.data;
@@ -601,9 +630,10 @@ function takeChunk(queue: QueuedInput[]): { data: string; completed: QueuedInput
 async function drainInputLane(id: string, lane: InputLane): Promise<void> {
   lane.busy = true;
   while (lane.queue.length > 0) {
-    const { data, completed } = takeChunk(lane.queue);
+    const { data, answers, completed } = takeChunk(lane.queue);
+    const args = { id, data, source: "terminal" };
     try {
-      await invoke<void>("worker_input", { id, data, source: "terminal" });
+      await invoke<void>("worker_input", answers === undefined ? args : { ...args, answers });
     } catch (err) {
       // Input typed after a lost keystroke must not reach the PTY without
       // it, so the queue goes with it.
@@ -624,7 +654,8 @@ async function drainInputLane(id: string, lane: InputLane): Promise<void> {
  * daemon's per-connection rpc cap (8), which refuses the excess. So each
  * worker has one lane, shared by every terminal open on it: at most one
  * `worker_input` in flight, and input typed meanwhile is appended to the
- * next write (chunked at {@link TERMINAL_INPUT_CHUNK}). A keystroke with
+ * next write (chunked at {@link TERMINAL_INPUT_CHUNK}), except an answer to
+ * a program, which is a write of its own. A keystroke with
  * nothing in flight is sent at once, with no added delay; otherwise it
  * waits for the write ahead of it, about one round trip. A failed write
  * rejects its callers and everything queued behind it, and the lane
@@ -633,7 +664,7 @@ async function drainInputLane(id: string, lane: InputLane): Promise<void> {
 export function openTerminalInput(id: string): TerminalInput {
   let closed = false;
   const input: TerminalInput = {
-    write(data) {
+    write(data, answers) {
       if (closed) return Promise.reject(closedTerminalError());
       if (data === "") return Promise.resolve();
       let lane = inputLanes.get(id);
@@ -642,7 +673,13 @@ export function openTerminalInput(id: string): TerminalInput {
         inputLanes.set(id, lane);
       }
       const reply = Promise.withResolvers<void>();
-      lane.queue.push({ owner: input, data, reply });
+      lane.queue.push({
+        owner: input,
+        data,
+        // Cut into two writes, its second half would be dropped as a repeat of the first.
+        answers: data.length > TERMINAL_INPUT_CHUNK ? undefined : answers,
+        reply,
+      });
       if (!lane.busy) void drainInputLane(id, lane);
       return reply.promise;
     },
@@ -945,7 +982,11 @@ async function shipCommand<S extends z.ZodType>(
  * `mode` (the backend defaults to `"all"`): branch/remote/tracking
  * state, working-tree status, the secret/size deny-list preview (a
  * `"staged"` preview covers only what is already indexed, exactly what
- * `gitStageCommit` would commit) and the `canShip`/`blockers` verdict.
+ * `gitStageCommit` would commit), the `canShip`/`blockers` verdict, the
+ * `seal` of what a commit in `mode` would hold, and the commits that a push
+ * would send now (`unpushed`, and `unpushedElsewhere` for those that another
+ * branch of `origin` has). A page that shows the changes reads them after
+ * it has the seal, and gives the seal back to {@link gitStageCommit}.
  */
 export async function gitShipPreflight(
   workerId: string,
@@ -973,6 +1014,12 @@ export async function gitShipPreflight(
  * whose `shipId` is not a UUID, which rejects before it reports a step, or
  * whose backend task panics settles nothing either; a malformed `workerId`
  * with a valid `shipId` still settles, under the nil worker id.
+ * `expectedSeal` is the `ShipPreflight.seal`, of the same `mode`, under which
+ * the changes were shown. The backend compares it with the worktree before it
+ * stages anything and once more when everything is staged, refuses a
+ * difference as `changed` with nothing committed, and says in
+ * `CommitOutcome.asShown` whether the finished commit is what was shown (a
+ * hook runs last). Omitted, nothing is compared.
  */
 export async function gitStageCommit(
   workerId: string,
@@ -980,10 +1027,12 @@ export async function gitStageCommit(
   message: string,
   mode: StagingMode,
   finalStep: boolean,
+  expectedSeal?: string,
 ): Promise<CommitOutcome> {
+  const args = { workerId, shipId, message, mode, finalStep };
   return shipCommand(
     "git_stage_commit",
-    { workerId, shipId, message, mode, finalStep },
+    expectedSeal === undefined ? args : { ...args, expectedSeal },
     CommitOutcomeSchema,
     "Git Stage Commit Returned An Unexpected Shape.",
   );
@@ -1004,17 +1053,23 @@ export async function gitStageCommit(
  * refuses a mismatch as `pushRejected` ("The `origin` Push URL Changed
  * After The Preview, So Nothing Was Pushed — Refresh Preflight To Review
  * The New Destination.") before anything is sent. Omitted (or `null`), the
- * push is not bound to a preview.
+ * destination is not bound to a preview. `shown` is the branch and the commit
+ * the user was shown (`ShipPreflight.headSha`, or the `CommitOutcome.sha` of
+ * this attempt): the backend compares them with the checked-out branch and its
+ * tip and refuses a difference as `changed` before anything is sent. They are
+ * never what is pushed. Omitted, they are not compared.
  */
 export async function gitPush(
   workerId: string,
   shipId: string,
   finalStep: boolean,
   expectedRemote?: string | null,
+  shown?: { readonly branch: string; readonly sha: string },
 ): Promise<PushOutcome> {
+  const args = { workerId, shipId, finalStep, expectedRemote };
   return shipCommand(
     "git_push",
-    { workerId, shipId, finalStep, expectedRemote },
+    shown === undefined ? args : { ...args, expectedBranch: shown.branch, expectedSha: shown.sha },
     PushOutcomeSchema,
     "Git Push Returned An Unexpected Shape.",
   );

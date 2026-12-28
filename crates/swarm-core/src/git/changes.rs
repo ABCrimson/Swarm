@@ -84,9 +84,9 @@ pub struct WorkerChanges {
     pub head_commit: Option<String>,
     /// By path. Empty means that git finds nothing that differs. Ignored files are
     /// not looked at. As for `git status`, a file whose size and times are those in
-    /// the index counts as unchanged. One that the index marks "skip worktree" and
-    /// that is not on the disk, as in a sparse checkout, is what the index has for
-    /// it. `not_compared` names what git was kept from looking at.
+    /// the index counts as unchanged. One that is not on the disk because the index
+    /// marks it "skip worktree", or a sparse checkout leaves it out, is what the
+    /// index has for it. `not_compared` names what git was kept from looking at.
     pub files: Vec<ChangedFile>,
     /// What may differ and was not looked at, by path. A folder stands for what the
     /// index has below it. One that `files` lists
@@ -3168,6 +3168,22 @@ mod tests {
         assert_eq!(body(&t.patch("out/gone.txt")), ["-gone"]);
         assert_eq!(t.refusal("out/same.txt"), UNCHANGED);
 
+        // Without the mark git calls them deleted, and the patterns do not.
+        let shown = t.lines();
+        git_in(
+            &t.wt,
+            &[
+                "update-index",
+                "--no-skip-worktree",
+                "out/f.txt",
+                "out/same.txt",
+            ],
+        );
+        let status = git_in(&t.wt, &["status", "--porcelain"]).stdout_trimmed();
+        assert!(status.contains("D out/same.txt"), "the control: {status}");
+        assert_eq!(t.lines(), shown);
+        assert_eq!(body(&t.patch("out/f.txt")), [" 1", "-2", "+two", " 3"]);
+
         // What the index has need not be on this machine, as in a partial clone.
         lose(&t, "HEAD:out/new.txt");
         let why = "Its Content Is Not On This Machine";
@@ -3175,6 +3191,88 @@ mod tests {
         assert_eq!(lines[3], "Modified out/f.txt +? -?");
         assert_eq!(lines[6], format!("Added out/new.txt +? -? ({why})"));
         assert_eq!(t.refusal("out/new.txt"), format!("Not Shown: {why}."));
+    }
+
+    /// Git has no mark for an entry that is unmerged, and a merge leaves some whose
+    /// name is nowhere on the disk: the old one of a file that both sides renamed. The
+    /// conflict is shown as without the patterns that leave it out, and all else too.
+    #[test]
+    fn test_a_conflict_that_a_sparse_checkout_leaves_out_is_shown_as_without_it() {
+        for kind in ["renamed twice", "removed", "deleted here", "a submodule"] {
+            let t = thread(
+                "sparse-conflict",
+                &[("in/a.txt", "one\n"), ("out/b.txt", TEN)],
+            );
+            let link = |wt: &Path, oid: String| {
+                let entry = format!("160000,{oid},out/lib");
+                git_in(wt, &["update-index", "--add", "--cacheinfo", &entry]);
+            };
+            let theirs = t.repo.root();
+            match kind {
+                "renamed twice" => {
+                    git_in(theirs, &["mv", "out/b.txt", "out/theirs.txt"]);
+                    git_in(&t.wt, &["mv", "out/b.txt", "out/ours.txt"]);
+                }
+                "a submodule" => {
+                    link(theirs, "1".repeat(40));
+                    link(&t.wt, "2".repeat(40));
+                }
+                _ => {
+                    write_file(theirs, "out/b.txt", &format!("{TEN}theirs\n"));
+                    git_in(theirs, &["add", "out"]);
+                    if kind == "removed" {
+                        t.write("out/b.txt", &format!("{TEN}ours\n"));
+                        git_in(&t.wt, &["add", "out"]);
+                    } else {
+                        git_in(&t.wt, &["rm", "-q", "out/b.txt"]);
+                    }
+                }
+            }
+            git_in(theirs, &["commit", "-qm", "theirs"]);
+            git_in(&t.wt, &["commit", "-qm", "ours"]);
+            let shown = || {
+                let merge = args_in(&t.wt, &["merge", "main"]);
+                assert!(!cli::run(&merge, SCAN_TIMEOUT).unwrap().success(), "{kind}");
+                if kind == "a submodule" {
+                    // Git makes an empty folder for one now and then.
+                    let _ = std::fs::remove_dir(t.wt.join("out/lib"));
+                } else {
+                    let _ = std::fs::remove_file(t.wt.join("out/b.txt"));
+                }
+                t.write("in/a.txt", "two\n");
+                let read = t.read();
+                let patches = read.files.iter().map(|file| {
+                    let patch = file_diff(&t.wt, &t.base, Path::new(&file.path));
+                    patch.map_or_else(|error| error.to_string(), |diff| diff.patch)
+                });
+                let shown: Vec<_> = read.files.iter().map(line).zip(patches).collect();
+                write_file(&t.wt, "in/a.txt", "one\n");
+                shown
+            };
+            let whole = shown();
+            git_in(&t.wt, &["merge", "--abort"]);
+            git_in(&t.wt, &["sparse-checkout", "set", "in"]);
+            let sparse = shown();
+            assert_eq!(sparse, whole, "{kind}");
+            let lines: Vec<&str> = sparse.iter().map(|(line, _)| line.as_str()).collect();
+            assert_eq!(lines[0], "Modified in/a.txt +1 -1", "{kind}");
+            assert_eq!(body(&sparse[0].1), ["-one", "+two"], "{kind}");
+            if kind == "renamed twice" {
+                assert!(lines.contains(&"Added out/theirs.txt +10 -0"), "{lines:?}");
+            }
+        }
+    }
+
+    /// Git tells what differs by lines, and a name with a line feed takes two. The
+    /// second one is no name of the index, so there is nothing to mark.
+    #[cfg(unix)]
+    #[test]
+    fn test_a_part_of_a_name_that_a_sparse_checkout_leaves_out_is_no_file_of_it() {
+        let t = thread("sparse-line-feed", &[("in/a\nb.txt", "one\n")]);
+        let patterns = ["sparse-checkout", "set", "--no-cone", "/*", "!/b.txt"];
+        git_in(&t.wt, &patterns);
+        t.write("in/a\nb.txt", "two\n");
+        assert_eq!(t.lines(), ["Modified in/a\nb.txt +1 -1"]);
     }
 
     /// The bit of a file that git does not know is as good as that of one it does.

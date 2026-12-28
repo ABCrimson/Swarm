@@ -276,7 +276,9 @@ the shell, then drops it. Three named threads per worker act only after `worker_
 (emits that text as `worker_output`, the first piece after a pause at once and the rest gathered for
 8 ms per event) and `pty-exit-<id8>` (polls the shell; a shell that exits by itself moves the worker
 to `error`). On Windows the first output is a cursor-position query (`ESC [ 6 n`) that the terminal
-must answer before the shell renders, which xterm.js does once attached.
+must answer before the shell renders, which xterm.js does once attached. Every window that shows the
+worker answers, and a shell reads a second answer as typed text, so an answer names its question by the
+`seq` of the output it stood in and `do_worker_input` writes only the first (`WorkerRegistry::claim_answer`).
 
 ConPTY reprints its whole screen after a resize, and builds before 21376 do not reflow wrapped lines, so
 xterm.js must know the build or an open terminal made taller loses scrollback. `worker_spawned` and
@@ -360,9 +362,9 @@ the mechanics ([ADR-0009](adr/0009-ship-chain-structural-guarantees.md)). The lo
 
 | Command | What it does |
 | --- | --- |
-| `git_ship_preflight(workerId, mode?)` | Read-only. `mode` is `all` (default) or `staged`. Nine refusal conditions become Title Case `blockers` and `canShip = false`: not the worktree's toplevel, primary checkout, detached `HEAD`, branch equals the base branch, protected branch (`main`, `master`, `develop`, `release/*`), no `origin`, an `origin` with more than one push URL, unresolved merge conflicts, nothing to ship. The remote and host it shows are `origin`'s push URL (`git remote get-url --push --all`), the one `git push origin` reaches. Also returns the deny-list preview, diff stat, ahead/behind and whether the host supports a compare URL. |
-| `git_stage_commit(workerId, shipId, message, mode, finalStep)` | Primary-checkout guard, live branch (detached refuses, before anything is staged), then one `git status --porcelain=v2 -z` snapshot (conflicts refuse), the deny list, `git restore --staged` of denied paths, in `all` mode `git add` of an explicit `:(top,literal)` path list, an index re-check, then `git commit --file=- --cleanup=whitespace --trailer=…`. Emits `ship_progress` and `commit_created` (naming the live branch). |
-| `git_push(workerId, shipId, finalStep, expectedRemote?)` | Primary-checkout guard, live branch (detached, protected `main`/`master`/`develop`/`release/*` and the base branch refuse), sha of the branch tip; in one repo-lock hold, origin's push URLs (none: `noRemote`; more than one: `pushRejected`, since one push would go to all of them; a redacted URL other than `expectedRemote`: `pushRejected`; both refused before git runs), then `git push --end-of-options origin <sha>:refs/heads/<branch>` (the exact commit, non-force), then `git branch --set-upstream-to=refs/remotes/origin/<branch>`. Every successful push is recorded as the worker's push record (sha, remote ref, `origin/<branch>`), which `ship_compare_url` reads. When the event-log seq read succeeds it also records `last_shipped_seq` and `last_shipped_commit` (the only writer). |
+| `git_ship_preflight(workerId, mode?)` | Read-only. `mode` is `all` (default) or `staged`. Nine refusal conditions become Title Case `blockers` and `canShip = false`: not the worktree's toplevel, primary checkout, detached `HEAD`, branch equals the base branch, protected branch (`main`, `master`, `develop`, `release/*`), no `origin`, an `origin` with more than one push URL, unresolved merge conflicts, nothing to ship. The remote and host it shows are `origin`'s push URL (`git remote get-url --push --all`), the one `git push origin` reaches. Also returns the deny-list preview, diff stat, ahead/behind and whether the host supports a compare URL, the commit checked out, the seal of what would be committed, and the commits that wait to be pushed with what the deny list finds in them: by name, or by branch and number when another branch of `origin` has them, which is this clone's word (`git/ship/elsewhere.rs`). |
+| `git_stage_commit(workerId, shipId, message, mode, finalStep, expectedSeal?)` | Primary-checkout guard, live branch (detached refuses, before anything is staged), then one `git status --porcelain=v2 -z` snapshot (conflicts refuse), the deny list, the comparison with `expectedSeal` (`changed`), `git restore --staged` of denied paths, in `all` mode `git update-index --force-remove` of the files that are gone and `git add` of an explicit `:(top,literal)` path list, an index re-check and the second comparison, which takes no word of `git status` for what the index has of a file (the disk counts, or for a file that a sparse checkout leaves out its entry in the index), then `git commit --file=- --cleanup=whitespace --trailer=…`. With a seal a refusal puts the index back as it was (`git/ship/undo.rs`). Emits `ship_progress` and `commit_created` (naming the live branch). |
+| `git_push(workerId, shipId, finalStep, expectedRemote?, expectedBranch?, expectedSha?)` | Primary-checkout guard, live branch (detached, protected `main`/`master`/`develop`/`release/*` and the base branch refuse), sha of the branch tip (another branch or sha than the expected one: `changed`); in one repo-lock hold, origin's push URLs (none: `noRemote`; more than one: `pushRejected`, since one push would go to all of them; a redacted URL other than `expectedRemote`: `pushRejected`; both refused before git runs), then `git push --no-follow-tags --no-recurse-submodules --end-of-options origin <sha>:refs/heads/<branch>` (the exact commit, non-force, and neither tags nor submodules, whatever `push.followTags` and `push.recurseSubmodules` say), then `git branch --set-upstream-to=refs/remotes/origin/<branch>`. Every successful push is recorded as the worker's push record (sha, remote ref, `origin/<branch>`), which `ship_compare_url` reads. When the event-log seq read succeeds it also records `last_shipped_seq` and `last_shipped_commit` (the only writer). |
 | `ship_compare_url(workerId, shipId, title, body)` | `https://<host>/<owner>/<repo>/compare/<base>...<branch>?quick_pull=1&title=&body=`, capped at 6000 characters (the body is cut first, the title as a last resort, the path never). |
 
 - Each command ends an attempt with exactly one `ship_settled`, on failure or on the call marked
@@ -371,10 +373,19 @@ the mechanics ([ADR-0009](adr/0009-ship-chain-structural-guarantees.md)). The lo
 - Preflight is mode-aware: the deny-list preview and diff stat describe what `mode` would commit (rule
   **B3**; `setMode` refetches). The base branch is `origin/HEAD`, else `init.defaultBranch`, else
   `main`, never the primary checkout's current branch.
+- **What is sent is what was shown.** Preflight answers a *seal*, the digest of what the commit would hold;
+  a page reads the changes after it and gives it back with the button, and the commit is refused as `changed`
+  once a file, the index, the head or the branch is another (`git/ship/seal.rs`). The push compares the branch
+  and its tip in the same way, never takes them as what to push, and a caller that gives none of this ships
+  what is there when it runs.
+- **Ship asks the repository itself**, unlike [Reading A Worktree](#reading-a-worktree), because its filters,
+  hooks and configuration make the commit. It ignores `git replace`, since a push sends the real object. On
+  Windows no command looks at the worktree before the `.git` of each submodule and nested repository was read
+  as text: one that names another machine stops the ship (`stays_on_this_machine`).
 - **Deny list:** a credential-shaped name (the case-insensitive heuristic `name_deny_reason` in
-  `git/ship/deny.rs`; the exact list is in api.md under `SkippedFile`); `secret` anywhere in the path; a file over 5 MiB, measured on the bytes the commit would contain (the index blob in `staged` mode, via `git ls-files --stage` and `git cat-file --batch-check`; the working-tree file `all` mode is about to stage; the index blob again in the final check before `git commit`; the guard holds for what Swarm stages, before hooks run, because a pre-commit hook runs inside `git commit` and can stage a file it never measured); an untracked nested git repository, which `git add` would commit as a gitlink with no `.gitmodules`; an untracked `.claude/settings.json`. Denied paths
-  are returned as `skipped[]` with a Title Case reason and never committed. A deletion is never
-  denied, so a ship can remove a tracked secret.
+  `git/ship/deny.rs`; the exact list is in api.md under `SkippedFile`); `secret` anywhere in the path but as the beginning of an ordinary word (`secretary`); a file over 5 MiB, measured on the bytes the commit would contain (the index blob in `staged` mode, via `git ls-files --stage` and `git cat-file --batch-check`; the working-tree file `all` mode is about to stage; the index blob again in the final check before `git commit`; the guard holds for what Swarm stages, before hooks run, because a pre-commit hook runs inside `git commit` and can stage a file it never measured); an untracked nested git repository, which `git add` would commit as a gitlink with no `.gitmodules`; an untracked `.claude/settings.json`; on Windows a name that opens another file, whose short name it is (`ENV~1`). Denied paths
+  are returned as `skipped[]` with a Title Case reason and never committed. A deletion is not
+  denied by its name, so a ship can remove a tracked secret.
 - **Trailers:** `Swarm-Seq-Range: <from>..<to>` (omitted when unknown or degenerate) and the configured
   `Co-Authored-By` (`shipCoAuthoredBy`; dropped if it contains a newline). The range `(seqFrom, seqTo]`
   runs from the worker's last shipped seq, or its `worktree_created` row, to the log's current maximum.
@@ -417,7 +428,8 @@ there is a warning toast and never flips the outcome. The browser build opens no
 receipt's Open Compare Page button opens a tab with `window.open`. The default commit message is deterministic
 (`src/lib/ship-message.ts`: a Conventional Commit inferred from the paths the staging mode would commit and the diff
 stat), and each preflight regenerates it until the user edits it; a clean tree keeps the text, because the compare
-page's title comes from it.
+page's title comes from it. Beside a page that shows the changes (`Shown`) the hook reads no preflight of its own: it
+sends the seal, branch and head that page was read under, and what is typed is the thread's draft in `useCompose`.
 
 ### Reading A Worktree
 
@@ -508,8 +520,9 @@ Not covered:
   and the storage of references that it names (`core.worktree`, `extensions.refStorage`), and a link in the
   place of any of them.
 - Git believes the repository's objects. An overwritten object of a folder of the base can hide a change.
-- A tracked file or a submodule that the index marks "skip worktree" and that is not on the disk is taken for
-  what the index has for it, as in every sparse checkout, and not for gone. The mark is the agent's to set.
+- A tracked file or a submodule that is not on the disk is taken for what the index has for it, and not for gone,
+  when the index marks it "skip worktree" or the patterns of a sparse checkout leave it out (`git/sparse.rs`; the
+  mark is lost by `git restore --staged`). Ship commits it so. Both are the agent's to set.
   Where the index has only a folder whose tree is missing, the folder is told as not compared.
 - On Windows a symbolic link in the worktree can lead to a directory of another machine, if the user may make
   one. Git goes through it for an untracked folder whose `.git` is one or names a path through one.

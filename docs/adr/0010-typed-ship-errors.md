@@ -15,8 +15,8 @@ string carries the message but not a machine-checkable kind to switch on.
 The four ship commands (`git_ship_preflight`, `git_stage_commit`, `git_push`, `ship_compare_url`)
 reject with `ShipError { kind, message, remedy, output }`, serialised as an object. `ShipErrorKind` is a
 closed list (`workerNotFound`, `noWorktree`, `primaryCheckout`, `invalidBranch`, `noRemote`,
-`nonGitHubHost`, `nothingToCommit`, `identityMissing`, `hookFailed`, `pushRejected`, `authExpired`,
-`timeout`, `unknown`); `ShipRemedy` is `fetchAndRebase`, `reAuthenticate` or `configureIdentity`.
+`nonGitHubHost`, `nothingToCommit`, `identityMissing`, `hookFailed`, `pushRejected`, `changed`,
+`authExpired`, `timeout`, `unknown`); `ShipRemedy` is `fetchAndRebase`, `reAuthenticate` or `configureIdentity`.
 `message` is a Title Case lead saying what happened and, when no remedy follows, what to do, in
 one sentence (two in `ship_compare_url`'s leads for an unreadable or non-GitHub `origin`, whose
 second says the push is unaffected), and never carries git's text; `output` carries git's or a

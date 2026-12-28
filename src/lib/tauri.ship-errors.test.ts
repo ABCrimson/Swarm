@@ -89,6 +89,21 @@ describe.each(calls)("%s", (_name, call) => {
     expect((caught as ShipCommandError).shipError).toStrictEqual({ ...shipError, output: null });
   });
 
+  it("keeps the kind of a refusal because something changed", async () => {
+    const shipError = {
+      kind: "changed",
+      message:
+        "The Files Changed While You Read Them, So Nothing Was Committed — Read The Changes Again, Then Ship.",
+      remedy: null,
+      output: null,
+    };
+    mockInvoke.mockRejectedValue(shipError);
+
+    const caught = await call().catch((e: unknown) => e);
+    expect(caught).toBeInstanceOf(ShipCommandError);
+    expect((caught as ShipCommandError).shipError).toStrictEqual(shipError);
+  });
+
   // A newer daemon (over `swarmd --serve-ui`) may send a kind this client
   // does not know: its own lead and output still reach the notice.
   it("parses a rejection with an unknown kind as kind unknown, keeping its lead and output", async () => {

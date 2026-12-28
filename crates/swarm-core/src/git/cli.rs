@@ -339,6 +339,22 @@ pub fn run_with_stdin(
     .map(|ran| ran.output)
 }
 
+/// [`run`], or with a `stdin` [`run_with_stdin`], where git sees these
+/// variables too.
+///
+/// # Errors
+///
+/// Same as [`run`].
+pub(super) fn run_with_env(
+    args: &[impl AsRef<OsStr>],
+    env: &[(&'static str, OsString)],
+    stdin: Option<&[u8]>,
+    timeout: Duration,
+) -> Result<GitOutput, AppError> {
+    let stdin = stdin.map(<[u8]>::to_vec);
+    execute(args, stdin, timeout, Env::Also(env), Collected::default()).map(|ran| ran.output)
+}
+
 /// What a run sees of the environment.
 #[derive(Clone, Copy)]
 pub(super) enum Env<'a> {
