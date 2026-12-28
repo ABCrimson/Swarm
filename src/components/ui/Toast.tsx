@@ -1,61 +1,91 @@
+import { useAtomValue } from "jotai";
 import { Toaster as SonnerToaster } from "sonner";
+import { currentPageAtom, oneColumnAtom } from "#store/ui";
 
 /**
- * Sonner's color variables, set to the house OKLCH palette as utility
- * classes on the toaster element. Sonner reads `--normal-*` for plain toasts
- * and — because `richColors` is on — `--success-*`, `--error-*`, `--warning-*`
- * and `--info-*` for typed ones. Typed toasts are dark tints of their accent
- * token (same hue, via relative color syntax), and light ones where tokens.css
- * sets `--toast-lightness`; an accent that is grey keeps its tint grey. Sonner injects its own
- * defaults for these variables in an unlayered stylesheet, which outranks the
- * `utilities` layer; the important modifier (`!`) makes the palette win
- * (an important declaration in a layer outranks a normal unlayered one).
+ * Sonner's variables on the house tokens. It sets its own in an unlayered
+ * sheet, which only an important declaration in a layer outranks.
  */
 const TOASTER_CLASS = [
   "font-sans!",
-  "[--normal-bg:oklch(from_var(--color-surface-2)_l_c_h/0.9)]!",
-  "[--normal-border:var(--color-border-2)]!",
-  "[--normal-text:var(--color-fg)]!",
-  "[--success-bg:oklch(from_var(--color-lime)_var(--toast-lightness,0.14)_min(c,0.06)_h/0.9)]!",
-  "[--success-border:oklch(from_var(--color-lime)_0.55_min(c,0.12)_h)]!",
-  "[--success-text:var(--color-lime)]!",
-  "[--error-bg:oklch(from_var(--color-rose)_var(--toast-lightness,0.14)_min(c,0.06)_h/0.9)]!",
-  "[--error-border:oklch(from_var(--color-rose)_0.5_min(c,0.14)_h)]!",
-  "[--error-text:var(--color-rose)]!",
-  "[--warning-bg:oklch(from_var(--color-amber)_var(--toast-lightness,0.14)_min(c,0.06)_h/0.9)]!",
-  "[--warning-border:oklch(from_var(--color-amber)_0.55_min(c,0.12)_h)]!",
-  "[--warning-text:var(--color-amber)]!",
-  "[--info-bg:oklch(from_var(--color-fg-bright)_var(--toast-lightness,0.14)_min(c,0.06)_h/0.9)]!",
-  "[--info-border:oklch(from_var(--color-fg-bright)_0.55_min(c,0.12)_h)]!",
-  "[--info-text:var(--color-fg-bright)]!",
+  "[--normal-bg:var(--color-surface-2)]!",
+  "[--normal-border:var(--color-border)]!",
+  "[--normal-text:var(--color-fg-bright)]!",
 ].join(" ");
 
-/** The frosted-glass backdrop of every toast (`toastOptions.className`). */
-const TOAST_CLASS = "backdrop-blur-[12px] backdrop-saturate-150";
+/** The base ring of the focus, which its sheet takes from a toast and from its button. */
+const RING = "focus-visible:[outline:2px_solid_var(--color-fg-bright)]!";
+const BUTTON = `${RING} h-7! max-[760px]:h-11!`;
 
-/** A toast's button is 24 px high in Sonner's own CSS; in a window under 760 px wide it is 44 px, a finger's target. */
-const ACTION_CLASS = "max-[760px]:h-11!";
+/** Important for the same reason: its sheet draws a shadow, a grey description and buttons of 24 px. */
+const TOAST_CLASSES = {
+  toast: `${RING} shadow-lift! text-[13px]/[20px]!`,
+  description: "text-fg!",
+  actionButton: BUTTON,
+  cancelButton: BUTTON,
+};
+
+/** The words say what happened; the shape before them says at a glance of which kind it is. */
+function Shape({
+  of,
+  d,
+  tone,
+}: {
+  readonly of: string;
+  readonly d: string;
+  readonly tone: string;
+}): React.ReactElement {
+  return (
+    <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" data-shape={of}>
+      <path
+        d={d}
+        fill="none"
+        stroke={`var(--color-${tone})`}
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+const ICONS = {
+  success: <Shape of="tick" d="M2.5 6.4 5 8.8 9.5 3.6" tone="fg-bright" />,
+  warning: (
+    <Shape
+      of="ring"
+      d="M6 1.2a4.8 4.8 0 1 1 0 9.6 4.8 4.8 0 0 1 0-9.6M6 3.8v2.6M6 8.4h.01"
+      tone="amber"
+    />
+  ),
+  error: (
+    <Shape of="diamond" d="M6 .9 11.1 6 6 11.1.9 6zM4.4 4.4l3.2 3.2M7.6 4.4 4.4 7.6" tone="rose" />
+  ),
+  info: <Shape of="line" d="M2.5 6h7" tone="fg-muted" />,
+};
+
+/** Over the notice of the shell (44 px from its foot), and under it where one column has it at the top. */
+const IN_SHELL = { bottom: 96, left: 8 };
 
 /**
- * The app's single Sonner toaster, themed with the OKLCH palette above:
- * plain toasts use the surface colors, and success, error, warning and
- * info toasts each get their own tinted background, border and text. Toasts
- * sit at the top because the bottom-right corner holds the worker panel's
- * actions and the chat's Send, Interrupt and Cancel.
- *
- * Render it once, outside the root error boundary (see `App`).
+ * The app's single toaster: one ground, ink words, and the news told by the
+ * mark before them. Beside the threads a toast stands at the foot of the rail,
+ * never on what is read; in one column, where the message box is at the foot,
+ * and in the classic frame it comes from above.
  */
 export function SwarmToaster(): React.ReactElement {
+  const page = useAtomValue(currentPageAtom);
+  const oneColumn = useAtomValue(oneColumnAtom);
+  const aside = page === "threads" && !oneColumn;
+  const top = page === "threads" ? 104 : 56;
   return (
     <SonnerToaster
-      position="top-center"
-      // 8 px below the 48 px top bar.
-      offset={{ top: 56 }}
-      mobileOffset={{ top: 56 }}
-      theme="dark"
-      richColors
+      position={aside ? "bottom-left" : "top-center"}
+      offset={aside ? IN_SHELL : { top }}
+      mobileOffset={{ top }}
+      icons={ICONS}
       className={TOASTER_CLASS}
-      toastOptions={{ className: TOAST_CLASS, classNames: { actionButton: ACTION_CLASS } }}
+      style={aside ? { "--width": "248px" } : {}}
+      toastOptions={{ classNames: TOAST_CLASSES }}
     />
   );
 }

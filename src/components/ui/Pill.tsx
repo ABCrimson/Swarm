@@ -24,22 +24,14 @@ type InteractivePillProps = PillOwnProps & { readonly interactive: true } & Omit
 type PillProps = StaticPillProps | InteractivePillProps;
 
 /**
- * Consolidated pill/chip element — the single implementation for every
- * "small rounded label" in the app (worker state, tool badges, log
- * levels, capability chips, counters, action pills like
- * Kill/Pause/Resume).
+ * A state, a count or a kind said as one word (`.swarm-pill` in
+ * components.css): its `tone` colours the word, and nothing is drawn around it.
+ * A colour that is not one of the five tones is applied through `className`:
+ * the `utilities` layer wins over the rules in the `components` layer.
  *
- * Fixed padding/radius/height/font-size/letter-spacing per `size`, and a
- * fixed semantic color per `tone` (`.swarm-pill` in components.css).
- * Decorative/categorical colors (e.g. per-tool-name accents) that aren't
- * one of the five semantic tones can still be applied through `className`
- * utilities — the `utilities` layer wins over the `.swarm-pill` rules in the
- * `components` layer (an inline `style` wins too) — so shape stays
- * consistent while color stays per-instance.
- *
- * `interactive` picks the element: pills that act render a `<button>`
- * (and are the only ones the types let take `onClick`); pills that only
- * label render a static `<span>`. Either forwards `ref`.
+ * `interactive` picks the element: a pill that acts is a `<button>` with the
+ * look of the other buttons (and the only one the types let take `onClick`); a
+ * pill that says is a static `<span>`. Either forwards `ref`.
  */
 export function Pill(props: PillProps): React.ReactElement {
   const { tone = "neutral", size = "sm", maxWidth, children, className, ...rest } = props;

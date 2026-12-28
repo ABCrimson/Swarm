@@ -1,13 +1,13 @@
 /*
- * Component classes for the shared primitives (Button, Input, Pill), the
- * approval arguments' fade and the command palette's third-party markup.
- * The logs and the graph have their own sheets (logs.css, graph.css), and
- * tokens.css holds the base rules and the glass-panel utility; other
- * components are styled with Tailwind utilities in the component itself.
+ * Component classes for the shared primitives (Button, Pill, Input, Tabs,
+ * EmptyState, ErrorBoundary), the approval arguments' fade and the command
+ * palette's third-party markup. The menus, the logs and the graph have their
+ * own sheets (menu.css, logs.css, graph.css), and tokens.css holds the base
+ * rules and the glass-panel utility; other components are styled with Tailwind
+ * utilities in the component itself.
  *
- * Focus is always an `outline` ring (inherited from the base
- * `:focus-visible` rule in tokens.css, or recolored here), never a
- * box-shadow: forced-colors mode strips box-shadows, outlines survive.
+ * Focus is the `outline` ring of the base `:focus-visible` rule in tokens.css,
+ * never a box-shadow: forced-colors mode strips box-shadows, outlines survive.
  */
 @layer components {
   /* `.scroll-area` is a hook, not a style: every scroller draws the house
@@ -32,153 +32,17 @@
     animation: none;
   }
 
-  /* ── Button ────────────────────────────────────── */
-  .swarm-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    border: 1px solid transparent;
-    border-radius: var(--radius-md);
-    font-family: var(--font-sans);
-    font-weight: 500;
-    white-space: nowrap;
-    user-select: none;
-    cursor: pointer;
-    transition:
-      background-color 0.12s var(--ease-out),
-      border-color 0.12s var(--ease-out),
-      scale 0.1s var(--ease-out);
-  }
-
-  .swarm-btn[data-size="sm"] {
-    height: 28px;
-    padding: 0 10px;
-    font-size: var(--text-sm);
-  }
-
-  .swarm-btn[data-size="md"] {
-    height: 36px;
-    padding: 0 16px;
-    font-size: var(--text-md);
-  }
-
-  .swarm-btn:disabled,
-  .swarm-btn[aria-disabled="true"] {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
-
-  .swarm-btn[aria-busy="true"] {
-    cursor: wait;
-  }
-
-  .swarm-btn[data-variant="primary"] {
-    background: var(--color-plasma);
-    color: var(--color-void);
-  }
-
-  .swarm-btn[data-variant="primary"]:hover:not(:disabled, [aria-disabled="true"]) {
-    background: var(--color-plasma-bright);
-  }
-
-  .swarm-btn[data-variant="secondary"] {
-    background: var(--color-surface-2);
-    border-color: var(--color-border-2);
-    color: var(--color-fg);
-  }
-
-  .swarm-btn[data-variant="secondary"]:hover:not(:disabled, [aria-disabled="true"]) {
-    background: var(--color-surface-3);
-    border-color: var(--color-border-3);
-  }
-
-  .swarm-btn[data-variant="ghost"] {
-    background: transparent;
-    color: var(--color-fg);
-  }
-
-  .swarm-btn[data-variant="ghost"]:hover:not(:disabled, [aria-disabled="true"]) {
-    background: var(--color-surface-2);
-  }
-
-  .swarm-btn[data-variant="danger"] {
-    background: var(--color-rose);
-    color: var(--color-void);
-  }
-
-  .swarm-btn[data-variant="danger"]:focus-visible {
-    outline-color: var(--color-rose);
-  }
-
-  .swarm-btn[data-variant="danger"]:hover:not(:disabled, [aria-disabled="true"]) {
-    background: var(--color-rose-bright);
-  }
-
-  .swarm-btn:active:not(:disabled, [aria-disabled="true"]) {
-    scale: 0.97;
-    transition-duration: 0.05s;
-  }
-
-  /* ── Input ─────────────────────────────────────── */
-  .swarm-input {
-    display: block;
-    width: 100%;
-    height: 36px;
-    padding: 0 12px;
-    background: var(--color-surface-0);
-    border: 1px solid var(--color-border-control);
-    border-radius: var(--radius-md);
-    color: var(--color-fg);
-    font-size: var(--text-md);
-    transition: border-color 0.15s var(--ease-out);
-  }
-
-  .swarm-input::placeholder {
-    color: var(--color-fg-dim);
-  }
-
-  .swarm-input:focus-visible {
-    border-color: var(--color-plasma);
-    outline-offset: 1px;
-  }
-
-  .swarm-input:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-    background: var(--color-void);
-  }
-
-  /* ── Pill ──────────────────────────────────────────
-   * Single consolidated implementation for every "small rounded label"
-   * in the app (worker state, tool/status chips, log levels, capability
-   * chips, counters, command-palette hints, action pills like
-   * Kill/Pause/Resume). Fixed padding/radius/height/font-size per
-   * data-size, in the body font (a caller labelling code, a count or a
-   * log level adds `font-mono`); fixed semantic color per data-tone.
-   * Decorative/categorical colors that aren't one of the five semantic
-   * tones are applied by the caller via an inline `style` override,
-   * which wins over these rules while shape stays consistent.
-   */
+  /* ── A word with a tone ────────────────────────── */
+  /* A state, a count or a kind, said without a box; `data-tone` colours the word. The callers add
+     `font-mono` for code and counts. One that acts is a button (below). */
   .swarm-pill {
-    --pill-tone: var(--color-fg-dim);
     display: inline-flex;
     align-items: center;
-    justify-content: center;
     gap: 4px;
-    border: 1px solid oklch(from var(--pill-tone) l c h / 0.3);
-    border-radius: 9999px;
-    background: oklch(from var(--pill-tone) l c h / 0.15);
-    color: var(--pill-tone);
-    font-family: var(--font-sans);
-    font-weight: 600;
-    letter-spacing: 0;
+    color: var(--color-fg);
+    font: 500 var(--text-sm) / 16px var(--font-sans);
+    font-variant-ligatures: none;
     white-space: nowrap;
-    user-select: none;
-    transition:
-      background-color 0.12s var(--ease-out),
-      border-color 0.12s var(--ease-out),
-      scale 0.1s var(--ease-out);
   }
 
   .swarm-pill-label {
@@ -188,51 +52,125 @@
     max-width: 100%;
   }
 
-  .swarm-pill[data-size="sm"] {
-    height: 20px;
-    padding: 0 8px;
-    font-size: var(--text-xs);
-  }
-
-  .swarm-pill[data-size="md"] {
-    height: 24px;
-    padding: 0 10px;
-    font-size: var(--text-sm);
-  }
-
-  .swarm-pill:not([data-interactive]) {
-    cursor: default;
-  }
-
-  /* Interactive pills are real <button> elements (Kill/Pause/Resume,
-     tool-list edit/delete, etc.) or a <label> around a visually hidden
-     native radio (Staging Mode) — a 28px control height regardless of
-     data-size gives WCAG 2.5.8 (Target Size Minimum) headroom on
-     controls, including destructive ones like Kill. `min-height` clamps
-     the sm/md `height` values up without touching static label-only
-     pills, which keep their compact metrics. The extra vertical padding
-     keeps the label from looking pinned to a stretched box. */
-  .swarm-pill[data-interactive] {
-    cursor: pointer;
-    min-height: 28px;
-    padding-block: 2px;
-  }
-
-  /* Tone → OKLCH semantic color (the same tokens as .swarm-btn's variants). */
-  .swarm-pill[data-tone="info"] {
-    --pill-tone: var(--color-plasma);
-  }
-
-  .swarm-pill[data-tone="success"] {
-    --pill-tone: var(--color-lime);
+  .swarm-pill:is([data-tone="info"], [data-tone="success"]) {
+    color: var(--color-fg-bright);
   }
 
   .swarm-pill[data-tone="warning"] {
-    --pill-tone: var(--color-amber);
+    color: var(--color-amber);
   }
 
   .swarm-pill[data-tone="danger"] {
-    --pill-tone: var(--color-rose);
+    color: var(--color-rose);
+  }
+
+  /* ── What is pressed ───────────────────────────── */
+  /* A button, and a pill that acts: a real <button>, or a <label> around a hidden radio. */
+  .swarm-btn,
+  .swarm-pill[data-interactive] {
+    --tint: 9%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 28px;
+    padding: 0 12px;
+    /* Clear, over the button's own ground. `background-color` everywhere, never the shorthand:
+       that one would undo the clip under 760 px and paint the finger's target. */
+    border: 1px solid transparent;
+    border-radius: var(--radius-md);
+    background-color: color-mix(in oklab, var(--color-fg-bright) var(--tint), transparent);
+    color: var(--color-fg-bright);
+    font: 500 var(--text-md) / 20px var(--font-sans);
+    /* `font` sets it back, and the face draws an arrow for `->`. */
+    font-variant-ligatures: none;
+    white-space: nowrap;
+    user-select: none;
+    cursor: pointer;
+
+    &:hover {
+      --tint: 15%;
+    }
+
+    &.swarm-btn[data-size="md"] {
+      height: 32px;
+      padding: 0 16px;
+    }
+
+    &[data-variant="ghost"] {
+      --tint: 0%;
+      color: var(--color-fg);
+
+      &:hover {
+        --tint: 9%;
+      }
+    }
+
+    &[data-variant="primary"] {
+      background-color: var(--color-fg-bright);
+      color: var(--color-void);
+
+      &:hover {
+        background-color: color-mix(in oklab, var(--color-fg-bright) 86%, var(--color-void));
+      }
+    }
+
+    &[data-variant="danger"] {
+      background-color: var(--color-rose);
+      color: var(--color-void);
+
+      &:hover {
+        background-color: color-mix(in oklab, var(--color-rose) 88%, var(--color-fg-bright));
+      }
+    }
+
+    /* Said in ink, and in the tone of what fails only once it is about to be pressed. */
+    &.swarm-pill[data-tone="danger"]:is(:hover, :focus-visible) {
+      background-color: var(--color-rose);
+      color: var(--color-void);
+    }
+
+    /* A held button keeps one look, also under the pointer (hence the weight of `&&`): never paler, only less. */
+    &&:is(:disabled, [aria-disabled="true"]) {
+      background-color: color-mix(in oklab, var(--color-fg-bright) 3%, transparent);
+      color: var(--color-fg-muted);
+      cursor: not-allowed;
+    }
+
+    &[aria-busy="true"] {
+      cursor: wait;
+    }
+
+    /* A finger's target, of which no more is drawn: the rest is the clear border. */
+    @media (width < 760px) {
+      &,
+      &.swarm-btn[data-size="md"] {
+        --drawn: 28px;
+        height: 44px;
+        min-width: 44px;
+        border-block-width: calc((44px - var(--drawn)) / 2);
+        border-radius: 7px / calc(6px + (44px - var(--drawn)) / 2);
+        background-clip: padding-box;
+      }
+
+      &.swarm-btn[data-size="md"] {
+        --drawn: 32px;
+      }
+    }
+
+    /* The system drops every fill and would paint the clear border as thick as it is. */
+    @media (forced-colors: active) {
+      &,
+      &.swarm-btn[data-size="md"] {
+        border: 1px solid;
+        border-radius: 6px;
+      }
+
+      &&:is(:disabled, [aria-disabled="true"]) {
+        border-color: GrayText;
+        color: GrayText;
+      }
+    }
   }
 
   /* The ring reaches 4 px below the pill, over a caption set closer than
@@ -244,37 +182,146 @@
     z-index: 1;
   }
 
-  /* Interactive-only states — pills that act (Kill, etc.) get real
-     button affordance; label-only pills stay static. A toned pill's focus
-     ring takes its tone; a neutral pill keeps the house plasma ring from
-     the base :focus-visible rule, as its own fg-dim would read as a
-     thicker border. */
-  .swarm-pill[data-interactive]:not([data-tone="neutral"]):focus-visible {
-    outline-color: var(--pill-tone);
+  /* ── A choice of one ───────────────────────────── */
+  .segments {
+    display: flex;
+    gap: 2px;
   }
 
-  .swarm-pill[data-interactive]:hover:not(:disabled) {
-    background: oklch(from var(--pill-tone) l c h / 0.26);
-    /* The stronger hover tint pulls the tone text under 4.5:1 for fg-dim, so the text steps up with it. */
-    color: oklch(from var(--pill-tone) calc(l + 0.08) c h);
+  /* The chosen one has a tint, a weight and a foot of ink. */
+  .segment {
+    height: 28px;
+    padding: 4px 12px;
+    border: 0 solid transparent;
+    border-radius: 6px;
+    background-clip: padding-box;
+    color: var(--color-fg);
+    font-size: var(--text-md);
+    line-height: 20px;
+    text-align: center;
+    cursor: pointer;
+
+    /* The room of the same words when chosen. */
+    &::after {
+      display: block;
+      height: 0;
+      visibility: hidden;
+      font-weight: 500;
+      content: attr(data-label) / "";
+    }
+
+    &:hover {
+      background-color: color-mix(in oklab, var(--color-fg-bright) 6%, transparent);
+    }
+
+    &:is([aria-selected="true"], [aria-pressed="true"]) {
+      background-color: color-mix(in oklab, var(--color-fg-bright) 9%, transparent);
+      /* Square at the foot, or it would bend up at both ends. */
+      border-end-start-radius: 0;
+      border-end-end-radius: 0;
+      box-shadow: inset 0 -2px 0 var(--color-fg-bright);
+      color: var(--color-fg-bright);
+      font-weight: 500;
+
+      @media (forced-colors: active) {
+        outline: 1px solid;
+      }
+    }
+
+    &:disabled {
+      background: none;
+      color: var(--color-fg-muted);
+      cursor: not-allowed;
+    }
+
+    @media (width < 760px) {
+      height: 44px;
+      border-block-width: 8px;
+      border-radius: 6px / 14px;
+    }
+
+    /* The system would paint the clear border. */
+    @media (forced-colors: active) {
+      border-width: 0;
+    }
   }
 
-  .swarm-pill[data-interactive]:active:not(:disabled) {
-    scale: 0.96;
-    transition-duration: 0.05s;
+  /* ── A field ───────────────────────────────────── */
+  .swarm-input {
+    display: block;
+    width: 100%;
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--color-border-control);
+    border-radius: var(--radius-md);
+    background-color: var(--color-surface-2);
+    color: var(--color-fg-bright);
+    font-size: var(--text-md);
+
+    &::placeholder {
+      color: var(--color-fg-muted);
+      opacity: 1;
+    }
+
+    &[aria-invalid="true"] {
+      border-color: var(--color-rose);
+    }
+
+    &:disabled {
+      border-color: var(--color-border);
+      background-color: color-mix(in oklab, var(--color-fg-bright) 3%, transparent);
+      color: var(--color-fg-muted);
+      cursor: not-allowed;
+      opacity: 1;
+    }
+
+    /* Under 16 px a phone zooms in on what takes the focus. */
+    @media (width < 760px) {
+      min-height: 44px;
+      font-size: 16px;
+    }
   }
 
-  .swarm-pill:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
+  /* ── Nothing here, and something broke ─────────── */
+  .empty,
+  .broken {
+    display: grid;
+    justify-items: start;
+    gap: 12px;
+    max-width: 48ch;
+    padding: 32px;
+    color: var(--color-fg);
+    font-size: 13px;
+    line-height: 20px;
+    overflow-wrap: anywhere;
+  }
+
+  .empty {
+    gap: 4px;
+
+    > button {
+      margin-top: 12px;
+    }
+
+    /* A view of the threads' frame has the axis already. */
+    [data-frame] & {
+      padding-inline: 0;
+    }
+  }
+
+  .empty-title,
+  .broken-title {
+    color: var(--color-fg-bright);
+    font-size: 16px;
+    line-height: 24px;
+    font-weight: 600;
   }
 
   /* ── Command Palette (modern-cmdk) ─────────────── */
   .swarm-cmdk-overlay {
     position: fixed;
     inset: 0;
-    background: oklch(from var(--color-void) l c h / 0.6);
-    backdrop-filter: blur(4px);
+    background: var(--color-veil);
   }
 
   .swarm-cmdk-content {
@@ -283,13 +330,10 @@
     left: 50%;
     translate: -50% 0;
     width: min(640px, calc(100vw - 32px));
-    background: oklch(from var(--color-surface-1) l c h / 0.7);
-    backdrop-filter: blur(16px) saturate(1.5);
-    border: 1px solid var(--color-border-2);
-    border-radius: var(--radius-lg);
-    box-shadow:
-      0 0 0 1px oklch(from var(--color-plasma) l c h / 0.1),
-      0 24px 64px oklch(from var(--color-void) l c h / 0.8);
+    border: 1px solid var(--color-border);
+    border-radius: 12px;
+    background: var(--color-surface-2);
+    box-shadow: var(--shadow-lift);
     overflow: hidden;
   }
 
@@ -307,6 +351,10 @@
     border-bottom: 1px solid var(--color-border);
     color: var(--color-fg-bright);
     font-size: var(--text-lg);
+
+    @media (width < 760px) {
+      font-size: 16px;
+    }
   }
 
   /* The input holds focus whenever the palette is open: the panel border
@@ -317,7 +365,7 @@
   }
 
   .swarm-cmdk-content:has([data-command-input]:focus-visible) {
-    border-color: oklch(from var(--color-plasma) l c h / 0.5);
+    border-color: var(--color-border-control);
   }
 
   @media (forced-colors: active) {
@@ -328,7 +376,7 @@
   }
 
   .swarm-cmdk [data-command-input]::placeholder {
-    color: var(--color-fg-dim);
+    color: var(--color-fg-muted);
   }
 
   .swarm-cmdk [data-command-list] {
@@ -337,7 +385,7 @@
     padding: 8px 8px 24px;
     /* Keyboard scrolling (scrollIntoView, nearest edge) stops the active item above the fade. */
     scroll-padding-block-end: 24px;
-    mask-image: linear-gradient(to bottom, oklch(0 0 0) calc(100% - 24px), transparent);
+    mask-image: linear-gradient(to bottom, black calc(100% - 24px), transparent);
   }
 
   /* The mask above is the list's one fade. modern-cmdk's sticky fading-edge
@@ -357,9 +405,9 @@
     font-family: var(--font-sans);
     font-size: var(--text-xs);
     font-weight: 500;
-    letter-spacing: 0.02em;
+    letter-spacing: normal;
     text-transform: none;
-    color: var(--color-fg-dim);
+    color: var(--color-fg-muted);
     user-select: none;
   }
 
@@ -368,23 +416,38 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 8px 12px;
+    min-height: 32px;
+    padding: 6px 12px;
     border-radius: var(--radius-md);
     color: var(--color-fg);
     font-size: var(--text-md);
+    line-height: 20px;
     cursor: pointer;
     user-select: none;
-    transition: background-color 0.1s var(--ease-out);
+
+    @media (width < 760px) {
+      min-height: 44px;
+    }
   }
 
   .swarm-cmdk [data-command-item][aria-selected="true"] {
-    background: oklch(from var(--color-plasma) l c h / 0.12);
+    background: color-mix(in oklab, var(--color-fg-bright) 9%, transparent);
+    /* Square where the 2 px stand, or they would bend into a bracket. */
+    border-start-start-radius: 0;
+    border-end-start-radius: 0;
+    box-shadow: inset 2px 0 0 var(--color-fg-bright);
     color: var(--color-fg-bright);
-    box-shadow: inset 3px 0 0 var(--color-plasma);
+    font-weight: 500;
   }
 
-  .swarm-cmdk [data-command-item]:active {
-    background: oklch(from var(--color-plasma) l c h / 0.2);
+  /* How often a command was used. It falls away on the chosen row, whose tint it could not be read on. */
+  .swarm-cmdk-uses {
+    color: var(--color-fg-muted);
+    font: 400 var(--text-xs) / 16px var(--font-mono);
+
+    [aria-selected="true"] > & {
+      visibility: hidden;
+    }
   }
 
   /* The active option is signalled by aria-selected (the input keeps DOM
@@ -397,17 +460,8 @@
   }
 
   .swarm-cmdk [data-command-empty] {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 32px 16px;
-    color: var(--color-fg-dim);
+    padding: 16px 20px 24px;
+    color: var(--color-fg);
     font-size: var(--text-md);
   }
-
-  /* Command-palette usage frecency badge: styled directly via the
-     .swarm-pill class + data-tone/data-size passthrough props on
-     modern-cmdk's <Command.Badge> (see CommandPalette.tsx) — it's a
-     third-party component, so it can't render our <Pill>, but it does
-     spread arbitrary className/data-* props onto its own <span>. */
 }

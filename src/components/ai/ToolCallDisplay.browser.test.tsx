@@ -200,7 +200,7 @@ describe("ToolCallDisplay in a real engine", () => {
       .toBe(tokenColor("--color-surface-2"));
   });
 
-  it("draws an input string lime on both sides of a marked escape, which is amber and dotted", () => {
+  it("draws an input string lime on both sides of a marked escape, which is dotted and has no colour of its own", () => {
     const rlo = String.fromCodePoint(0x202e);
     const { details } = card(
       render(
@@ -221,7 +221,8 @@ describe("ToolCallDisplay in a real engine", () => {
 
     expect([before.textContent, getComputedStyle(before).color]).toEqual(['"user', lime]);
     expect([after.textContent, getComputedStyle(after).color]).toEqual([' admin"', lime]);
-    expect(getComputedStyle(run).color).toBe(amber);
+    const well = run.closest("pre");
+    expect(getComputedStyle(run).color).toBe(well && getComputedStyle(well).color);
     expect(getComputedStyle(run).textDecorationStyle).toBe("dotted");
     const number = [...details.querySelectorAll("pre span")].find(
       (span) => span.textContent === "42",

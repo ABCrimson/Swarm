@@ -7,19 +7,20 @@ interface SpinnerProps {
   readonly size?: SpinnerSize;
   readonly className?: string;
   /**
-   * Decoration only: hidden from assistive technology and drawn in
-   * `currentColor`, for a spinner inside a control that already reports
-   * its busy state (a loading `Button` sets `aria-busy`).
+   * Decoration only: hidden from assistive technology, for a spinner inside
+   * a control that already reports its busy state (a loading `Button` sets
+   * `aria-busy`).
    */
   readonly decorative?: boolean;
 }
 
 /**
- * SVG loading spinner. By default it is a "Loading" status (`<output>` with
- * visually hidden text) drawn in the plasma accent.
+ * An arc of 1.5 px in `currentColor`. By default it is a "Loading" status
+ * (`<output>` with visually hidden text).
  *
  * The rotation is Tailwind's `animate-spin` (a stylesheet animation), so
- * the global reduced-motion override in animations.css stops it.
+ * the global reduced-motion override in animations.css stops it, and the words
+ * beside it say what is waited for.
  */
 export function Spinner({
   size = "md",
@@ -36,18 +37,11 @@ export function Spinner({
       aria-hidden="true"
       className="animate-spin"
     >
-      <circle
-        cx={12}
-        cy={12}
-        r={10}
-        strokeWidth={2.5}
-        className={decorative ? "stroke-current/25" : "stroke-plasma/25"}
-      />
       <path
-        d="M12 2a10 10 0 0 1 10 10"
-        strokeWidth={2.5}
+        d="M12 3a9 9 0 1 1-9 9"
+        stroke="currentColor"
+        strokeWidth={36 / px}
         strokeLinecap="round"
-        className={decorative ? "stroke-current" : "stroke-plasma"}
       />
     </svg>
   );

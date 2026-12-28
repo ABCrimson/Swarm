@@ -1735,7 +1735,7 @@
   }
 
   /* Nothing is open: the axis and the column of an open thread, and the marks of the rows on that
-     axis. It begins under a toast of two lines (Toast.tsx), which would hide the title. */
+     axis. The title stands an eighth of the window down. */
   .home {
     flex: 1;
     min-height: 0;

@@ -151,9 +151,7 @@
   --color-border-2: var(--color-border);
   --color-border-3: var(--color-border-control);
   --color-surface-3: var(--color-surface-2);
-  --color-plasma-bright: var(--color-plasma);
   --color-plasma-dim: var(--color-plasma);
-  --color-rose-bright: var(--color-rose);
   --color-lime: var(--color-fg-bright);
 
   /* ── What floats ───────────────────────────────── */
@@ -289,8 +287,6 @@
   --color-still-soft: oklch(0.86 0.004 230);
   --color-thread: oklch(0.17 0.008 230);
   --color-veil: oklch(0.3 0.01 230 / 0.3);
-  /* The lightness of a typed toast's ground (Toast.tsx). */
-  --toast-lightness: 0.95;
   --shadow-lift:
     0 20px 44px -22px oklch(0.2 0.02 230 / 0.4), 0 1px 4px -1px oklch(0.2 0.02 230 / 0.14);
 }

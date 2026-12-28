@@ -110,14 +110,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
     const remaining = MAX_RETRIES - retryCount;
     return (
-      <div
-        role="alert"
-        className="flex min-h-50 flex-col items-center justify-center gap-4 rounded-lg border border-rose/50 bg-surface-0 p-8"
-      >
-        <p className="font-semibold text-base text-rose">Something Went Wrong</p>
-        <p className="max-w-100 text-center text-fg-muted text-md">
-          {escapeForDisplay(error.message)}
-        </p>
+      <div role="alert" className="broken">
+        <p className="broken-title">Something Went Wrong</p>
+        <p>{escapeForDisplay(error.message)}</p>
         {remaining > 0 ? (
           <Button variant="secondary" size="sm" onClick={this.handleRetry} loading={retrying}>
             Retry ({remaining} Remaining)

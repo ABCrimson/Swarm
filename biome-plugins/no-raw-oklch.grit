@@ -311,18 +311,6 @@ predicate known_raw_oklch($color) {
     },
     and {
       $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]ai[/\x5C]WorkerAIPanel\.tsx",
-      $color <: r"(?s)0\.35_0\.10_150\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]ai[/\x5C]WorkerAIPanel\.tsx",
-      $color <: r"(?s)0\.35_0\.10_205\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]ai[/\x5C]WorkerAIPanel\.tsx",
-      $color <: r"(?s)0\.35_0\.10_70\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]ai[/\x5C]WorkerAIPanel\.tsx",
       $color <: r"(?s)0\.58_0\.04_220\).*"
     },
     and {
@@ -364,18 +352,6 @@ predicate known_raw_oklch($color) {
     and {
       $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]graph[/\x5C]WorkerGraph\.tsx",
       $color <: r"(?s)0\.12_0\.03_220/0\.75\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]metrics[/\x5C]PerformanceOverlay\.tsx",
-      $color <: r"(?s)0\.58_0\.04_220\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]metrics[/\x5C]PerformanceOverlay\.tsx",
-      $color <: r"(?s)0\.78_0\.04_220\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]metrics[/\x5C]PerformanceOverlay\.tsx",
-      $color <: r"(?s)0\.7_0\.05_220\).*"
     },
     and {
       $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]metrics[/\x5C]ThroughputChart\.tsx",
@@ -608,22 +584,6 @@ predicate known_raw_oklch($color) {
     and {
       $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]worker[/\x5C]SpawnWorkerDialog\.tsx",
       $color <: r"(?s)0\.82_0\.19_25\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]hooks[/\x5C]useAlerts\.ts",
-      $color <: r"(?s)0\.14_0\.06_10/0\.95\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]hooks[/\x5C]useAlerts\.ts",
-      $color <: r"(?s)0\.14_0\.06_70/0\.95\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]hooks[/\x5C]useAlerts\.ts",
-      $color <: r"(?s)0\.50_0\.14_10\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]hooks[/\x5C]useAlerts\.ts",
-      $color <: r"(?s)0\.55_0\.12_70\).*"
     }
   }
 }

@@ -345,12 +345,7 @@ function PaletteBody({
               >
                 {cmd.label}
                 {frecency.has(cmd.id) && (
-                  <Command.Badge
-                    className="swarm-pill font-mono tabular-nums"
-                    data-tone="info"
-                    data-size="sm"
-                    aria-hidden="true"
-                  >
+                  <Command.Badge className="swarm-cmdk-uses" aria-hidden="true">
                     {frecency.get(cmd.id)?.uses}
                   </Command.Badge>
                 )}

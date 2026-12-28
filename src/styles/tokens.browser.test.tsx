@@ -36,9 +36,7 @@ const OLD_NAMES = [
   ["border-2", "border"],
   ["border-3", "border-control"],
   ["surface-3", "surface-2"],
-  ["plasma-bright", "plasma"],
   ["plasma-dim", "plasma"],
-  ["rose-bright", "rose"],
   ["lime", "fg-bright"],
 ] as const;
 

@@ -1,7 +1,7 @@
 // ── useAlerts ───────────────────────────────────────
 // Evaluates every system-metrics update against the user's alert
-// thresholds and fires Sonner toasts (warning = amber, critical = rose),
-// mirrored as native OS notifications when that setting is on.
+// thresholds and fires a toast: a warning or an error, whose words say which
+// (`evaluateThresholds`), mirrored as native OS notifications when that setting is on.
 
 import { useAtomValue } from "jotai";
 import { useEffect, useEffectEvent, useRef } from "react";
@@ -14,17 +14,6 @@ import { useSystemStore } from "#store/system";
 import type { SystemMetrics } from "#store/types";
 import { appSettingsAtom } from "#store/ui";
 
-/**
- * Toast skins as utilities. Sonner's own stylesheet is unlayered, so every
- * declaration here is important to outrank it; the colors are not tokens.
- */
-const TOAST_CLASS = {
-  critical:
-    "border! border-solid! border-[oklch(0.50_0.14_10)]! bg-[oklch(0.14_0.06_10/0.95)]! font-mono! text-[12px]! text-rose!",
-  warning:
-    "border! border-solid! border-[oklch(0.55_0.12_70)]! bg-[oklch(0.14_0.06_70/0.95)]! font-mono! text-[12px]! text-amber!",
-} as const;
-
 /** Toasts one alert, and mirrors it as a fire-and-forget native notification when enabled and the transport can show one. */
 function announce(alert: Alert, nativeNotifications: boolean): void {
   if (nativeNotifications && hasCapability("nativeNotifications") && isTauri()) {
@@ -33,9 +22,9 @@ function announce(alert: Alert, nativeNotifications: boolean): void {
     sendNotification(title, alert.message).catch(() => {});
   }
   if (alert.severity === "critical") {
-    toast.error(alert.message, { duration: 6000, className: TOAST_CLASS.critical });
+    toast.error(alert.message, { duration: 6000 });
   } else {
-    toast.warning(alert.message, { duration: 4000, className: TOAST_CLASS.warning });
+    toast.warning(alert.message, { duration: 4000 });
   }
 }
 

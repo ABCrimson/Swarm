@@ -95,7 +95,7 @@ describe("AIMessageStream code in a real engine", () => {
     expect(getComputedStyle(numberRun).textDecorationStyle).toBe("dotted");
     expect([stringBefore.textContent, getComputedStyle(stringBefore).color]).toEqual(['"x', lime]);
     expect([stringAfter.textContent, getComputedStyle(stringAfter).color]).toEqual(['y"', lime]);
-    expect(getComputedStyle(stringRun).color).toBe(amber);
+    expect(getComputedStyle(stringRun).color).toBe(getComputedStyle(code).color);
 
     const range = document.createRange();
     range.selectNodeContents(code);

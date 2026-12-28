@@ -154,10 +154,10 @@ test.describe("Settings accessibility", () => {
     await expect(card).toHaveCSS("outline-style", "solid");
   });
 
-  test("the primary buttons use dark text on the accent", async ({ page }) => {
-    // --color-void text on --color-plasma: ~11.8:1.
+  test("the primary buttons are the page's ground on ink", async ({ page }) => {
+    // --color-void on --color-fg-bright: 14.9:1.
     const button = page.getByRole("button", { name: "Check For Updates" });
-    const [voidColor, plasma] = await page.evaluate(() => {
+    const [voidColor, ink] = await page.evaluate(() => {
       const probe = (value: string): string => {
         const span = document.createElement("span");
         span.style.color = value;
@@ -166,10 +166,10 @@ test.describe("Settings accessibility", () => {
         span.remove();
         return color;
       };
-      return [probe("var(--color-void)"), probe("var(--color-plasma)")] as const;
+      return [probe("var(--color-void)"), probe("var(--color-fg-bright)")] as const;
     });
     await expect(button).toHaveCSS("color", voidColor);
-    await expect(button).toHaveCSS("background-color", plasma);
+    await expect(button).toHaveCSS("background-color", ink);
   });
 
   test("an inverted threshold pair is refused with an inline error", async ({ page }) => {

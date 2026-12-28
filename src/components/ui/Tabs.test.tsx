@@ -117,9 +117,10 @@ describe("Tabs", () => {
     expect(screen.getByRole("button", { name: "Count 1" })).toBeVisible();
   });
 
-  // The segmented look is driven by ARIA state, so a tablist and a row of
-  // pressed toggles share one class string.
-  it("styles the selected tab of a segmented list through aria-selected", () => {
+  // The segmented look is driven by ARIA state (components.css), so a tablist and
+  // a row of pressed toggles share one class. What a label reserves for its
+  // chosen, heavier self is its own words.
+  it("gives every segment its words to reserve room by", () => {
     const items: ReadonlyArray<TabItem<Id>> = [
       { id: "one", label: "One" },
       { id: "two", label: "Two" },
@@ -139,6 +140,7 @@ describe("Tabs", () => {
     expect(screen.getByRole("tablist", { name: "Segments" })).toHaveClass(SEGMENT_LIST_CLASS);
     const selected = screen.getByRole("tab", { name: "Two" });
     expect(selected).toHaveAttribute("aria-selected", "true");
-    expect(selected).toHaveClass("aria-selected:bg-plasma/15", "aria-pressed:bg-plasma/15");
+    expect(selected).toHaveClass(SEGMENT_TAB_CLASS);
+    expect(selected).toHaveAttribute("data-label", "Two");
   });
 });

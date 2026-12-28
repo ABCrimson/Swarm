@@ -365,7 +365,11 @@ export function ToolCallDisplay({
         aria-label={`Tool Call: ${escapeForDisplay(name)}, ${STATUS_LABEL[status]}`}
       >
         <StatusIndicator status={status} />
-        <Pill tone="neutral" size="sm" className={`font-mono ${badgeClasses}`}>
+        <Pill
+          tone="neutral"
+          size="sm"
+          className={`rounded-sm border px-2 font-mono ${badgeClasses}`}
+        >
           {escapeForDisplay(name)}
         </Pill>
         {SPOKEN.has(status) && (

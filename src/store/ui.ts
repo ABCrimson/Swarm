@@ -89,6 +89,9 @@ export const reducedMotionAtom = mediaAtom("(prefers-reduced-motion: reduce)");
  */
 export const narrowWindowAtom = mediaAtom("(width < 640px)");
 
+/** Whether the threads' frame has room for one column alone: the bound of shell.css. */
+export const oneColumnAtom = mediaAtom("(width < 760px)");
+
 /** Whether the worker detail panel is expanded. */
 export const detailPanelOpenAtom = atom(false);
 

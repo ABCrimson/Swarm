@@ -154,7 +154,7 @@ const HEADER_CLASS =
 
 const TITLE_CLASS = "m-0 font-display font-semibold text-(length:--text-lg) text-fg-bright";
 
-/** Matches `.swarm-btn:disabled` while spawning: the look of the footer Cancel button when disabled. */
+/** Held while spawning, as the footer's buttons are. */
 function closeButtonClass(disabled: boolean): string {
   return `flex size-7 items-center justify-center rounded-[6px] border-none bg-transparent text-fg-dim ${
     disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"

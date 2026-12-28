@@ -10,8 +10,8 @@ export interface PaintToken {
 }
 
 /**
- * A marked escape: amber text in the mono face and a 1 px dotted amber
- * underline 3 px below, kept on one line. `font-mono` sets the family on every
+ * A marked escape: the mono face over a 1 px dotted line in the quiet ink, 3 px
+ * below, kept on one line and in the ink of what stands around it. `font-mono` sets the family on every
  * surface, so in chat prose and thinking text the spelling `\u202E` never reads
  * as `\u2O2E` in Hanken Grotesk; where the text is already mono it changes
  * nothing. The size is inherited. It adds no padding,
@@ -32,7 +32,7 @@ export interface PaintToken {
  * as a flex or grid item it would have no height.
  */
 const ESCAPE =
-  "whitespace-nowrap font-mono leading-0 text-amber underline decoration-amber decoration-dotted decoration-1 underline-offset-3";
+  "whitespace-nowrap font-mono leading-0 underline decoration-fg-muted decoration-dotted decoration-1 underline-offset-3";
 
 /**
  * The most runs one paint marks; a surface that paints one line in several
@@ -160,10 +160,8 @@ export function paintSpelled(
  * plain text. A highlighted surface paints its tokens with `paintSpelled`
  * instead.
  *
- * Amber is also the number-token colour (`#lib/syntax-highlight`'s
- * `TOKEN_COLORS.number`, `AIMessageStream`'s `TOKEN_CLASSES.number`) and the
- * `run_command` pill's colour, so the dotted underline is the cue that does
- * not depend on colour. The run's `title` names the character (`Invisible
+ * The dotted underline is the one cue, so it does not depend on colour. The
+ * run's `title` names the character (`Invisible
  * Character U+202E`): in Chromium 159's accessibility tree the span is role
  * `generic` with no name and that title as its description, and a screen
  * reader reads the spelled characters. A selection copies the spelled text,

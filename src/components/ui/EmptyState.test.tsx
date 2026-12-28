@@ -20,16 +20,9 @@ describe("EmptyState", () => {
     expect(screen.queryByRole("heading")).not.toBeInTheDocument();
   });
 
-  // The ring is decoration: hidden from assistive tech, and its breathing
-  // dot only animates when the viewer allows motion.
-  it("hides the decorative ring and gates its pulse on motion-safe", () => {
+  it("is words alone, and draws nothing", () => {
     const { container } = render(<EmptyState title="No Sessions" />);
-
-    const ring = container.querySelector('[aria-hidden="true"]');
-    expect(ring).not.toBeNull();
-    expect(ring?.firstElementChild).toHaveClass(
-      "motion-safe:animate-[tool-pulse_3s_ease-in-out_infinite]",
-    );
+    expect(container.querySelector("svg, [aria-hidden]")).toBeNull();
     expect(container).toHaveTextContent(/^No Sessions$/);
   });
 });

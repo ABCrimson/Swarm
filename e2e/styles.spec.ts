@@ -48,11 +48,11 @@ test.describe("Stylesheet cascade", () => {
     await expect(app.nav).toHaveCSS("padding-left", "10px");
     await expect(app.nav).toHaveCSS("padding-top", "12px");
 
-    // `.swarm-btn[data-size="sm"]` in @layer components.
+    // `.swarm-btn` in @layer components.
     await app.goTo("Workers");
     await expect(page.getByRole("button", { name: "Spawn Worker" })).toHaveCSS(
       "padding-left",
-      "10px",
+      "12px",
     );
   });
 

@@ -9,14 +9,18 @@
 // fallback has no computed box, so its cases read a screenshot's pixels.
 
 import "#test/browser-styles";
+import "#styles/menu.css";
 import "#components/logs/LogViewer";
 import "#components/graph/WorkerDetail";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Button } from "#components/ui/Button";
+import { Input } from "#components/ui/Input";
 import { Pill, type PillTone } from "#components/ui/Pill";
+import { SEGMENT_LIST_CLASS, SEGMENT_TAB_CLASS } from "#components/ui/Tabs";
+import { groundsOf, ratio, token } from "#test/contrast";
 
 let host: HTMLElement | undefined;
 let root: Root | undefined;
@@ -129,24 +133,6 @@ describe("interactive pill focus ring", () => {
     return pill ?? target;
   }
 
-  it("draws the ring of ink on a neutral pill", async () => {
-    const pill = await focusedPill("neutral");
-    expect(getComputedStyle(pill).outlineColor).toBe(tokenColor("--color-fg-bright"));
-    expect(getComputedStyle(pill).outlineColor).not.toBe(tokenColor("--color-fg-dim"));
-  });
-
-  it("keeps a toned pill's own ring", async () => {
-    expect(getComputedStyle(await focusedPill("danger")).outlineColor).toBe(
-      tokenColor("--color-rose"),
-    );
-  });
-
-  it("keeps the info tone's plasma ring", async () => {
-    expect(getComputedStyle(await focusedPill("info")).outlineColor).toBe(
-      tokenColor("--color-plasma"),
-    );
-  });
-
   it("paints a focused pill above the caption that follows it", async () => {
     // Under forced colours a caption's text backplate covered the lower half
     // of the ring wherever the caption ran (ShipPreview's Will Run lines sit
@@ -164,6 +150,187 @@ describe("interactive pill focus ring", () => {
     ).querySelector(".swarm-pill");
     expect(pill && getComputedStyle(pill).zIndex).toBe("auto");
   });
+});
+
+describe.for(["dark", "light"] as const)("the controls in the %s theme", (theme) => {
+  beforeEach(() => document.documentElement.setAttribute("data-theme", theme));
+  afterEach(() => document.documentElement.removeAttribute("data-theme"));
+
+  it("can be read on every ground they stand on, at rest and held", () => {
+    render(
+      <>
+        {["void", "surface-2"].map((ground) => (
+          <div key={ground} data-ground={ground} style={{ background: `var(--color-${ground})` }}>
+            {(["primary", "secondary", "ghost", "danger"] as const).map((variant) => (
+              <span key={variant}>
+                <Button variant={variant}>Press</Button>
+                <Button variant={variant} disabled>
+                  Held
+                </Button>
+                <Button variant={variant} loading>
+                  Busy
+                </Button>
+              </span>
+            ))}
+            {(["neutral", "info", "success", "warning", "danger"] as const).map((tone) => (
+              <span key={tone}>
+                <Pill tone={tone}>Says</Pill>
+                <Pill tone={tone} interactive onClick={() => {}}>
+                  Acts
+                </Pill>
+                <Pill tone={tone} interactive disabled>
+                  Held
+                </Pill>
+              </span>
+            ))}
+            <Input aria-label="Held" disabled defaultValue="1" />
+          </div>
+        ))}
+      </>,
+    );
+    const low = [...document.querySelectorAll(".swarm-btn, .swarm-pill, .swarm-input")].flatMap(
+      (el) => {
+        const { color, opacity } = getComputedStyle(el);
+        const is = ratio(color, groundsOf(el));
+        return is >= 4.5 && opacity === "1"
+          ? []
+          : [
+              `${el.outerHTML} on ${el.closest("[data-ground]")?.getAttribute("data-ground")}: ${is}`,
+            ];
+      },
+    );
+    expect(low).toEqual([]);
+  });
+
+  it("keeps the key and the reason of a menu's row readable on its tint", () => {
+    render(
+      <div className="menu">
+        <button type="button" className="menu-item">
+          Settings<span className="menu-key">Ctrl+,</span>
+        </button>
+        <button type="button" className="menu-item" aria-disabled="true">
+          <span>
+            Export As JSON<span className="menu-why">Available In The Desktop App Only</span>
+          </span>
+        </button>
+      </div>,
+    );
+    for (const item of document.querySelectorAll<HTMLElement>(".menu-item")) {
+      item.focus();
+      for (const el of [item, ...item.querySelectorAll("*")]) {
+        const is = ratio(getComputedStyle(el).color, groundsOf(el));
+        expect(is, el.outerHTML).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it("draws the ring of the focus in ink, whatever has it", async () => {
+    render(
+      <>
+        <Button variant="danger">Delete</Button>
+        <Pill interactive tone="info" onClick={() => {}}>
+          Edit
+        </Pill>
+        <Input aria-label="Name" />
+      </>,
+    );
+    for (const el of document.querySelectorAll("button, input")) {
+      await userEvent.tab();
+      expect(document.activeElement).toBe(el);
+      const { outlineColor, outlineStyle, outlineWidth } = getComputedStyle(el);
+      expect([outlineColor, outlineStyle, outlineWidth]).toEqual([
+        token("fg-bright"),
+        "solid",
+        "2px",
+      ]);
+    }
+  });
+
+  it("has no blur, no glow and no gradient in a floating thing", () => {
+    render(
+      <div className="swarm-cmdk-overlay">
+        <div className="swarm-cmdk-content">Commands</div>
+      </div>,
+    );
+    for (const el of document.querySelectorAll('[class^="swarm-cmdk"]')) {
+      const { backdropFilter, backgroundImage } = getComputedStyle(el);
+      expect([backdropFilter, backgroundImage]).toEqual(["none", "none"]);
+    }
+  });
+});
+
+describe("a button under a mouse and under a finger", () => {
+  afterEach(() => page.viewport(1280, 800));
+
+  it("is drawn whole, and under a finger is 44 px of which no more is drawn", async () => {
+    render(
+      (["primary", "secondary", "ghost", "danger"] as const).flatMap((variant) => [
+        <Button key={variant} variant={variant} size="sm">
+          Press
+        </Button>,
+        <Button key={`${variant}-held`} variant={variant} size="sm" disabled>
+          Held
+        </Button>,
+      ]),
+    );
+    const buttons = [...document.querySelectorAll(".swarm-btn")];
+    const drawn = () =>
+      buttons.map((el) => {
+        const { backgroundClip, height } = getComputedStyle(el);
+        return `${backgroundClip} ${height}`;
+      });
+    await page.viewport(1280, 800);
+    expect(drawn()).toEqual(buttons.map(() => "border-box 28px"));
+    await page.viewport(390, 844);
+    expect(drawn()).toEqual(buttons.map(() => "padding-box 44px"));
+  });
+});
+
+it("keeps a held pill of danger as it is under the pointer", async () => {
+  render(
+    <Pill tone="danger" interactive disabled>
+      Discard
+    </Pill>,
+  );
+  const pill = document.querySelector("[data-interactive]");
+  if (!(pill instanceof HTMLElement)) throw new Error("Not drawn");
+  const { backgroundColor } = getComputedStyle(pill);
+  await userEvent.hover(pill, { force: true });
+  expect(pill.matches(":hover")).toBe(true);
+  expect(getComputedStyle(pill).backgroundColor).toBe(backgroundColor);
+  expect(getComputedStyle(pill).color).toBe(token("fg-muted"));
+});
+
+describe("a segment", () => {
+  it.for(["selected", "pressed"] as const)(
+    "is chosen by a weight and a foot, and moves no neighbour: %s",
+    (state) => {
+      render(
+        <div className={SEGMENT_LIST_CLASS}>
+          {["Graph", "List"].map((label, index) => (
+            <button
+              key={label}
+              type="button"
+              className={SEGMENT_TAB_CLASS}
+              data-label={label}
+              {...{ [`aria-${state}`]: index === 0 }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>,
+      );
+      const [graph, list] = [...document.querySelectorAll<HTMLElement>(`.${SEGMENT_TAB_CLASS}`)];
+      if (!graph || !list) throw new Error("Not drawn");
+      const chosen = getComputedStyle(graph);
+      expect([chosen.fontWeight, chosen.color]).toEqual(["500", token("fg-bright")]);
+      expect(chosen.boxShadow).toMatch(/0px -2px 0px 0px inset|inset .*-2px/);
+      expect(getComputedStyle(list).fontWeight).toBe("400");
+      const { left } = list.getBoundingClientRect();
+      graph.setAttribute(`aria-${state}`, "false");
+      expect(list.getBoundingClientRect().left).toBe(left);
+    },
+  );
 });
 
 describe("approval argument fade", () => {

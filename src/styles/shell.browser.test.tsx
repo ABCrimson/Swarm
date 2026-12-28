@@ -298,31 +298,6 @@ describe("Home", () => {
       />
     </div>
   );
-
-  it.for([
-    [1440, 900],
-    [1024, 768],
-    [800, 500],
-  ] as const)("begins under the toasts, at %s x %s", async ([width, height]) => {
-    await page.viewport(width, height);
-    draw(
-      <>
-        {view("rail")}
-        <SwarmToaster />
-      </>,
-    );
-    // Two lines, as the toasts of a missing GPU or a failed answer have.
-    const words = `Could Not Be Read At ${width}`;
-    toast.error("The Threads", { description: words });
-    const said = page.getByText(words);
-    await expect.element(said).toBeVisible();
-    const box = said.element().closest("[data-sonner-toast]");
-    if (box === null) throw new Error("No toast");
-    // Where it comes to stand (Toast.tsx).
-    await expect.poll(() => box.getBoundingClientRect().top).toBe(56);
-    const title = page.getByRole("heading", { level: 1 }).element();
-    expect(title.getBoundingClientRect().top).toBeGreaterThan(box.getBoundingClientRect().bottom);
-  });
 });
 
 describe("the head of a tile", () => {
