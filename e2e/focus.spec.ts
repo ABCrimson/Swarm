@@ -6,6 +6,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, SIDEBAR_PAGES, type SwarmApp, test } from "./fixtures.ts";
 import { openShell, type Shell } from "./shell.ts";
+import { ipcCalls } from "./tauri-ipc.ts";
 
 const VIEWS = ["Swarm", "Recorder", "Diagnostics", "Sessions", "Tools", "Workspace", "Settings"];
 
@@ -210,6 +211,23 @@ for (const title of VIEWS) {
         await scrolls(page, box, `${title} by ${way}, under a dialog`, async () => {});
       soft(await held(page), way).not.toMatch(/^body|ring$/);
     }
+  });
+
+  test(`${title}: after a reload, and the keys`, async ({ page }) => {
+    const shell = await inThreads(page);
+    await shell.view(title);
+    await expect.poll(() => ipcCalls(page, "store_set")).not.toEqual([]);
+    await page.reload();
+    const view = page.getByRole("main", { name: title, exact: true });
+    // The list of threads and the Recorder's strip come out of the same reading of the log.
+    await expect(shell.rail.getByRole("button", { name: "Search Index" })).toBeVisible();
+    const heading = view.getByRole("heading", { level: 1, name: title });
+    await expect(heading).toBeVisible();
+    if (title === "Recorder") await expect(view.getByRole("slider").first()).toBeVisible();
+    await expect(heading).toBeFocused();
+    await page.addStyleTag({ content: LONG });
+    const box = await boxOf(view);
+    if (box !== null) await scrolls(page, box, `${title}, reloaded`, async () => {});
   });
 }
 

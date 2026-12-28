@@ -142,7 +142,10 @@ export function ThreadShell(): React.ReactElement {
   };
   /** The thread whose particulars are shown. */
   const [detailed, setDetailed] = useState<string | null>(null);
-  /** Whether a control of the frame has the focus, for as long as nobody takes it away on purpose. */
+  /**
+   * Whether a control of the frame has the focus, for as long as nobody takes it away on purpose. Not one
+   * of a page: that hands its focus on by itself, and what the rail took in between would keep it.
+   */
   const heldRef = useRef(false);
   useKeptFocus(frameRef);
   usePageKeys();
@@ -454,12 +457,12 @@ export function ThreadShell(): React.ReactElement {
       data-frame="threads"
       data-depth={shown === null && view === null && !isReading ? "rail" : "thread"}
       className="shell"
-      onFocus={() => {
-        heldRef.current = true;
+      onFocus={({ target }) => {
+        heldRef.current = target.closest("[data-view]") === null;
       }}
       onBlur={({ target }) => {
         // A window that is left keeps its focused element, and React hears no blur of one it removes.
-        heldRef.current = document.activeElement === target;
+        heldRef.current &&= document.activeElement === target;
       }}
     >
       <ShellColors />

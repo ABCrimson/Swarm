@@ -322,7 +322,7 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 - **The browser build starts over plain http from another machine.** Such a page has no `crypto.randomUUID`, so writing to the log and sending a message failed there. The app now brings its own.
 - **The browser build offers no tool that it could not keep.** Your own tools are kept in a file of the desktop app. In a browser New Tool took one that was gone after a reload; Tools now shows the built-in ones there and says where yours can be written.
 - **An agent that is started without a folder works in your home folder.** The start was refused after a terminal had been opened for it, so Home Folder on the page that starts a thread, and Spawn Worker without a project root, never got an agent. `agent_spawn` resolves the home folder before it spawns anything, for the terminal and the agent alike, and refuses where there is none. The session names it (`inHome`), and Threads counts it as no project. No agent writes there without a question (Security, below).
-- **The keys that scroll work on a page as soon as it opens, and after a press on it.** Page Down, Space and the arrows moved nothing until a control in the page had the focus.
+- **The keys that scroll work on a page as soon as it opens**, also after a reload. Page Down, Space and the arrows moved nothing there until the page was pressed.
 - **Every line of the graph can be pressed**, also where several run between the same cards.
 - **A link begun with L is given up when the focus leaves the graph.** The next Enter, somewhere else, could still draw it.
 - **Deleting a note leaves the focus in the graph.**
