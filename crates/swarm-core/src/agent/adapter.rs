@@ -673,6 +673,17 @@ pub trait AgentSession: Send + Sync {
     /// above for the "never zero, never two" half of this invariant.
     fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>>;
 
+    /// [`Self::shutdown`] for a worker that a person kills: what is left
+    /// of the provider's process tree ends with it, also when the provider exits
+    /// by itself.
+    /// The first call of either tears the session down, and later ones return
+    /// its summary.
+    ///
+    /// The default is right only for a session that has no process.
+    fn kill(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
+        self.shutdown()
+    }
+
     /// Ends now, in the log, each question and turn that is still open, because
     /// the app closes its log before [`Self::shutdown`] is done or could begin.
     /// The app's close is a person's, so the turns settle as cancelled, unless

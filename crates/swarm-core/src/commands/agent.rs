@@ -265,7 +265,7 @@ async fn register_attached(
             // registration; the session is stopped here, while the permit
             // still holds that kill back.
             if let Err(e) = permit.insert(session.clone()) {
-                if let Err(err) = session.shutdown().await {
+                if let Err(err) = session.kill().await {
                     tracing::warn!(%worker_id, error = %err, "agent_spawn: session shutdown after a kill during attach failed");
                 }
                 return Err(agent_spawn_error(None, e.to_string()));
@@ -275,7 +275,7 @@ async fn register_attached(
             // worker removed any other way from keeping a live session.
             if let Err(e) = ctx.registry.get_worker(&worker_id) {
                 if let Some(session) = ctx.agent_session_registry.take_session(&worker_id)
-                    && let Err(err) = session.shutdown().await
+                    && let Err(err) = session.kill().await
                 {
                     tracing::warn!(%worker_id, error = %err, "agent_spawn: session shutdown after the worker vanished during attach failed");
                 }

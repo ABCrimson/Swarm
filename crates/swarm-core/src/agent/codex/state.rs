@@ -315,6 +315,8 @@ pub(super) struct Inner {
     /// `agent_session_started` was emitted — only then does teardown emit
     /// the settlement and `agent_session_exited`.
     pub(super) announced: bool,
+    /// The worker is being killed (`AgentSession::kill`).
+    pub(super) killed: bool,
     /// Teardown has begun: no request goes out any more, no answer counts and
     /// nothing is asked. What Codex still writes is logged until
     /// [`Self::over`].
@@ -353,10 +355,25 @@ impl Inner {
             child,
             home_lease,
             announced: false,
+            killed: false,
             closing: false,
             stopped: false,
             over: false,
         }
+    }
+
+    /// Whether what Codex started ends with it also when it exits by itself. On
+    /// Unix always: a program that a command detached has left the group. A job
+    /// on Windows holds that one too, so there only when the worker is killed,
+    /// when a turn or a command still runs, or when no session was announced,
+    /// which nobody worked in.
+    pub(super) fn takes_leftovers(&self) -> bool {
+        cfg!(unix)
+            || self.killed
+            || !self.announced
+            || self.turn != TurnSlot::Idle
+            || self.unasked.is_some()
+            || !self.running_calls.is_empty()
     }
 
     /// `turn_id` is the turn of the message `send_turn` took last. Writes its

@@ -2103,7 +2103,7 @@ async fn shutdown_mid_turn_synthesizes_exactly_one_settlement() {
 
 /// The `(cli, grandchild)` pids `grandchild_mid_turn.mjs` writes to
 /// `pids.json` in its working directory before its first delta, and
-/// `hook_at_start.mjs` once its hook runs.
+/// `hook_at_start.mjs` and `leaves_a_command.mjs` once their command runs.
 fn grandchild_pids(cwd: &std::path::Path) -> (Met, Met) {
     let file = cwd.join("pids.json");
     let text = std::fs::read_to_string(&file).expect("the scenario wrote its pids");
@@ -2138,6 +2138,32 @@ async fn shutdown_mid_turn_ends_the_clis_grandchild() {
     );
     crate::test_support::assert_gone(cli, "the CLI").await;
     crate::test_support::assert_gone(grandchild, "the CLI's grandchild").await;
+}
+
+/// An idle CLI exits by itself when its stdin closes. What a command put behind
+/// it runs on after a shutdown, and ends with a kill.
+#[tokio::test]
+async fn a_kill_ends_what_an_idle_cli_left_running_and_a_shutdown_does_not() {
+    for killed in [false, true] {
+        let harness = Harness::new();
+        let session = harness.spawn("leaves_a_command.mjs").await;
+        let pids = harness.cwd.join("pids.json");
+        crate::test_support::wait_for("the command", || pids.exists().then_some(())).await;
+        let (_, command) = grandchild_pids(&harness.cwd);
+        let exit = if killed {
+            session.kill().await
+        } else {
+            session.shutdown().await
+        };
+        if killed {
+            crate::test_support::assert_gone(command, "the command").await;
+        } else {
+            let runs_on = command.is_running();
+            crate::test_support::end(command);
+            assert!(runs_on, "the command ended with the CLI");
+        }
+        assert_eq!(exit.expect("an exit").exit_code, Some(0));
+    }
 }
 
 /// Whether a reap issued a tree kill for `pid` after

@@ -270,8 +270,8 @@ const EXIT_POLL: Duration = Duration::from_millis(20);
 /// `try_wait` comes before each step, and nothing is signalled once the
 /// child has exited (its pid may already be reused); `close_stdin` runs
 /// either way. The child is left for the caller to reap: `wait` returns
-/// at once after this, or, on Windows, once the killed tree is gone. Blocks
-/// for up to `grace`: call it on the blocking pool.
+/// at once after this. Blocks for up to `grace`: call it on the blocking
+/// pool.
 pub fn stop_tree(
     child: &mut TreeChild,
     close_stdin: impl FnOnce(),
@@ -302,13 +302,14 @@ pub fn stop_tree(
     super::tree_kill::kill(child);
 }
 
-/// [`stop_tree`] with [`ExitSequence::CloseStdinThenWait`], for a provider that
-/// can exit cleanly and leave a process of its own running: Codex does so with
-/// the `git clone` of its plugin catalog, which writes on in the provider's
-/// home and holds its stdout, and with a server that one of its commands put
-/// behind. They are ended too, all but a Unix one that left the child's process
-/// group; on Windows also a detached one. The child is left for the caller to
-/// reap. Blocks as `stop_tree` does.
+/// [`stop_tree`] with [`ExitSequence::CloseStdinThenWait`] that also ends what
+/// a provider leaves running when it exits by itself: a command that it put
+/// behind, or the `git clone` of Codex's plugin catalog, which writes on in the
+/// home that a kill deletes. On Windows an editor or a server that a command
+/// detached is among them, so there it is for a kill and for work that still
+/// runs. That such a program holds the provider's stdout tells it from nothing:
+/// what a CLI written in Rust starts through Git Bash inherits that handle. The
+/// child is left for the caller to reap. Blocks as `stop_tree` does.
 pub(crate) fn stop_tree_and_leftovers(
     child: &mut TreeChild,
     close_stdin: impl FnOnce(),

@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::events::InputSource;
+use crate::events::{InputSource, Provenance};
 use crate::worker::handle::WorkerConfig;
 use crate::worker::lifecycle;
 
@@ -119,9 +119,11 @@ pub async fn resume_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
 ///    ends each. Step 1 waited for the sends, so every message written down
 ///    for the worker is in that queue or already dispatched; a dispatched one
 ///    is ended by its session, or by the scheduler if it never got there.
-/// 3. Removes and shuts down its agent session, if it has one (one an
+/// 3. Removes and kills its agent session, if it has one (one an
 ///    in-flight attach registered included), so the provider process is
-///    stopped and reaped. Best-effort: a failed shutdown is logged and
+///    stopped and reaped and nothing that it started writes on in the
+///    worktree, also when it exits by itself
+///    ([`crate::agent::AgentSession::kill`]). Best-effort: a failed shutdown is logged and
 ///    never changes the kill's own result. It then waits for any other
 ///    shutdown of the worker's session still running (an overlapping
 ///    kill's, or `agent_shutdown`'s; see
@@ -157,7 +159,27 @@ pub async fn kill_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
     } = parse_args(args)?;
     let uuid = parse_uuid(&id)?;
     let provenance = parse_provenance(origin_worker, cause_seq)?;
+    end_worker(ctx, uuid, provenance, true).await
+}
 
+/// Ends a worker as [`kill_worker`] does because the daemon stops: its session is
+/// only shut down ([`crate::agent::AgentSession::shutdown`]), so an editor or a
+/// server that an idle agent's command detached runs on.
+///
+/// # Errors
+///
+/// As `kill_worker`.
+pub async fn stop_worker(ctx: Ctx, worker_id: uuid::Uuid) -> Result<Value, Value> {
+    end_worker(ctx, worker_id, Provenance::default(), false).await
+}
+
+/// The body of [`kill_worker`], or of [`stop_worker`] without `killed`.
+async fn end_worker(
+    ctx: Ctx,
+    uuid: uuid::Uuid,
+    provenance: Provenance,
+    killed: bool,
+) -> Result<Value, Value> {
     let closing = ctx.agent_session_registry.begin_close(uuid).await;
     end_waiting(
         &ctx.scheduler,
@@ -166,10 +188,15 @@ pub async fn kill_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
         "The Worker Was Killed Before This Message Was Sent",
     )
     .await;
-    if let Some(session) = ctx.agent_session_registry.take_session(&uuid)
-        && let Err(e) = session.shutdown().await
-    {
-        tracing::warn!(worker_id = %uuid, error = %e, "agent session shutdown failed during kill_worker");
+    if let Some(session) = ctx.agent_session_registry.take_session(&uuid) {
+        let ended = if killed {
+            session.kill().await
+        } else {
+            session.shutdown().await
+        };
+        if let Err(e) = ended {
+            tracing::warn!(worker_id = %uuid, error = %e, "agent session shutdown failed during kill_worker");
+        }
     }
     ctx.agent_session_registry.wait_stopped(uuid).await;
     // An abandoned attach's CLI was killed when its spawn future dropped,
@@ -377,11 +404,13 @@ mod tests {
     /// What [`RecordingSession::shutdown`] saw when it ran.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     struct AtShutdown {
+        /// It was a kill, not a shutdown alone.
+        killed: bool,
         worktree_existed: bool,
         worker_registered: bool,
     }
 
-    /// A provider session whose `shutdown` records whether its worker's
+    /// A provider session whose end records which it was and whether its worker's
     /// worktree directory and registry entry still existed at that
     /// moment and signals `entered`, then, given a `release`, waits for it
     /// before it resolves.
@@ -435,7 +464,24 @@ mod tests {
             &self,
         ) -> crate::agent::BoxFuture<'_, Result<crate::agent::ExitSummary, crate::error::AppError>>
         {
+            self.end(false)
+        }
+        fn kill(
+            &self,
+        ) -> crate::agent::BoxFuture<'_, Result<crate::agent::ExitSummary, crate::error::AppError>>
+        {
+            self.end(true)
+        }
+    }
+
+    impl RecordingSession {
+        fn end(
+            &self,
+            killed: bool,
+        ) -> crate::agent::BoxFuture<'_, Result<crate::agent::ExitSummary, crate::error::AppError>>
+        {
             *self.seen.lock() = Some(AtShutdown {
+                killed,
                 worktree_existed: self.worktree.exists(),
                 worker_registered: self.registry.get_worker(&self.worker_id).is_ok(),
             });
@@ -551,6 +597,7 @@ mod tests {
         assert_eq!(
             *seen.lock(),
             Some(AtShutdown {
+                killed: true,
                 worktree_existed: true,
                 worker_registered: true,
             }),
@@ -559,6 +606,29 @@ mod tests {
         assert!(!worktree.exists(), "a clean worktree is removed after");
         assert!(ctx.registry.get_worker(&id).is_err());
         assert!(ctx.agent_session_registry.get(&id).is_err());
+    }
+
+    /// The end of the daemon takes each worker and its worktree away as a kill
+    /// does, but only shuts its session down: what an agent's command detached
+    /// is not the daemon's to end.
+    #[tokio::test]
+    async fn test_stop_worker_shuts_the_session_down_and_removes_the_worktree() {
+        let repo = crate::git::test_support::TempRepo::new("stop-order");
+        let (ctx, _dir, _events) = test_ctx();
+        let (id, worktree, seen, _) = isolated_worker_with_session(&ctx, &repo, None).await;
+
+        stop_worker(ctx.clone(), id).await.unwrap();
+
+        assert_eq!(
+            *seen.lock(),
+            Some(AtShutdown {
+                killed: false,
+                worktree_existed: true,
+                worker_registered: true,
+            })
+        );
+        assert!(!worktree.exists(), "a clean worktree is removed after");
+        assert!(ctx.registry.get_worker(&id).is_err());
     }
 
     /// Waits for the session's shutdown to have begun (and recorded what

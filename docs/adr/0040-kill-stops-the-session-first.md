@@ -41,6 +41,11 @@ in that window was accepted.
   `agent_send_turn` admission, turn dispatch, `agent_cancel` and `agent_permission_respond` are
   refused. An attach whose registration is refused shuts its own session down while still holding
   its permit, so its `agent_session_exited` precedes `worker_killed`.
+- **A kill ends what the provider leaves running.** `kill_worker` ends the session with `AgentSession::kill`,
+  not `shutdown`: an idle CLI exits by itself when its stdin closes, and a command that it put behind would write
+  on in a checkout that is being removed. A `swarmd` that stops takes its workers away the same way, through
+  `stop_worker`, but shuts their sessions down: an editor that a command opened is not the daemon's to end
+  ([ADR-0014](0014-piped-stdio-for-json-providers.md)).
 - **`Runtime::shutdown`** marks every worker closing first and keeps the marks until the event engine has
   drained, then stops each worker's session the same way (drain, end what waits, remove, shut down) inside its
   existing timeout, without killing the worker.

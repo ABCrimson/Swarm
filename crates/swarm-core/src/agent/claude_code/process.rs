@@ -333,10 +333,10 @@ pub(super) async fn reap(leased: LeasedChild) -> Option<ExitStatus> {
 /// Kills `child`'s process tree if the child still runs
 /// ([`crate::worker::tree_kill::kill`]), waits for the child, and only then
 /// releases its lease. [`reap`] runs it, and so does the session teardown
-/// after a [`crate::worker::proc::stop_tree`] that panicked, so a Bash tool
-/// call's processes under the CLI are killed here. The tree kill polls the
-/// child first and signals nothing once it has exited, so a reaped pid is
-/// never signalled. Blocking: call it on the blocking pool.
+/// after a stop that panicked, so a Bash tool call's processes under the CLI are
+/// killed here. The tree kill polls the child first and signals nothing once it
+/// has exited, so a reaped pid is never signalled. Blocking: call it on the
+/// blocking pool.
 pub(super) fn kill_tree_and_reap(leased: LeasedChild) -> Option<ExitStatus> {
     let LeasedChild { mut child, lease } = leased;
     #[cfg(test)]
@@ -346,10 +346,10 @@ pub(super) fn kill_tree_and_reap(leased: LeasedChild) -> Option<ExitStatus> {
 }
 
 /// Kills `child` itself, not its tree, waits for it, and only then
-/// releases its lease. The session teardown calls it in the task whose
-/// [`crate::worker::proc::stop_tree`] ran to its end: that stop already
-/// killed the tree if anything still ran, and the child it killed may not
-/// be reaped yet, so a second tree kill would signal its group again.
+/// releases its lease. The session teardown calls it in the task whose stop ran
+/// to its end: that stop already killed the tree if anything still ran, and the
+/// child it killed may not be reaped yet, so a second tree kill would signal its
+/// group again.
 /// Blocking: call it on the blocking pool.
 pub(super) fn reap_after_stop(leased: LeasedChild) -> Option<ExitStatus> {
     let LeasedChild { mut child, lease } = leased;

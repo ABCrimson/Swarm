@@ -36,14 +36,19 @@
 //!
 //! What a tree reaches differs in one place. A Unix program that takes a session
 //! of its own (`setsid`, as git's fsmonitor daemon and its detached maintenance
-//! do) has left the group and outlives a kill. Windows lets nothing out of the
-//! job, a detached program included, so a kill ends that too.
+//! do) has left the group and outlives a kill. On Windows nothing that is started
+//! in the job leaves it, a detached program included, so a kill ends that too. A
+//! program that asks for a start outside the job (`CREATE_BREAKAWAY_FROM_JOB`) is
+//! refused by Windows, access denied, and may not start at all. What another
+//! service starts on request, as WMI does, was never in the job and runs on.
 //!
-//! **Only a forced end reaches the tree.** A child that exits by itself takes
-//! nothing along, on any platform, and neither does Swarm's own end: the job has
-//! no limit that would kill when its last handle closes. A git that ran `commit`
-//! leaves its fsmonitor daemon, its credential cache and what a hook put behind
-//! running, as in a terminal.
+//! **A child that exits by itself takes nothing along**, on any platform, and
+//! neither does the end of Swarm's process: the job has no limit that would kill
+//! when its last handle closes. A git that ran `commit` leaves its fsmonitor
+//! daemon, its credential cache and what a hook put behind running, as in a
+//! terminal. Whoever wants those ended too says so: [`TreeChild`]'s `end_tree`,
+//! which `worker::proc::stop_tree_and_leftovers` calls, reaches them after the
+//! child has exited.
 //!
 //! [`kill`] and [`terminate`] first ask `try_wait` whether the child
 //! runs. An unreaped child keeps its pid (and, on Unix, its group id)

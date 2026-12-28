@@ -39,10 +39,11 @@
 //!
 //! SIGINT/SIGTERM (Ctrl-C on Windows) start a graceful shutdown: clients
 //! get `1001 Going Away`, every worker is stopped as `kill_worker` would
-//! stop it, the event writer drains, and the lock is released. Closing the
-//! console on Windows starts the same shutdown, but Windows ends the
-//! process after about 5 s. Signing out or shutting down normally ends it
-//! with no signal: Windows delivers those events only to services.
+//! stop it (but what an idle agent's command detached runs on), the event
+//! writer drains, and the lock is released. Closing the console on Windows
+//! starts the same shutdown, but Windows ends the process after about 5 s.
+//! Signing out or shutting down normally ends it with no signal: Windows
+//! delivers those events only to services.
 
 use std::fmt::Write as _;
 use std::fs::{File, OpenOptions};
@@ -53,6 +54,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use swarm_core::Paths;
+use swarm_core::commands::worker::stop_worker;
 use swarm_core::events::{SwarmEvent, SystemLogPayload};
 use swarm_core::lock::LockError;
 use swarm_core::runtime::{Runtime, RuntimeConfig, RuntimeStartError};
@@ -642,7 +644,7 @@ fn shutdown_signal() -> io::Result<impl Future<Output = &'static str>> {
 }
 
 /// Stops what the runtime started, after the server has stopped: every
-/// worker first (through `kill_worker`, so each agent session shuts down
+/// worker first (through [`stop_worker`], so each agent session shuts down
 /// and each worktree gets its usual disposition), then
 /// [`Runtime::shutdown`], which stops the metrics loop, shuts down any
 /// agent session still registered, drains the event writer and records
@@ -656,8 +658,7 @@ async fn stop_runtime(state: &AppState, runtime: Runtime) {
     if !workers.is_empty() {
         tracing::info!(count = workers.len(), "stopping workers");
         let kills = workers.into_iter().map(|worker| async move {
-            let args = serde_json::json!({ "id": worker.id.to_string() });
-            if let Err(error) = state.registry().dispatch("kill_worker", ctx.clone(), args).await {
+            if let Err(error) = stop_worker(ctx.clone(), worker.id).await {
                 tracing::warn!(worker_id = %worker.id, %error, "failed to stop a worker during shutdown");
             }
         });
@@ -687,7 +688,105 @@ async fn stop_runtime(state: &AppState, runtime: Runtime) {
 
 #[cfg(test)]
 mod tests {
+    use swarm_core::agent::{
+        AgentSession, AgentSessionSnapshot, BoxFuture, ExitSummary, PermissionDecision,
+        PermissionId, SessionKey, TurnId, TurnInput,
+    };
+    use swarm_core::error::AppError;
+
     use super::*;
+
+    /// A session that says how it was ended.
+    struct Ended(tokio::sync::mpsc::UnboundedSender<&'static str>);
+
+    impl Ended {
+        fn end(&self, how: &'static str) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
+            self.0.send(how).unwrap();
+            Box::pin(async {
+                Ok(ExitSummary {
+                    exit_code: Some(0),
+                    signal: None,
+                })
+            })
+        }
+    }
+
+    impl AgentSession for Ended {
+        fn session_key(&self) -> &SessionKey {
+            unreachable!("nobody asks for its key")
+        }
+        fn snapshot(&self) -> Option<AgentSessionSnapshot> {
+            None
+        }
+        fn send_turn(&self, _: TurnInput) -> BoxFuture<'_, Result<TurnId, AppError>> {
+            unreachable!("nobody sends it a turn")
+        }
+        fn await_turn_completion(&self, _: TurnId) -> BoxFuture<'_, Result<(), AppError>> {
+            unreachable!("it has no turn")
+        }
+        fn cancel(&self, _: TurnId) -> BoxFuture<'_, Result<(), AppError>> {
+            unreachable!("it has no turn")
+        }
+        fn respond_permission(
+            &self,
+            _: PermissionId,
+            _: PermissionDecision,
+            _: Option<String>,
+        ) -> BoxFuture<'_, Result<bool, AppError>> {
+            unreachable!("it asks nothing")
+        }
+        fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
+            self.end("shutdown")
+        }
+        fn kill(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
+            self.end("kill")
+        }
+    }
+
+    /// A daemon that stops ends its workers, but no editor or server that an
+    /// agent's command detached: each session is shut down, not killed.
+    #[tokio::test]
+    async fn test_a_stopping_daemon_shuts_the_sessions_down_and_kills_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = RuntimeConfig {
+            paths: Paths {
+                data_dir: dir.path().to_path_buf(),
+            },
+            shell_name: "swarmd",
+            bind: None,
+        };
+        let token = DaemonToken::load_or_create(&config.paths.data_dir)
+            .unwrap()
+            .token;
+        let runtime = tokio::task::spawn_blocking(move || Runtime::start(config, |_| {}))
+            .await
+            .unwrap()
+            .unwrap();
+        let state = AppState::new(
+            &runtime,
+            token,
+            HostPolicy::new(std::iter::empty()),
+            ExposurePolicy::default(),
+            Limits::default(),
+        );
+        let ctx = state.ctx();
+        let config = serde_json::json!({ "config": { "name": "w", "cwd": dir.path() } });
+        let spawned = state
+            .registry()
+            .dispatch("spawn_worker", ctx.clone(), config);
+        spawned.await.unwrap();
+        let worker = ctx.registry.list_workers()[0].id;
+        let (sent, mut ended) = tokio::sync::mpsc::unbounded_channel();
+        let permit = ctx.agent_session_registry.begin_attach(worker).unwrap();
+        permit.insert(std::sync::Arc::new(Ended(sent))).unwrap();
+        drop(permit);
+
+        stop_runtime(&state, runtime).await;
+
+        assert_eq!(ended.try_recv(), Ok("shutdown"));
+        assert!(ended.try_recv().is_err(), "it was ended once");
+        assert_eq!(ctx.registry.list_workers().len(), 0);
+    }
 
     /// The WebSocket library prints whole frames at `trace`: the daemon token
     /// in a `hello`, and every message a person sends.

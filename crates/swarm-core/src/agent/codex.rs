@@ -1033,6 +1033,11 @@ impl AgentSession for CodexSession {
         })
     }
 
+    fn kill(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
+        self.shared.state.lock().killed = true;
+        self.shutdown()
+    }
+
     fn end_in_log(&self) {
         end_in_log(&self.shared);
     }

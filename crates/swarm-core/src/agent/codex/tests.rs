@@ -194,6 +194,12 @@ impl Harness {
         }
     }
 
+    /// The worker's private `CODEX_HOME`.
+    fn home(&self) -> PathBuf {
+        let homes = self.scratch.data_dir().join(HOMES_DIR);
+        homes.join(self.worker_id.to_string())
+    }
+
     fn spec(
         &self,
         tier: Option<&str>,
@@ -1036,6 +1042,15 @@ async fn a_server_death_during_initialize_reports_its_stderr() {
     );
 }
 
+/// What the fake left running and wrote its pid to `pidfile`, once it has.
+async fn left_running(pidfile: &Path) -> Met {
+    let pid = wait_for("what the fake leaves", || {
+        std::fs::read_to_string(pidfile).ok()?.parse().ok()
+    })
+    .await;
+    Met::wrote(pid, pidfile)
+}
+
 /// The fake, once its `{"fake":"started"}` entry is recorded.
 async fn recorded_pid(h: &Harness) -> Met {
     let deadline = Instant::now() + WAIT;
@@ -1749,10 +1764,10 @@ async fn the_adapter_removes_an_ended_workers_home() {
 }
 
 /// Codex leaves the clone of its plugin catalog running when it exits, or a
-/// command of its agent's. The stop ends that too, so the home, and every
+/// command of its agent's. A kill ends that too, so the home, and every
 /// message in it, is deleted.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn what_codex_leaves_running_ends_with_it_and_frees_the_home() {
+async fn what_codex_leaves_running_ends_with_a_kill_and_frees_the_home() {
     for h in [
         Harness::new("leaves_a_clone.script"),
         Harness::through_npm_shim("../codex/leaves_a_clone.script", test_timeouts()),
@@ -1760,17 +1775,9 @@ async fn what_codex_leaves_running_ends_with_it_and_frees_the_home() {
         Harness::through_npm_shim("../codex/leaves_a_command.script", test_timeouts()),
     ] {
         let session = h.spawn().await;
-        let home = h
-            .scratch
-            .data_dir()
-            .join(HOMES_DIR)
-            .join(h.worker_id.to_string());
-        let clone: u32 = wait_for("the clone", || {
-            let pid = std::fs::read_to_string(home.join("clone.pid")).ok()?;
-            pid.parse().ok()
-        })
-        .await;
-        let exit = session.shutdown().await.expect("shutdown");
+        let home = h.home();
+        let clone = left_running(&home.join("clone.pid")).await;
+        let exit = session.kill().await.expect("kill");
         assert_eq!(exit.exit_code, Some(0), "Codex exits by itself");
         // Before the home goes, whose loss would end it too.
         crate::test_support::assert_gone(clone, "the clone").await;
@@ -1778,6 +1785,48 @@ async fn what_codex_leaves_running_ends_with_it_and_frees_the_home() {
         let removed = h.adapter.remove_worker_home(h.worker_id).await;
         assert!(removed.is_ok(), "{removed:?}");
         assert!(!home.exists());
+    }
+}
+
+/// A turn that still runs at a shutdown is stopped with the command it runs,
+/// though Codex exits by itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shutdown_mid_turn_ends_the_command_though_codex_exits_by_itself() {
+    let h = Harness::new("leaves_a_command_mid_turn.script");
+    let session = h.spawn().await;
+    let command = left_running(&h.home().join("clone.pid")).await;
+    session.send_turn("run".into()).await.expect("accepted");
+
+    let exit = session.shutdown().await.expect("shutdown");
+    assert_eq!(exit.exit_code, Some(0), "Codex exits by itself");
+    crate::test_support::assert_gone(command, "the command").await;
+}
+
+/// An editor or a server that a command detached outlives an idle Codex that
+/// exits by itself. A kill ends it where nothing leaves the tree: on Windows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_detached_program_outlives_a_codex_that_was_only_shut_down() {
+    for killed in [false, true] {
+        for h in [
+            Harness::new("leaves_a_program.script"),
+            Harness::through_npm_shim("../codex/leaves_a_program.script", test_timeouts()),
+        ] {
+            let session = h.spawn().await;
+            let program = left_running(&h.home().join("program.pid")).await;
+            let exit = if killed {
+                session.kill().await
+            } else {
+                session.shutdown().await
+            };
+            let runs_on = program.is_running();
+            if killed && cfg!(windows) {
+                crate::test_support::assert_gone(program, "the program").await;
+            } else {
+                crate::test_support::end(program);
+                assert!(runs_on, "the program ended with Codex (killed: {killed})");
+            }
+            assert_eq!(exit.expect("an exit").exit_code, Some(0));
+        }
     }
 }
 

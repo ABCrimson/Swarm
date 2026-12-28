@@ -72,6 +72,11 @@
  *                                 its pid is in `$CODEX_HOME/clone.pid`
  *   LEAVE_A_COMMAND               the same, run in a shell as a command of the
  *                                 agent's
+ *   LEAVE_A_PROGRAM               start a program that is detached, as an editor
+ *                                 that a command opens; its pid is in
+ *                                 `$CODEX_HOME/program.pid`. It has this
+ *                                 server's stdout, as on Windows whatever a
+ *                                 CLI written in Rust starts in Git Bash
  *   STALL <ms>                    do nothing for <ms>, not even read stdin
  *   HANG                          never continue
  *   EXIT <code>                   exit now
@@ -82,6 +87,7 @@
 
 import { spawn } from "node:child_process";
 import { appendFileSync, readdirSync, readFileSync, writeSync } from "node:fs";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -401,6 +407,14 @@ const directives = {
   LEAVE_A_COMMAND() {
     const shell = fileURLToPath(new URL("../proc/shell.mjs", import.meta.url));
     spawn(process.execPath, [shell, "run", "-e", CLONE], {
+      stdio: ["ignore", "inherit", "ignore"],
+      windowsHide: true,
+    }).unref();
+  },
+  LEAVE_A_PROGRAM() {
+    const shell = fileURLToPath(new URL("../proc/shell.mjs", import.meta.url));
+    spawn(process.execPath, [shell, "sleep", join(process.env.CODEX_HOME, "program.pid")], {
+      detached: true,
       stdio: ["ignore", "inherit", "ignore"],
       windowsHide: true,
     }).unref();

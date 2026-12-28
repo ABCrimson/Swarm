@@ -168,7 +168,7 @@ older than the source, kept when newer). Codex keeps its own state
 there, so `thread/resume` finds a worker's threads; `kill_worker` deletes the home once the worker is
 gone (`CodexAdapter::remove_worker_home`), the `auth.json` copy included. In its first ten seconds or so
 Codex clones its plugin catalog into the home with `git`, and exits at stdin EOF without ending that
-(0.181.0-alpha.18, 2026-12-26), so the stop ends every process Codex leaves running; a removal that something
+(0.181.0-alpha.18, 2026-12-26), so a kill ends every process Codex leaves running; a removal that something
 still blocks is tried for 5 s more. What is left after that, and the homes of workers that ended with SWARM
 itself, the next start deletes: no worker outlives its run, so every home it finds has no owner.
 An adapter built without a data directory refuses to spawn rather than fall back to the operator's

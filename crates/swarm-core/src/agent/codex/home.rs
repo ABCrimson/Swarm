@@ -30,7 +30,7 @@
 //! spawn abandoned mid-handshake is reaped in the background). Codex exits at
 //! stdin EOF without ending the `git clone` of its plugin catalog, which
 //! writes into the home for its first ten seconds or so (0.181.0-alpha.18,
-//! 2026-12-26); the stop ends that too
+//! 2026-12-26); a kill ends that too
 //! ([`crate::worker::proc::stop_tree_and_leftovers`]). A home that could not be
 //! deleted, or whose worker ended with SWARM itself, goes at the next start
 //! ([`super::CodexAdapter::sweep_homes`]).

@@ -303,8 +303,9 @@ against a checkout being removed:
 3. It removes the worker's session, one a drained attach registered included, and shuts it down, so the provider
    and its process tree are stopped and reaped (stdin closed; then, if the provider still runs after its grace,
    a forced tree kill: `SIGKILL` to its process group on Unix, the end of its job object on Windows, which also
-   ends the `node` beneath npm's `codex.cmd` and what a command in Git Bash started; a Claude CLI mid-turn gets no grace, so its tree is killed first and its
-   stdin closed after, and it cannot exit 0 on that EOF instead). A failed shutdown is logged and never fails
+   ends the `node` beneath npm's `codex.cmd` and what a command in Git Bash started; a Claude CLI mid-turn gets
+   no grace, so its tree is killed first and its stdin closed after, and it cannot exit 0 on that EOF instead).
+   A kill also ends what a provider that exits by itself leaves running (`AgentSession::kill`). A failed shutdown is logged and never fails
    the kill. It then waits for any other shutdown of that session still running (an overlapping kill's, or
    `agent_shutdown`'s): a session leaves the registry only through `take_session`, which removes it and counts a
    `SessionStop`, or by being replaced in `AttachPermit::insert`, which counts a `SessionStop` for the replaced
@@ -564,7 +565,7 @@ session reach its `Arc<dyn AgentSession>` through the
 | Permissions | `can_use_tool` over `--permission-prompt-tool stdio`; an unanswered ask is denied after 10 min | server requests `…/requestApproval`, answered by `respond_permission`; one about a turn that has ended is answered `-32602` without a row, and any other server request `-32601` |
 | Cancel (**Graceful**) | `interrupt` control request; kill fallback after 5 s without an ack or a further 10 s without a result | `turn/interrupt`; the thread survives |
 | Capabilities | partial deltas, resume, native cost, worktree aware, interactive permissions; no mid-turn steering | the same, except no native cost (token counts only) |
-| Teardown | idle: close stdin, 3 s grace, then a process-tree kill if it still runs; busy: a process-tree kill at once, then stdin closed. The turn stays open until the reader has handled what the CLI wrote before it died (at most 1 s more), so that work is logged and a `result` in it settles the turn | close stdin, 1 s grace, then a process-tree kill, which also ends what a Codex that exited by itself left running (the `git clone` of its plugin catalog); the turn stays open until the reader has handled what Codex wrote before it died (at most 0.5 s more), as for Claude Code |
+| Teardown | idle: close stdin, 3 s grace, then a process-tree kill if it still runs; busy: a process-tree kill at once, then stdin closed. A kill of the worker also ends what an idle CLI that exited by itself left running; a shutdown leaves it. The turn stays open until the reader has handled what the CLI wrote before it died (at most 1 s more), so that work is logged and a `result` in it settles the turn | close stdin, 1 s grace, then a process-tree kill. What a Codex that exited by itself left running (a command, the `git clone` of its plugin catalog) is ended too, but on Windows, where that would take an editor along which a command detached, only for a kill of the worker or when a turn or a command still ran; the turn stays open until the reader has handled what Codex wrote before it died (at most 0.5 s more), as for Claude Code |
 
 - **Trust tiers** `restricted`, `standard` (default) and `write_enabled` are the only accepted
   `permissionMode` values ([ADR-0015](adr/0015-trust-tiers-closed-vocabulary.md)); `bypassPermissions`,
@@ -810,7 +811,7 @@ and [api.md](api.md#wire-protocol-swarmd)):
   512 watermark); `rpcResult` rides a separate 256-slot lane; at most 8 `rpc` calls run per connection.
 - **Policy:** every `rpc` goes through `Registry::dispatch_remote`. An authenticated client can run
   commands as the daemon's user, so treat the token like an SSH key.
-- **Shutdown:** SIGINT/SIGTERM closes clients with `1001`, stops every worker through `kill_worker` (each worktree gets its usual disposition; 40 s budget, `STOP_WORKERS_TIMEOUT`; a kill abandons an attach's handshake at once and waits only for session teardowns, the abandoned CLI's reap and a Codex worker's home release, so a kill still running when the budget expires is abandoned, leaving that worker and its worktree unreconciled, see [ADR-0040](adr/0040-kill-stops-the-session-first.md)), then runs `Runtime::shutdown`. The desktop app instead leaves workers to the OS on quit.
+- **Shutdown:** SIGINT/SIGTERM closes clients with `1001`, stops every worker as `kill_worker` does (`stop_worker`, which leaves what an idle agent's command detached; each worktree gets its usual disposition; 40 s budget, `STOP_WORKERS_TIMEOUT`; a kill abandons an attach's handshake at once and waits only for session teardowns, the abandoned CLI's reap and a Codex worker's home release, so a kill still running when the budget expires is abandoned, leaving that worker and its worktree unreconciled, see [ADR-0040](adr/0040-kill-stops-the-session-first.md)), then runs `Runtime::shutdown`. The desktop app instead leaves workers to the OS on quit.
 - **Service units** (`crates/swarmd/service/`): `systemd --user`, a launchd LaunchAgent, and on Windows a
   per-user **logon Scheduled Task**, not a Windows service ([ADR-0029](adr/0029-windows-daemon-logon-task.md)).
 - CI checks that neither `swarm-core` nor `swarmd` depends on `tauri*`.

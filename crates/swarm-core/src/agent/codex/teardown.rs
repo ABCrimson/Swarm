@@ -16,7 +16,7 @@ use crate::agent::{
     APP_CLOSED_BEFORE_THE_TURN_ENDED, PROCESS_EXITED_WITHOUT_RECEIPT, catch_step_panic, signal_name,
 };
 use crate::events::{AgentSessionExitedPayload, AgentTurnSettledPayload, Provenance, SwarmEvent};
-use crate::worker::proc::stop_tree_and_leftovers;
+use crate::worker::proc::{ExitSequence, stop_tree, stop_tree_and_leftovers};
 
 /// The worker whose teardown stop panics before it stops anything: a
 /// test-only seam for a teardown step that fails.
@@ -114,12 +114,13 @@ const OUTPUT_DRAIN_LIMIT: Duration = Duration::from_millis(500);
 ///
 /// Under the state lock it marks the session closing: from then on nothing is
 /// sent, asked or answered. It then closes stdin, gives the child `grace` to
-/// exit, kills its process tree if it still runs and whatever it left running
-/// if it does not, reaps it and only then
-/// releases the child's [`crate::agent::child_leases::ChildLease`], all in one
-/// blocking task ([`stop_tree_and_leftovers`], then [`reap`]), and waits until the reader has
-/// handled what Codex wrote up to its death ([`OUTPUT_DRAIN_LIMIT`]). Until
-/// then the turns, the questions and an unacknowledged message stay open:
+/// exit, kills its process tree if it still runs and, where
+/// [`Inner::takes_leftovers`] says so, whatever it left running if it does not,
+/// reaps it and only then releases the child's
+/// [`crate::agent::child_leases::ChildLease`], all in one blocking task
+/// ([`stop_tree`] or [`stop_tree_and_leftovers`], then [`reap`]), and waits
+/// until the reader has handled what Codex wrote up to its death
+/// ([`OUTPUT_DRAIN_LIMIT`]). Until then the turns, the questions and an unacknowledged message stay open:
 /// Codex works on while it is being stopped, so a command it still ran is in
 /// the log, and a `turn/completed` it still wrote settles its turn as Codex
 /// said. [`end_what_is_left`] then ends the rest, and, only for a session
@@ -128,7 +129,7 @@ const OUTPUT_DRAIN_LIMIT: Duration = Duration::from_millis(500);
 /// the child reaped; a reap whose task panics is logged and the teardown goes
 /// on with no exit status.
 async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
-    let (child, home_lease, writer, announced) = {
+    let (child, home_lease, writer, announced, takes_leftovers) = {
         let mut inner = shared.state.lock();
         inner.closing = true;
         (
@@ -136,13 +137,15 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
             inner.home_lease.take(),
             inner.writer.take(),
             inner.announced,
+            inner.takes_leftovers(),
         )
     };
 
     let status = match child {
         Some(mut child) => {
             // The app-server ends its session at stdin EOF, but not the `git`
-            // that clones its plugin catalog into the home. Through npm's
+            // that clones its plugin catalog into the home, which ends by
+            // itself where the leftovers are not taken. Through npm's
             // `codex.cmd` the child is `cmd.exe`, so only the tree kill
             // reaches the `node` and `codex` beneath it. Closing the writer's
             // queue ends its thread, which drops stdin.
@@ -161,7 +164,13 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
                     if *PANIC_STOP_FOR.lock() == Some(worker_id) {
                         panic!("test: stop panicked");
                     }
-                    stop_tree_and_leftovers(&mut child, || drop(writer), grace);
+                    let close_stdin = || drop(writer);
+                    if takes_leftovers {
+                        stop_tree_and_leftovers(&mut child, close_stdin, grace);
+                    } else {
+                        let sequence = ExitSequence::CloseStdinThenWait;
+                        stop_tree(&mut child, close_stdin, sequence, grace);
+                    }
                 });
                 let status = reap(child, stopped.is_err());
                 // Reaped: the child holds nothing in its home any more.

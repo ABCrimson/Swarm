@@ -30,17 +30,24 @@ A job, and not `taskkill /T`, because the numbers of parents do not hold a tree 
 Bash, in which both providers run their commands, puts a short-lived process between a shell and each
 program it starts, and a walk stops where a parent has gone. The `process-wrap` crate makes the job, for
 Windows only and without `unsafe` here: the child starts suspended and runs once it is in the job, so
-nothing that it starts is outside. The job has no limit that kills when its last handle closes, so only a
-forced end reaches the tree.
+nothing that it starts is outside. The job has no limit that kills when its last handle closes, so the tree
+ends only when Swarm ends it.
 
 ## Consequences
 
 - Provider stderr is captured, not shown in a terminal.
 - A forced end of a provider ends its process tree. On Unix a descendant that moved to another process
-  group or session (a program that a command detached) gets away; on Windows none does.
-- A Claude Code that exits on its own within its grace leaves what it started running, on every platform.
-  What a Codex leaves is ended with it (`stop_tree_and_leftovers`), because it can hold the worker's
-  private home: on Windows that takes along an editor or a server which a command detached.
+  group or session (a program that a command detached) gets away. On Windows nothing that is started in the
+  job leaves it, and a program that asks to (`CREATE_BREAKAWAY_FROM_JOB`) is refused, so it may not start. What
+  another service starts on request, as WMI does, is outside the job and runs on.
+- An idle provider exits by itself when its stdin closes. What it leaves running ends with a kill of the
+  worker (`stop_tree_and_leftovers`), because it can write on in the worktree and the private Codex home that
+  the kill removes. A session that is only shut down (`agent_shutdown`, the end of the app or of the daemon)
+  leaves it, so that an editor or a server which a command detached is not lost. Codex on Unix is the
+  exception: there its process group is ended in both cases, since a detached program is not in it.
+- On Windows a shutdown therefore also leaves the `git clone` of Codex's plugin catalog, which ends by itself.
+  Nothing tells it from an editor: both can hold Codex's stdout, because what a CLI written in Rust starts
+  through Git Bash inherits that handle.
 - The old Rust Anthropic client, SSE parser and queue (the `ai/` module) were deleted in the same
   change that introduced this ([ADR-0019](0019-webview-chat-beside-adapters.md)); the framer is the
   descendant of the SSE loop's line splitter.

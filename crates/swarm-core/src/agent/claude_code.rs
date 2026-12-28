@@ -1094,15 +1094,24 @@ impl AgentSession for ClaudeCodeSession {
     /// cancelled. A teardown the reader began first (the CLI crashed) is
     /// nobody's stop, and a later call changes nothing of it.
     fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
-        Box::pin(async move {
-            self.shared
-                .close_for_a_person(&mut self.shared.state.lock());
-            Ok(teardown(&self.shared, Stop::Graceful).await)
-        })
+        Box::pin(self.end(Stop::Graceful))
+    }
+
+    fn kill(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
+        Box::pin(self.end(Stop::WithLeftovers))
     }
 
     fn end_in_log(&self) {
         end_in_log(&self.shared);
+    }
+}
+
+impl ClaudeCodeSession {
+    /// A person's end of the session.
+    async fn end(&self, stop: Stop) -> Result<ExitSummary, AppError> {
+        self.shared
+            .close_for_a_person(&mut self.shared.state.lock());
+        Ok(teardown(&self.shared, stop).await)
     }
 }
 
