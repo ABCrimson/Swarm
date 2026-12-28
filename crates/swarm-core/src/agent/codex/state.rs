@@ -26,7 +26,7 @@ use crate::events::{
     AgentTurnDispatchedPayload, AgentTurnSettledPayload, EventSink, Provenance, ResolvedBy,
     SwarmEvent,
 };
-use crate::worker::proc::StderrTail;
+use crate::worker::proc::{StderrTail, TreeChild};
 
 /// Where the session's single turn slot stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -308,13 +308,15 @@ pub(super) struct Inner {
     /// The stdin writer thread's queue; `None` once closed.
     pub(super) writer: Option<mpsc::UnboundedSender<WriteJob>>,
     /// The child; taken by [`super::teardown::teardown`].
-    pub(super) child: Option<std::process::Child>,
+    pub(super) child: Option<TreeChild>,
     /// The child's claim on its private home; taken with the child and
     /// dropped once teardown has reaped it.
     pub(super) home_lease: Option<ChildLease>,
     /// `agent_session_started` was emitted — only then does teardown emit
     /// the settlement and `agent_session_exited`.
     pub(super) announced: bool,
+    /// The worker is being killed (`AgentSession::kill`).
+    pub(super) killed: bool,
     /// Teardown has begun: no request goes out any more, no answer counts and
     /// nothing is asked. What Codex still writes is logged until
     /// [`Self::over`].
@@ -331,7 +333,7 @@ pub(super) struct Inner {
 
 impl Inner {
     /// An idle session that holds `child` and is not announced yet.
-    pub(super) fn new(child: Option<std::process::Child>, home_lease: Option<ChildLease>) -> Self {
+    pub(super) fn new(child: Option<TreeChild>, home_lease: Option<ChildLease>) -> Self {
         Self {
             turn: TurnSlot::Idle,
             origin: TurnOrigin::default(),
@@ -353,10 +355,30 @@ impl Inner {
             child,
             home_lease,
             announced: false,
+            killed: false,
             closing: false,
             stopped: false,
             over: false,
         }
+    }
+
+    /// Whether what Codex started ends with it also when it exits by itself. On
+    /// Unix always: a program that a command detached has left the group. A job
+    /// on Windows holds that one too, so there only when it may not run on
+    /// ([`Self::leaves_programs`]).
+    pub(super) fn takes_leftovers(&self) -> bool {
+        cfg!(unix) || !self.leaves_programs()
+    }
+
+    /// Whether a program that a command detached runs on when the session ends:
+    /// not when the worker is killed, when a turn or a command still runs, or when
+    /// no session was announced, which nobody worked in.
+    pub(super) fn leaves_programs(&self) -> bool {
+        !self.killed
+            && self.announced
+            && self.turn == TurnSlot::Idle
+            && self.unasked.is_none()
+            && self.running_calls.is_empty()
     }
 
     /// `turn_id` is the turn of the message `send_turn` took last. Writes its

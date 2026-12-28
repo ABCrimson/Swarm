@@ -8,6 +8,7 @@ import { errorMessage } from "#lib/is-error";
 import { mayHaveArrived } from "#lib/lost-reply";
 import { newId } from "#lib/new-id";
 import { agentSpawn } from "#lib/tauri";
+import { nameOf } from "#lib/thread/name";
 import type { AgentProvider } from "#lib/thread/providers";
 import { asksUnder, isAsleep, isPutAway, newestOf } from "#lib/thread/rail";
 import type { StatusKind } from "#lib/thread/status";
@@ -113,6 +114,31 @@ export function rename(row: ThreadRow, typed: string): void {
   put(row, { title }, "Renamed");
 }
 
+/**
+ * Says once of which threads somebody did more in another browser, so that what was done here was not kept.
+ * A window that nobody sees waits with it, and so does one whose notice can still be undone: what that one
+ * did was kept.
+ */
+export function sayWhatGaveWay(rows: Rows): void {
+  const { gaveWay } = useThreadFacts.getState();
+  const told = [...gaveWay].flatMap(([id, what]) => {
+    const row = rows.get(id);
+    return row === undefined ? [] : [{ id, what, name: named(row) }];
+  });
+  const [first] = told;
+  if (first === undefined || document.visibilityState !== "visible") return;
+  if (useNotices.getState().notice?.undo != null) return;
+  const ids = new Set(told.map(({ id }) => id));
+  useThreadFacts.setState({ gaveWay: new Map([...gaveWay].filter(([id]) => !ids.has(id))) });
+  const names = told.map(({ name }) => name);
+  if (names.length > 3) names.splice(2, Infinity, `${names.length - 2} More`);
+  const which =
+    names.length === 1
+      ? `${first.name} Was ${first.what}`
+      : `${names.slice(0, -1).join(", ")} And ${names.at(-1)} Were Changed`;
+  say(`${which} Elsewhere Meanwhile, So What You Did Was Not Kept`);
+}
+
 export interface NewThread {
   /** The folder it works in: a repository's top level, or any folder; null for the home folder. */
   readonly project: string | null;
@@ -122,23 +148,6 @@ export interface NewThread {
   readonly model: string | null;
   readonly tier: TrustTier;
   readonly prompt: string;
-}
-
-/** The most letters of a thread's first name, and the most of its line that is looked at. */
-const NAME_LETTERS = 60;
-const NAME_LINE = 500;
-
-/** A thread's first name: the first line of what it is asked, cut after a word. */
-export function nameOf(prompt: string): string {
-  const [line = ""] = prompt.trim().split("\n", 1);
-  const start = line.slice(0, NAME_LINE);
-  const letters = Array.from(new Intl.Segmenter().segment(start), ({ segment }) => segment);
-  if (start === line && letters.length <= NAME_LETTERS) return line.trim();
-  // The last letter of a long line may be cut itself; one that is all there is stands as it is.
-  const whole = start === line ? letters.length : Math.max(1, letters.length - 1);
-  const head = letters.slice(0, Math.min(NAME_LETTERS, whole)).join("");
-  const space = head.lastIndexOf(" ");
-  return (space > 0 ? head.slice(0, space) : head).trim();
 }
 
 /** What an ended thread leaves for the one that goes on from it. */

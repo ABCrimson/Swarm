@@ -879,9 +879,6 @@ mod tests {
         let Some(short) = crate::test_support::short_name(&secret) else {
             return;
         };
-        if short.file_name() == secret.file_name() {
-            return; // 8.3 names are off on this volume
-        }
         assert_eq!(tree.scopes.check_write(&short), denied());
         assert_eq!(tree.scopes.check_read(&short), denied());
     }

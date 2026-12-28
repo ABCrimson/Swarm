@@ -104,8 +104,9 @@ fn shut_down_replaced(stop: SessionStop) {
 }
 
 /// A session taken out of the registry to be shut down, from
-/// [`AgentSessionRegistry::take_session`], with [`Self::shutdown`]. It derefs to
-/// the session; until it drops, [`AgentSessionRegistry::wait_stopped`] waits.
+/// [`AgentSessionRegistry::take_session`], with [`Self::shutdown`] or
+/// [`Self::kill`]. It derefs to the session; until it drops,
+/// [`AgentSessionRegistry::wait_stopped`] waits.
 #[must_use = "a session stop fences the worker only while it is held"]
 pub struct SessionStop {
     session: Arc<dyn AgentSession>,
@@ -124,6 +125,17 @@ impl SessionStop {
     /// Those of the session's shutdown, or [`AppError::Ipc`] when it panicked.
     pub async fn shutdown(self) -> Result<ExitSummary, AppError> {
         tokio::spawn(async move { self.session.shutdown().await })
+            .await
+            .map_err(|error| AppError::Ipc(error.to_string()))?
+    }
+
+    /// As [`Self::shutdown`], with [`AgentSession::kill`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::shutdown`].
+    pub async fn kill(self) -> Result<ExitSummary, AppError> {
+        tokio::spawn(async move { self.session.kill().await })
             .await
             .map_err(|error| AppError::Ipc(error.to_string()))?
     }

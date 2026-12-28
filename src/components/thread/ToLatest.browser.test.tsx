@@ -36,6 +36,7 @@ const thread: ThreadRow = {
   repoRoot: null,
   worktreePath: null,
   branch: null,
+  inHome: false,
   baseCommit: null,
   provider: "codex",
   model: null,

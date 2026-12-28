@@ -688,8 +688,7 @@ mod tests {
             repo.add_worktree("wt", "swarm/a");
             let name = |path: &Path| path.file_name().unwrap().to_str().unwrap().to_owned();
             let long = name(repo.base());
-            let short = short_name(repo.base()).filter(|short| name(short) != long);
-            let Some(short) = short else {
+            let Some(short) = short_name(repo.base()) else {
                 println!("skipped: this volume has no short names");
                 return None;
             };

@@ -694,18 +694,27 @@ mod tests {
     /// again.
     #[test]
     fn test_add_that_times_out_leaves_no_branch_directory_or_entry() {
-        let repo = TempRepo::new("wt-timeout");
-        repo.write(".gitattributes", "slow.txt filter=slow\n");
-        repo.write("slow.txt", "slow\n");
-        repo.git(&["add", ".gitattributes", "slow.txt"]);
-        repo.git(&["commit", "-m", "slow checkout"]);
-        repo.git(&["config", "filter.slow.smudge", "sleep 60"]);
-        let head = crate::git::repo::head_sha(repo.root()).unwrap();
-        let worktree = repo.base().join("worktrees").join("w-timeout");
-        let budget = std::time::Duration::from_secs(2);
+        let (dir, _guard) = crate::test_support::temp_dir("wt-timeout");
+        let pidfile = dir.join("filter.pid");
+        let smudge = format!("{}; :", crate::test_support::sleeper_command(&pidfile));
+        // A repository for each try: one that ended before the checkout can
+        // leave a broken entry on Windows, where git is killed at once.
+        let mut tried = None;
+        let filter = crate::test_support::pid_of_a_timed_out(&pidfile, |budget| {
+            let repo = TempRepo::new("wt-timeout");
+            repo.write(".gitattributes", "slow.txt filter=slow\n");
+            repo.write("slow.txt", "slow\n");
+            repo.git(&["add", ".gitattributes", "slow.txt"]);
+            repo.git(&["commit", "-m", "slow checkout"]);
+            repo.git(&["config", "filter.slow.smudge", &smudge]);
+            let head = crate::git::repo::head_sha(repo.root()).unwrap();
+            let worktree = repo.base().join("worktrees").join("w-timeout");
+            let result = add_within(repo.root(), &worktree, "swarm/timeout-test", &head, budget);
+            assert_matches!(result, Err(AppError::GitTimeout { .. }), "{result:?}");
+            tried = Some((repo, head, worktree));
+        });
+        let (repo, head, worktree) = tried.expect("it was tried");
 
-        let result = add_within(repo.root(), &worktree, "swarm/timeout-test", &head, budget);
-        assert_matches!(result, Err(AppError::GitTimeout { .. }), "{result:?}");
         assert!(
             crate::git::repo::rev_parse(repo.root(), "refs/heads/swarm/timeout-test").is_err(),
             "the branch the killed add created is gone"
@@ -715,6 +724,7 @@ mod tests {
             !is_registered(&repo, "w-timeout"),
             "no worktree entry is left"
         );
+        crate::test_support::assert_gone_blocking(filter, "the filter");
 
         repo.git(&["config", "--unset", "filter.slow.smudge"]);
         add(repo.root(), &worktree, "swarm/timeout-test", &head).unwrap();
@@ -752,7 +762,7 @@ mod tests {
     }
 
     /// The state a killed add leaves where git gets no chance to clean up
-    /// (Windows `taskkill /F`): the entry still locked `initializing`, its
+    /// (the end of its job on Windows): the entry still locked `initializing`, its
     /// directory gone or half written, the branch made. `prune` alone
     /// keeps a locked entry and `branch -d` refuses a branch a worktree
     /// uses, so the cleanup unlocks first.

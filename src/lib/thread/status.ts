@@ -234,7 +234,8 @@ export function threadStatus(input: StatusInput): ThreadStatus {
     return { kind: "stopped", since: turn.end ?? turn.last, by: null };
   }
   const since = turn?.end ?? turn?.last ?? lane?.last ?? now;
-  if (over) return { kind: "ended", since };
+  // Of one that the loaded log says nothing of nobody can say when.
+  if (over) return { kind: "ended", since: lane === null ? 0 : since };
   // What is loaded may begin after its first turn.
   if (turn === null && (lane === null || lane.spawn !== null)) return { kind: "new", since };
   return { kind: "idle", since };

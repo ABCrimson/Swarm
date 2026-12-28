@@ -14,6 +14,7 @@ interface Payload {
   readonly provider?: unknown;
   readonly model?: unknown;
   readonly cwd?: unknown;
+  readonly inHome?: unknown;
   readonly sessionKey?: unknown;
   readonly from?: unknown;
   readonly to?: unknown;

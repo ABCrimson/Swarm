@@ -15,7 +15,7 @@ use crate::agent::{
     drained_stderr_snippet, signal_name,
 };
 use crate::events::{AgentSessionExitedPayload, AgentTurnSettledPayload, Provenance, SwarmEvent};
-use crate::worker::proc::{ExitSequence, stop_tree};
+use crate::worker::proc::{ExitSequence, stop_tree, stop_tree_and_leftovers};
 
 /// The worker whose teardown stop panics before it stops anything: a
 /// test-only seam for a teardown step that fails.
@@ -53,12 +53,15 @@ pub(super) async fn teardown(shared: &Arc<Shared>, stop: Stop) -> ExitSummary {
 
 /// How long teardown waits for the reader to handle the CLI's last lines once
 /// the CLI is dead. They are in the pipe by then, so this is reached only when
-/// a process that escaped the tree kill holds the pipe open.
+/// another process holds the pipe open: a program that an idle CLI, which exited
+/// by itself, left running and a shutdown leaves on purpose ([`Stop::Graceful`]),
+/// or one that escaped the tree kill.
 const OUTPUT_DRAIN_LIMIT: Duration = Duration::from_secs(1);
 
 /// Claims the child, stops it and its process tree and reaps the child in
 /// one blocking task ([`stop_tree`]: an idle CLI gets its stdin EOF and a
-/// grace to exit, a busy one is killed before its stdin closes; then
+/// grace to exit, a busy one is killed before its stdin closes; for a kill of
+/// the worker [`stop_tree_and_leftovers`]; then
 /// [`reap_after_stop`]), and waits until the reader has handled what the CLI
 /// wrote up to its death ([`OUTPUT_DRAIN_LIMIT`]). Until then the turn stays
 /// in flight: a CLI works on while it is being killed, so a tool call it still
@@ -79,7 +82,7 @@ async fn run_teardown(shared: Arc<Shared>, stop: Stop) {
     // once (a zero grace kills before stdin closes, so the CLI cannot exit
     // on its EOF first). Either way the tree goes too: a Bash tool call's
     // processes run under the CLI.
-    let grace = if stop == Stop::Graceful && !busy {
+    let grace = if stop != Stop::Kill && !busy {
         SHUTDOWN_GRACE
     } else {
         Duration::ZERO
@@ -100,12 +103,13 @@ async fn run_teardown(shared: Arc<Shared>, stop: Stop) {
                     if *PANIC_STOP_FOR.lock() == Some(worker_id) {
                         panic!("test: stop panicked");
                     }
-                    stop_tree(
-                        &mut leased.child,
-                        || closing.stdin.close(),
-                        ExitSequence::CloseStdinThenWait,
-                        grace,
-                    );
+                    let close_stdin = || closing.stdin.close();
+                    if stop == Stop::WithLeftovers {
+                        stop_tree_and_leftovers(&mut leased.child, close_stdin, grace);
+                    } else {
+                        let sequence = ExitSequence::CloseStdinThenWait;
+                        stop_tree(&mut leased.child, close_stdin, sequence, grace);
+                    }
                 });
                 // A stop that panicked may not have closed stdin yet.
                 // Closing again is a no-op.
@@ -145,7 +149,12 @@ async fn run_teardown(shared: Arc<Shared>, stop: Stop) {
         .await
         .is_err()
     {
-        tracing::warn!(worker_id = %shared.worker_id, "claude code: something holds the dead CLI's stdout open; what it still writes is not read");
+        // An idle CLI exits 0 at stdin EOF; one that was killed does not.
+        if stop == Stop::Graceful && !busy && summary.exit_code == Some(0) {
+            tracing::debug!(worker_id = %shared.worker_id, "claude code: a program that the CLI left running holds its stdout open; what it still writes is not read");
+        } else {
+            tracing::warn!(worker_id = %shared.worker_id, "claude code: something holds the dead CLI's stdout open; what it still writes is not read");
+        }
     }
     end_what_is_left(&shared).await;
 

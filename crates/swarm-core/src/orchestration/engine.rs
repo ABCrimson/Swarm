@@ -886,6 +886,7 @@ mod tests {
                 session_key: "sess".to_string(),
                 model: "m".to_string(),
                 cwd: "/repo".to_string(),
+                in_home: None,
                 capabilities: Capabilities {
                     partial_deltas: true,
                     resume: true,

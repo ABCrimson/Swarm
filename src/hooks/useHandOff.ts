@@ -62,6 +62,20 @@ function focusPart(from: Element | null, first: string | null): void {
 }
 
 /**
+ * For the message box, which leaves when the thread ends: the transcript of its tile gets the focus
+ * that `leavingRef` had. It goes before the box does, because the row of the thread moves in the same
+ * moment, and the rail takes a focus that is nowhere.
+ */
+export function useLeaveToTranscript(leavingRef: RefObject<HTMLElement | null>): void {
+  useLayoutEffect(() => {
+    const leaving = leavingRef.current;
+    return () => {
+      if (leaving?.contains(document.activeElement)) focusPart(leaving, null);
+    };
+  }, [leavingRef]);
+}
+
+/**
  * For a part of a tile that can leave while it holds the focus: a question that
  * ends by itself, a button that its own press takes away. The focus would drop
  * to `<body>`; it goes to the tile instead. A layout effect's cleanup runs

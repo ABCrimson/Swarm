@@ -117,6 +117,8 @@ export const AgentSessionStartedPayloadSchema = z.object({
   sessionKey: z.string(),
   model: z.string(),
   cwd: z.string(),
+  /** `true` when that is the user's home folder, which is no project. */
+  inHome: z.boolean().nullish(),
   capabilities: CapabilitiesSchema,
   /** Absent on rows of older builds. */
   trustTier: TrustTierSchema.nullish(),

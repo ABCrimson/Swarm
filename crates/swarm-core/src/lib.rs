@@ -43,6 +43,10 @@
 //! - [`clock`] — wall-clock time as the `i64` Unix-epoch timestamps every
 //!   event and persisted record carries.
 
+// Windows makes a child in its job object, and std passes the job on under this
+// feature alone (`worker::tree_kill`, ADR-0014).
+#![cfg_attr(windows, feature(windows_process_extensions_raw_attribute))]
+
 pub mod agent;
 pub mod bus;
 pub mod clock;

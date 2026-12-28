@@ -8,6 +8,7 @@ import type { FeedState } from "#lib/recorder/feed";
 import { agentSendTurn, agentSpawn, validateRepoRoot } from "#lib/tauri";
 import { useAgentSessionStore } from "#store/agent-sessions";
 import { useAnswers } from "#store/answers";
+import { keepLeavers, useBeginnings } from "#store/beginnings";
 import { useCompose } from "#store/compose";
 import { undoLast } from "#store/notices";
 import { tilesAtom } from "#store/places";
@@ -101,6 +102,37 @@ describe("ThreadShell", () => {
     const { container } = show();
     loseServer(heardAt, refused);
     expect(container.querySelector(".server")?.textContent).toMatch(words);
+  });
+
+  it("keeps the open thread where a server that was started again knows nothing of its worker", async () => {
+    useBeginnings.setState({ threads: new Map() });
+    onTestFinished(keepLeavers());
+    const id = "00000000-0000-4000-8000-0000000000aa";
+    // It began, and spoke last, before what is loaded.
+    const old = {
+      id,
+      name: "Name The Buoys",
+      state: "running",
+      startedAt: "2026-12-24T12:00:00Z",
+      branch: "swarm/name-the-buoys",
+    } as const;
+    useWorkerStore.getState().addWorker(old);
+    const { container } = show();
+    await userEvent.setup().click(screen.getByRole("button", { name: /Name The Buoys/ }));
+    const tile = container.querySelector("[data-tile]");
+    const box = screen.getByRole("textbox", { name: "Message" });
+    box.focus();
+    act(() => useCompose.getState().setDraft(`thread:${id}`, "half a thought"));
+    act(() => useWorkerStore.getState().removeWorker(id));
+    expect(container.querySelector("[data-tile]")).toBe(tile);
+    expect(title()).toHaveTextContent("Name The Buoys");
+    expect(screen.getByText("This Thread Has Ended")).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Not Sent" })).toHaveValue("half a thought");
+    // The rail's row moved in the same moment, and the focus stays in the tile all the same.
+    expect(screen.getByRole("log")).toHaveFocus();
+    const row = container.querySelector(`[data-thread="${id}"]`);
+    expect(row).toHaveTextContent("Name The Buoys");
+    expect(row?.querySelector(".row-age")).toBeEmptyDOMElement();
   });
 
   it("returns to the page of the classic view that was left", async () => {

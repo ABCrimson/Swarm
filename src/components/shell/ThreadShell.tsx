@@ -28,7 +28,7 @@ import { useThemeCommands } from "#hooks/useThemeCommands";
 import { useThreads } from "#hooks/useThreads";
 import { escapeForDisplay } from "#lib/display-escape";
 import { appLog } from "#lib/recorder/feed";
-import { goOnText, type LeftOver, pin, settle, snooze } from "#lib/thread/actions";
+import { goOnText, type LeftOver, pin, sayWhatGaveWay, settle, snooze } from "#lib/thread/actions";
 import type { ShellKey } from "#lib/thread/keys";
 import { isAsleep, isPutAway, nextNeeding, nextWithout, projectOf } from "#lib/thread/rail";
 import { startThreads } from "#lib/thread/start";
@@ -96,6 +96,20 @@ export function ThreadShell(): React.ReactElement {
     if (recording !== null) askLog(recording);
   }, [recording]);
 
+  const gaveWay = useThreadFacts((s) => s.gaveWay);
+  useEffect(() => {
+    // Before the list is read a thread has no name to say.
+    if (gaveWay.size === 0 || status === "loading") return;
+    const tell = (): void => sayWhatGaveWay(rows);
+    tell();
+    document.addEventListener("visibilitychange", tell);
+    const stopHearing = useNotices.subscribe(tell);
+    return () => {
+      document.removeEventListener("visibilitychange", tell);
+      stopHearing();
+    };
+  }, [gaveWay, rows, status]);
+
   const goOn = (row: ThreadRow, left: LeftOver): void => {
     const { drafts, setDraft } = useCompose.getState();
     const key = `new:${row.id}` as const;
@@ -104,7 +118,7 @@ export function ThreadShell(): React.ReactElement {
       setDraft(key, goOnText({ ...left, branch: row.branch }));
       if (left.request === null) useNotices.getState().say("Its Last Message Was Not Recorded");
     }
-    go({ kind: "new", project: row.repoRoot, from: row.id });
+    go({ kind: "new", project: projectOf(row), from: row.id });
   };
 
   const act = (row: ThreadRow, what: ThreadAct): void => {

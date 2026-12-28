@@ -468,6 +468,30 @@ describe("ThreadShell and what is put away", () => {
     expect(undo()).toBeNull();
   });
 
+  it("says of what was done elsewhere, once the list is read and somebody sees the window", () => {
+    const line = () => document.querySelector(".notice")?.textContent;
+    feed.state = { ...ready, recording: null, status: "loading" };
+    the.useWorkerStore.setState({ workers: new Map() });
+    the.useThreadFacts.setState({ gaveWay: new Map([[tides.id, "Settled"]]) });
+    const { rerender } = show();
+    expect(line()).toBe("");
+    const state = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    feed.state = ready;
+    rerender(shell());
+    expect(line()).toBe("");
+    state.mockRestore();
+    fireEvent(document, new Event("visibilitychange"));
+    expect(line()).toMatch(/Tide Tables Was Settled Elsewhere Meanwhile/);
+    // What was kept meanwhile has its undo first.
+    act(() => {
+      the.useNotices.getState().say("Pinned: Hebrew", () => {});
+      the.useThreadFacts.setState({ gaveWay: new Map([[tides.id, "Pinned"]]) });
+    });
+    expect(line()).toMatch(/^Pinned: Hebrew/);
+    act(() => the.useNotices.getState().dismiss());
+    expect(line()).toMatch(/Tide Tables Was Pinned Elsewhere Meanwhile/);
+  });
+
   it("copies the folder and says so, and says it in the dialog when the clipboard refuses", async () => {
     const user = userEvent.setup();
     const write = vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("no"));

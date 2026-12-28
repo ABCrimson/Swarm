@@ -110,7 +110,7 @@ at the repository root; run cargo from there. The frontend uses Node subpath imp
 | `runtime` | `Runtime::start` / `shutdown`: the one constructor both shells call. |
 | `commands` | The command `Registry`, `RemotePolicy`, and one handler module per area. |
 | `events`, `orchestration` | The `SwarmEvent` enum and `EventSink`; the single-writer `OrchestrationEngine` and its SQLite `EventLog`. |
-| `worker` | `handle` (config, state), `lifecycle` (spawn, pause, resume, resize, input, kill), `pty`, `proc` (piped children and the NDJSON framer), `tree_kill` (process-tree termination), `registry`. |
+| `worker` | `handle` (config, state), `lifecycle` (spawn, pause, resume, resize, input, kill), `pty`, `proc` (piped children and the NDJSON framer), `tree_kill` (starts a child with a process tree of its own, and ends that), `registry`. |
 | `agent` | `adapter` (trait pair, capabilities), `claude_code`, `codex`, `snapshot` (a session as a list shows it, an open question and how it ends), `delivery` (how far a line to a provider got), `child_leases` (unreaped provider children a kill waits on), `scheduler`, `registry`. |
 | `git` | `cli` (runner, probe), `repo`, `worktree`, `belongs` (whether a worktree still leads to its repository), `remote`, `ship/*`, `causal`, and `changes` with `sealed`, `index_file` and `inside` (a worktree compared without obeying its repository). |
 | `session` | `manager` (in memory), `persist` (`sessions.json`). |
@@ -304,16 +304,18 @@ against a checkout being removed:
    dispatched (its session or the scheduler ends it) or was refused.
 3. It removes the worker's session, one a drained attach registered included, and shuts it down, so the provider
    and its process tree are stopped and reaped (stdin closed; then, if the provider still runs after its grace,
-   a forced tree kill: `SIGKILL` to its process group on Unix, `taskkill /T /F` on Windows, which also ends the
-   `node` beneath npm's `codex.cmd`; a Claude CLI mid-turn gets no grace, so its tree is killed first and its
-   stdin closed after, and it cannot exit 0 on that EOF instead). A failed shutdown is logged and never fails
-   the kill. It then waits for any other shutdown of that session still running (an overlapping kill's, or
-   `agent_shutdown`'s): a session leaves the registry only through `take_session`, which removes it and counts a
-   `SessionStop`, or by being replaced in `AttachPermit::insert`, which counts a `SessionStop` for the replaced
-   session and drops it when that session's background shutdown ends. Then it waits, up to 10 s, until every
-   provider child started for the worker has been reaped: an abandoned attach's CLI is killed when its spawn
-   future drops but reaped in the background, and it runs in the worktree step 4 removes. Each adapter holds a
-   lease per child (`agent::child_leases`) from before the start is queued until after the reap.
+   a forced tree kill: `SIGKILL` to its process group on Unix, the end of its job object on Windows, which also
+   ends the `node` beneath npm's `codex.cmd` and what a command in Git Bash started; a Claude CLI mid-turn gets
+   no grace, so its tree is killed first and its stdin closed after, and it cannot exit 0 on that EOF instead).
+   A kill also ends what a provider that exits by itself leaves running (`AgentSession::kill`). A failed
+   shutdown is logged and never fails the kill. It then waits for any other shutdown of that session still
+   running (an overlapping kill's, or `agent_shutdown`'s): a session leaves the registry only through
+   `take_session`, which removes it and counts a `SessionStop`, or by being replaced in `AttachPermit::insert`,
+   which counts a `SessionStop` for the replaced session and drops it when that session's background shutdown
+   ends. Then it waits, up to 10 s, until every provider child started for the worker has been reaped: an
+   abandoned attach's CLI is killed when its spawn future drops but reaped in the background, and it runs in
+   the worktree step 4 removes. Each adapter holds a lease per child (`agent::child_leases`) from before the
+   start is queued until after the reap.
 4. It removes the worker from the registry, kills and reaps the shell, **then** releases the writer
    and master (on Windows dropping the master closes the pseudoconsole under the shell), then removes
    the worktree and emits `worktree_removed` and `worker_killed`. Only the shell is signalled.
@@ -448,7 +450,9 @@ inherited `GIT_*` variable with its own. Budgets:
 | `REMOVE_TIMEOUT` | 600 s | `worktree remove` |
 
 On expiry the process tree is terminated (Unix: `SIGTERM` to the group, `SIGKILL` after 3 s; Windows:
-`taskkill /T /F`, which can leave a stale `index.lock`) and the error is a typed `GitTimeout`.
+the end of git's job object, which can leave a stale `index.lock`) and the error is a typed `GitTimeout`.
+A git that ends by itself takes nothing along: its fsmonitor daemon, its credential cache and what a hook
+put behind run on.
 
 The frontend half is `useShip` (`src/hooks/useShip.ts`), a thin view over a pure `shipReducer`
 (`idle`, `preflighting`, `previewing`, `running`, `settled`, `failed`). A module-level in-flight set,
@@ -598,18 +602,18 @@ Two provider adapters implement one trait pair ([ADR-0013](adr/0013-provider-ada
 reserves `OpenCode`, `Gemini` and `WebviewAnthropic` (the TypeScript chat path) with no adapter.
 `agent_spawn` and `agent_probe` pick the adapter by provider; the commands that act on a live
 session reach its `Arc<dyn AgentSession>` through the
-`AgentSessionRegistry` by worker id. `AgentSpawnSpec` is `workerId, cwd, model, resume, permissionMode`.
+`AgentSessionRegistry` by worker id. `AgentSpawnSpec` is `workerId, cwd, inHome, model, resume, permissionMode`.
 
 | | Claude Code ([ADR-0016](adr/0016-claude-code-control-protocol.md)) | Codex ([ADR-0017](adr/0017-codex-app-server-protocol.md)) |
 | --- | --- | --- |
 | Process | `claude -p --input-format stream-json --output-format stream-json`, one child per session | `codex app-server`, JSON-RPC 2.0 without the `jsonrpc` member, one child per session (the binary is found on absolute `PATH` entries only; on Windows the `codex.cmd` npm shim is resolved through `PATHEXT`) |
-| Verified against | `claude` 2.1.280 and 2.1.281 (the protocol, turn frames); 2.1.296 (the settings sources, deny lists and `disable*Mode` settings keys of [ADR-0038](adr/0038-agent-provider-trust-model.md)); 2.1.318 (the settings sources and the `initialize`, `get_settings` and `get_binary_version` control requests); oldest accepted CLI 2.1.318 | codex-cli 0.181.0-alpha.18 (protocol, `VERIFIED_CODEX_VERSION`; schema snapshots of 0.180.0 and 0.181.0-alpha.18 under `crates/swarm-core/tests/fixtures/codex/schema/`, method names tested against both); 0.168.0-alpha.1, 0.172.0, 0.174.0-alpha.15, 0.180.0 and 0.181.0-alpha.18 (the private `CODEX_HOME` of [ADR-0038](adr/0038-agent-provider-trust-model.md)); 0.163.0-alpha.5 (repo-config trust measured) |
+| Verified against | `claude` 2.1.280 and 2.1.281 (the protocol, turn frames); 2.1.296 (the settings sources, deny lists and `disable*Mode` settings keys of [ADR-0038](adr/0038-agent-provider-trust-model.md)); 2.1.318 (the settings sources and the `initialize`, `get_settings` and `get_binary_version` control requests); oldest accepted CLI 2.1.318 | codex-cli 0.181.0-alpha.18 (protocol, `VERIFIED_CODEX_VERSION`; schema snapshots of 0.180.0 and 0.181.0-alpha.18 under `crates/swarm-core/tests/fixtures/codex/schema/`, method names tested against both); 0.168.0-alpha.1, 0.172.0, 0.174.0-alpha.15, 0.180.0 and 0.181.0-alpha.18 (the private `CODEX_HOME` of [ADR-0038](adr/0038-agent-provider-trust-model.md)); 0.163.0-alpha.5 (repo-config trust measured); oldest accepted version 0.154.0, as the server states it in `initialize` (`codex/floor.rs`) |
 | Handshake | `initialize` control request (30 s) opens every session | `initialize`, `initialized`, then `thread/start` or `thread/resume` (30 s) |
 | A turn | user line stamped with the turn id as `uuid`; the `result` line settles it | `turn/start` (acknowledged within 30 s); `turn/completed` settles it |
 | Permissions | `can_use_tool` over `--permission-prompt-tool stdio`; an unanswered ask is denied after 10 min | server requests `…/requestApproval`, answered by `respond_permission`; one about a turn that has ended is answered `-32602` without a row, and any other server request `-32601` |
 | Cancel (**Graceful**) | `interrupt` control request; kill fallback after 5 s without an ack or a further 10 s without a result | `turn/interrupt`; the thread survives |
 | Capabilities | partial deltas, resume, native cost, worktree aware, interactive permissions; no mid-turn steering | the same, except no native cost (token counts only) |
-| Teardown | idle: close stdin, 3 s grace, then a process-tree kill if it still runs; busy: a process-tree kill at once, then stdin closed. The turn stays open until the reader has handled what the CLI wrote before it died (at most 1 s more), so that work is logged and a `result` in it settles the turn | close stdin, 1 s grace, then a process-tree kill, which also ends what a Codex that exited by itself left running (the `git clone` of its plugin catalog); the turn stays open until the reader has handled what Codex wrote before it died (at most 0.5 s more), as for Claude Code |
+| Teardown | idle: close stdin, 3 s grace, then a process-tree kill if it still runs; busy: a process-tree kill at once, then stdin closed. A kill of the worker also ends what an idle CLI that exited by itself left running; a shutdown leaves it. The turn stays open until the reader has handled what the CLI wrote before it died (at most 1 s more), so that work is logged and a `result` in it settles the turn | close stdin, 1 s grace, then a process-tree kill. What a Codex that exited by itself left running (a command, the `git clone` of its plugin catalog) is ended too, but on Windows, where that would take an editor along which a command detached, only for a kill of the worker or when a turn or a command still ran; the turn stays open until the reader has handled what Codex wrote before it died (at most 0.5 s more), as for Claude Code |
 
 - **Trust tiers** `restricted`, `standard` (default) and `write_enabled` are the only accepted
   `permissionMode` values ([ADR-0015](adr/0015-trust-tiers-closed-vocabulary.md)); `bypassPermissions`,
@@ -619,6 +623,24 @@ session reach its `Arc<dyn AgentSession>` through the
   working directory's `AGENTS.md` and `CLAUDE.md` as a counted system-prompt append,
   [ADR-0038](adr/0038-agent-provider-trust-model.md)), never as a
   file in the worktree; the Codex adapter refuses a session whose applied policy is looser than requested.
+- **In the home folder no agent writes without a question** (`agent/work_folder.rs`), nor in a folder that contains
+  it (a drive root, `/`, `/home`) or that cannot be compared with it. There Write-Enabled is refused for both providers
+  before anything is spawned, and never lowered in silence. Claude Code's Standard asks for every write anyway. Codex's
+  Standard gets the `read-only` sandbox, so on Linux and macOS a command that has to write is asked about twice: before
+  it runs, and before it runs outside the sandbox. The folders are compared as they are on disk, whatever they are called. An adapter
+  takes its folder only as a `WorkFolder`, so every session, a resumed one too, passes the same check. A worktree that
+  Swarm made is not touched by it, nor is a folder below the home folder.
+- **Where Codex asks about every command nothing reaches an allowed one unasked** (`codex/tier.rs` names the sources and
+  what stays). Under `untrusted` the private `config.toml` turns `unified_exec_tty` off: no command gets a terminal that
+  the model could type into after its Allow. A Codex that does not know the key would ignore it without a word, so one
+  older than 0.154.0, or one that does not say its version, gets no session, and the probe says so before a start.
+  The choice hangs on the approval policy that is sent and not on the tier or the folder. Under `on-request` commands
+  keep their terminals, and the text for one that was let out of the sandbox is asked about, because the private
+  `config.toml` turns `write_stdin_approval` on: Codex before 0.158.0 has it off and says nothing.
+  In every tier `thread/start` leaves `cwd` out, because Codex trusts the project of a folder that is named
+  there and loads its `.codex/` (`rules/` that let commands run unasked, hooks, MCP servers, settings above the private
+  ones); the child runs in the folder, and the session is refused if the thread answers with another one. On Windows
+  Codex has no sandbox, because the private `config.toml` names none, so the questions are all there is.
 - **Exactly one `agent_turn_settled` for each message**, with its `requestId`. `send_turn` decides who writes
   it. `Ok` means that the session has written it or will, synthesised ("Process Exited Without A Receipt
   (<cause>)", the cause being the known teardown reason or the stderr tail) if the process ends first, or
@@ -697,9 +719,9 @@ The data directory is Tauri's app data directory for the bundle identifier
 | --- | --- | --- |
 | `swarm-events.db` (+ `-wal`, `-shm`) | Rust | The event log. |
 | `sessions.json` | Rust | `{"sessions": [...]}`; saved after every create, delete and membership change. |
-| `swarm-config.json` | Rust | `max_workers`, `agent_concurrency`, `default_repo_root`, `shipCoAuthoredBy`, `thread_facts` (what a person did to each thread: title, pin, settled, snoozed, how far it was read), namespaced `<store>:<key>` entries (a key an older build left here is moved to the secret store at startup and on access). Owner-only on Unix. |
+| `swarm-config.json` | Rust | `max_workers`, `agent_concurrency`, `default_repo_root`, `shipCoAuthoredBy`, `thread_facts` (what a person did to each thread: title, pin, settled, snoozed, with the last act of each kind in each browser and its time, and how far it was read), namespaced `<store>:<key>` entries (a key an older build left here is moved to the secret store at startup and on access). Owner-only on Unix. |
 | `swarm-secrets.json` | Rust | `anthropic_api_key`, written only by a process that found no OS keychain at its start; the next start that has one reads it back into the keychain's `swarm`/`anthropic_api_key` entry (one per OS user, [ADR-0026](adr/0026-rust-owns-config-and-sessions.md)) and deletes it from the file. Owner-only on Unix. |
-| `codex-home/<worker id>/` | Rust | Each Codex worker's private `CODEX_HOME` (Swarm `config.toml` with Codex's built-in apps, remote-plugin, computer-use, browser (four features) and skill MCP-install features off, a copy of `auth.json`, Codex state); kept for `thread/resume` while the worker exists; `kill_worker` deletes it once the worker is gone (`CodexAdapter::remove_worker_home`; a kill that fails with the worker still registered keeps it); the next start deletes the homes of workers that are gone (`CodexAdapter::sweep_homes`) ([ADR-0038](adr/0038-agent-provider-trust-model.md)). |
+| `codex-home/<worker id>/` | Rust | Each Codex worker's private `CODEX_HOME` (Swarm `config.toml` with Codex's built-in apps, remote-plugin, computer-use, browser (four features) and skill MCP-install features off, `write_stdin_approval` on, and the terminals of commands off too under Restricted and Standard, a copy of `auth.json`, Codex state); kept for `thread/resume` while the worker exists; `kill_worker` deletes it once the worker is gone (`CodexAdapter::remove_worker_home`; a kill that fails with the worker still registered keeps it); the next start deletes the homes of workers that are gone (`CodexAdapter::sweep_homes`) ([ADR-0038](adr/0038-agent-provider-trust-model.md)). |
 | `daemon.lock`, `daemon.lock.json` | Rust | The single-instance lock and who holds it. |
 | `daemon-token` | `swarmd` | The bearer token (`0600`, or a current-user DACL on Windows). |
 | `swarm-settings.json`, `swarm-snapshots.json`, `swarm-templates.json` | webview, through the shell's `store_*` commands (swarm-core `stores`) | Preferences, session snapshots, templates. |
@@ -855,7 +877,7 @@ and [api.md](api.md#wire-protocol-swarmd)):
   512 watermark); `rpcResult` rides a separate 256-slot lane; at most 8 `rpc` calls run per connection.
 - **Policy:** every `rpc` goes through `Registry::dispatch_remote`. An authenticated client can run
   commands as the daemon's user, so treat the token like an SSH key.
-- **Shutdown:** SIGINT/SIGTERM closes clients with `1001`, stops every worker through `kill_worker` (each worktree gets its usual disposition; 40 s budget, `STOP_WORKERS_TIMEOUT`; a kill abandons an attach's handshake at once and waits only for session teardowns, the abandoned CLI's reap and a Codex worker's home release, so a kill still running when the budget expires is abandoned, leaving that worker and its worktree unreconciled, see [ADR-0040](adr/0040-kill-stops-the-session-first.md)), then runs `Runtime::shutdown`. The desktop app instead leaves workers to the OS on quit.
+- **Shutdown:** SIGINT/SIGTERM closes clients with `1001`, stops every worker as `kill_worker` does (`stop_worker`, which leaves what an idle agent's command detached; each worktree gets its usual disposition; 40 s budget, `STOP_WORKERS_TIMEOUT`; a kill abandons an attach's handshake at once and waits only for session teardowns, the abandoned CLI's reap and a Codex worker's home release, so a kill still running when the budget expires is abandoned, leaving that worker and its worktree unreconciled, see [ADR-0040](adr/0040-kill-stops-the-session-first.md)), then runs `Runtime::shutdown`. The desktop app instead leaves workers to the OS on quit.
 - **Service units** (`crates/swarmd/service/`): `systemd --user`, a launchd LaunchAgent, and on Windows a
   per-user **logon Scheduled Task**, not a Windows service ([ADR-0029](adr/0029-windows-daemon-logon-task.md)).
 - CI checks that neither `swarm-core` nor `swarmd` depends on `tauri*`.
@@ -917,8 +939,10 @@ page whose `lastSeq` is still 0 when its socket drops (before the first replay e
 misses what happens to the sessions until it is back. `useWorkerEvents` reads
 `list_workers` at every attach. The list adds the workers the store lacks, but none whose `worker_killed` was heard,
 and takes away each one that the store held when the list was asked for and the list lacks: a daemon that was killed
-took its workers with it and logged no `worker_killed`. Worktrees have no list of their own (a worker's row names its
-worktree), and agent metadata exists only in the page that spawned the worker.
+has no workers when it is back and logged no `worker_killed`. Their shells end with their terminals, but on Windows
+one that had only just been started can stay ([roadmap](roadmap.md#risks-and-open-decisions), Q2). Worktrees have no
+list of their own (a worker's row names its worktree), and agent metadata exists only in the page that spawned the
+worker.
 
 `useAgentSessionEvents` reads `list_agent_sessions` at every attach too, with five more tries when that fails
 and then a toast with a Retry, and `hydrate` in `src/store/agent-sessions.ts` merges it: the list is newer
@@ -1033,7 +1057,7 @@ Three tiers ([ADR-0027](adr/0027-three-tier-frontend-state.md)), and beside them
 | Domain (Zustand 5, immer, `subscribeWithSelector`) | `src/store/` | `workers`, `sessions`, `agent-sessions`, `worker-agents`, `provenance`, `system`, `ai` (webview queue and accounting), `message-history`, `custom-tools`, `logs` |
 | Ephemeral UI (Jotai) | `store/ui.ts` | selection, current page, panels, `causalityInspectorAtom`, `reducedMotionAtom` (starts from the OS setting and follows it), perf overlay |
 | Persisted preferences (Jotai `atomWithSettings`) | `store/ui.ts` and `store/places.ts` over `store/persisted.ts` | theme, pane sizes, app settings, keybindings, selected model, which frame is open, open threads and how their list is drawn; `swarm-settings.json`, or the browser's own storage outside the desktop shell, validated per key |
-| The threads' own (Zustand 5) | `src/store/`, loaded with the threads | `thread-facts` (title, pin, settled, snoozed, seen: the server's `thread_facts`, read when the threads open or the window is shown again, and written field by field), `answers` (one answer for each request, whichever surface gives it), `starts` (threads that are being started), `heard-turns`, `notices` |
+| The threads' own (Zustand 5) | `src/store/`, loaded with the threads | `thread-facts` (title, pin, settled, snoozed, seen: the server's `thread_facts`, read when the threads open or the window is shown again, and written act by act), `answers` (one answer for each request, whichever surface gives it), `starts` (threads that are being started), `heard-turns`, `notices` |
 | What is typed (Zustand 5) | `store/compose.ts` over `lib/page-store.ts` | the draft of each message box and the queue of each thread: the browser's own storage in both builds, never the server; one window sends a queue, the one that it names |
 
 Stores holding `Map`/`Set` call immer's `enableMapSet()` at module load. Provenance ingest bypasses

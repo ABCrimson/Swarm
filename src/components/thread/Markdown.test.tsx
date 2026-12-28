@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Markdown } from "#components/thread/Markdown";
 import { MAX_MARKED_RUNS } from "#components/ui/CodeText";
 import { isTauri } from "#lib/tauri";
+import { within } from "#test/quick";
 
 vi.mock(import("#lib/tauri"), { spy: true });
 
@@ -200,9 +201,7 @@ describe("Markdown", () => {
     ["stars", `${"**a ".repeat(8000)}${"b**".repeat(8000)}`],
     ["brackets", `${"[".repeat(20_000)}x${"](y)".repeat(20_000)}`],
   ])("is not stalled by thousands of nested %s", (_, nested) => {
-    const start = performance.now();
-    const page = draw(`${nested}\n\nThe end`);
-    expect(performance.now() - start).toBeLessThan(2000);
+    const page = within(2000, () => draw(`${nested}\n\nThe end`));
     expect(page).toHaveTextContent("The end");
     let depth = 0;
     for (let at = page.querySelector("p, li"); at !== null; at = at.firstElementChild) depth += 1;
@@ -214,9 +213,7 @@ describe("Markdown", () => {
     `|${"a|".repeat(columns)}\n|${"-|".repeat(columns)}\n${`${row}\n`.repeat(rows)}`;
 
   it("shows a table as it was written when its cells are more than its letters", () => {
-    const start = performance.now();
-    const page = draw(`${table(2000, 2000)}\nThe end`);
-    expect(performance.now() - start).toBeLessThan(1000);
+    const page = within(1000, () => draw(`${table(2000, 2000)}\nThe end`));
     expect(page.querySelector("table")).toBeNull();
     // Not `toHaveTextContent`: it would print all of it when it fails.
     expect(page.querySelector(".raw")?.textContent?.match(/\|x/g)).toHaveLength(2000);
@@ -224,9 +221,7 @@ describe("Markdown", () => {
   });
 
   it("is not stalled by many small tables that are padded", () => {
-    const start = performance.now();
-    const page = draw(`${table(60, 60)}\n\n`.repeat(100));
-    expect(performance.now() - start).toBeLessThan(2000);
+    const page = within(2000, () => draw(`${table(60, 60)}\n\n`.repeat(100)));
     expect(page.querySelectorAll("td").length).toBeLessThan(60_000);
   });
 
@@ -238,14 +233,14 @@ describe("Markdown", () => {
   it("reads thousands of addresses in time that grows as they do", () => {
     const named = (count: number, line: (index: number) => string) =>
       Array.from({ length: count }, (_, index) => line(index)).join("");
-    const start = performance.now();
-    draw(named(4000, (index) => `[a${index}]: https://x.example/${index}\n`));
-    // Each paragraph names one, and all of them stand below.
-    const page = draw(
-      named(1000, (index) => `See [a${index}].\n\n`) +
-        named(1000, (index) => `[a${index}]: https://x.example/${index}\n`),
-    );
-    expect(performance.now() - start).toBeLessThan(3000);
+    const page = within(3000, () => {
+      draw(named(4000, (index) => `[a${index}]: https://x.example/${index}\n`));
+      // Each paragraph names one, and all of them stand below.
+      return draw(
+        named(1000, (index) => `See [a${index}].\n\n`) +
+          named(1000, (index) => `[a${index}]: https://x.example/${index}\n`),
+      );
+    });
     expect(page.querySelectorAll("a")).toHaveLength(1000);
   });
 

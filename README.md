@@ -98,6 +98,12 @@ Each worker's tier maps onto the provider's own permission settings ([ADR-0015](
 | `standard` | **Claude Code:** `--permission-mode manual`, deny list of `EnterWorktree`, `ExitWorktree`, `Agent(isolation:*)`, `SendMessage`, `ListAgents`, `ScheduleWakeup`, `Monitor` and destructive Bash patterns<br />**Codex:** `untrusted` approvals, `workspace-write` sandbox |
 | `write_enabled` | **Claude Code:** `--permission-mode acceptEdits`, the same deny list as `standard`<br />**Codex:** `on-request` approvals, `workspace-write` sandbox |
 
+In your home folder, or in a folder that contains it, no agent writes without asking you: `write_enabled` is refused there, and Codex runs `standard` with the `read-only` sandbox. A worktree and any folder below the home folder keep the tiers above.
+
+Under `untrusted` Codex asks about each command and each patch, and gives no command a terminal, because what the model types into a command that you allowed is not asked about. Under `on-request` commands keep their terminals; commands in the sandbox and patches in the folder run unasked, and one that wants out of the sandbox asks, as does what is typed into it later. On Windows Codex runs without a sandbox in every folder: there it asks about each command and each patch in every tier, and a command that you allow can write anywhere. In `write_enabled` it can then also be typed into without a question.
+
+The tiers hold only with a provider CLI that knows the settings they use: Claude Code 2.1.318 or newer and Codex 0.154.0 or newer. The page that starts a thread says so when the one it finds is older or does not state its version, and such a Codex gets no session at all.
+
 No tier maps to Claude Code's `bypassPermissions`, and the Codex types have no `never` or `danger-full-access` variants, so those values cannot be put on the wire.
 
 Per [ADR-0038](docs/adr/0038-agent-provider-trust-model.md), a Claude Code session loads no repo settings (`--setting-sources ""`). Swarm reads only the `permissions.deny` string entries from `<cwd>/.claude/settings.json` and appends them, in file order and up to 8 KiB of JSON, to the tier's deny list (at the first entry that does not fit, that entry and all later ones are dropped): a repo can narrow a session and nothing else. Standard and Write-Enabled sessions also receive `<cwd>/AGENTS.md` and `<cwd>/CLAUDE.md` as a system-prompt append, each cut at 32 KiB; Restricted sessions receive neither. The Bash deny patterns are a convenience fence, not the gate; the gate is the permission mode plus the human.

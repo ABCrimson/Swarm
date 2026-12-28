@@ -1,17 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { type FeedState, type LogSource, RecorderFeed } from "#lib/recorder/feed";
+import { type FeedState, feedOf, type LogSource, type RecorderFeed } from "#lib/recorder/feed";
 
-/** One reader per log, for as many recorders as are mounted on it. */
-const feeds = new WeakMap<LogSource, RecorderFeed>();
 const started = new WeakSet<RecorderFeed>();
-
-function feedOf(source: LogSource): RecorderFeed {
-  const known = feeds.get(source);
-  if (known !== undefined) return known;
-  const feed = new RecorderFeed(source);
-  feeds.set(source, feed);
-  return feed;
-}
 
 /**
  * The recording of `source`, kept up to date. Reading starts with the first

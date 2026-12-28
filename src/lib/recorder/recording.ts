@@ -413,8 +413,10 @@ export interface Lane {
   readonly tier: string | null;
   /** Whether its provider reports a price; null when its session start is not loaded. */
   readonly priced: boolean | null;
-  /** Its worktree. */
+  /** Its worktree, else the folder that its agent was started in. */
   readonly root: string | null;
+  /** Whether that is the home folder of whoever runs the server. */
+  readonly inHome: boolean;
   /** The branch checked out there, the repository it belongs to and the commit it began from; null without a `worktree_created`. */
   readonly branch: string | null;
   readonly repoRoot: string | null;
@@ -721,6 +723,7 @@ class LaneDraft {
   tier: string | null = null;
   priced: boolean | null = null;
   root: string | null = null;
+  inHome = false;
   branch: string | null = null;
   repoRoot: string | null = null;
   baseCommit: string | null = null;
@@ -796,6 +799,7 @@ class LaneDraft {
       tier: this.tier,
       priced: this.priced,
       root: this.root,
+      inHome: this.inHome,
       branch: this.branch,
       repoRoot: this.repoRoot,
       baseCommit: this.baseCommit,
@@ -1301,6 +1305,7 @@ class Folding {
         return mark({ kind: "spawned" });
       case "worktree_created":
         lane.root = text(p.worktreePath);
+        lane.inHome = false;
         lane.branch = text(p.branch);
         lane.repoRoot = text(p.repoRoot);
         lane.baseCommit = text(p.baseCommit);
@@ -1353,7 +1358,10 @@ class Folding {
         lane.tier = text(p.trustTier);
         const model = text(p.model);
         if (model !== null) lane.models.push({ seq, model, turn: null });
-        lane.root ??= text(p.cwd);
+        if (lane.root === null) {
+          lane.root = text(p.cwd);
+          lane.inHome = p.inHome === true;
+        }
         const { nativeCost } = fields(p.capabilities);
         lane.priced = typeof nativeCost === "boolean" ? nativeCost : null;
         const thread = text(p.sessionKey);
@@ -1945,11 +1953,34 @@ export class LogFold {
    * still answers with the log it had; nothing may be appended before then.
    */
   *prepend(events: readonly DomainEvent[], size: number): Generator<void, void> {
+    yield* this.#refold([events, this.#folding.rows], Number.POSITIVE_INFINITY, size);
+  }
+
+  /**
+   * Puts `events`, which are all that the log holds after the seq `after`, in their places among
+   * the ones that are here, and closes the tears there. It yields as {@link prepend} does.
+   */
+  *mend(events: readonly DomainEvent[], after: number, size: number): Generator<void, void> {
     const { rows, tears } = this.#folding;
-    const torn = new Set(tears.map(({ toSeq }) => toSeq));
+    const here = new Set(rows.map(({ seq }) => seq));
+    const missing = events.filter(({ seq }) => seq > after && !here.has(seq));
+    if (missing.length === 0 && tears.every(({ toSeq }) => toSeq <= after)) return;
+    const all = [...rows, ...missing].sort((a, b) => a.seq - b.seq);
+    yield* this.#refold([all], after, size);
+  }
+
+  /** Folds `parts` in place of what is here, without the tears that end after the seq `closed`. */
+  *#refold(
+    parts: readonly Iterable<DomainEvent>[],
+    closed: number,
+    size: number,
+  ): Generator<void, void> {
+    const torn = new Set(
+      this.#folding.tears.filter(({ toSeq }) => toSeq <= closed).map(({ toSeq }) => toSeq),
+    );
     const next = new Folding();
     let left = size;
-    for (const part of [events, rows]) {
+    for (const part of parts) {
       for (const event of part) {
         next.add(event, torn.has(event.seq));
         left -= 1;

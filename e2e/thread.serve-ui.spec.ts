@@ -127,6 +127,8 @@ test("a message waits in the browser that wrote it, goes out once over the socke
     events.text(AGENT_WORKER, "turn-2", 0, "Done."),
     events.event("agent_turn_settled", { ...end, turnId: "turn-2" }),
   ]);
+  // Until the page has read these, the message counts as queued and Settle is refused.
+  await expect(tile).toContainText("Done.");
   await row.focus();
   await page.keyboard.press("s");
   await expect(rail.getByRole("button", { name: "Settled, 1" })).toBeVisible();

@@ -84,6 +84,7 @@ function renamed(worker: keyof typeof night.workers, name: string): DomainEvent[
 
 /** A log that holds the night, and what `say` adds to it live. */
 function logOf(events: readonly DomainEvent[] = EVENTS): LogSource {
+  const madeIn = casesOver;
   return {
     read: async (afterSeq, limit) => {
       const after = events.filter(({ seq }) => seq > afterSeq);
@@ -91,18 +92,22 @@ function logOf(events: readonly DomainEvent[] = EVENTS): LogSource {
       return { events: page, through: after.length > limit ? (page.at(-1)?.seq ?? null) : null };
     },
     subscribe: (listener) => {
-      say = listener;
+      // The reader of a case that has ended reads on, and begins anew where its log failed.
+      if (madeIn === casesOver) say = listener;
       return () => undefined;
     },
     head: () => events.at(-1)?.seq ?? 0,
   };
 }
 let say: (event: DomainEvent) => void = () => undefined;
+/** How many cases have ended. */
+let casesOver = 0;
 
 let root: Root | undefined;
 let host: HTMLElement | undefined;
 
 afterEach(() => {
+  casesOver += 1;
   root?.unmount();
   host?.remove();
   root = undefined;
