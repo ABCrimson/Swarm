@@ -41,6 +41,11 @@ export interface Changes {
   readonly seal: string | null;
   readonly preflight: ShipPreflight | null;
   readonly preflightError: ShipError | null;
+  /**
+   * Whether `preflight` says what stands there now, as far as anybody here can tell: its reading began
+   * after the last turn, none has begun since, and it did not fail.
+   */
+  readonly isCurrent: boolean;
   readonly mode: StagingMode;
   readonly setMode: (mode: StagingMode) => void;
   readonly open: ReadonlyMap<string, OpenFile>;
@@ -77,6 +82,8 @@ type State = Pick<
   readonly thread: string;
   /** What the list was read for ({@link purposeOf}). */
   readonly purpose: string | null;
+  /** The turn after which the preflight was read; null when one ran, or before it was read. */
+  readonly after: { readonly turn: string | null } | null;
   /** The newest reading, and the newest question for each open file: an older answer is dropped. */
   readonly newest: number;
   readonly asked: ReadonlyMap<string, number>;
@@ -93,6 +100,7 @@ type Action =
       readonly do: "preflight";
       readonly ticket: number;
       readonly mode: StagingMode;
+      readonly after: State["after"];
       readonly preflight: ShipPreflight | null;
       readonly error: ShipError | null;
     }
@@ -122,6 +130,7 @@ function firstOf({ id, kind }: ThreadRow): State {
     list: null,
     seal: null,
     purpose: null,
+    after: null,
     preflight: null,
     preflightError: null,
     mode: "all",
@@ -197,7 +206,8 @@ function told(
       // The files of the other mode are not what this one sends.
       if (action.mode !== state.mode) return state;
       const { preflight, error } = action;
-      return { ...state, preflight: preflight ?? state.preflight, preflightError: error };
+      if (preflight === null) return { ...state, preflightError: error };
+      return { ...state, preflight, preflightError: null, after: action.after };
     }
     case "list": {
       const { list, seal, purpose } = action;
@@ -213,6 +223,7 @@ interface Now {
   readonly mode: StagingMode;
   readonly ship: string;
   readonly turn: string | null;
+  readonly begun: string | null;
   readonly wrote: number | null;
   readonly open: ReadonlyMap<string, OpenFile>;
   /** Whether the thread has a worktree of its own, from which something may be shipped. */
@@ -228,7 +239,7 @@ interface Reader {
   /** Another thread is shown now: nobody sees what this one would still ask for. */
   isLeft: boolean;
   /** What the last reading was asked for; null before the first one. */
-  asked: (Pick<Now, "hasPlace" | "turn"> & { readonly purpose: string }) | null;
+  asked: (Pick<Now, "hasPlace" | "turn" | "begun"> & { readonly purpose: string }) | null;
   running: Promise<void> | null;
   again: boolean;
   began: number;
@@ -310,7 +321,7 @@ async function askPatch(
 
 async function readOnce(reader: Reader, inTurn: Queue): Promise<void> {
   const { thread, tell } = reader;
-  const { mode, ship, wrote, hasPlace } = reader.now;
+  const { mode, ship, turn, begun, wrote, hasPlace } = reader.now;
   const ticket = nextTicket();
   reader.began = performance.now();
   reader.wrote = wrote;
@@ -323,7 +334,8 @@ async function readOnce(reader: Reader, inTurn: Queue): Promise<void> {
     const preflight = "value" in answer ? answer.value : null;
     const error = "thrown" in answer ? toShipError(answer.thrown) : null;
     seal = preflight?.seal ?? null;
-    tell({ do: "preflight", ticket, mode, preflight, error });
+    const after = turn === null ? { turn: begun } : null;
+    tell({ do: "preflight", ticket, mode, after, preflight, error });
   }
   const answer = await outcomeOf(workerChanges(thread));
   if ("thrown" in answer) {
@@ -382,6 +394,8 @@ export function useChanges(
   live: {
     /** The turn that runs; null when none does. */
     readonly turn: string | null;
+    /** The newest turn that began, also when it has ended; null while the log knows of none. */
+    readonly begun: string | null;
     /** How the newest ship stands, as one line of text. */
     readonly ship: string;
     /** The `seq` of the last write of this thread in the log. */
@@ -391,18 +405,18 @@ export function useChanges(
   },
 ): Changes {
   const { id, kind } = thread;
-  const { turn, ship, wrote, seen } = live;
+  const { turn, begun, ship, wrote, seen } = live;
   const [state, send] = useReducer(reduce, thread, firstOf);
   if (state.thread !== id) send({ show: thread });
   const [inTurn] = useState(makeQueue);
-  const { list, seal, purpose, preflight, preflightError, mode, open, reading, error, offered } =
-    state;
+  const { list, seal, purpose, after, mode, open, reading, error, offered } = state;
+  const { preflight, preflightError } = state;
   const hasPlace = thread.worktreePath !== null;
   const canAsk = kind !== "chat";
 
   const readerRef = useRef<Reader | null>(null);
   useLayoutEffect(() => {
-    const now: Now = { mode, ship, turn, wrote, open, hasPlace };
+    const now: Now = { mode, ship, turn, begun, wrote, open, hasPlace };
     const reader = readerRef.current;
     if (reader?.thread === id) {
       reader.now = now;
@@ -417,18 +431,22 @@ export function useChanges(
     const reader = readerRef.current;
     if (reader === null) return;
     const { asked } = reader;
-    const now = { hasPlace, turn, purpose: purposeOf(mode, ship) };
+    const now = { hasPlace, turn, begun, purpose: purposeOf(mode, ship) };
     reader.asked = now;
-    const isOther =
-      asked === null ||
-      asked.hasPlace !== hasPlace ||
-      (hasPlace && (asked.purpose !== now.purpose || (asked.turn !== null && asked.turn !== turn)));
+    if (asked === null || asked.hasPlace !== hasPlace) {
+      void readAgain(reader, inTurn);
+      return;
+    }
+    // A short one may be over before anybody here heard that it began.
+    const isUnseen = turn === null && asked.begun !== null && asked.begun !== begun;
+    const hasEnded = asked.turn !== null && asked.turn !== turn;
+    const isOther = hasPlace && (asked.purpose !== now.purpose || hasEnded || isUnseen);
     if (isOther) void readAgain(reader, inTurn);
   });
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs again whenever one of these is another
   useEffect(() => {
     if (canAsk) look();
-  }, [canAsk, id, hasPlace, turn, ship, mode]);
+  }, [canAsk, id, hasPlace, turn, begun, ship, mode]);
 
   useEffect(() => {
     const reader = readerRef.current;
@@ -459,6 +477,7 @@ export function useChanges(
     seal: purpose === purposeOf(mode, ship) ? seal : null,
     preflight,
     preflightError,
+    isCurrent: turn === null && after?.turn === begun && preflightError === null,
     mode,
     setMode: (next) => send({ of: id, action: { do: "mode", mode: next } }),
     open,

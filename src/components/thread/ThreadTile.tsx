@@ -564,13 +564,13 @@ function lackOf(log: ThreadTurns, now: number): LogLack | null {
 
 /** What the header says of the thread's changes; undefined until they were read, but for a ship on its way. */
 function headerOf(
-  { list, preflight, mode }: Changes,
+  { list, preflight, isCurrent, mode }: Changes,
   stand: ShipStand,
   mayShip: boolean,
   own: OwnShip | undefined,
 ): HeaderChanges | undefined {
   const isCut = list?.truncated === true;
-  const ship = shipWord(stand, { preflight, mode, isCut, mayShip }, own);
+  const ship = shipWord(stand, { preflight, isCurrent, mode, isCut, mayShip }, own);
   if (list === null) {
     return ship === "awaiting" || ship === "shipping"
       ? { added: null, removed: null, files: 0, partly: false, ship }
@@ -749,6 +749,7 @@ export function ThreadTile({
   }, [isShort, id]);
   const changes = useChanges(thread, {
     turn,
+    begun: begun?.id ?? null,
     // The clock ends a ship of which nobody will say any more, and then all is read again.
     ship: "ship" in stand ? `${stand.kind}:${stand.ship.id}` : stand.kind,
     wrote: recording?.files.findLast(({ worker }) => worker === id)?.seq ?? null,

@@ -75,6 +75,7 @@ const changes: Changes = {
   seal: null,
   preflight: null,
   preflightError: null,
+  isCurrent: true,
   mode: "all",
   setMode: () => {},
   open: new Map([

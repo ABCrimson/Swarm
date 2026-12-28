@@ -47,7 +47,7 @@
       font-weight: 600;
     }
 
-    &:has(> .ship-output, > .ship-command, > .acts) > strong {
+    &[data-bad] > strong {
       color: var(--color-rose);
     }
 
@@ -188,6 +188,10 @@
     display: grid;
     gap: 8px;
     margin-block-end: 20px;
+
+    .ship-notice > & {
+      margin-block: 0;
+    }
 
     > div {
       display: grid;

@@ -99,6 +99,7 @@ const NOTHING: ThreadChanges = {
   seal: null,
   preflight: null,
   preflightError: null,
+  isCurrent: true,
   mode: "all",
   setMode: () => {},
   open: new Map(),

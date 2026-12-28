@@ -43,6 +43,8 @@ import {
   ELSEWHERE_SOURCE,
   elsewhereLines,
   isOld,
+  isUnstaged,
+  type LeftStand,
   type LogLack,
   type OnScreen,
   type OwnShip,
@@ -299,21 +301,25 @@ function ownStand(
   return pushedRef === null ? NONE : { kind: "shipped", ship };
 }
 
-/** What of the last ship is still true: that it is all out, or the one notice that it left. */
+/**
+ * What of the last ship is still true. While what it left is read, git's answer holds: nothing can
+ * have changed since. `isUnread`: that reading brought nothing, so nobody knows what stands there now.
+ */
 function leftBy(
   own: ShipStand,
   stand: ShipStand,
-  { preflight, mode }: Pick<Changes, "preflight" | "mode">,
+  { preflight, isCurrent }: Pick<Changes, "preflight" | "isCurrent">,
   isEnding: boolean,
-): ShipStand {
-  // What is there now was not read since: what git answered holds.
-  if (isEnding || preflight === null) {
+  isUnread: boolean,
+): LeftStand {
+  if (isEnding || isUnread || preflight === null) {
     if (own.kind !== "none" && own.ship.pushedRef !== null)
-      return { kind: "shipped", ship: own.ship };
+      return { kind: isEnding ? "shipped" : "out", ship: own.ship };
     if (own.kind !== "none" || preflight === null) return own;
   }
-  const logged = stand.kind === "awaiting" ? NONE : stillTrue(stand, preflight, mode);
-  const mine = stillTrue(own, preflight, mode);
+  const known = { preflight, isCurrent };
+  const logged = stand.kind === "awaiting" ? NONE : stillTrue(stand, known);
+  const mine = stillTrue(own, known);
   if (logged.kind === "shipped" || mine.kind === "none") return logged;
   return mine;
 }
@@ -497,11 +503,13 @@ function Failure({
  */
 function Notice({
   title,
+  isBad,
   fresh,
   headRef,
   children,
 }: {
   readonly title: string;
+  readonly isBad: boolean;
   readonly fresh: unknown;
   readonly headRef: Head;
   readonly children: React.ReactNode;
@@ -519,18 +527,34 @@ function Notice({
   }, [fresh, headRef]);
   return (
     // biome-ignore lint/a11y/useSemanticElements: a fieldset is for fields, and this holds words and at most three buttons
-    <div ref={ref} role="group" aria-label={title} tabIndex={-1} className="ship-notice">
+    <div
+      ref={ref}
+      role="group"
+      aria-label={title}
+      tabIndex={-1}
+      className="ship-notice"
+      data-bad={isBad ? "" : undefined}
+    >
       {children}
     </div>
   );
 }
 
-const noticeTitle = ({ kind, ship }: Exclude<ShipStand, { readonly kind: "none" }>): string =>
-  kind === "failed"
-    ? (TITLES.get(ship.error?.kind ?? "") ?? ERROR_TITLES.unknown)
-    : kind === "stopped"
-      ? "Committed, Not Pushed"
-      : "Nobody Recorded How The Last Push Ended.";
+/** What the last ship left, where it left something. */
+type Leaving = Exclude<LeftStand, { readonly kind: "none" }>;
+
+function noticeTitle({ kind, ship }: Leaving): string {
+  switch (kind) {
+    case "out":
+      return "What Went Out";
+    case "failed":
+      return TITLES.get(ship.error?.kind ?? "") ?? ERROR_TITLES.unknown;
+    case "stopped":
+      return "Committed, Not Pushed";
+    default:
+      return "Nobody Recorded How The Last Push Ended.";
+  }
+}
 
 /** The one notice of the last ship: its error, or how far it came. */
 function LeftOver({
@@ -540,12 +564,12 @@ function LeftOver({
   headRef,
   ...told
 }: {
-  readonly stand: Exclude<ShipStand, { readonly kind: "none" }>;
+  readonly stand: Leaving;
   readonly fresh: unknown;
   readonly headRef: Head;
 } & Omit<React.ComponentProps<typeof Failure>, "error">): React.ReactElement {
   return (
-    <Notice title={noticeTitle(stand)} {...{ fresh, headRef }}>
+    <Notice title={noticeTitle(stand)} isBad={ship.error !== null} {...{ fresh, headRef }}>
       {ship.error !== null ? (
         <Failure error={ship.error} {...told} />
       ) : kind === "stopped" ? (
@@ -1142,15 +1166,13 @@ function Awaiting({
 
 /** What went out, where it stands, and the way to its page. */
 function Shipped({
-  ship: { sha, pushedRef, url },
+  ship: { sha, pushedRef, url, error },
   kept,
-  children,
+  ...told
 }: {
   readonly ship: ShipRecord;
   readonly kept: ReturnType<typeof keptMessage>;
-  /** What failed after the push. */
-  readonly children: React.ReactNode;
-}): React.ReactElement {
+} & Omit<React.ComponentProps<typeof Failure>, "error">): React.ReactElement {
   return (
     <>
       <dl className="ship-names">
@@ -1191,7 +1213,12 @@ function Shipped({
           </button>
         </div>
       )}
-      {children}
+      {/* What failed after the push. */}
+      {error !== null && (
+        <div className="ship-notice" data-bad="">
+          <Failure error={error} {...told} />
+        </div>
+      )}
     </>
   );
 }
@@ -1359,7 +1386,10 @@ function onScreen({ seal, open, reading, preflightError, error }: Changes): OnSc
 }
 
 /** Why there is nothing to send. */
-function nothingWords({ staged, skipped }: ShipPreflight, mode: StagingMode): string {
+function nothingWords(preflight: ShipPreflight, mode: StagingMode): string {
+  const { staged, skipped } = preflight;
+  if (isUnstaged(preflight, mode))
+    return `${files(commitPaths(preflight, "all").length)} Not Committed. Stage What Should Go, Or Send Everything.`;
   if (mode === "staged" && staged.length === 0) return "Nothing Is Staged.";
   return skipped.length > 0
     ? "Every File That Changed Is Left Out."
@@ -1380,10 +1410,14 @@ function Nothing({ changes }: { readonly changes: Changes }): React.ReactElement
   );
 }
 
+const isEmpty = (preflight: ShipPreflight, mode: StagingMode): boolean =>
+  commitPaths(preflight, mode).length === 0 && waiting(preflight) === 0;
+
 /** The heading over what would be sent now: what a moment or a word mends does not make it unready. */
 function headingOf(preflight: ShipPreflight, { mode, list }: Changes, lack: Told["lack"]): string {
   const [count, commits] = [commitPaths(preflight, mode).length, waiting(preflight)];
-  if (count === 0 && commits === 0) return "Nothing To Ship";
+  if (isUnstaged(preflight, mode)) return "Nothing Is Staged";
+  if (isEmpty(preflight, mode)) return "Nothing To Ship";
   const isHeld = lack !== null && LACKS[lack].way !== null;
   if (list?.truncated === true || isHeld || whyNever(preflight, mode) !== null)
     return "Not Ready To Ship";
@@ -1396,7 +1430,7 @@ type Face =
   | { readonly is: "running"; readonly head: string; readonly steps: readonly Step[] }
   | { readonly is: "awaiting"; readonly head: string; readonly ship: ShipRecord | null }
   | { readonly is: "shipped"; readonly head: string; readonly ship: ShipRecord }
-  | { readonly is: "busy" | "unread" | "nothing" | "ready"; readonly head: string }
+  | { readonly is: "busy" | "reading" | "unread" | "nothing" | "ready"; readonly head: string }
   | null;
 
 /** The first that fits. `left` is what the last ship left. */
@@ -1404,7 +1438,8 @@ function faceOf(
   { changes, stand, busy, lack }: Pick<Told, "changes" | "stand" | "busy" | "lack">,
   ship: UseShipReturn,
   sent: Sent | null,
-  left: ShipStand,
+  left: LeftStand,
+  isUnread: boolean,
   own: OwnShip | undefined,
 ): Face {
   // What the log brings later stands behind that row.
@@ -1427,12 +1462,16 @@ function faceOf(
     return preflightError !== null && error === null
       ? { is: "unread", head: "Not Ready To Ship" }
       : null;
-  const head = headingOf(preflight, changes, lack);
-  const isEmpty = head === "Nothing To Ship";
-  if (isEmpty && left.kind === "none" && mode === "all" && list.files.length === 0) return null;
-  if (busy !== null)
-    return isEmpty && left.kind === "none" ? null : { is: "busy", head: "Not Ready To Ship" };
-  return { is: isEmpty ? "nothing" : "ready", head };
+  const hasNone = isEmpty(preflight, mode);
+  if (hasNone && left.kind === "none" && mode === "all" && list.files.length === 0) return null;
+  const head = "Not Ready To Ship";
+  if (busy !== null) return hasNone && left.kind === "none" ? null : { is: "busy", head };
+  // What went out is known, and what stands there now is not.
+  if (left.kind === "out" && (isUnread || (hasNone && !changes.isCurrent))) {
+    if (changes.reading) return { is: "reading", head };
+    if (isUnread || preflightError !== null) return { is: "unread", head };
+  }
+  return { is: hasNone ? "nothing" : "ready", head: headingOf(preflight, changes, lack) };
 }
 
 interface Told {
@@ -1501,8 +1540,9 @@ export function ShipFoot({
   const { preflight, read } = changes;
 
   const own = ownStand(ship, sent);
-  const left = leftBy(own, stand, changes, isEnding || preflight === sent?.preflight);
-  const face = faceOf({ changes, stand, busy, lack }, ship, sent, left, last);
+  const isUnread = !isEnding && own.kind !== "none" && preflight === sent?.preflight;
+  const left = leftBy(own, stand, changes, isEnding, isUnread);
+  const face = faceOf({ changes, stand, busy, lack }, ship, sent, left, isUnread, last);
   const bring = useEffectEvent(() => {
     const head = headRef.current;
     const room = head?.parentElement;
@@ -1521,18 +1561,35 @@ export function ShipFoot({
   const isOwn = left.kind !== "none" && left.ship.id === ship.shipId;
   const again = (): void => void read();
   const notice =
-    left.kind === "none" || !["busy", "ready", "nothing", "unread"].includes(face.is) ? null : left;
-  const failure = left.kind !== "none" && left.ship.error;
-  const told = { thread, preflight, aimed: (isOwn && sent?.preflight.remote) || null, onDraft };
+    left.kind === "none" || ["running", "awaiting", "shipped"].includes(face.is) ? null : left;
+  const told = {
+    thread,
+    preflight,
+    aimed: (isOwn && sent?.preflight.remote) || null,
+    onDraft,
+    onRead: again,
+  };
+  const kept = isOwn ? keptMessage(ship.result?.message, sent?.message ?? "") : null;
   const isLast = face.is === "awaiting" && (face.ship === null || face.ship.id === last?.id);
   return (
-    <Room thread={thread.id} state={notice === null ? face.head : noticeTitle(notice)}>
-      {notice !== null && (
+    <Room
+      thread={thread.id}
+      state={notice === null || notice.kind === "out" ? face.head : noticeTitle(notice)}
+    >
+      {notice?.kind === "out" && (
+        <Notice title={noticeTitle(notice)} isBad={false} fresh={null} headRef={headRef}>
+          <strong>{noticeTitle(notice)}</strong>
+          {isOwn && sent?.mode === "staged" && (
+            <p className="ship-lead">Only What Was Staged Went Out.</p>
+          )}
+          <Shipped ship={notice.ship} {...{ kept, ...told }} />
+        </Notice>
+      )}
+      {notice !== null && notice.kind !== "out" && (
         <LeftOver
           stand={notice}
           fresh={isOwn ? (ship.error ?? ship.result) : null}
           {...{ headRef, ...told }}
-          onRead={again}
         />
       )}
       <h3 ref={headRef} tabIndex={-1}>
@@ -1547,25 +1604,9 @@ export function ShipFoot({
           onStop={() => stopAwaiting(thread.id)}
         />
       )}
-      {face.is === "shipped" && (
-        <Shipped
-          ship={face.ship}
-          kept={isOwn ? keptMessage(ship.result?.message, sent?.message ?? "") : null}
-        >
-          {failure && (
-            <div className="ship-notice">
-              <Failure error={failure} {...told} onRead={again} />
-            </div>
-          )}
-          {changes.mode === "staged" && (
-            <>
-              <p className="ship-lead">Only What Was Staged Went Out.</p>
-              <ModeChoice changes={changes} />
-            </>
-          )}
-        </Shipped>
-      )}
+      {face.is === "shipped" && <Shipped ship={face.ship} {...{ kept, ...told }} />}
       {face.is === "busy" && <p className="ship-lead">{BUSY[busy ?? "turn"]}</p>}
+      {face.is === "reading" && <p className="ship-lead">{READING}</p>}
       {face.is === "unread" && (
         <>
           <p className="ship-lead">{UNREADABLE}</p>

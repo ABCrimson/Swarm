@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ShipFoot } from "#components/panel/ShipFoot";
 import { keepInTab } from "#hooks/keepInTab";
 import { ARMING_DELAY_MS } from "#hooks/useArmed";
+import type { Changes as ThreadChanges } from "#hooks/useChanges";
 import type { DomainEvent } from "#lib/event-bus";
 import {
   agentSendTurn,
@@ -110,6 +111,14 @@ const props = (over: Partial<Props> = {}): React.ReactElement => (
   </div>
 );
 const foot = (over: Partial<Props> = {}) => render(props(over));
+/** A foot of which `after` is what is read once its ship has ended. */
+function footThen(after: ThreadChanges, over: Partial<Props> = {}): ReturnType<typeof foot> {
+  const read = async (): Promise<void> => shown.rerender(props({ ...over, changes: after }));
+  const shown = foot({ ...over, changes: { ...(over.changes ?? at("s1")), read } });
+  return shown;
+}
+/** What is there once all of it went out. */
+const SHIPPED = at("s2", { unstaged: [], headSha: SHA });
 
 const ship = () => screen.getByRole("button", { name: /^(?:Commit|Push) / });
 const noShip = () => expect(screen.queryByRole("button", { name: /Push|Commit/ })).toBeNull();
@@ -408,7 +417,7 @@ describe("what may be sent", () => {
 
   it("offers no second push when the answer to the first was lost", async () => {
     vi.mocked(gitPush).mockRejectedValue(new RpcConnectionLostError("git_push"));
-    foot();
+    footThen(SHIPPED);
     await press();
     expect(heading()).toHaveTextContent("Awaiting Confirmation");
     expect(
@@ -868,7 +877,7 @@ describe("the other ways", () => {
   });
 
   it("commits, pushes and opens the compare page", async () => {
-    foot();
+    footThen(SHIPPED);
     await chooses("Commit 1 File, Push And Open Compare Page");
     expect(gitPush).toHaveBeenCalledOnce();
     expect(openUrl).toHaveBeenCalledExactlyOnceWith(COMPARE_URL);
@@ -1257,21 +1266,22 @@ describe("while it runs", () => {
 });
 
 describe("Shipped", () => {
-  const SHIPPED = at("s2", { unstaged: [], headSha: SHA });
-
   it("stands until something else can be sent", async () => {
-    const { rerender } = foot();
+    const { rerender } = footThen(SHIPPED);
     await armed();
     ship().focus();
     await press();
     expect(heading()).toHaveTextContent("Shipped");
     expect(heading()).toHaveFocus();
-    rerender(props({ changes: SHIPPED }));
     expect(part("Commit")).toHaveTextContent("c0ffee1");
     expect(part("Pushed")).toHaveTextContent("origin/swarm/tides");
     noShip();
     rerender(props({ changes: at("s3", { headSha: SHA }) }));
     expect(heading()).toHaveTextContent("Ready To Ship");
+    // Until the next press, or the next commit.
+    expect(within(wentOut()).getByText("c0ffee1")).toBeInTheDocument();
+    rerender(props({ changes: at("s4", { headSha: "f00d" }) }));
+    expect(screen.queryByRole("group", { name: "What Went Out" })).toBeNull();
   });
 
   it("is told by the log as well, with a ref that is spelled", () => {
@@ -1315,7 +1325,7 @@ describe("Shipped", () => {
       ...COMMITTED,
       message: `${kept}\n\nSwarm-Seq-Range: 0..1\n`,
     });
-    foot();
+    footThen(SHIPPED);
     fireEvent.change(messageField(), { target: { value: typed } });
     await press();
     expect(heading()).toHaveTextContent("Shipped");
@@ -1324,22 +1334,95 @@ describe("Shipped", () => {
     );
   });
 
-  it("stands after only what was staged went out, with its link and the way to the rest", async () => {
+  const wentOut = () => notice("What Went Out");
+
+  it("is not said once only what was staged went out: what did is there, over the way to the rest", async () => {
     const setMode = vi.fn();
     const staged = (over: Parameters<typeof at>[1]) =>
       ({ ...at("s1", { unstaged: ["late.py"], ...over }), mode: "staged", setMode }) as const;
     vi.stubGlobal("isTauri", false);
     using _open = vi.spyOn(window, "open").mockReturnValue(null);
-    const { rerender } = foot({ changes: staged({ staged: ["fit.py"] }) });
+    const left = staged({ staged: [], headSha: SHA });
+    const { rerender } = footThen(left, { changes: staged({ staged: ["fit.py"] }) });
     await chooses("Commit 1 File, Push And Open Compare Page");
-    rerender(props({ changes: staged({ staged: [], headSha: SHA }) }));
-    expect(heading()).toHaveTextContent("Shipped");
-    expect(part("Commit")).toHaveTextContent("c0ffee1");
-    expect(screen.getByRole("button", { name: "Open Compare Page" })).toBeInTheDocument();
+    expect(heading()).toHaveTextContent("Nothing Is Staged");
+    expect(
+      screen.getByText("1 File Not Committed. Stage What Should Go, Or Send Everything."),
+    ).toBeInTheDocument();
+    const out = within(wentOut());
+    expect(out.getByText("c0ffee1")).toBeInTheDocument();
+    expect(out.getByText("Only What Was Staged Went Out.")).toBeInTheDocument();
+    expect(out.getByRole("button", { name: "Open Compare Page" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("radio", { name: "Everything" }));
     expect(setMode).toHaveBeenCalledExactlyOnceWith("all");
     rerender(props({ changes: { ...staged({ headSha: SHA }), mode: "all" } }));
     expect(heading()).toHaveTextContent("Ready To Ship");
+    expect(wentOut()).toBeInTheDocument();
+  });
+
+  describe.each(["all", "staged"] as const)(
+    "by %s, is said only while all is as it was",
+    (mode) => {
+      const stand = shippedAs({ sha: SHA, url: COMPARE_URL });
+      const later = (over: Parameters<typeof at>[1], more: Partial<ThreadChanges> = {}) => ({
+        ...at("s9", { unstaged: [], headSha: SHA, ...over }),
+        mode,
+        ...more,
+      });
+      /** Its commit and its page can still be read, and nobody says Shipped. */
+      const isOut = () => {
+        expect(heading()).not.toHaveTextContent("Shipped");
+        expect(wentOut()).toHaveTextContent("c0ffee1");
+        expect(
+          within(wentOut()).getByRole("button", { name: "Open Compare Page" }),
+        ).toBeInTheDocument();
+      };
+
+      it.each([
+        ["a file that is staged", { staged: ["a"] }],
+        ["a file that is not", { unstaged: ["a"] }],
+        ["a new file", { untracked: ["a"] }],
+        // Nobody can say of it whether it is what it was.
+        [
+          "a file that is left out",
+          { untracked: [".env"], skipped: [{ path: ".env", reason: "Credentials" }] },
+        ],
+      ])("not with %s", (_, over) => {
+        const { rerender } = foot({ stand, changes: later({}) });
+        expect(heading()).toHaveTextContent("Shipped");
+        rerender(props({ stand, changes: later(over) }));
+        isOut();
+      });
+
+      it("not while a turn runs, nor before what it left was read", () => {
+        const changes = later({}, { isCurrent: false });
+        const { rerender } = foot({ stand, changes, busy: "turn" });
+        isOut();
+        expect(screen.getByText("It Can Be Shipped Once This Turn Has Ended")).toBeInTheDocument();
+        rerender(props({ stand, changes: { ...changes, reading: true } }));
+        isOut();
+        expect(screen.getByText("Reading The Changes Again")).toBeInTheDocument();
+        expect(document.body).not.toHaveTextContent("Nothing Changed");
+        const read = vi.fn<() => Promise<void>>();
+        rerender(props({ stand, changes: { ...changes, read, preflightError: HOOK_FAILED } }));
+        isOut();
+        expect(document.body).not.toHaveTextContent(/Reading|Nothing Changed/);
+        fireEvent.click(screen.getByRole("button", { name: "Read Again" }));
+        expect(read).toHaveBeenCalledOnce();
+        rerender(props({ stand, changes: later({}) }));
+        expect(heading()).toHaveTextContent("Shipped");
+      });
+    },
+  );
+
+  it("is not said when nothing could be read after the ship", async () => {
+    foot();
+    await press();
+    expect(heading()).toHaveTextContent("Not Ready To Ship");
+    expect(wentOut()).toHaveTextContent("c0ffee1");
+    // What stands there by the last reading is what was just sent.
+    noShip();
+    expect(screen.getByRole("button", { name: "Read Again" })).toBeInTheDocument();
   });
 
   it("opens the compare page by the opener, and in a tab without one", async () => {
@@ -1370,11 +1453,12 @@ describe("Shipped", () => {
     if (error === undefined) throw new Error("No such kind");
     vi.mocked(shipCompareUrl).mockRejectedValue(new ShipCommandError(error));
     vi.mocked(gitPush).mockImplementation(async (workerId, shipId) => {
-      const row = { shipId, workerId, step: "push", status: "ok", detail: "origin/swarm/tides" };
-      emit("ship_progress", row);
+      const row = { shipId, workerId, status: "ok" };
+      emit("ship_progress", { ...row, step: "commit", detail: SHA });
+      emit("ship_progress", { ...row, step: "push", detail: "origin/swarm/tides" });
       return { pushedRef: "origin/swarm/tides", sha: SHA };
     });
-    foot();
+    footThen(SHIPPED);
     await chooses("Commit 1 File, Push And Open Compare Page");
     expect(heading()).toHaveTextContent("Shipped");
     expect(screen.getByText("Compare Links Need A GitHub Remote")).toBeInTheDocument();

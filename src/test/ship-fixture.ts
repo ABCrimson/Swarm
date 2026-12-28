@@ -99,6 +99,7 @@ export function at(
       ...over,
     },
     preflightError: null,
+    isCurrent: true,
     mode: "all",
     setMode: () => {},
     open: new Map(),

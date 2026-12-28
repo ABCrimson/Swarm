@@ -1,5 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChanges } from "#hooks/useChanges";
 import { ShipCommandError } from "#lib/tauri";
 import type { ChangedFile, WorkerChanges } from "#lib/thread/changes";
@@ -98,7 +98,7 @@ interface Now {
   readonly of: ThreadRow;
   readonly live: Live;
 }
-const QUIET: Live = { turn: null, ship: "none", wrote: null, seen: true };
+const QUIET: Live = { turn: null, begun: "t0", ship: "none", wrote: null, seen: true };
 let now: Now;
 const open = (over: Partial<Live> = {}, of = thread()) => {
   now = { of, live: { ...QUIET, ...over } };
@@ -226,6 +226,57 @@ it("drops what was read of a thread that is not shown any more", async () => {
   order.length = 0;
   await act(() => readA());
   expect(order).toEqual([]);
+});
+
+describe("is current", () => {
+  it("until a turn begins, and again once what it left was read", async () => {
+    const { result, be } = open();
+    expect(result.current.isCurrent).toBe(false);
+    await answer("preflight", sealed("s1"));
+    await answer("changes", listOf());
+    expect(result.current.isCurrent).toBe(true);
+    be({ turn: "t1", begun: "t1" });
+    expect(result.current.isCurrent).toBe(false);
+    // What is read while it runs may be old by the time it is there.
+    act(() => void result.current.read());
+    await answer("preflight", sealed("s2"));
+    await answer("changes", listOf());
+    expect(result.current.isCurrent).toBe(false);
+    be({ turn: null });
+    expect(result.current.isCurrent).toBe(false);
+    await answer("preflight", sealed("s3"));
+    expect(result.current.isCurrent).toBe(true);
+  });
+
+  it("not by a reading that a whole turn overtook", async () => {
+    const { result, be } = open();
+    be({ turn: "t1", begun: "t1" });
+    be({ turn: null });
+    await answer("preflight", sealed("s1"));
+    expect(result.current.isCurrent).toBe(false);
+    await answer("changes", listOf());
+    await answer("preflight", sealed("s2"));
+    expect(result.current.isCurrent).toBe(true);
+  });
+
+  it("not after a turn that was over before anybody heard of it, which is read", async () => {
+    const { result, be } = await read("s1", []);
+    expect(result.current.isCurrent).toBe(true);
+    be({ begun: "t1" });
+    expect(result.current.isCurrent).toBe(false);
+    expect(order).toEqual(["preflight"]);
+    await answer("preflight", sealed("s2"));
+    expect(result.current.isCurrent).toBe(true);
+  });
+
+  it("not while the last reading of it failed", async () => {
+    const { result } = await read("s1", []);
+    act(() => void result.current.read());
+    await refuse("preflight", new Error("Git Timed Out"));
+    await answer("changes", listOf());
+    expect(result.current.preflight?.seal).toBe("s1");
+    expect(result.current.isCurrent).toBe(false);
+  });
 });
 
 it("says nothing to a thread that was left and is shown again", async () => {

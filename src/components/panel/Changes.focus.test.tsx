@@ -96,6 +96,15 @@ const FACES: Readonly<Record<string, Face>> = {
     stand: awaiting(),
   },
   shipped: { changes: at("s1", OUT), stand: shipped() },
+  "what went out, over the rest": {
+    changes: at("s1", { ...OUT, unstaged: ["fit.py"] }),
+    stand: shipped(),
+  },
+  "what went out, before the rest was read": {
+    changes: { ...at("s1", OUT), isCurrent: false, preflightError: PUSH_REJECTED },
+    stand: shipped(),
+  },
+  "held by a log that is too short": { changes: at("s1"), lack: "short" },
   "shipped, without its page": {
     changes: at("s1", OUT),
     stand: failedWith(failure, { sha: SHA, pushedRef: "origin/swarm/tides" }),

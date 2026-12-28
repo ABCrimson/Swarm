@@ -153,25 +153,23 @@ export function commitPaths(preflight: ShipPreflight, mode: StagingMode): readon
   return [...shippableCandidatePaths(preflight, mode), ...(preflight.gone ?? [])];
 }
 
+/** What of the last ship is still true: how it stands, or that it is `out` while more may stand there than it sent. */
+export type LeftStand = ShipStand | { readonly kind: "out"; readonly ship: ShipRecord };
+
+/** Whether its commit went out and is still the newest. A ship whose compare page alone failed did send it. */
+const isOut = ({ sha, pushedRef }: ShipRecord, preflight: ShipPreflight): boolean =>
+  pushedRef !== null && preflight.headSha === sha && waiting(preflight) === 0;
+
 /**
- * Whether what the ship sent is still all there is that goes in by `mode`: its
- * commit is the newest, no commit waits, and no file differs from it but those
- * that are never sent. A ship whose compare page alone failed did send it.
+ * Whether no file stands there otherwise than in the newest commit. One that is left out of every
+ * commit counts, too: nobody can say of it whether it is what it was when the ship ended.
  */
-export function isAllShipped(
-  stand: ShipStand,
-  preflight: ShipPreflight | null,
-  mode: StagingMode,
-): boolean {
-  if (stand.kind !== "shipped" && stand.kind !== "failed") return false;
-  if (stand.ship.pushedRef === null || preflight === null) return false;
-  return !hasMore(preflight, mode) && preflight.headSha === stand.ship.sha;
-}
+const isClean = ({ staged, unstaged, untracked, skipped, gone = [] }: ShipPreflight): boolean =>
+  [staged, unstaged, untracked, skipped, gone].every(({ length }) => length === 0);
 
 /** Whether there is a file to commit or a commit to push. */
-function hasMore(preflight: ShipPreflight, mode: StagingMode): boolean {
-  return commitPaths(preflight, mode).length > 0 || waiting(preflight) > 0;
-}
+const hasMore = (preflight: ShipPreflight): boolean =>
+  commitPaths(preflight, "all").length > 0 || waiting(preflight) > 0;
 
 /** How many commits a push would send. What the thread took over from its base branch waits for nobody. */
 export function waiting({ unpushed, unpushedElsewhere, ahead }: ShipPreflight): number {
@@ -215,15 +213,17 @@ function whyNotElsewhere({ withheld, allRead }: UnpushedElsewhere): string | nul
 /**
  * What of `stand` is still true of the files and commits there are now: people
  * push by hand, and agents go on working. The foot and the header both ask this.
+ * It is `shipped` only while git says that nothing else stands there, by whatever
+ * mode it went: what else stands there may have come after it.
  */
 export function stillTrue(
   stand: ShipStand,
-  preflight: ShipPreflight,
-  mode: StagingMode,
-): ShipStand {
+  { preflight, isCurrent }: { readonly preflight: ShipPreflight; readonly isCurrent: boolean },
+): LeftStand {
   if (stand.kind === "none" || stand.kind === "awaiting") return stand;
   const { ship } = stand;
-  if (isAllShipped(stand, preflight, mode)) return { kind: "shipped", ship };
+  if ((stand.kind === "shipped" || stand.kind === "failed") && isOut(ship, preflight))
+    return { kind: isCurrent && isClean(preflight) ? "shipped" : "out", ship };
   const { unpushed, unpushedMore, unpushedElsewhere } = preflight;
   // A commit that `origin` has did arrive, whoever sent it. A list that was cut does not say so.
   // One that only another branch has did not get to its own.
@@ -232,7 +232,7 @@ export function stillTrue(
   const waits = unpushedMore === true || isElsewhere || isListed;
   const holds = {
     shipped: false,
-    failed: hasMore(preflight, "all"),
+    failed: hasMore(preflight),
     stopped: waits,
     unknown: ship.sha === null || waits,
   }[stand.kind];
@@ -248,11 +248,14 @@ export function shipWord(
   stand: ShipStand,
   {
     preflight,
+    isCurrent,
     mode,
     isCut,
     mayShip,
   }: {
     readonly preflight: ShipPreflight | null;
+    /** Whether it still says what stands there. */
+    readonly isCurrent: boolean;
     readonly mode: StagingMode;
     readonly isCut: boolean;
     readonly mayShip: boolean;
@@ -263,7 +266,7 @@ export function shipWord(
     return own?.how === "runs" && own.id === stand.ship.id ? "shipping" : "awaiting";
   }
   if (preflight === null) return null;
-  const left = stillTrue(stand, preflight, mode);
+  const left = stillTrue(stand, { preflight, isCurrent });
   switch (left.kind) {
     case "shipped":
       return "shipped";
@@ -272,9 +275,21 @@ export function shipWord(
     case "stopped":
       return "committed";
     default:
-      return mayShip && !isCut && whyNever(preflight, mode) === null ? "offer" : null;
+      return mayShip && !isCut && mayGo(preflight, mode) ? "offer" : null;
   }
 }
+
+/** Whether something can leave from here, by `mode` or once somebody chooses everything. */
+const mayGo = (preflight: ShipPreflight, mode: StagingMode): boolean =>
+  whyNever(preflight, mode) === null ||
+  (isUnstaged(preflight, mode) && whyNever(preflight, "all") === null);
+
+/** Whether files changed of which the mode sends none, because nobody staged one. */
+export const isUnstaged = (preflight: ShipPreflight, mode: StagingMode): boolean =>
+  mode === "staged" &&
+  preflight.staged.length === 0 &&
+  waiting(preflight) === 0 &&
+  commitPaths(preflight, "all").length > 0;
 
 /** What is on screen, by the seal that was taken before it was read. */
 export interface OnScreen {

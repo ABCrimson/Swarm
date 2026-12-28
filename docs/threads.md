@@ -560,6 +560,11 @@ which lists what it ran and how that ended; and Family, which tells who started 
   ship alone (`own-ships.ts`): that it runs, that an answer to it was lost, or that it is over. A ship of another window
   whose commit or push failed has no receipt either, and the failed step is its end. The header and the foot read the
   same functions, so neither offers what the other holds.
+- **"Shipped" is said only while git can prove it** (`stillTrue`): the pushed commit is the newest, no commit waits, no
+  file stands there otherwise than in it, and the reading that says so began after the last turn (`isCurrent`). It is so
+  by either mode and after a reload. A file that is left out of every commit counts as well, because no seal covers it
+  and nobody can say whether it changed since the ship. While more stands there, or while that cannot be told, the commit,
+  its branch and its page stay readable under "What Went Out", until the next press or the next commit.
 - **`anchor(--dock top, 100%)` errs to the small side on purpose.** WebKit lays the panel out without the anchor first.
   A fallback that made the panel high then would let nothing in it scroll, and put what is read back to its beginning.
 - **Every change of the panel goes through `usePanel`.** It holds the line that is read, gives the focus back to what had

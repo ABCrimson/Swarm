@@ -392,7 +392,8 @@ describe("how far the thread is on its way out", () => {
   const logged = (record: ShipRecord): void => {
     if (feed.state === null) throw new Error("No state");
     const ships = new Map([[record.id, record as never]]);
-    feed.state = { ...feed.state, recording: { ...recording, ships } };
+    const now = feed.state.recording ?? recording;
+    feed.state = { ...feed.state, recording: { ...now, ships } };
   };
   const failedOf = (error: ShipRecord["error"]) => ship({ ok: false, pushedRef: null, error });
   const again = ({ rerender }: ReturnType<typeof show>, of: ThreadRow): void =>
@@ -546,6 +547,22 @@ describe("how far the thread is on its way out", () => {
   const toShip = () => button(/^(?:Commit|Push) /);
   const inChangesNow = () =>
     store.set(frameAtom, (was) => ({ ...was, panel: { open: true, tab: "changes" } }));
+
+  it("neither the header nor the foot says Shipped while a turn may be changing what stands there", async () => {
+    git([], { ...LIST, files: [] });
+    inChangesNow();
+    logged(ship({}));
+    const shown = show(here);
+    expect(await banner().findByText("Shipped")).toBeVisible();
+    expect(await within(panel()).findByRole("heading", { name: "Shipped" })).toBeVisible();
+    working();
+    logged(ship({}));
+    again(shown, { ...here });
+    expect(banner().queryByText("Shipped")).toBeNull();
+    expect(within(panel()).queryByRole("heading", { name: "Shipped" })).toBeNull();
+    // What went out is there to read all the same.
+    expect(within(panel()).getByRole("group", { name: "What Went Out" })).toBeVisible();
+  });
 
   it("the foot has no button while a turn runs, nor while a question is open", async () => {
     git(["fit.py"]);
