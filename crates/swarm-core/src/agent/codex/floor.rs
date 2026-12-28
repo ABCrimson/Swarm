@@ -1,4 +1,4 @@
-//! The oldest Codex that SWARM drives, judged by what the running server says of
+//! The oldest Codex that Swarm drives, judged by what the running server says of
 //! itself.
 //!
 //! A Codex ignores a configuration key that it does not know. One that does not know

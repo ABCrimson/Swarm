@@ -1,4 +1,4 @@
-# Server requests SWARM does not implement must each get a JSON-RPC error
+# Server requests Swarm does not implement must each get a JSON-RPC error
 # answer. The fake blocks on each answer, so the turn only completes when
 # every request was answered.
 #DIRECTIVE EXPECT_REQUEST initialize

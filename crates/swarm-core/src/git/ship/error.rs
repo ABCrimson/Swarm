@@ -73,6 +73,9 @@ pub enum ShipErrorKind {
     /// changed since the preview, or because `origin` has several push
     /// URLs at push time.
     PushRejected,
+    /// The worktree or the branch is no longer what the caller was shown;
+    /// nothing was committed or pushed.
+    Changed,
     /// `git push` failed on credentials — expired or missing auth.
     AuthExpired,
     /// A git invocation exceeded its time budget and was terminated.

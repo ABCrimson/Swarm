@@ -23,6 +23,13 @@ export interface Worker {
    */
   outputReceived?: number | undefined;
   /**
+   * Which `worker_output` event each stretch of `output` came from, oldest
+   * first, with `start` and `end` counted as `outputReceived` is. A terminal
+   * opened later names the event a program's question stood in from this. What
+   * no entry covers has no known event.
+   */
+  outputChunks?: { seq: number; start: number; end: number }[] | undefined;
+  /**
    * Absolute path of this worker's git worktree, mirrored from the
    * `worktree_created` event (`#hooks/useWorkerEvents`). Absent for a
    * worker spawned without isolation.
@@ -247,6 +254,7 @@ const ShipErrorKindSchema = z.enum([
   "identityMissing",
   "hookFailed",
   "pushRejected",
+  "changed",
   "authExpired",
   "timeout",
   "unknown",
@@ -309,6 +317,43 @@ const DiffStatSchema = z.object({
 /** File/insertion/deletion counts for a diff or commit. */
 export type DiffStat = z.infer<typeof DiffStatSchema>;
 
+/** Zod schema for a commit that a push would send, also one the agent made. */
+const UnpushedCommitSchema = z.object({
+  sha: z.string(),
+  subject: z.string(),
+  message: z.string(),
+  /** How many files it changed; `null` when the clone does not have them, so nobody looked for `withheld`. */
+  files: z.int().nullable(),
+  /** Files in it that the deny list would have kept out of a commit made here. */
+  withheld: z.array(SkippedFileSchema),
+});
+
+/** A commit that a push would send. */
+export type UnpushedCommit = z.infer<typeof UnpushedCommitSchema>;
+
+/** Zod schema for the commits of a push that another branch of `origin` has. */
+const UnpushedElsewhereSchema = z.object({
+  /** At most 50, those with the most first; the base branch before them. */
+  branches: z.array(z.object({ branch: z.string(), commits: z.int() })),
+  moreBranches: z.int(),
+  /** Those that the base branch lacks, each counted once. */
+  waiting: z.int(),
+  /** The newest 50 with a file that the deny list would have kept out. */
+  withheld: z.array(
+    z.object({
+      sha: z.string(),
+      subject: z.string(),
+      branch: z.string().nullable(),
+      files: z.array(SkippedFileSchema),
+    }),
+  ),
+  /** Whether every one of them was looked through for such files. */
+  allRead: z.boolean(),
+});
+
+/** The commits of a push that another branch of `origin` has, by this clone's word. */
+export type UnpushedElsewhere = z.infer<typeof UnpushedElsewhereSchema>;
+
 /** Zod schema for the full `git_ship_preflight` response. */
 export const ShipPreflightSchema = z.object({
   workerId: z.uuid(),
@@ -328,6 +373,19 @@ export const ShipPreflightSchema = z.object({
   diffStat: DiffStatSchema,
   canShip: z.boolean(),
   blockers: z.array(z.string()),
+  // An older daemon sends none of these.
+  /** The commit checked out; `null` on a branch without one. */
+  headSha: z.string().nullable().optional(),
+  /** The digest of what a commit would hold: `gitStageCommit`'s `expectedSeal`. */
+  seal: z.string().optional(),
+  /** What the commit takes away although the deny list names it. */
+  gone: z.array(z.string()).optional(),
+  /** The newest commits that a push would send and no branch of `origin` has. */
+  unpushed: z.array(UnpushedCommitSchema).optional(),
+  /** Whether more than those wait. */
+  unpushedMore: z.boolean().optional(),
+  /** What a push would send beside those. */
+  unpushedElsewhere: UnpushedElsewhereSchema.optional(),
 });
 
 /** Ship preflight state for a worker's worktree. */
@@ -345,6 +403,10 @@ export const CommitOutcomeSchema = z.object({
   seqFrom: z.int(),
   seqTo: z.int(),
   skipped: z.array(SkippedFileSchema),
+  /** Whether the commit is what was shown; `null` without a seal, absent from an older daemon. */
+  asShown: z.boolean().nullable().optional(),
+  /** The message as git kept it, redacted; `null` without a seal, absent from an older daemon. */
+  message: z.string().nullable().optional(),
 });
 
 /** Result of a successful staged commit. */

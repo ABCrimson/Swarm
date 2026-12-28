@@ -28,7 +28,7 @@ const TOAST_CLASS = {
 /** Toasts one alert, and mirrors it as a fire-and-forget native notification when enabled and the transport can show one. */
 function announce(alert: Alert, nativeNotifications: boolean): void {
   if (nativeNotifications && hasCapability("nativeNotifications") && isTauri()) {
-    const title = alert.severity === "critical" ? "SWARM Critical Alert" : "SWARM Warning";
+    const title = alert.severity === "critical" ? "Swarm Critical Alert" : "Swarm Warning";
     // A notification failure must never break alert handling.
     sendNotification(title, alert.message).catch(() => {});
   }

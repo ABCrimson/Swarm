@@ -42,10 +42,10 @@
 //!
 //! ## Turn ownership
 //!
-//! The CLI can run turns SWARM never asked for: a background task's
+//! The CLI can run turns Swarm never asked for: a background task's
 //! completion notice, a scheduled wake-up, a resumed session's unfinished
-//! work. Their frames must not be pinned on a SWARM turn. Every prompt is
-//! therefore written with the SWARM turn id as its `uuid`, which the CLI
+//! work. Their frames must not be pinned on a Swarm turn. Every prompt is
+//! therefore written with the Swarm turn id as its `uuid`, which the CLI
 //! echoes back (`command_lifecycle.command_uuid`, and `user_message_uuid`
 //! on the turn's first stream event, first assistant message and
 //! `result`). A turn is *queued* from `send_turn` until the CLI starts
@@ -54,7 +54,7 @@
 //! turn receives deltas, blocks, tool calls and permission requests. A
 //! frame that names another message never belongs to it. A `result` settles the in-flight turn when it echoes that turn's id, or
 //! when it echoes nothing while the turn is running (a zeroed crash
-//! result); anything else belongs to work SWARM did not start and is
+//! result); anything else belongs to work Swarm did not start and is
 //! dropped. The log says that a turn started (`agent_turn_dispatched`) once
 //! the CLI is shown to have its message: the write of the message ended, a
 //! frame named it or belongs to the running turn, or teardown finds it
@@ -84,7 +84,7 @@
 //! spawn. Every tier's deny list refuses the CLI's
 //! worktree tools (`EnterWorktree`, `ExitWorktree`)
 //! and any Agent call that sets `isolation` (`Agent(isolation:*)`), so a
-//! worker's only checkout is the worktree SWARM gave it, and the tools
+//! worker's only checkout is the worktree Swarm gave it, and the tools
 //! that reach other sessions (`SendMessage`, `ListAgents`). Everything the
 //! tier neither allows nor denies is asked of the host:
 //! `--permission-prompt-tool stdio` makes the CLI send a `can_use_tool`
@@ -231,19 +231,19 @@ const PERMISSION_DECISION_TIMEOUT: Duration = Duration::from_secs(2);
 const DEFAULT_MODEL_ALIAS: &str = "sonnet";
 
 /// `--max-turns`: a ceiling on the CLI's internal tool-use loop within
-/// ONE SWARM turn (not on how many SWARM turns a session runs). Accepted
+/// ONE Swarm turn (not on how many Swarm turns a session runs). Accepted
 /// by the CLI but not listed in `--help`.
 const MAX_TURNS_PER_TURN: &str = "50";
 
 /// Switches off background tasks (async subagents, background shells)
 /// for the child. With them on, an `Agent` call returns at once, the turn
-/// ends, and the subagent's report arrives later as a turn SWARM never
+/// ends, and the subagent's report arrives later as a turn Swarm never
 /// started; with them off the subagent runs inside the turn that
 /// launched it.
 const DISABLE_BACKGROUND_TASKS_ENV: &str = "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS";
 
 /// Switches off scheduled prompts (the Cron tools and `/loop`) for the
-/// child: one that fires while the session is idle starts a turn SWARM
+/// child: one that fires while the session is idle starts a turn Swarm
 /// did not send. It also stops the scheduled tasks a `--resume` restores.
 const DISABLE_CRON_ENV: &str = "CLAUDE_CODE_DISABLE_CRON";
 
@@ -259,14 +259,14 @@ const DENIED_BY_USER: &str = "Denied By The User";
 /// Deny message for an ask nobody answered in time.
 const PERMISSION_TIMED_OUT: &str = "No Decision Arrived In Time; Denied Automatically";
 
-/// Deny message for an ask raised outside any SWARM turn (by a turn the
+/// Deny message for an ask raised outside any Swarm turn (by a turn the
 /// CLI started on its own).
-const NO_SWARM_TURN: &str = "No SWARM Turn Is Waiting On This Session; Denied Automatically";
+const NO_SWARM_TURN: &str = "No Swarm Turn Is Waiting On This Session; Denied Automatically";
 
 /// Error answer to control requests this host does not implement
 /// (`request_user_dialog`, `elicitation`, ...), and the deny message for
 /// a `can_use_tool` ask that only the CLI's own dialog can answer.
-const UNSUPPORTED_REQUEST: &str = "Not Supported By The SWARM Host";
+const UNSUPPORTED_REQUEST: &str = "Not Supported By The Swarm Host";
 
 /// Error text for `send_turn` on a session that is shutting down.
 const SESSION_CLOSED: &str = "Claude Code Session Is Shut Down";
@@ -324,7 +324,7 @@ pub struct ClaudeCodeAdapter {
 /// prefix, then a fresh UUID.
 const PROBE_DIR_PREFIX: &str = "swarm-claude-probe-";
 
-/// Most bytes of a repo's `.claude/settings.json` SWARM reads for its
+/// Most bytes of a repo's `.claude/settings.json` Swarm reads for its
 /// deny entries; a longer file (by its size, and by what a read yields)
 /// contributes none. What it contributes is capped again by
 /// [`tier::cap_repo_deny`].
@@ -663,7 +663,7 @@ impl ClaudeCodeAdapter {
     }
 
     async fn spawn_session(&self, spec: AgentSpawnSpec) -> Result<ClaudeCodeSession, AppError> {
-        // An empty working directory would make the child inherit SWARM's
+        // An empty working directory would make the child inherit Swarm's
         // own (`/` for a macOS app opened from the Finder), and the
         // CLI's working-directory limits would then cover the whole disk.
         let cwd = Path::new(spec.folder.path());

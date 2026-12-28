@@ -24,6 +24,7 @@ import {
   workerName,
 } from "#lib/recorder/words";
 import { DECLINED, PATCH, retryOf } from "#test/codex-retry";
+import { within } from "#test/quick";
 import { type NightMoment, nightTime, recordedNight } from "#test/recorded-night";
 
 const night = recordedNight();
@@ -80,9 +81,7 @@ describe("a command on one line", () => {
     ["in an option", (blanks: string) => `set${blanks}-e${blanks};\nmake`],
     ["in a value", (blanks: string) => `export${blanks}A=1${blanks};\nmake`],
   ])("is quick with a hundred thousand blanks %s", (_, command) => {
-    const start = performance.now();
-    expect(said(command(" ".repeat(100_000)))[1]).toBe(1);
-    expect(performance.now() - start).toBeLessThan(500);
+    expect(within(500, () => said(command(" ".repeat(100_000))))[1]).toBe(1);
   });
 
   it("finds it inside the shell that Codex names", () => {

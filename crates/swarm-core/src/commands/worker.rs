@@ -9,6 +9,7 @@ use serde_json::Value;
 use crate::events::InputSource;
 use crate::worker::handle::WorkerConfig;
 use crate::worker::lifecycle;
+use crate::worker::registry::Answers;
 
 use super::agent::end_waiting;
 use super::{Ctx, err_value, ok_value, parse_args, parse_provenance, parse_uuid};
@@ -227,9 +228,12 @@ struct WorkerInputArgs {
     origin_worker: Option<String>,
     #[serde(default)]
     cause_seq: Option<u64>,
+    #[serde(default)]
+    answers: Option<Answers>,
 }
 
-/// Writes `data` to a worker's terminal, recording who typed it.
+/// Writes `data` to a worker's terminal, recording who typed it. A repeated
+/// answer to a program's question succeeds and is written nowhere.
 pub async fn worker_input(ctx: Ctx, args: Value) -> Result<Value, Value> {
     let WorkerInputArgs {
         id,
@@ -237,13 +241,27 @@ pub async fn worker_input(ctx: Ctx, args: Value) -> Result<Value, Value> {
         source,
         origin_worker,
         cause_seq,
+        answers,
     } = parse_args(args)?;
+    if answers.is_some() && source != InputSource::Terminal {
+        return Err(Value::String(
+            "Invalid Arguments: Only Terminal Input Can Answer A Program".to_owned(),
+        ));
+    }
     let uuid = parse_uuid(&id)?;
     let provenance = parse_provenance(origin_worker, cause_seq)?;
     let sink = ctx.sink.clone();
     let registry = ctx.registry.clone();
     tokio::task::spawn_blocking(move || {
-        lifecycle::do_worker_input(&sink, &registry, uuid, data.as_bytes(), source, provenance)
+        lifecycle::do_worker_input(
+            &sink,
+            &registry,
+            uuid,
+            data.as_bytes(),
+            source,
+            provenance,
+            answers,
+        )
     })
     .await
     .map_err(|e| Value::String(e.to_string()))?
@@ -372,6 +390,72 @@ mod tests {
                 && captured.contains("env_key_count=1"),
             "the handler's own log line must have been captured: {captured}"
         );
+    }
+
+    /// The wire form of `answers`: a repeat succeeds and writes nothing, only
+    /// a terminal answers, and a client that leaves it out types as ever.
+    #[tokio::test]
+    async fn test_worker_input_takes_the_first_answer_of_a_terminal() {
+        let (ctx, _dir, _events) = test_ctx();
+        let written = crate::test_support::SharedBuf::default();
+        let id = ctx
+            .registry
+            .register(crate::worker::handle::WorkerHandle {
+                id: uuid::Uuid::new_v4(),
+                state: crate::worker::handle::WorkerState::Running,
+                name: "asked".to_owned(),
+                pid: None,
+                started_at: 0,
+                pty_writer: Some(Arc::new(parking_lot::Mutex::new(Box::new(written.clone())))),
+                child: None,
+                worktree_path: None,
+                repo_root: None,
+                branch: None,
+                base_commit: None,
+                last_shipped_seq: None,
+                last_shipped_commit: None,
+            })
+            .unwrap();
+        let input = |data: &str, source: &str, answers: Value| {
+            let mut args = json!({ "id": id, "data": data, "source": source });
+            if !answers.is_null() {
+                args["answers"] = answers;
+            }
+            worker_input(ctx.clone(), args)
+        };
+
+        let question = json!({ "seq": 7, "index": 0 });
+        for _ in 0..2 {
+            assert_eq!(
+                input("A", "terminal", question.clone()).await,
+                Ok(Value::Null)
+            );
+        }
+        for _ in 0..2 {
+            assert_eq!(input("k", "terminal", Value::Null).await, Ok(Value::Null));
+        }
+        for source in ["tool", "automation"] {
+            assert_eq!(
+                input("B", source, json!({ "seq": 8, "index": 0 })).await,
+                Err(json!(
+                    "Invalid Arguments: Only Terminal Input Can Answer A Program"
+                ))
+            );
+        }
+        for malformed in [
+            json!(7),
+            json!({ "seq": 8 }),
+            json!({ "seq": -1, "index": 0 }),
+        ] {
+            let refused = input("C", "terminal", malformed).await.unwrap_err();
+            assert!(
+                refused
+                    .as_str()
+                    .is_some_and(|e| e.starts_with("Invalid Arguments: ")),
+                "{refused}"
+            );
+        }
+        assert_eq!(written.0.lock().as_slice(), b"Akk");
     }
 
     /// What [`RecordingSession::shutdown`] saw when it ran.
@@ -673,7 +757,7 @@ mod tests {
         );
         assert!(
             worktree.join("scratch.txt").exists(),
-            "SWARM never force-removes"
+            "Swarm never force-removes"
         );
         assert!(ctx.agent_session_registry.get(&id).is_err());
     }

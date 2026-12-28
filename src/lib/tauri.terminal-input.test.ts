@@ -10,7 +10,12 @@ import { openTerminalInput, TERMINAL_INPUT_CHUNK } from "#lib/tauri";
 
 interface SentWrite {
   readonly cmd: string;
-  readonly args: { id: string; data: string; source: string };
+  readonly args: {
+    id: string;
+    data: string;
+    source: string;
+    answers?: { seq: number; index: number };
+  };
   readonly reply: PromiseWithResolvers<unknown>;
 }
 
@@ -210,6 +215,61 @@ describe("openTerminalInput", () => {
       paste.length - 3 * TERMINAL_INPUT_CHUNK,
     ]);
     expect(sent.map((s) => s.args.data).join("")).toBe(paste);
+  });
+
+  // The server lets one answer to a question through, so an answer must be a write of its own.
+  it("an answer goes out alone and in its order, between the keys around it", async () => {
+    const input = openTerminalInput(worker);
+    const outcomes = [
+      input.write("a"),
+      input.write("b"),
+      input.write("c"),
+      input.write("[1]", { seq: 7, index: 0 }),
+      input.write("[2]", { seq: 7, index: 1 }),
+      input.write("d"),
+      input.write("e"),
+    ];
+    for (let i = 0; i < 5; i++) await acknowledge(i);
+    await Promise.all(outcomes);
+
+    const key = (data: string) => ({ id: worker, data, source: "terminal" });
+    expect(sent.map((s) => s.args)).toStrictEqual([
+      key("a"),
+      key("bc"),
+      { ...key("[1]"), answers: { seq: 7, index: 0 } },
+      { ...key("[2]"), answers: { seq: 7, index: 1 } },
+      key("de"),
+    ]);
+  });
+
+  it("an answer does not go out with the end of a paste", async () => {
+    const input = openTerminalInput(worker);
+    const outcomes = [
+      input.write("p".repeat(TERMINAL_INPUT_CHUNK + 1)),
+      input.write("[1]", { seq: 7, index: 0 }),
+    ];
+    for (let i = 0; i < 3; i++) await acknowledge(i);
+    await Promise.all(outcomes);
+
+    expect(sent.map((s) => [s.args.data.length, s.args.answers])).toStrictEqual([
+      [TERMINAL_INPUT_CHUNK, undefined],
+      [1, undefined],
+      [3, { seq: 7, index: 0 }],
+    ]);
+  });
+
+  // Its second part would be taken for a repeat of the first.
+  it("an answer longer than one write goes out as text", async () => {
+    const input = openTerminalInput(worker);
+    const done = input.write("r".repeat(TERMINAL_INPUT_CHUNK + 1), { seq: 7, index: 0 });
+    await acknowledge(0);
+    await acknowledge(1);
+    await done;
+
+    expect(sent.map((s) => [s.args.data.length, "answers" in s.args])).toStrictEqual([
+      [TERMINAL_INPUT_CHUNK, false],
+      [1, false],
+    ]);
   });
 
   it("never splits a surrogate pair across two writes", async () => {

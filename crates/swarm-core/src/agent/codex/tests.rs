@@ -427,7 +427,7 @@ fn trust_tiers_map_to_approval_policy_and_sandbox() {
         ),
     ];
     for (token, approval, sandbox) in cases {
-        let tier = parse_trust_tier(token).expect("a SWARM tier token");
+        let tier = parse_trust_tier(token).expect("a Swarm tier token");
         let folder = WorkFolder::worktree("/work".to_owned());
         assert_eq!(policy(tier, &folder), (approval, sandbox), "{token:?}");
     }
@@ -582,7 +582,7 @@ fn a_thread_whose_approvals_bypass_swarm_is_refused() {
             AskForApproval::OnRequest,
             SandboxMode::WorkspaceWrite,
         )
-        .expect_err("approvals must reach SWARM");
+        .expect_err("approvals must reach Swarm");
         assert_matches!(error, AppError::PermissionDenied(m) if m.contains("approvals reviewer"), "{reviewer:?}");
     }
 }
@@ -3333,13 +3333,18 @@ async fn approvals_round_trip_on_the_wire_with_type_exact_ids() {
     );
 
     h.flush().await;
+    let resolved = h.resolved();
+    // Codex withdrew 10 while the answer to 9 was still on its way into the log.
+    let (withdrawn, answered): (Vec<_>, Vec<_>) = endings(&resolved)
+        .into_iter()
+        .partition(|&(id, ..)| id == "10");
+    assert_eq!(withdrawn, [("10", "provider", None)]);
     assert_eq!(
-        endings(&h.resolved()),
+        answered,
         [
             ("7", "user", Some("allow")),
             ("\"7\"", "user", Some("allow")),
             ("9", "user", Some("allow")),
-            ("10", "provider", None),
         ]
     );
 }

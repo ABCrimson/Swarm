@@ -11,7 +11,7 @@
 //!
 //! Every way to a session goes through this: an
 //! [`AgentSpawnSpec`](super::AgentSpawnSpec) takes its folder as a
-//! [`WorkFolder`], and there are two ways to get one, a worktree that SWARM made
+//! [`WorkFolder`], and there are two ways to get one, a worktree that Swarm made
 //! and a folder that was compared.
 
 use std::ffi::OsStr;
@@ -41,7 +41,7 @@ enum Reach {
 }
 
 impl WorkFolder {
-    /// A worktree that SWARM made for this worker: a folder of its own, wherever
+    /// A worktree that Swarm made for this worker: a folder of its own, wherever
     /// the repository's root is.
     pub(crate) fn worktree(path: String) -> Self {
         Self {

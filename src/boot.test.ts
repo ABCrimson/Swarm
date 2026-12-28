@@ -31,7 +31,7 @@ it("shows a boot failure's message escaped, as text, then rethrows", async () =>
   await expect(import("./boot.ts")).rejects.toBe(failure);
 
   const root = document.getElementById("root");
-  expect(root?.querySelector("h1")).toHaveTextContent("SWARM Could Not Start");
+  expect(root?.querySelector("h1")).toHaveTextContent("Swarm Could Not Start");
   expect(root?.querySelector("b")).toBeNull();
   expect(root?.querySelector("p")?.textContent).toBe(
     String.raw`Failed to fetch /assets/<b>main\u202Esj.js`,

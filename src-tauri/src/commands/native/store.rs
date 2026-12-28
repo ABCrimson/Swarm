@@ -242,7 +242,7 @@ const fn index(file: StoreFile) -> usize {
 fn stores<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<WebviewStores, StoreError> {
     app.try_state::<WebviewStores>()
         .map(|stores| stores.inner().clone())
-        .ok_or_else(|| StoreError::io("The Store Files Are Not Open: SWARM Did Not Start."))
+        .ok_or_else(|| StoreError::io("The Store Files Are Not Open: Swarm Did Not Start."))
 }
 
 /// Runs `op` on the managed store files on a blocking thread.
@@ -741,7 +741,7 @@ mod tests {
             ),
             Err(json!({
                 "kind": "io",
-                "message": "The Store Files Are Not Open: SWARM Did Not Start."
+                "message": "The Store Files Are Not Open: Swarm Did Not Start."
             }))
         );
     }

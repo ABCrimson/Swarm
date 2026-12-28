@@ -34,7 +34,7 @@
 //! writes into the home for its first ten seconds or so (0.181.0-alpha.18,
 //! 2026-12-26); the stop ends that too
 //! ([`crate::worker::proc::stop_tree_and_leftovers`]). A home that could not be
-//! deleted, or whose worker ended with SWARM itself, goes at the next start
+//! deleted, or whose worker ended with Swarm itself, goes at the next start
 //! ([`super::CodexAdapter::sweep_homes`]).
 
 use std::fs;
@@ -88,7 +88,7 @@ const AUTH_STAGING_FILE: &str = "auth.json.swarm-staging";
 /// (`features/src/lib.rs` of every stable release from 0.154.0 to 0.180.0 and of
 /// 0.181.0-alpha.32, read 2026-12-27). Every other key keeps Codex's default.
 const SWARM_CONFIG: &str = "\
-# Written by Swarm Orchestrator at every spawn of this Codex worker; edits are overwritten.
+# Written by Swarm at every spawn of this Codex worker; edits are overwritten.
 # No MCP server table and no plugins, and the features below off, so this worker gets
 # none of the operator's MCP servers and none of Codex's built-in app, remote-plugin,
 # computer-use, browser or skill-dependency features (docs/adr/0038-agent-provider-trust-model.md).

@@ -231,7 +231,7 @@ snapshots:
 			"devDependencies": {
 				"@biomejs/biome": "2.6.12",
 				"@oxc-transform-react/binding-wasm32-wasip1": "0.164.0",
-				"@playwright/test": "1.67.0-alpha-2026-12-27",
+				"@playwright/test": "1.67.0-alpha-2026-12-28",
 				"@tailwindcss/vite": "0.0.0-insiders.Xe4b450a",
 				"@tauri-apps/cli": "3.0.0-alpha.7",
 				"@testing-library/dom": "10.4.2",
@@ -1164,12 +1164,12 @@ snapshots:
 			"optional": true,
 		},
 
-		"@playwright/test@1.67.0-alpha-2026-12-27": {
-			"integrity": "sha512-DzhFRv6A3PaZJtdLyf8APmrFRlQcPODs8txipHedoMTBJmSgvI8zeasUC+0rmfPpiaSLZWA3C8vqrSMvBvZ5pw==",
+		"@playwright/test@1.67.0-alpha-2026-12-28": {
+			"integrity": "sha512-Ltm/7836wRpNqfoZ7L/RhZotyVW6TUTQXHL/M4ip8U+Yph3NF9Y59p1CIvVP2LSc9UyXLdrqhOOQoXdN3/Ft+Q==",
 			"engines": {"node": ">=20"},
 			"hasBin": true,
 			"dependencies": {
-				"playwright": "1.67.0-alpha-2026-12-27",
+				"playwright": "1.67.0-alpha-2026-12-28",
 			},
 		},
 
@@ -3743,7 +3743,7 @@ snapshots:
 				},
 				"playwright": {
 					"specifier": "*",
-					"version": "1.67.0-alpha-2026-12-27",
+					"version": "1.67.0-alpha-2026-12-28",
 				},
 				"vite": {
 					"version": "8.5.0-beta.0",
@@ -5117,18 +5117,18 @@ snapshots:
 			"engines": {"node": ">=12"},
 		},
 
-		"playwright-core@1.67.0-alpha-2026-12-27": {
-			"integrity": "sha512-JvOAphSNXzRtMkJjlTDZwLZTLF14WqaJIBe7diBR/Eid2AutDQYYqCgkGBsfSfygBP1LQINsMqMXAFVFAToXCw==",
+		"playwright-core@1.67.0-alpha-2026-12-28": {
+			"integrity": "sha512-MJhY7Y6+PL2fuJ8BLFq4o4bITca6zdlTcwTUJMHBXE9iyroZcLS3WZlYNqFcqhxlUOwxb8J4jHEqc4DeXHkPSQ==",
 			"engines": {"node": ">=20"},
 			"hasBin": true,
 		},
 
-		"playwright@1.67.0-alpha-2026-12-27": {
-			"integrity": "sha512-WHu7l/EbXTYxOTN6eTrkVqy4t5WpSdAZWeomOsManjYGq5wRYcCISNWP73mxl6d5xWLfhJ4Ua4ieTOfbzHfTPg==",
+		"playwright@1.67.0-alpha-2026-12-28": {
+			"integrity": "sha512-via0MatcQcxphdO2d6w6ozAnmr8NSY3g9Db6d17fR/9ACd2L+4FoOgWm66ZDL89/0gMD18etkbameyJeaQu5rQ==",
 			"engines": {"node": ">=20"},
 			"hasBin": true,
 			"dependencies": {
-				"playwright-core": "1.67.0-alpha-2026-12-27",
+				"playwright-core": "1.67.0-alpha-2026-12-28",
 			},
 		},
 

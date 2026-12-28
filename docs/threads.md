@@ -527,7 +527,8 @@ that was done twice cannot.
 - **An act that gave way is told, and no other one.** The notice names what the other browser did last (`sayWhatGaveWay`),
   once, when somebody sees the window, and after a notice that can still be undone. Nothing is said where the thread
   stands as the person saw it after the press, with what they did later in this browser on top: a pin that gave way is
-  told also when the snooze after it stands. A second press does it after all.
+  told also when the snooze after it stands. A second press does it after all. One case stays silent: the server saved
+  that later act, and its reply was lost.
 - **An undo is an act too,** and is judged like any other. It gives back what stood there before the press, in the
   fields that this press changed and nobody changed since. What was never sent leaves nothing to send. An undo in a
   window that is closed before it is saved does not take back how far the thread was read.
@@ -613,7 +614,8 @@ their stylesheet are a chunk of their own that loads with the first visit.
   (`store/persisted.ts`): in a browser each tab keeps its own in `sessionStorage`, and a new tab begins with what was set
   last in any. The classic view begins with its Dashboard. Until the chunk of the threads is there the window is empty,
   on the ground of the threads' own theme.
-- **`ShellColors` sets `data-shell` and `data-theme` on `<html>`, and its cleanup takes them off.** They stand on the
+- **`ShellColors` sets `data-shell` and `data-theme` on `<html>`, and its cleanup takes them off.** The page's
+  `theme-color` follows them, for the browser's own bars; `index.html` states the classic view's. They stand on the
   root because dialogs and toasts are drawn outside both frames and need the colours of the one on screen. A rule of
   `shell.css` that reaches outside `[data-frame="threads"]` changes the classic view. `useThemeCommands` gives the
   command palette its theme commands (`frameCommandsAtom`) while the threads are on screen: they load with the threads.

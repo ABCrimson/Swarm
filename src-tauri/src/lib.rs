@@ -1,4 +1,4 @@
-//! # SWARM Orchestrator desktop shell
+//! # Swarm desktop shell
 //!
 //! The Tauri 3 shell around `swarm-core`. All domain logic (workers,
 //! provider agents, sessions, the ordered event log, the message bus, git
@@ -90,7 +90,7 @@ pub fn install_async_runtime() -> tokio::runtime::Runtime {
     runtime
 }
 
-/// Builds and runs SWARM Orchestrator. Does not return: the event loop
+/// Builds and runs Swarm. Does not return: the event loop
 /// exits the process when the app quits.
 ///
 /// # Panics
@@ -160,7 +160,7 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("failed to build the SWARM Orchestrator app");
+        .expect("failed to build the Swarm app");
 
     // Managed before the loop starts, taken by the lifecycle plugin's
     // exit hook.
@@ -228,7 +228,7 @@ const LOG_ROTATE_BYTES: u64 = 8 * 1024 * 1024;
 /// records Tauri and its plugins write.
 ///
 /// Debug builds print human-readable events with thread names to stdout,
-/// at `debug` for SWARM's own crates. Release builds have no console (a
+/// at `debug` for Swarm's own crates. Release builds have no console (a
 /// GUI-subsystem executable on Windows, a detached process when launched
 /// from a macOS or Linux desktop), so they write JSON lines to
 /// `swarm-desktop.log` in `log_dir` at `info`; when the log file cannot be

@@ -310,10 +310,17 @@ struct StageCommitArgs {
     message: String,
     mode: StagingMode,
     final_step: bool,
+    /// The `ShipPreflight.seal` under which the caller showed the changes. A
+    /// caller that omits it commits without the comparison.
+    #[serde(default)]
+    expected_seal: Option<String>,
 }
 
-/// `git_stage_commit { workerId, shipId, message, mode, finalStep }` →
-/// `CommitOutcome`. Stages per `mode` (deny list enforced), commits with
+/// `git_stage_commit { workerId, shipId, message, mode, finalStep,
+/// expectedSeal? }` → `CommitOutcome`. With `expectedSeal`, a worktree that is
+/// no longer the one it was taken of is refused as `changed`, and
+/// `CommitOutcome.asShown` says whether the commit is the one that was shown.
+/// Stages per `mode` (deny list enforced), commits with
 /// the `Swarm-Seq-Range` and configured `Co-Authored-By` trailers, and
 /// emits `commit_created` naming the branch the commit landed on. The
 /// staging step ends before the commit step starts, and a failure is
@@ -328,6 +335,7 @@ pub async fn git_stage_commit(ctx: Ctx, args: Value) -> Result<Value, Value> {
         message,
         mode,
         final_step,
+        expected_seal,
     } = parse_args(args)?;
     let sink = &ctx.sink;
     let (ship_id, id) = parse_ids(sink, &ship_id, &worker_id, "staging")?;
@@ -363,6 +371,7 @@ pub async fn git_stage_commit(ctx: Ctx, args: Value) -> Result<Value, Value> {
             seq_from,
             seq_to,
             co_authored_by: configured_co_author(&paths, &blocking_sink),
+            expected_seal,
         };
         let reporter = ShipReporter {
             sink: &blocking_sink,
@@ -413,17 +422,26 @@ struct PushArgs {
     worker_id: String,
     ship_id: String,
     final_step: bool,
-    /// The `ShipPreflight.remote` the caller previewed. Optional within
-    /// 0.14.x: a caller that omits it pushes without the comparison.
+    /// The `ShipPreflight.remote` the caller previewed. A caller that omits it,
+    /// or one of the two below, pushes without that comparison.
     #[serde(default)]
     expected_remote: Option<String>,
+    /// The branch that the caller showed: compared with the one checked out.
+    #[serde(default)]
+    expected_branch: Option<String>,
+    /// The commit that the caller showed: compared with the tip of that branch,
+    /// and never what is pushed.
+    #[serde(default)]
+    expected_sha: Option<String>,
 }
 
-/// `git_push { workerId, shipId, finalStep, expectedRemote? }` →
-/// `PushOutcome`. Pushes the branch checked out now (never forced) and
+/// `git_push { workerId, shipId, finalStep, expectedRemote?, expectedBranch?,
+/// expectedSha? }` → `PushOutcome`. Pushes the branch checked out now (never forced) and
 /// records the ship range's end as the worker's last shipped seq. With
 /// `expectedRemote`, an `origin` whose redacted push URL no longer
-/// matches it is refused as `pushRejected` before anything is sent.
+/// matches it is refused as `pushRejected` before anything is sent, and a
+/// branch that is not `expectedBranch`, or whose tip is not `expectedSha`, as
+/// `changed`.
 /// Errors are `ShipError` objects, or a plain string when the arguments do
 /// not deserialize or the task panics; the module doc says which failures
 /// settle.
@@ -433,6 +451,8 @@ pub async fn git_push(ctx: Ctx, args: Value) -> Result<Value, Value> {
         ship_id,
         final_step,
         expected_remote,
+        expected_branch,
+        expected_sha,
     } = parse_args(args)?;
     let sink = &ctx.sink;
     let (ship_id, id) = parse_ids(sink, &ship_id, &worker_id, "push")?;
@@ -449,7 +469,12 @@ pub async fn git_push(ctx: Ctx, args: Value) -> Result<Value, Value> {
     let registry = ctx.registry.clone();
     let repo_locks = ctx.repo_locks.clone();
     let result = tokio::task::spawn_blocking(move || {
-        git::ship::push(&registry, &repo_locks, id, expected_remote.as_deref())
+        let expected = git::ship::Expected {
+            remote: expected_remote.as_deref(),
+            branch: expected_branch.as_deref(),
+            sha: expected_sha.as_deref(),
+        };
+        git::ship::push(&registry, &repo_locks, id, expected)
     })
     .await
     .map_err(|e| task_panicked("git_push", &e))?;
@@ -1139,6 +1164,123 @@ mod tests {
             "a refused push records nothing as shipped"
         );
         assert_eq!(ctx.registry.push_record(&id), None);
+    }
+
+    /// A push of another commit than the one that was shown is refused, and the
+    /// attempt ends once with it.
+    #[tokio::test]
+    async fn test_git_push_with_a_stale_sha_is_rejected_and_settles_once() {
+        let (ctx, _dir, events) = test_ctx();
+        let repo = TempRepo::new("cmd-push-stale-sha");
+        let bare = repo.add_bare_origin();
+        let branch = "swarm/cmd-stale-sha-abcd1234";
+        let worktree = repo.add_worktree("wt", branch);
+        let id = register_worker(&ctx, &repo, &worktree, branch);
+        let shown = git::repo::head_sha(&worktree).unwrap();
+        git_in(&worktree, &["commit", "--allow-empty", "-m", "later"]);
+
+        let ship_id = Uuid::new_v4();
+        let err = git_push(
+            ctx.clone(),
+            serde_json::json!({
+                "workerId": id.to_string(), "shipId": ship_id.to_string(), "finalStep": true,
+                "expectedRemote": bare.display().to_string(),
+                "expectedBranch": branch, "expectedSha": shown
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err["kind"], "changed");
+        assert_eq!(
+            err["message"],
+            "The Branch Moved After You Read It, So Nothing Was Pushed — Read The Changes Again, Then Ship."
+        );
+
+        let emitted = ship_events(&ctx, &events).await;
+        assert_eq!(
+            progress_rows(&emitted),
+            [
+                ("push", ShipStepStatus::Running),
+                ("push", ShipStepStatus::Error)
+            ]
+        );
+        let settled = receipts(&emitted);
+        assert_eq!(settled.len(), 1, "exactly one receipt per attempt");
+        assert_eq!(settled[0].ship_id, ship_id);
+        assert_eq!(
+            settled[0].error.as_ref().map(|error| error.kind),
+            Some(ShipErrorKind::Changed)
+        );
+        assert_eq!(ctx.registry.push_record(&id), None);
+        assert!(
+            git::repo::rev_parse(&bare, branch).is_err(),
+            "nothing was sent"
+        );
+    }
+
+    /// A seal that no longer holds ends the attempt in its first step. The seal
+    /// of now makes the commit, and `null` is no seal, as in an older client.
+    #[tokio::test]
+    async fn test_git_stage_commit_with_a_stale_seal_settles_once_on_the_staging_step() {
+        let (ctx, _dir, events) = test_ctx();
+        let repo = TempRepo::new("cmd-stale-seal");
+        let branch = "swarm/cmd-stale-seal-abcd1234";
+        let worktree = repo.add_worktree("wt", branch);
+        let id = register_worker(&ctx, &repo, &worktree, branch);
+        let seal = async || {
+            let shown = serde_json::json!({ "workerId": id.to_string() });
+            git_ship_preflight(ctx.clone(), shown).await.unwrap()["seal"].clone()
+        };
+        let stage = async |ship_id: Uuid, seal: Value| {
+            let asked = serde_json::json!({
+                "workerId": id.to_string(), "shipId": ship_id.to_string(),
+                "message": "feat: a", "mode": "all", "finalStep": true, "expectedSeal": seal
+            });
+            git_stage_commit(ctx.clone(), asked).await
+        };
+        write_file(&worktree, "a.txt", "shown");
+        let shown = seal().await;
+        write_file(&worktree, "a.txt", "written since");
+
+        let ship_id = Uuid::new_v4();
+        let err = stage(ship_id, shown).await.unwrap_err();
+        assert_eq!(err["kind"], "changed");
+        assert_eq!(
+            err["message"],
+            "The Files Changed While You Read Them, So Nothing Was Committed — Read The Changes Again, Then Ship."
+        );
+        ctx.engine.flush().await.unwrap();
+        let emitted: Vec<SwarmEvent> = events.try_iter().map(|envelope| envelope.event).collect();
+        assert_eq!(
+            progress_rows(&emitted),
+            [
+                ("staging", ShipStepStatus::Running),
+                ("staging", ShipStepStatus::Error)
+            ]
+        );
+        let settled = receipts(&emitted);
+        assert_eq!(settled.len(), 1, "exactly one receipt per attempt");
+        assert_eq!(settled[0].ship_id, ship_id);
+        assert_eq!(settled[0].status, ShipStepStatus::Error);
+        assert_eq!(
+            settled[0].error.as_ref().map(|error| error.kind),
+            Some(ShipErrorKind::Changed)
+        );
+        assert!(
+            !emitted
+                .iter()
+                .any(|event| matches!(event, SwarmEvent::CommitCreated(_)))
+        );
+
+        let made = stage(Uuid::new_v4(), seal().await).await.unwrap();
+        assert_eq!(made["asShown"], true);
+        assert_eq!(made["message"], "feat: a");
+        write_file(&worktree, "a.txt", "by an older client");
+        let made = stage(Uuid::new_v4(), Value::Null).await.unwrap();
+        assert_eq!(
+            (&made["asShown"], &made["message"]),
+            (&Value::Null, &Value::Null)
+        );
     }
 
     /// The `ship_progress` rows in `events`, in order.

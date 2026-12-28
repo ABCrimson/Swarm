@@ -8,6 +8,8 @@ import { INITIAL_SHIP_SNAPSHOT, type ShipSnapshot, shipReducer, useShip } from "
 import type { DomainEvent } from "#lib/event-bus";
 import { EVENT_PAYLOAD_SCHEMAS } from "#lib/event-payloads";
 import { ShipCommandError } from "#lib/tauri";
+import { RpcConnectionLostError, rpcDeadlineMs } from "#lib/transport";
+import { useCompose } from "#store/compose";
 import type { CommitOutcome, PushOutcome, ShipContext, ShipPreflight } from "#store/types";
 
 // ── Mocks ─────────────────────────────────────────────
@@ -1632,5 +1634,401 @@ describe("useShip: a lost reply over the daemon", () => {
 
     expect(result.current.state).toBe("failed");
     expect(result.current.error?.kind).toBe("pushRejected");
+  });
+});
+
+describe("a ship beside the page that shows it", () => {
+  type Shown = NonNullable<NonNullable<Parameters<typeof useShip>[1]>["shown"]>;
+  const read = vi.fn<() => Promise<void>>();
+  const KEY = `ship:${WORKER_ID}` as const;
+  const typed = () => useCompose.getState().drafts.get(KEY);
+  const waiting = { sha: "beef", subject: "wip", message: "wip\n\nmore", files: 1, withheld: [] };
+
+  function page(over: Partial<ShipPreflight> = {}, mode: Shown["mode"] = "all"): Shown {
+    const facts = { seal: "s1", headSha: "beef", branch: "swarm/x", unpushed: [] };
+    return { preflight: makePreflight({ ...facts, ...over }), mode, read };
+  }
+
+  /** The hook beside a page that shows this preflight. */
+  async function beside(over: Partial<ShipPreflight> = {}, workerId = WORKER_ID) {
+    const hook = renderHook((props: { shown: Shown }) => useShip(workerId, props), {
+      initialProps: { shown: page(over) },
+    });
+    await act(async () => {});
+    return hook;
+  }
+
+  /** A push that ends when it is told to. */
+  function heldPush() {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    mockGitPush.mockImplementation(async (workerId: string, shipId: string) => {
+      await promise;
+      return settlesWith(makePushOutcome())(workerId, shipId);
+    });
+    return resolve;
+  }
+
+  beforeEach(() => {
+    localStorage.clear();
+    useCompose.setState({ drafts: new Map() });
+    read.mockResolvedValue();
+    mockGitStageCommit.mockResolvedValue(makeCommitOutcome({ sha: "c0ffee", asShown: true }));
+    mockGitPush.mockImplementation(settlesWith(makePushOutcome()));
+  });
+
+  it("hands back the seal that is on the screen, and names what it is about to push", async () => {
+    const { result } = await beside();
+    expect(result.current.shipId).toBeNull();
+    await act(() => result.current.commitAndPush());
+    expect(mockGitStageCommit.mock.lastCall?.at(-1)).toBe("s1");
+    expect(mockGitPush.mock.lastCall?.at(-1)).toEqual({ branch: "swarm/x", sha: "c0ffee" });
+    expect(result.current.state).toBe("settled");
+    expect(result.current.shipId).toBe(mockGitPush.mock.lastCall?.[1]);
+    expect(read).toHaveBeenCalledOnce();
+    act(() => result.current.reset());
+    expect(result.current.shipId).toBeNull();
+  });
+
+  it("asks for no preflight of its own, and sends no seal that was read behind the screen", async () => {
+    const { result } = await beside();
+    mockGitShipPreflight.mockResolvedValue(makePreflight({ seal: "s2" }));
+    mockGitPush.mockRejectedValue(pushRejectedError());
+    await act(() => result.current.commitAndPush());
+    expect(result.current.state).toBe("failed");
+    await act(() => result.current.commitAndPush());
+    expect(mockGitStageCommit.mock.calls.map((call) => call.at(-1))).toEqual(["s1", "s1"]);
+    await act(() => result.current.runPreflight());
+    act(() => result.current.setMode("staged"));
+    expect(result.current.mode).toBe("all");
+    expect(mockGitShipPreflight).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    ["a preflight", null],
+    ["a seal", { seal: undefined }],
+    ["a commit it stands on", { headSha: null }],
+  ])("sends nothing without %s", async (_, over) => {
+    const { seal: _seal, ...rest } = page().preflight ?? makePreflight();
+    const preflight =
+      over === null ? null : "seal" in over ? rest : makePreflight({ seal: "s1", ...over });
+    const shown: Shown = { preflight, mode: "all", read };
+    const { result } = renderHook(() => useShip(WORKER_ID, { shown }));
+    await act(async () => {});
+    for (const press of ["commitOnly", "commitAndPush", "commitPushAndOpenCompare"] as const) {
+      await act(() => result.current[press]());
+    }
+    expect(mockGitStageCommit).not.toHaveBeenCalled();
+    expect(mockGitPush).not.toHaveBeenCalled();
+    expect(result.current.state).toBe("idle");
+  });
+
+  it("pushes nowhere without a destination that was shown, and may still commit", async () => {
+    const { result } = await beside({ remote: null });
+    await act(() => result.current.commitAndPush());
+    await act(() => result.current.commitPushAndOpenCompare());
+    expect(mockGitStageCommit).not.toHaveBeenCalled();
+    mockGitStageCommit.mockImplementation(settlesWith(makeCommitOutcome({ asShown: true })));
+    await act(() => result.current.commitOnly());
+    expect(mockGitStageCommit.mock.lastCall?.slice(-2)).toEqual([true, "s1"]);
+    expect(result.current.state).toBe("settled");
+    expect(mockGitPush).not.toHaveBeenCalled();
+  });
+
+  it("does not push a commit that a hook changed", async () => {
+    const { result } = await beside();
+    mockGitStageCommit.mockResolvedValue(
+      makeCommitOutcome({ sha: "c0ffee", asShown: false, message: "Other words" }),
+    );
+    for (const press of ["commitAndPush", "commitPushAndOpenCompare"] as const) {
+      await act(() => result.current[press]());
+      expect(mockGitPush).not.toHaveBeenCalled();
+      expect(result.current).toMatchObject({
+        state: "settled",
+        result: { commitSha: "c0ffee", asShown: false, message: "Other words" },
+      });
+    }
+  });
+
+  it("goes on when a hook only added a line, and holds the message as it was committed", async () => {
+    const { result } = await beside();
+    const message = "feat: x\n\nTicket: 1";
+    mockGitStageCommit.mockResolvedValue(
+      makeCommitOutcome({ sha: "c0ffee", asShown: true, message }),
+    );
+    mockShipCompareUrl.mockImplementation(settlesWith(COMPARE_URL));
+    for (const press of ["commitAndPush", "commitPushAndOpenCompare"] as const) {
+      await act(() => result.current[press]());
+      expect(result.current).toMatchObject({
+        state: "settled",
+        result: { commitSha: "c0ffee", pushedRef: "origin/swarm/agent-abcd1234", message },
+      });
+    }
+    expect(mockGitPush).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the message as it was committed when the receipt of the push alone was lost", async () => {
+    vi.useFakeTimers();
+    const { result } = await beside();
+    mockGitStageCommit.mockResolvedValue(
+      makeCommitOutcome({ sha: "c0ffee", asShown: true, message: "Kept" }),
+    );
+    mockGitPush.mockImplementation(async (workerId: string, shipId: string) => {
+      setTimeout(() => emit("ship_settled", { shipId, workerId, status: "ok" }), 31_000);
+      return makePushOutcome();
+    });
+    await act(async () => {
+      const action = result.current.commitAndPush();
+      await vi.advanceTimersByTimeAsync(31_000);
+      await action;
+    });
+    expect(result.current).toMatchObject({
+      state: "settled",
+      result: { commitSha: "c0ffee", message: "Kept", asShown: true },
+    });
+  });
+
+  it("pushes the head that was shown when nothing is left to commit", async () => {
+    const { result } = await beside({ unstaged: [], ahead: 2, unpushed: [waiting] });
+    mockGitStageCommit.mockRejectedValue(nothingToCommitError());
+    mockShipCompareUrl.mockImplementation(settlesWith(COMPARE_URL));
+    await act(() => result.current.commitAndPush());
+    expect(mockGitPush.mock.lastCall?.at(-1)).toEqual({ branch: "swarm/x", sha: "beef" });
+    await act(() => result.current.commitPushAndOpenCompare());
+    expect(mockGitPush.mock.lastCall?.at(-1)).toEqual({ branch: "swarm/x", sha: "beef" });
+    // The page has no field then: its title is that of the newest commit that waits.
+    expect(mockShipCompareUrl.mock.lastCall?.[2]).toBe("wip");
+  });
+
+  it("without `shown` no call carries one argument more than it did", async () => {
+    mockGitShipPreflight.mockResolvedValue(makePreflight({ seal: "s1", headSha: "beef" }));
+    const { result } = await renderPreviewing();
+    await act(() => result.current.commitAndPush());
+    expect(mockGitStageCommit.mock.lastCall).toHaveLength(5);
+    expect(mockGitPush.mock.lastCall).toHaveLength(4);
+    act(() => result.current.setMessage("Typed"));
+    expect(typed()).toBeUndefined();
+  });
+
+  it("a new preflight of the page, or another mode, makes the message again unless it was typed", async () => {
+    const { result, rerender } = await beside();
+    expect(result.current.message).toContain("src/main.ts");
+    const both = { staged: ["a.ts"], unstaged: ["b.ts"] };
+    rerender({ shown: page(both) });
+    expect(result.current.message).toContain("b.ts");
+    rerender({ shown: page(both, "staged") });
+    expect(result.current.message).not.toContain("b.ts");
+    expect(result.current.mode).toBe("staged");
+    act(() => result.current.setMessage("My words"));
+    rerender({ shown: page({ unstaged: ["c.ts"] }) });
+    expect(result.current.message).toBe("My words");
+  });
+
+  it("fetches the record once for the page's preflights", async () => {
+    const { result, rerender } = await beside();
+    expect(result.current.contextState).toBe("ready");
+    rerender({ shown: page({ unstaged: ["b.ts"] }) });
+    await act(async () => {});
+    expect(mockShipContext).toHaveBeenCalledOnce();
+    expect(result.current.composedBody).toContain("## Causal Record");
+  });
+
+  it.each([
+    ["ended well", () => {}, "settled"],
+    ["failed", () => mockGitPush.mockRejectedValue(pushRejectedError()), "failed"],
+    [
+      "a hook changed",
+      () => mockGitStageCommit.mockResolvedValue(makeCommitOutcome({ asShown: false })),
+      "settled",
+    ],
+    [
+      "nobody confirmed",
+      () => mockGitPush.mockRejectedValue(new RpcConnectionLostError("git_push")),
+      "idle",
+    ],
+  ])(
+    "the page is read again after a ship that %s, before another can begin",
+    async (_, arrange, state) => {
+      vi.useFakeTimers();
+      const { result } = await beside();
+      arrange();
+      const { promise, resolve } = Promise.withResolvers<void>();
+      read.mockReturnValue(promise);
+      let action = Promise.resolve();
+      await act(async () => {
+        action = result.current.commitAndPush();
+        await vi.advanceTimersByTimeAsync(rpcDeadlineMs("git_push"));
+      });
+      expect(result.current.state).toBe(state);
+      expect(read).toHaveBeenCalledOnce();
+      await act(() => result.current.commitAndPush());
+      expect(mockGitStageCommit).toHaveBeenCalledOnce();
+      await act(async () => {
+        resolve();
+        await action;
+      });
+      expect(mockShipContext).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        const again = result.current.commitAndPush();
+        await vi.advanceTimersByTimeAsync(rpcDeadlineMs("git_push"));
+        await again;
+      });
+      expect(mockGitStageCommit).toHaveBeenCalledTimes(2);
+      if (state === "idle") {
+        expect(result.current.shipId).toBeNull();
+        expect(toast.info).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it("opens the compare page without waiting for the reading", async () => {
+    const { result } = await beside();
+    mockShipCompareUrl.mockImplementation(settlesWith(COMPARE_URL));
+    const { promise, resolve } = Promise.withResolvers<void>();
+    read.mockReturnValue(promise);
+    let action = Promise.resolve();
+    await act(async () => {
+      action = result.current.commitPushAndOpenCompare();
+      await vi.waitFor(() => expect(read).toHaveBeenCalled());
+    });
+    expect(openUrl).toHaveBeenCalledExactlyOnceWith(COMPARE_URL);
+    await act(async () => {
+      resolve();
+      await action;
+    });
+    expect(openUrl).toHaveBeenCalledOnce();
+  });
+
+  it("the message that was typed is there after the view was left, and a message that was made is made again", async () => {
+    const first = await beside();
+    expect(typed()).toBeUndefined();
+    first.unmount();
+    const second = await beside({ unstaged: ["b.ts"] });
+    expect(second.result.current.message).toContain("b.ts");
+    const made = second.result.current.message;
+    act(() => second.result.current.setMessage("My words"));
+    expect(typed()).toBe("My words");
+    second.unmount();
+    const third = await beside();
+    expect(third.result.current.message).toBe("My words");
+    third.unmount();
+    // Back to the words that were made: nothing was typed.
+    useCompose.getState().setDraft(KEY, "");
+    const fourth = await beside({ unstaged: ["b.ts"] });
+    act(() => fourth.result.current.setMessage(`${made}!`));
+    act(() => fourth.result.current.setMessage(made));
+    expect(typed()).toBeUndefined();
+    expect(fourth.result.current.message).toBe(made);
+  });
+
+  it("what was typed goes when the ship ends, also when a hook changed the commit", async () => {
+    for (const asShown of [true, false]) {
+      mockGitStageCommit.mockResolvedValue(makeCommitOutcome({ asShown }));
+      const { result, rerender, unmount } = await beside();
+      act(() => result.current.setMessage("My words"));
+      await act(() => result.current.commitAndPush());
+      expect(typed()).toBeUndefined();
+      expect(result.current.message).toBe("");
+      rerender({ shown: page({ unstaged: ["next.ts"] }) });
+      expect(result.current.message).toContain("next.ts");
+      unmount();
+    }
+  });
+
+  it("what was typed goes when the view was left before the ship ended, also from the view that came after it", async () => {
+    const finish = heldPush();
+    const { result, unmount } = await beside();
+    act(() => result.current.setMessage("My words"));
+    let action = Promise.resolve();
+    await act(async () => {
+      action = result.current.commitAndPush();
+    });
+    unmount();
+    const after = await beside();
+    expect(after.result.current.message).toBe("My words");
+    await act(async () => {
+      finish();
+      await action;
+    });
+    expect(typed()).toBeUndefined();
+    expect(after.result.current.message).toBe("");
+    expect(read).toHaveBeenCalledOnce();
+  });
+
+  it("words typed since the press stay", async () => {
+    const finish = heldPush();
+    const { result } = await beside();
+    act(() => result.current.setMessage("My words"));
+    let action = Promise.resolve();
+    await act(async () => {
+      action = result.current.commitAndPush();
+    });
+    act(() => result.current.setMessage("For the next one"));
+    await act(async () => {
+      finish();
+      await action;
+    });
+    expect(result.current.message).toBe("For the next one");
+    expect(typed()).toBe("For the next one");
+  });
+
+  it("what was typed stays when the ship fails or is not known", async () => {
+    vi.useFakeTimers();
+    for (const error of [pushRejectedError(), new RpcConnectionLostError("git_push")]) {
+      mockGitPush.mockRejectedValue(error);
+      const { result, unmount } = await beside();
+      act(() => result.current.setMessage("My words"));
+      await act(async () => {
+        const action = result.current.commitAndPush();
+        await vi.advanceTimersByTimeAsync(rpcDeadlineMs("git_push"));
+        await action;
+      });
+      expect(typed()).toBe("My words");
+      expect(result.current.message).toBe("My words");
+      unmount();
+    }
+  });
+
+  it("what was typed goes when the commit that holds it is pushed later, and words for the next one stay", async () => {
+    mockGitStageCommit.mockRejectedValue(nothingToCommitError());
+    for (const [words, left] of [
+      ["wip", undefined],
+      ["wi", "wi"],
+    ] as const) {
+      useCompose.setState({ drafts: new Map([[KEY, words]]) });
+      const { result, unmount } = await beside({ unstaged: [], ahead: 1, unpushed: [waiting] });
+      await act(() => result.current.commitAndPush());
+      expect(result.current.state).toBe("settled");
+      expect(typed()).toBe(left);
+      expect(result.current.message).toBe(left ?? "");
+      unmount();
+    }
+  });
+
+  it("the summary goes with the push that carried it, and stays when nothing was pushed", async () => {
+    const { result } = await beside();
+    act(() => result.current.setAiProse("Why."));
+    mockGitPush.mockRejectedValueOnce(pushRejectedError());
+    await act(() => result.current.commitAndPush());
+    expect(result.current.aiProse).toBe("Why.");
+    await act(() => result.current.commitAndPush());
+    expect(result.current.aiProse).toBeNull();
+  });
+
+  it("two threads have two drafts", async () => {
+    const other = "22222222-2222-4333-8444-555555555555";
+    const [one, two] = [await beside(), await beside({}, other)];
+    act(() => one.result.current.setMessage("One"));
+    act(() => two.result.current.setMessage("Two"));
+    await act(() => one.result.current.commitAndPush());
+    expect([...useCompose.getState().drafts]).toEqual([[`ship:${other}`, "Two"]]);
+    expect(two.result.current.message).toBe("Two");
+  });
+
+  it("a draft that arrives from another window while this one types does not replace what is typed", async () => {
+    const { result } = await beside();
+    act(() => result.current.setMessage("Mine"));
+    act(() => useCompose.setState({ drafts: new Map([[KEY, "Theirs"]]) }));
+    expect(result.current.message).toBe("Mine");
   });
 });

@@ -30,7 +30,7 @@ export class SwarmApp {
     this.page = page;
     this.nav = page.getByRole("navigation", { name: "Page Navigation" });
     this.main = page.getByRole("main");
-    this.palette = page.getByRole("dialog", { name: "SWARM Command Palette" });
+    this.palette = page.getByRole("dialog", { name: "Swarm Command Palette" });
   }
 
   /** The current page's own `<h1>`, inside `<main>` (the page area). */

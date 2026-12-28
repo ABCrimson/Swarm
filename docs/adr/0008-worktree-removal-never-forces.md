@@ -14,7 +14,7 @@ for a permission error partway through a delete, when git may already have remov
 
 - The argv builder for `git worktree remove` cannot construct `--force` or `-f`. Without it, git
   itself refuses to remove a worktree with modified or untracked files, and that refusal is the
-  preserve-on-dirty guarantee. SWARM never deletes a worktree's contents; it only asks git, and git
+  preserve-on-dirty guarantee. Swarm never deletes a worktree's contents; it only asks git, and git
   says no when it would lose something.
 - The outcome is `RemoveOutcome::Preserved` (wire `preserved_dirty`) **only** for git's specific
   refusal ("contains modified or untracked files"). Every other non-zero exit (still locked, a

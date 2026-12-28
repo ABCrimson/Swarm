@@ -7,11 +7,13 @@
 //! through [`WorkerRegistry::reserve`], so a spawn the registry would
 //! reject is refused before it creates anything.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use dashmap::DashMap;
 use parking_lot::{Mutex, RwLock};
+use serde::Deserialize;
 use uuid::Uuid;
 
 use super::handle::{WorkerHandle, WorkerInfo, WorkerState};
@@ -98,8 +100,9 @@ pub struct AggregateMetrics {
 /// Thread-safe registry of every live worker: the single source of
 /// truth for worker state in the backend.
 ///
-/// Cloning is cheap (five `Arc` bumps) and every clone shares the same
-/// map, config, admission state, setting lock and push records.
+/// Cloning is cheap (six `Arc` bumps) and every clone shares the same
+/// map, config, admission state, setting lock, push records and
+/// answered questions.
 ///
 /// # Concurrency
 ///
@@ -136,6 +139,19 @@ pub struct WorkerRegistry {
     /// beside the handles, not in them, so it does not widen
     /// `WorkerHandle`'s literal constructors.
     pushes: Arc<DashMap<WorkerId, PushRecord>>,
+    /// The newest question of each worker that a terminal answered,
+    /// dropped with the worker.
+    answered: Arc<Mutex<HashMap<WorkerId, Answers>>>,
+}
+
+/// Which question a terminal's answer belongs to: the output it stood in, by
+/// the `seq` every client knows it by, and its place among the questions there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+pub struct Answers {
+    /// The `seq` of the `worker_output` event.
+    pub seq: u64,
+    /// Counted from 0 within that output.
+    pub index: u32,
 }
 
 /// A capacity slot reserved by [`WorkerRegistry::reserve`].
@@ -198,6 +214,7 @@ impl WorkerRegistry {
             pending: Arc::new(Mutex::new(0)),
             max_workers_setting: Arc::new(tokio::sync::Mutex::new(())),
             pushes: Arc::new(DashMap::new()),
+            answered: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -347,11 +364,13 @@ impl WorkerRegistry {
     ///
     /// [`AppError::WorkerNotFound`] if no worker has this id.
     pub fn remove_worker(&self, id: &WorkerId) -> Result<WorkerHandle, AppError> {
-        // The worker goes first, then its push record: `record_push` holds
-        // a read lock on the worker's shard while it inserts, so this
-        // removal waits for that insert and the clear below sees it.
+        // The worker goes first, then what is kept beside it: `record_push`
+        // and `claim_answer` hold a read lock on the worker's shard while
+        // they insert, so this removal waits for that insert and the clears
+        // below see it.
         let removed = self.workers.remove(id).map(|(_, handle)| handle);
         self.pushes.remove(id);
+        self.answered.lock().remove(id);
         removed.ok_or_else(|| not_found(id))
     }
 
@@ -535,6 +554,25 @@ impl WorkerRegistry {
         Ok(())
     }
 
+    /// Whether the caller is the first to answer this question. Every later
+    /// answer to it, or to an older one, is a second terminal's. For a worker
+    /// that is gone nothing is remembered and the answer is `true`: whether
+    /// its terminal still takes input is for the write to say.
+    pub fn claim_answer(&self, id: &WorkerId, answers: Answers) -> bool {
+        // Held across the insert, as in `record_push`.
+        let Some(worker) = self.workers.get(id) else {
+            return true;
+        };
+        let mut answered = self.answered.lock();
+        let is_first = answered.get(id).is_none_or(|last| *last < answers);
+        if is_first {
+            answered.insert(*id, answers);
+        }
+        drop(answered);
+        drop(worker);
+        is_first
+    }
+
     /// `id`'s latest [`PushRecord`], or `None` when it has not pushed
     /// since it was spawned (in memory only). Reads no git state.
     pub fn push_record(&self, id: &WorkerId) -> Option<PushRecord> {
@@ -627,6 +665,21 @@ mod tests {
         let third = reg.reserve().expect("the dropped slot is free again");
         assert_matches!(reg.reserve(), Err(AppError::RegistryFull { max: 2 }));
         drop(third);
+    }
+
+    #[test]
+    fn test_an_answer_leaves_nothing_behind_for_a_worker_that_is_gone() {
+        let reg = WorkerRegistry::new();
+        let id = reg.register(make_handle("a")).unwrap();
+        let first = Answers { seq: 7, index: 0 };
+        assert!(reg.claim_answer(&id, first));
+        assert!(!reg.claim_answer(&id, first));
+
+        reg.remove_worker(&id).unwrap();
+        assert!(reg.answered.lock().is_empty(), "it goes with its worker");
+        // A write that began before the kill claims after it.
+        assert!(reg.claim_answer(&id, first));
+        assert!(reg.answered.lock().is_empty());
     }
 
     #[test]

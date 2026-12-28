@@ -54,6 +54,25 @@ const TERMINAL_THEME = {
  */
 const parsedUpTo = new Map<string, number>();
 
+/**
+ * Whether `data` has the shape of what xterm.js sends for a program and not
+ * for a person: a cursor or status report, device attributes, a mode, colour or
+ * string report. Read letter by letter; what a program sends back can be long.
+ */
+function isAnswer(data: string): boolean {
+  if (data.charCodeAt(0) !== 0x1b) return false;
+  const kind = data[1];
+  // OSC and DCS. Alt+] and Alt+Shift+P send these two letters alone; an answer has a body.
+  if (kind === "]" || kind === "P") return data.length > 2;
+  if (kind !== "[" || data.length < 4 || data.length > 64) return false;
+  for (let at = 2; at < data.length - 1; at += 1) {
+    const code = data.charCodeAt(at);
+    // Intermediates and parameters of a control sequence, from the space to "?".
+    if (code < 0x20 || code > 0x3f) return false;
+  }
+  return "Rcntuy".includes(data.slice(-1)) && data[2] !== "<";
+}
+
 /** What xterm.js must know of a PTY on Windows build `buildNumber`, all of which are ConPTY. */
 const conPty = (buildNumber: number): IWindowsPty => ({ backend: "conpty", buildNumber });
 
@@ -81,7 +100,14 @@ interface UseTerminalOptions {
  *   cursor position request) through `onData`, like typed text. A program
  *   reads a second answer as keystrokes, so while the replay repeats output
  *   that an earlier mount has parsed, nothing is sent; output that arrived
- *   with no terminal mounted is still answered.
+ *   with no terminal mounted is still answered. Every other window that shows
+ *   the worker answers too, and none knows of the others, so an answer names
+ *   its question: the `seq` of the output it stood in, which is the same for
+ *   all of them, and its place there. The backend writes the first answer to
+ *   each. Output is therefore written in the pieces it came in
+ *   (`Worker.outputChunks`). A person's key is sent without a question. Only
+ *   F3 with a modifier, which has the shape of a cursor report, is taken for
+ *   an answer when it is pressed while output waits to be parsed.
  * - Input: keystrokes go through the worker's terminal input lane
  *   (`openTerminalInput`: human input, no provenance, never persisted;
  *   one `worker_input` in flight per worker, later keystrokes coalesced
@@ -175,12 +201,22 @@ export function useTerminal({ workerId, containerRef }: UseTerminalOptions): voi
     // or written twice.
     const { workers } = useWorkerStore.getState();
     for (const id of parsedUpTo.keys()) if (!workers.has(id)) parsedUpTo.delete(id);
-    const { output: history = "", outputReceived } = workers.get(workerId) ?? {};
+    const { output: history = "", outputReceived, outputChunks = [] } = workers.get(workerId) ?? {};
     let position = outputReceived ?? history.length;
-    /** Writes `data`, which ends at the current position, and records it once it is parsed. */
-    const write = (data: string): void => {
-      const end = position;
-      term.write(data, () => parsedUpTo.set(workerId, end));
+    /**
+     * The writes that xterm.js has not parsed to their end, oldest first: the
+     * output each holds and how many of its questions are answered, or null
+     * where that output is not known.
+     */
+    const unread: ({ readonly seq: number; index: number } | null)[] = [];
+    /** Writes `data`, which ends at position `end`, and records it once it is parsed. */
+    const write = (data: string, end: number, seq?: number): void => {
+      // Listed first: the first write after a key is parsed before `term.write` returns.
+      unread.push(seq === undefined ? null : { seq, index: 0 });
+      term.write(data, () => {
+        unread.shift();
+        parsedUpTo.set(workerId, end);
+      });
     };
     const unparsed = Math.max(0, position - (parsedUpTo.get(workerId) ?? 0));
     const split = Math.max(0, history.length - unparsed);
@@ -190,11 +226,22 @@ export function useTerminal({ workerId, containerRef }: UseTerminalOptions): voi
         replaying = false;
       });
     }
-    if (split < history.length) write(history.slice(split));
-    const offOutput = onEvent("worker_output", ({ payload }) => {
+    const historyStart = position - history.length;
+    let writtenTo = historyStart + split;
+    const writeHistory = (to: number, seq?: number): void => {
+      if (to <= writtenTo) return;
+      write(history.slice(writtenTo - historyStart, to - historyStart), to, seq);
+      writtenTo = to;
+    };
+    for (const { seq, start, end } of outputChunks) {
+      writeHistory(start);
+      writeHistory(end, seq);
+    }
+    writeHistory(position);
+    const offOutput = onEvent("worker_output", ({ seq, payload }) => {
       if (payload.workerId !== workerId) return;
       position += payload.data.length;
-      write(payload.data);
+      write(payload.data, position, seq);
     });
 
     const inputLane = openTerminalInput(workerId);
@@ -203,7 +250,11 @@ export function useTerminal({ workerId, containerRef }: UseTerminalOptions): voi
     let reportedFailure: unknown;
     const input = term.onData((data) => {
       if (replaying || useWorkerStore.getState().workers.get(workerId)?.state === "error") return;
-      inputLane.write(data).catch((err: unknown) => {
+      const asked = isAnswer(data) ? unread[0] : undefined;
+      const sent = asked
+        ? inputLane.write(data, { seq: asked.seq, index: asked.index++ })
+        : inputLane.write(data);
+      sent.catch((err: unknown) => {
         if (disposed || err === reportedFailure) return;
         reportedFailure = err;
         toast.error("Terminal Input Not Sent", {

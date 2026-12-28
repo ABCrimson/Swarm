@@ -160,7 +160,7 @@ describe("useWorkerEvents", () => {
 
     it("logs a failed load and keeps working", async () => {
       const error = vi.spyOn(console, "error").mockImplementation(() => {});
-      mockListWorkers.mockRejectedValue(new Error("Not Connected To The SWARM Daemon."));
+      mockListWorkers.mockRejectedValue(new Error("Not Connected To The Swarm Daemon."));
       renderHook(() => useWorkerEvents());
 
       await waitFor(() =>
@@ -342,6 +342,7 @@ describe("useWorkerEvents", () => {
 
     expect(useWorkerStore.getState().workers.get(W1)).toMatchObject({
       output: "hello",
+      outputChunks: [{ seq: 1, start: 0, end: 5 }],
       state: "paused",
       worktreePath: "/home/user/.swarm/worktrees/repo-abcd1234/w-11112222",
       branch: "swarm/isolated-worker-11112222",

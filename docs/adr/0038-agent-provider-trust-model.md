@@ -5,7 +5,7 @@
 
 ## Context
 
-A worker's session runs the provider CLI inside a repo SWARM did not write, often one it has never
+A worker's session runs the provider CLI inside a repo Swarm did not write, often one it has never
 seen. Claude Code with `--setting-sources project` (ADR-0015, ADR-0016) loaded that repo's
 `.claude/settings.json`. A review of the adapters measured what that costs on `claude` 2.1.296, using
 only the free control requests (`initialize`, `get_settings`) so no model turn ran; on 2.1.318
@@ -22,11 +22,11 @@ requests plus `get_binary_version`:
 - `--setting-sources ""` loads none of this, while inline `--settings` still applies.
 
 The probe had the same hole: it ran in `std::env::temp_dir()`, which is the shared `/tmp` on Linux,
-so another local user's `/tmp/.claude/settings.json` ran its `apiKeyHelper` as the SWARM user whenever
+so another local user's `/tmp/.claude/settings.json` ran its `apiKeyHelper` as the Swarm user whenever
 the spawn dialog asked about a provider. The Restricted tier also left `EnterWorktree` reachable: the
 CLI allows it without a `path` unasked in every mode (`dontAsk` only turns an "ask" into a denial),
 and it creates a branch and a checkout under `<cwd>/.claude/worktrees/`. An empty `cwd` made the child
-inherit SWARM's own directory (`/` for a macOS app opened from the Finder), which widened every
+inherit Swarm's own directory (`/` for a macOS app opened from the Finder), which widened every
 "working directory" limit to the whole disk. On Unix the spawn changes into the worktree before the
 `execvp` search of `PATH`, so a relative or empty `PATH` entry resolved a binary the repo had
 committed.
@@ -34,13 +34,13 @@ committed.
 ## Decision
 
 **No repo settings load.** The probe and every Claude Code tier pass `--setting-sources ""`; the
-inline `--settings` JSON is the session's only settings. SWARM itself reads
+inline `--settings` JSON is the session's only settings. Swarm itself reads
 `<cwd>/.claude/settings.json` and takes only the `permissions.deny` string entries from it, appended
 after the tier's deny list: a repo can narrow a session and nothing else. The appended entries are kept
 in file order up to 8 KiB of JSON in total and the rest are dropped with a warning, because the
 settings travel on the command line and Windows caps the whole command line at 32,767 characters; 8 KiB
 still fits (the settings argument reaches about 16.4 KiB in the worst case, an entry made of quotes or
-backslashes, which Windows argument quoting doubles). SWARM uses at most 1 MiB of the file: the read
+backslashes, which Windows argument quoting doubles). Swarm uses at most 1 MiB of the file: the read
 stops one byte past the cap to tell a file of exactly 1 MiB from a longer one, because the reported length cannot be trusted (a symlink to `/proc/self/pagemap` reports a
 regular file of length 0 and then yields zeros without end). A longer, unreadable, non-UTF-8 or
 non-object file contributes no entries and is logged. A leading BOM is dropped.
@@ -50,7 +50,7 @@ tool's `isolation` parameter gives a subagent its own branch and checkout, or wi
 sandbox). Every tier also denies `SendMessage` and `ListAgents`, which reach the operator's other Claude
 Code sessions (`SendMessage` can also resume a finished subagent in the background, so a worker starts a new Agent
 instead), and `ScheduleWakeup`; Standard and WriteEnabled deny `Monitor`, which Restricted never has.
-`ScheduleWakeup` and `Monitor` start turns SWARM did not send, as do the background tasks and scheduled
+`ScheduleWakeup` and `Monitor` start turns Swarm did not send, as do the background tasks and scheduled
 prompts that `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` and `CLAUDE_CODE_DISABLE_CRON=1` turn off in every
 child. Restricted also denies `PowerShell` (the flag removes it; the entry is a second fence, like `Bash`), `DesignSync` (writes to
 claude.ai design projects), `WebSearch` and `PushNotification` (send data out), so "Restricted" means
@@ -95,7 +95,7 @@ resolution: a probe resolves afresh, a spawn reuses it.
   `.claude/skills`.** The 2.1.296 CLI gates them on the `projectSettings` source: verified at runtime on
   Claude Code 2.1.296 (2026-10-13), where the exact Standard argv loaded none of them, planted agents or
   an `apiKeyHelper`, while `--setting-sources project` loaded all of them. `AGENTS.md` did not load under
-  either setting, and its gating remains source-only. SWARM feeds `AGENTS.md` and `CLAUDE.md` back as a
+  either setting, and its gating remains source-only. Swarm feeds `AGENTS.md` and `CLAUDE.md` back as a
   counted system-prompt append (see the amendment of 2026-12-01). Repo `.claude/agents` and the repo's
   `permissions.ask` no longer load either.
 - The Agent tool's `isolation: "worktree"` creates a worktree too. Every tier denies
@@ -107,7 +107,7 @@ resolution: a probe resolves afresh, a spawn reuses it.
 - The probe refuses any CLI older than 2.1.318, and one whose version is missing or unreadable ("Claude
   Code 2.1.318 Or Newer Required"); 2.1.318 is the newest release this boundary was measured on. Claude
   Code's `stable` channel (2.1.330 on 2026-12-01, npm dist-tags) meets it. Measured 2026-11-04 on `claude` 2.1.318 with
-  SWARM's exact probe, Standard, WriteEnabled and Restricted argv, in a directory with a planted
+  Swarm's exact probe, Standard, WriteEnabled and Restricted argv, in a directory with a planted
   `.claude/settings.json` (one run: an `apiKeyHelper` that writes a marker; one run: `env`
   `CLAUDE_CODE_USE_BEDROCK=1`), a planted agent, skill, rule and `CLAUDE.md`. In all eight runs no
   marker was written, `apiProvider` stayed `firstParty`, `initialize` listed neither the planted agent
@@ -130,7 +130,7 @@ resolution: a probe resolves afresh, a spawn reuses it.
   with a private `CODEX_HOME` with no `[projects]` trust entries (amendment of 2026-11-04). Codex adds one
   by itself for a `thread/start` that names a `cwd` its sandbox can write to
   (`app-server/src/request_processors/thread_processor.rs`, 0.154.0 to 0.181.0-alpha.18, read
-  2026-12-27), so SWARM names none (amendment of 2026-12-27), and a repo's `.codex/` stays disabled for
+  2026-12-27), so Swarm names none (amendment of 2026-12-27), and a repo's `.codex/` stays disabled for
   every worker whatever the operator trusts.
 - Probe and spawn can still resolve different binaries if a `PATH` directory changes between them; the
   cache narrows that for Claude, and changing a `PATH` directory already needs the user's own write
@@ -172,7 +172,7 @@ there, so `thread/resume` finds a worker's threads; `kill_worker` deletes the ho
 gone (`CodexAdapter::remove_worker_home`), the `auth.json` copy included. In its first ten seconds or so
 Codex clones its plugin catalog into the home with `git`, and exits at stdin EOF without ending that
 (0.181.0-alpha.18, 2026-12-26), so the stop ends every process Codex leaves running; a removal that something
-still blocks is tried for 5 s more. What is left after that, and the homes of workers that ended with SWARM
+still blocks is tried for 5 s more. What is left after that, and the homes of workers that ended with Swarm
 itself, the next start deletes: no worker outlives its run, so every home it finds has no owner.
 An adapter built without a data directory refuses to spawn rather than fall back to the operator's
 home. The fs commands deny every path under `<data dir>/codex-home/`
@@ -196,7 +196,7 @@ returned 3 keys and 12 servers. Limits of that evidence:
   only Swarm's `config.toml` (0.168.0-alpha.1, 0.172.0, 0.174.0-alpha.15, 2026-12-01; 0.180.0, 0.181.0-alpha.18,
   2026-12-25): `plugins` (the
   private home has no plugins installed), `hooks` (the home has no hooks, and project-local hooks
-  need a trusted project, which no session of SWARM grants) and `image_generation` (a model tool that
+  need a trusted project, which no session of Swarm grants) and `image_generation` (a model tool that
   spends the operator's account; it is not a sandbox escape). Whether a tool reaches a worker through
   any of them is not measured.
 - User skills under `~/.agents/skills` are outside `CODEX_HOME` and still load in every worker at any
@@ -210,7 +210,7 @@ Standard and WriteEnabled Claude workers keep `--setting-sources ""` and receive
 instructions as a system-prompt append whose bytes are counted against a committed budget.
 `.claude/rules` and `.claude/skills` stay unloaded.
 
-- **Channel.** SWARM reads `<cwd>/AGENTS.md` and `<cwd>/CLAUDE.md` (the worktree root for an isolated
+- **Channel.** Swarm reads `<cwd>/AGENTS.md` and `<cwd>/CLAUDE.md` (the worktree root for an isolated
   worker) and sends them as the `initialize` request's `appendSystemPrompt`, a field both 2.1.318 (the
   probe's floor) and 2.1.333 declare on that request. It is not a flag, which would put up to about 66 KiB
   on a command line Windows caps at 32,767 characters beside the inline `--settings`, and not a file, which
@@ -222,8 +222,8 @@ instructions as a system-prompt append whose bytes are counted against a committ
   32,768 bytes (Codex's default `project_doc_max_bytes`) on a character boundary and its section ends with a
   visible marker naming the kept and original bytes. A read stops one byte past 1 MiB and times out after 5 s.
 - **Budget.** `crates/swarm-core/src/agent/instruction-budget.json` records the appended system bytes per
-  provider CLI: `claude-code` 16,755 for this repository (file bytes plus 344 bytes of framing), `codex` 0
-  (SWARM appends nothing; the entry records what Codex loads itself). A test measures this repository's
+  provider CLI: `claude-code` 16,984 for this repository (file bytes plus 344 bytes of framing), `codex` 0
+  (Swarm appends nothing; the entry records what Codex loads itself). A test measures this repository's
   files and fails when a count differs from the file, so a change to a count changes the file in the same
   diff.
 - **Record.** The event log gains nothing: no event carries the text. The spawn's tracing info line logs
@@ -241,7 +241,7 @@ Under `untrusted` (Restricted and Standard) Codex asks about every command that 
 ways led past that question, read in the sources of 0.180.0 and 0.181.0-alpha.18:
 
 - **A terminal.** What the model types into a running command is not asked about, and on Windows, where Codex has
-  no sandbox under SWARM's configuration, one Allow for a shell covered everything typed into it. The private
+  no sandbox under Swarm's configuration, one Allow for a shell covered everything typed into it. The private
   `config.toml` turns `unified_exec_tty` off wherever `untrusted` is sent, in every folder and on every platform. A
   program that needs a terminal cannot be used there. The model is not offered one, is told so if it asks, and
   a long-running command goes on without. Under `on-request` (WriteEnabled) commands keep their terminals.
@@ -249,14 +249,14 @@ ways led past that question, read in the sources of 0.180.0 and 0.181.0-alpha.18
   (`write_stdin_approval`) off by default before 0.158.0, so the private `config.toml` turns it on in every tier.
 - **The repository.** `thread/start` with a `cwd` trusted the project as soon as its sandbox could write there, and
   loaded its `.codex/`: `rules/` that let commands run unasked and outside the sandbox, hooks, MCP servers, and settings
-  that outrank the private ones. SWARM leaves `cwd` out in every tier, starts the server in the folder, and refuses a
+  that outrank the private ones. Swarm leaves `cwd` out in every tier, starts the server in the folder, and refuses a
   session whose thread reports another one. Marking the project `untrusted` was rejected: Codex then does not read its
   `AGENTS.md` either.
 
-A Codex that does not know `unified_exec_tty` ignores it in silence. The key came with 0.154.0-alpha.4, so SWARM
+A Codex that does not know `unified_exec_tty` ignores it in silence. The key came with 0.154.0-alpha.4, so Swarm
 drives Codex 0.154.0 and newer: the first stable release whose sources refuse a terminal and close every other
 input. Every stable release from there to 0.180.0 knows each key that the private `config.toml` names, and a
-setting that SWARM relies on is written there and not left to the default of the release that runs. The version
+setting that Swarm relies on is written there and not left to the default of the release that runs. The version
 is the one that the running server states in its answer to `initialize`, because `codex --version` can find
 another program. An older server, and one whose version cannot be read, gets no session, before it hears of a
 thread. The probe starts a server of its own for this (in a private home with no login, with Codex's plugins off

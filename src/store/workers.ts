@@ -1,4 +1,4 @@
-import { enableMapSet } from "immer";
+import { enableMapSet, original } from "immer";
 import { create } from "zustand";
 import { subscribeWithSelector } from "zustand/middleware";
 import { immer } from "zustand/middleware/immer";
@@ -72,7 +72,8 @@ interface WorkerStoreActions {
   readonly addMissingWorkers: (workers: readonly Worker[]) => void;
   readonly updateState: (id: string, state: WorkerState) => void;
   readonly removeWorker: (id: string) => void;
-  readonly appendOutput: (id: string, data: string) => void;
+  /** Appends `data`, which the `worker_output` event `seq` carried. */
+  readonly appendOutput: (id: string, data: string, seq?: number) => void;
   /**
    * Mirrors a worker's `worktreePath`/`branch`, and in `from` where the
    * tree came from, from the backend `worktree_created` event (see
@@ -128,12 +129,23 @@ export const useWorkerStore = create<WorkerStoreState & WorkerStoreActions>()(
         });
       },
 
-      appendOutput(id, data) {
+      appendOutput(id, data, seq) {
         set((s) => {
           const w = s.workers.get(id);
           if (!w) return;
-          w.outputReceived = (w.outputReceived ?? w.output?.length ?? 0) + data.length;
-          w.output = keepOutputTail(`${w.output ?? ""}${data}`);
+          // Read past the draft, which would wrap every entry for each event.
+          const chunks = original(w)?.outputChunks;
+          const start = w.outputReceived ?? w.output?.length ?? 0;
+          const end = start + data.length;
+          const output = keepOutputTail(`${w.output ?? ""}${data}`);
+          w.outputReceived = end;
+          w.output = output;
+          if (chunks === undefined && seq === undefined) return;
+          // Each holds at least one code unit, so there are never more than the text has.
+          const first = chunks?.findIndex((chunk) => chunk.end > end - output.length) ?? -1;
+          const kept = first < 0 ? [] : (chunks?.slice(first) ?? []);
+          if (seq !== undefined && end > start) kept.push({ seq, start, end });
+          w.outputChunks = kept;
         });
       },
 

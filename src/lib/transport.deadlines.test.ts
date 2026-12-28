@@ -46,19 +46,19 @@ describe("rpc deadlines", () => {
     // Worst-case call counts, derived in `rpcDeadlineMs`'s doc.
     const margin = RPC_DEADLINE_MARGIN_MS;
     expect(rpcDeadlineMs("git_stage_commit")).toBe(
-      7 * GIT_SCAN_BUDGET_MS + 3 * GIT_MUTATE_BUDGET_MS + 3 * GIT_READ_BUDGET_MS + margin,
+      24 * GIT_SCAN_BUDGET_MS + 4 * GIT_MUTATE_BUDGET_MS + 16 * GIT_READ_BUDGET_MS + margin,
     );
     expect(rpcDeadlineMs("git_push")).toBe(GIT_PUSH_BUDGET_MS + 7 * GIT_READ_BUDGET_MS + margin);
     expect(rpcDeadlineMs("git_ship_preflight")).toBe(
-      5 * GIT_SCAN_BUDGET_MS + 4 * GIT_READ_BUDGET_MS + margin,
+      15 * GIT_SCAN_BUDGET_MS + 9 * GIT_READ_BUDGET_MS + margin,
     );
     expect(rpcDeadlineMs("ship_compare_url")).toBe(4 * GIT_READ_BUDGET_MS + margin);
   });
 
   it("gives the documented totals while the Rust budgets stand", () => {
-    expect(rpcDeadlineMs("git_stage_commit")).toBe(2_295_000);
+    expect(rpcDeadlineMs("git_stage_commit")).toBe(4_110_000);
     expect(rpcDeadlineMs("git_push")).toBe(735_000);
-    expect(rpcDeadlineMs("git_ship_preflight")).toBe(390_000);
+    expect(rpcDeadlineMs("git_ship_preflight")).toBe(1_065_000);
     expect(rpcDeadlineMs("ship_compare_url")).toBe(90_000);
   });
 
