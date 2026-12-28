@@ -235,8 +235,8 @@
     stroke: none;
   }
 
-  /* The cut whose lines are whole pixels at the display's scale; 200 and 300% double and treble the first. */
-  .brand :is(.cut-20, .cut-24, .cut-28) {
+  /* The cut whose threads stand on whole pixels at the display's scale; 300% trebles the first. */
+  .brand :is(.cut-20, .cut-24, .cut-28, .cut-32) {
     display: none;
   }
 
@@ -266,6 +266,16 @@
     }
 
     .brand .cut-28 {
+      display: inline;
+    }
+  }
+
+  @media (1.95dppx <= resolution <= 2.05dppx) {
+    .brand .cut-16 {
+      display: none;
+    }
+
+    .brand .cut-32 {
       display: inline;
     }
   }

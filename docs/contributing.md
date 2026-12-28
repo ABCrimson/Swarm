@@ -161,7 +161,7 @@ Every user-facing UI string is Title Case.
 
 ### The Mark
 
-`src/assets/mark.svg` is the only drawing of the mark: five strokes, drawn again on whole pixels for each small size (a scaled stroke lands between pixels and blurs), with the outlines of the word and of the link preview's two lines (Hanken Grotesk 500). Every other file that shows it is written from there by `scripts/make-mark.ts`; never edit or optimize one by hand.
+The mark is three threads, side by side, laid into one cord: many agents, one ordered record. `src/assets/mark.svg` is the only drawing of it. It holds the bare mark, in one ink, and the icon's cord, lit from the upper left; each is drawn again for every small size with its threads on whole pixels (a scaled thread lands between pixels and blurs). With them stand the outlines of the word and of the link preview's two lines (Hanken Grotesk 500). Every other file that shows the mark is written from there by `scripts/make-mark.ts`; never edit or optimize one by hand.
 
 ```bash
 pnpm mark         # writes the files that are not current
@@ -170,18 +170,22 @@ pnpm check:mark   # writes nothing; names each file that is not what the source 
 
 | Files | For |
 |-------|-----|
-| `src-tauri/icons/icon.ico` | Windows: the app, the window and both installers. The taskbar's sizes at 100, 125, 150, 175 and 200% (24, 30, 36, 42, 48), the title bar's (16, 20, 24, 28, 32), and larger ones |
+| `src-tauri/icons/icon.ico` | Windows: the app, the window and both installers. The taskbar's sizes at 100, 125, 150, 175 and 200% (24, 30, 36, 42, 48), the title bar's (16, 20, 24, 28, 32), and larger ones to 256 |
 | `src-tauri/icons/icon.icns` | macOS: the rounded body of Apple's app icon template, 824 of 1024 |
 | `src-tauri/icons/*.png` | Linux: the desktop entry's icons and the window |
-| `src/assets/`, `site/` | The browser tab (`favicon.svg` follows the system's scheme and has a cut for each display scale; the PNG and the ICO have a plate of their own for a browser that takes no SVG), the touch icon, the site's header (`site/mark.svg`; the page's `srcset` names the cut) and the link preview |
+| `src/assets/`, `site/` | The browser tab (`favicon.svg` is the bare mark, follows the system's scheme and has a cut for each display scale; the PNG and the ICO are the icon, for a browser that takes no SVG), the touch icon, the site's header (`site/mark.svg`; the page's `srcset` names the cut) and the link preview |
 | `.github/readme/hero-*.svg` | The README's banner |
 | `src/components/shell/Rail.tsx` | The paths of the sign at the top of the thread list, of which `shell.css` shows the one for the display's scale |
 
-Two rules hold the icon together. No stroke meets the plate's edge: on a dark taskbar the paper between strokes that do is a white figure, and reads as a letter. And the order of the strokes is not free: with the first and the fourth at the right and the second and the last at the left, the bare strokes trace an S.
+Three rules hold the family together:
+
+- **The bare mark is always one ink, and never larger than 48 px.** Alone and large it reads as a chess rook. Where there is room (the banner, the link preview, the touch icon) stands the icon's cord instead, its ends running out of the picture.
+- **Outside the running app the live colour (`--color-live` in `src/styles/tokens.css`) is in one place: one thread of the icon's cord.** In the app it says that an agent is at work; in the icon, that one of the threads is.
+- **The rim lies over the threads.** Under them, a pale thread takes the plate's edge away on a light taskbar. The icon has no rim under 28 px, where it would take a pixel that the cord needs.
+
+Run `pnpm check:mark` when `src/assets/mark.svg`, `scripts/make-mark.ts` or a file they draw changes. CI does not: the script draws with the pinned Playwright's Chromium (`pnpm exec playwright install --only-shell chromium`). There `src/assets/mark.test.ts` holds the sizes, the threads on whole pixels, the unbroken rim, the colour and the favicon's two inks.
 
 An incremental Rust build does not see a new `icon.ico` (tauri-build does not watch it), so the `.exe` keeps the old one until `src-tauri/tauri.conf.json` is touched.
-
-The script draws with the pinned Playwright's Chromium (`pnpm exec playwright install --only-shell chromium`), so CI does not run `check:mark`; `src/assets/mark.test.ts` holds the sizes, the small cuts, their weights and the favicon's two inks to the source there.
 
 ### Rust
 
@@ -434,7 +438,7 @@ Tests are **colocated**: `X.test.ts(x)` sits next to the `X.ts(x)` it covers, an
 
 | Location | Focus |
 |----------|-------|
-| `src/assets/mark.test.ts` | The icon files against the source of the mark: sizes, small cuts, whole plates, weights, the two inks |
+| `src/assets/mark.test.ts` | The icon files against the source of the mark: sizes, threads on whole pixels, the unbroken rim, the one live thread, the two inks |
 | `src/boot.test.ts`, `src/App.test.tsx` | The entry point (zod runs jitless before the app module loads) and the root component's event-bus failure toast (a refused token's stays up, on the first connect or on a reconnect) |
 | `src/components/**/*.test.{ts,tsx}` | UI primitives, the graph and causality surfaces, layout, logs, metrics charts, sessions, and the agent/ship surfaces |
 | `src/hooks/*.test.tsx` | `useWorker`, `useElkLayout`, `useTerminal`, `useWebGPU`, `useSettingsBridge`, `useShip`, and the event-stream hooks |

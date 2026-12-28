@@ -2,18 +2,18 @@
  * The mark's files: `pnpm mark` writes them, `pnpm check:mark` says whether
  * they are current.
  *
- * `src/assets/mark.svg` is the one source: the five strokes, drawn again on
- * whole pixels for each small size, and the outlines of the word and of the
- * card's lines. Everything else comes from it: the app icons
+ * `src/assets/mark.svg` is the one source: the cord in one ink and the cord of
+ * the icon, each drawn again for every small size, and the outlines of the word
+ * and of the card's lines. This script draws no line of the cord itself: it puts
+ * the paths on their plates and sheets, which are the app icons
  * (`src-tauri/icons`), the favicons, touch icons and card of the app and the
  * docs site, the README's banner, and the sign at the top of the thread list
  * (`Rail.tsx`). The pinned Playwright's Chromium draws the pictures; the .ico
  * and the .icns hold those pictures, never the SVG, whose OKLCH colours few
  * icon tools read.
  *
- * Only corners, curves and the shadow are blended, so `--check` compares
- * pixels and lets a channel differ by TOLERANCE: another system's Chromium may
- * round an edge differently.
+ * `--check` compares pixels and lets a channel differ by TOLERANCE: another
+ * system's Chromium may round an edge or a shade differently.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -27,24 +27,14 @@ const SOURCE = "src/assets/mark.svg";
 const RAIL = "src/components/shell/Rail.tsx";
 const TOLERANCE = 4;
 
-/** The threads' own ground, ink and faint line (src/styles/tokens.css). */
-const DAY = {
-  paper: "oklch(0.968 0.002 230)",
-  ink: "oklch(0.255 0.008 230)",
-  rim: "oklch(0.76 0.006 230)",
-};
-const NIGHT = {
-  paper: "oklch(0.188 0.004 230)",
-  ink: "oklch(0.925 0.004 230)",
-  rim: "oklch(0.4 0.006 230)",
-};
+/** The threads' own ground by day, and their ink by day and by night (src/styles/tokens.css). */
+const PAPER = "oklch(0.968 0.002 230)";
+const DAY_INK = "oklch(0.255 0.008 230)";
+const NIGHT_INK = "oklch(0.925 0.004 230)";
 
-interface Stroke {
-  readonly x: number;
-  readonly y: number;
-  readonly w: number;
-  readonly h: number;
-}
+/** The icon's plate, and the rim that keeps its edge on a dark bar. */
+const PLATE = "oklch(0.215 0.008 230)";
+const RIM = "oklch(0.42 0.008 230)";
 
 /** Straight (not premultiplied) RGBA. */
 interface Picture {
@@ -63,39 +53,18 @@ function outline(id: string): string {
   return d;
 }
 
-function cut(id: string): readonly Stroke[] {
-  const strokes = [...outline(id).matchAll(/M(\d+) (\d+)h(\d+)v(\d+)h-\d+z/g)].map((m) => ({
-    x: Number(m[1]),
-    y: Number(m[2]),
-    w: Number(m[3]),
-    h: Number(m[4]),
-  }));
-  if (strokes.length !== 5 || path(strokes) !== outline(id)) {
-    throw new Error(`"${id}" in ${SOURCE} is not five strokes.`);
-  }
-  return strokes;
+/** The icon's cord for a plate of `side` pixels. */
+function cord(side: number): string {
+  const drawing = new RegExp(
+    `<symbol id="cord-${side}" viewBox="0 0 ${side} ${side}">(.+)</symbol>`,
+  ).exec(source)?.[1];
+  if (drawing === undefined) throw new Error(`${SOURCE} has no cord for ${side} px.`);
+  return drawing;
 }
 
-function path(strokes: readonly Stroke[]): string {
-  return strokes.map(({ x, y, w, h }) => `M${x} ${y}h${w}v${h}h-${w}z`).join("");
-}
-
-/** The strokes `scale` times as large, moved by `dx` and `dy`. */
-function place(strokes: readonly Stroke[], scale: number, dx: number, dy = dx): readonly Stroke[] {
-  return strokes.map(({ x, y, w, h }) => ({
-    x: x * scale + dx,
-    y: y * scale + dy,
-    w: w * scale,
-    h: h * scale,
-  }));
-}
-
-/** The strokes that reach the right side of the mark run on to `right`. */
-function runOn(strokes: readonly Stroke[], right: number): readonly Stroke[] {
-  const last = Math.max(...strokes.map(({ x, w }) => x + w));
-  return strokes.map((stroke) =>
-    stroke.x + stroke.w === last ? { ...stroke, w: right - stroke.x } : stroke,
-  );
+/** The cord at its largest, with its 1024 units `scale` times as large and its corner at `x` and `y`. */
+function greatCord(scale: number, x: number, y = x): string {
+  return `<g transform="translate(${x} ${y}) scale(${+scale.toFixed(6)})">${cord(1024)}</g>`;
 }
 
 // ── The drawings ──────────────────────────────────────
@@ -104,70 +73,8 @@ function svg(width: number, height: number, inner: string): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}">${inner}</svg>\n`;
 }
 
-/**
- * Paper, its rim and the strokes inside it. No stroke meets the edge: on a dark
- * ground the paper between strokes that did would be a figure of its own.
- */
-function plate(
-  size: number,
-  shape: string,
-  strokes: readonly Stroke[],
-  rim: number,
-  shadow = "",
-): string {
-  // Twice as wide as it shows: `shape` cuts off the outer half.
-  const edge = rim === 0 ? "" : ` stroke="${DAY.rim}" stroke-width="${rim * 2}"`;
-  return svg(
-    size,
-    size,
-    `<defs><clipPath id="plate"><path d="${shape}"/></clipPath>${shadow}</defs>` +
-      `<g${shadow && ' filter="url(#shadow)"'}><g clip-path="url(#plate)">` +
-      `<path d="${shape}" fill="${DAY.paper}"${edge}/></g>` +
-      `<path d="${path(strokes)}" fill="${DAY.ink}"/></g>`,
-  );
-}
-
-function roundedSquare(at: number, side: number, r: number): string {
-  const flat = side - 2 * r;
-  const arc = (x: number, y: number) => `a${r} ${r} 0 0 1 ${x} ${y}`;
-  return `M${at + r} ${at}h${flat}${arc(r, r)}v${flat}${arc(-r, r)}h${-flat}${arc(-r, -r)}v${-flat}${arc(r, -r)}z`;
-}
-
-/** 1/128 of the icon, and at least a pixel. */
-function rim(size: number): number {
-  return Math.max(1, Math.round(size / 128));
-}
-
-/**
- * The strokes of a square icon. 48 is the 24 doubled, because Tauri gives a
- * window the 48 at 150% and Windows halves it for the title bar.
- */
-function squareStrokes(size: number): readonly Stroke[] {
-  if (size === 48) return place(cut("cut-24"), 2, 0);
-  if (size === 64 || size >= 128) return place(cut("master"), size / 32, 0);
-  return cut(`cut-${size}`);
-}
-
-/**
- * The Windows and Linux icon. The plate is the whole canvas up to 60 px and
- * leaves 1/32 clear on each side at 64 and from 128, 2 px at 72, so every edge
- * is on a whole pixel. At 16 and 20 px a rim would touch the first and the last
- * stroke, so there is none. `corner` is a share of the plate.
- */
-function squareIcon(size: number, corner: number): string {
-  const clear = size < 64 ? 0 : Math.floor(size / 32);
-  const side = size - 2 * clear;
-  const shape = roundedSquare(clear, side, side * corner);
-  return plate(size, shape, squareStrokes(size), size < 24 ? 0 : rim(size));
-}
-
-/** macOS's body by canvas: its clear edge, as Apple's app icon template has it (macOS 11 to 15). */
-const MAC_CLEAR = { 16: 1, 32: 2, 64: 6, 128: 12, 256: 25, 512: 50, 1024: 100 } as const;
-type MacSize = keyof typeof MAC_CLEAR;
-
-/** The body's corner, whose curvature has no jump: within 0.6 of Apple's outline of 824. */
-function macBody(at: number, side: number): string {
-  const r = (side * 185.4) / 824;
+/** A square whose corner's curvature has no jump: with `r` 185.4 and `side` 824 it is within 0.6 of the body in Apple's template. */
+function body(at: number, side: number, r: number): string {
   const [a, b, c, d, e, f, g] = [
     1.52866483, 1.08849323, 0.83657, 0.63149399, 0.074911, 0.37282392, 0.16905899,
   ].map((k) => k * r) as [number, number, number, number, number, number, number];
@@ -199,46 +106,104 @@ function macBody(at: number, side: number): string {
   return `M${corners.join("L")}z`;
 }
 
-/** The macOS icon: the 32 and 64 take the cut for 24, which fills their body, and from 128 the strokes are the master's. */
-function macIcon(size: MacSize): string {
-  const clear = MAC_CLEAR[size];
+/**
+ * An app icon: a dark plate with `clear` pixels round it, and the cord, whose
+ * ends run out under the rim, so the plate's edge is whole also where a pale
+ * thread meets it on a light bar. Under 28 px a rim would take a pixel that the
+ * cord needs, and there the last one is only darker.
+ */
+function icon(size: number, clear: number, corner: number, shadow = 0): string {
   const side = size - 2 * clear;
-  let strokes = place(cut("master"), (size * 3) / 128, size / 8);
-  if (size === 16) strokes = cut("cut-16-macos");
-  else if (size < 128) strokes = place(cut("cut-24"), size / 32, size / 8);
-  const k = size / 1024;
-  const shadow =
-    size < 128
-      ? ""
-      : `<filter id="shadow" x="-10%" y="-10%" width="120%" height="120%"><feDropShadow dx="0" dy="${10 * k}" stdDeviation="${5 * k}" flood-color="oklch(0 0 0)" flood-opacity="0.3"/></filter>`;
-  return plate(size, macBody(clear, side), strokes, rim(size), shadow);
-}
-
-/** The touch icon: paper from edge to edge, because the system rounds it itself. */
-function fullBleed(size: number, scale: number): string {
-  const strokes = place(cut("master"), scale, size / 2 - 16 * scale);
+  const shape = body(clear, side, side * corner);
+  const rim = side < 28 ? 0 : Math.max(1, Math.round(size / 128));
+  const within = body(clear + rim, side - 2 * rim, side * corner - rim);
+  const drawing =
+    side > 68
+      ? greatCord(side / 1024, clear)
+      : `<g transform="translate(${clear} ${clear})">${cord(side)}</g>`;
+  // Twice as wide as it shows: the plate cuts off the outer half.
+  const edge = rim
+    ? `stroke="${RIM}" stroke-width="${2 * rim}"`
+    : `stroke="${PLATE}" stroke-opacity="0.26" stroke-width="2"`;
+  const clip = (id: string, d: string) => `<clipPath id="${id}"><path d="${d}"/></clipPath>`;
+  const [filter, under] = shadow
+    ? [
+        `<filter id="shadow" x="-10%" y="-10%" width="120%" height="120%"><feDropShadow dx="0" dy="${shadow}" stdDeviation="${shadow / 2}" flood-color="oklch(0 0 0)" flood-opacity="0.3"/></filter>`,
+        `<path d="${shape}" fill="${PLATE}" filter="url(#shadow)"/>`,
+      ]
+    : ["", ""];
   return svg(
     size,
     size,
-    `<path d="M0 0h${size}v${size}h-${size}z" fill="${DAY.paper}"/>` +
-      `<path d="${path(strokes)}" fill="${DAY.ink}"/>`,
+    `<defs>${clip("plate", shape)}${clip("within", within)}${filter}</defs>${under}` +
+      `<g clip-path="url(#plate)"><path d="${shape}" fill="${PLATE}"/>` +
+      `<g clip-path="url(#within)">${drawing}</g><path d="${shape}" fill="none" ${edge}/></g>`,
+  );
+}
+
+/**
+ * The Windows icon by canvas: the pixels left clear on each side. 24, 30, 36, 42
+ * and 48 are the taskbar's sizes at 100 to 200%; 16, 20, 24, 28 and 32 the title
+ * bar's.
+ */
+const WINDOWS_CLEAR = {
+  16: 0,
+  20: 0,
+  24: 0,
+  28: 0,
+  30: 0,
+  32: 0,
+  36: 1,
+  40: 2,
+  42: 2,
+  48: 2,
+  60: 2,
+  64: 2,
+  72: 2,
+  128: 5,
+  256: 10,
+} as const;
+const WINDOWS_CORNER = 168 / 944;
+
+/** GNOME's 104 of 128, with its rounder corner; the 32 a desktop entry gets is nearer its edge. */
+const LINUX_CLEAR = { 32: 2, 128: 12, 256: 24, 1024: 96 } as const;
+const LINUX_CORNER = 210 / 832;
+
+/**
+ * macOS's body by canvas, from Apple's app icon template for macOS 11 to 15
+ * (macOS-11-Sketch.dmg of developer.apple.com/design/resources, read
+ * 2026-12-27 in the Wayback Machine's copy): 824 at 100 of 1024 with a corner of
+ * 185.4, 412 at 50, 206 at 25, 104 at 12, 52 at 6, 28 at 2 and 14 at 1, and
+ * under it a black shadow at 30%, 10 of 1024 down and blurred by 10.
+ */
+const MAC_CLEAR = { 16: 1, 32: 2, 64: 6, 128: 12, 256: 25, 512: 50, 1024: 100 } as const;
+const MAC_CORNER = 185.4 / 824;
+const MAC_SHADOW = 10 / 1024;
+type MacSize = keyof typeof MAC_CLEAR;
+
+/** The touch icon: the plate from edge to edge, because the system rounds it itself. */
+function fullBleed(size: number): string {
+  return svg(
+    size,
+    size,
+    `<path d="M0 0h${size}v${size}h-${size}z" fill="${PLATE}"/>${greatCord(size / 1024, 0)}`,
   );
 }
 
 /** An image takes no colour from its page, so it asks for the scheme itself. */
-const BOTH_INKS = `path{fill:${DAY.ink}}@media (prefers-color-scheme:dark){path{fill:${NIGHT.ink}}}`;
+const BOTH_INKS = `path{fill:${DAY_INK}}@media (prefers-color-scheme:dark){path{fill:${NIGHT_INK}}}`;
 
 /** The cut for `grid` in a box of `box`. */
 function fitted(box: number, grid: number, id: string): string {
   const scale = box === grid ? "" : ` transform="scale(${+(box / grid).toFixed(6)})"`;
-  return `<path id="${id}"${scale} d="${path(cut(`cut-${grid}`))}"/>`;
+  return `<path id="${id}"${scale} d="${outline(`cut-${grid}`)}"/>`;
 }
 
 /**
  * The browser tab: the bare mark in the cut for the pixels it gets, 16 at 100%,
- * 20 at 125%, 24 at 150% and 28 at 175%. Chromium tells an image nothing of the
- * display and draws a tab's icon at its size in pixels, so the width decides;
- * WebKit draws it at 16 and tells the resolution.
+ * 20 at 125%, 24 at 150%, 28 at 175% and 32 at 200%. Chromium tells an image
+ * nothing of the display and draws a tab's icon at its size in pixels, so the
+ * width decides; WebKit draws it at 16 and tells the resolution.
  */
 function favicon(): string {
   const at = (grid: number, from: number, to: number) =>
@@ -246,9 +211,9 @@ function favicon(): string {
   return svg(
     16,
     16,
-    `<title>Swarm</title><style>${BOTH_INKS}#c20,#c24,#c28{display:none}` +
-      `${at(20, 1.2, 1.3)}${at(24, 1.45, 1.55)}${at(28, 1.7, 1.8)}</style>` +
-      [16, 20, 24, 28].map((grid) => fitted(16, grid, `c${grid}`)).join(""),
+    `<title>Swarm</title><style>${BOTH_INKS}#c20,#c24,#c28,#c32{display:none}` +
+      `${at(20, 1.2, 1.3)}${at(24, 1.45, 1.55)}${at(28, 1.7, 1.8)}${at(32, 1.95, 2.05)}</style>` +
+      [16, 20, 24, 28, 32].map((grid) => fitted(16, grid, `c${grid}`)).join(""),
   );
 }
 
@@ -258,14 +223,7 @@ function header(): string {
     24,
     24,
     `<title>Swarm</title><style>${BOTH_INKS}path:not(#x1,:target),svg:has(:target) #x1:not(:target){display:none}</style>` +
-      [24, 30, 36, 42].map((grid) => fitted(24, grid, `x${grid / 24}`)).join(""),
-  );
-}
-
-/** The mark at the right of a sheet, its two right-hand strokes running out through the edge. */
-function sheetMark(width: number, scale: number, top: number, clear: number): string {
-  return path(
-    runOn(place(cut("master"), scale, width - clear - 27 * scale, top - 5 * scale), width),
+      [24, 30, 36, 42, 48].map((grid) => fitted(24, grid, `x${grid / 24}`)).join(""),
   );
 }
 
@@ -274,28 +232,27 @@ function word(x: number, y: number, height: number): string {
   return `<path transform="translate(${x} ${y}) scale(${+(height / 697).toFixed(6)})" d="${outline("word")}"/>`;
 }
 
-/** The link preview: the first line of the word stands level with the first stroke, the last line of text on the foot of the last. */
+/** The link preview: the word as far from the top as the last line of text from the foot. */
 function card(): string {
-  const top = 84;
-  const foot = top + 22 * 21;
+  const edge = 84;
   return svg(
     1200,
     630,
-    `<path d="M0 0h1200v630h-1200z" fill="${DAY.paper}"/><g fill="${DAY.ink}">` +
-      `<path d="${sheetMark(1200, 21, top, 84)}"/>${word(84, top, 85)}` +
-      `<path transform="translate(84 ${foot - 50}) scale(0.034)" d="${outline("line")}"/></g>`,
+    `<path d="M0 0h1200v630h-1200z" fill="${PLATE}"/>${greatCord(0.86, 480, -72)}` +
+      `<g fill="${NIGHT_INK}">${word(edge, edge, 85)}` +
+      `<path transform="translate(${edge} ${630 - edge - 50}) scale(0.034)" d="${outline("line")}"/></g>`,
   );
 }
 
-/** The README's banner: the word stands on the foot of the last stroke. */
-function banner({ paper, ink, rim }: typeof DAY): string {
-  const top = 48;
+/** The README's banner: the word on `paper`, and the cord on a plate of its own. */
+function banner(paper: string, ink: string): string {
   const height = 84;
   return svg(
     1200,
     360,
-    `<title>Swarm</title><path d="M.5 .5h1199v359h-1199z" fill="${paper}" stroke="${rim}"/>` +
-      `<g fill="${ink}"><path d="${sheetMark(1200, 12, top, 48)}"/>${word(48, top + 22 * 12 - height, height)}</g>`,
+    `<title>Swarm</title><path d="M0 0h1200v360h-1200z" fill="${paper}"/>` +
+      `<svg x="640" width="560" height="360"><path d="M0 0h560v360h-560z" fill="${PLATE}"/>${greatCord(0.64, -48, -84)}</svg>` +
+      `<g fill="${ink}">${word(48, 360 - 48 - height, height)}</g>`,
   );
 }
 
@@ -312,6 +269,32 @@ async function draw(markup: string, width: number, height = width): Promise<Pict
 
 const PNG_SIGNATURE = Buffer.from("89504e470d0a1a0a", "hex");
 
+/** What a PNG's row filter expects of a byte from the one on its left, the one above and the one above that. */
+function guess(filter: number, left: number, up: number, corner: number): number {
+  if (filter === 1) return left;
+  if (filter === 2) return up;
+  if (filter === 3) return (left + up) >> 1;
+  if (filter !== 4) return 0;
+  const [a, b, c] = [
+    Math.abs(up - corner),
+    Math.abs(left - corner),
+    Math.abs(left + up - 2 * corner),
+  ];
+  if (a <= b && a <= c) return left;
+  return b <= c ? up : corner;
+}
+
+/** The left, upper and upper left neighbour of byte `i` in row `y`, 0 outside the picture. */
+function around(rows: Buffer, stride: number, step: number, y: number, i: number) {
+  const here = y * stride + i;
+  const [inside, below] = [i >= step, y > 0];
+  return [
+    inside ? (rows[here - step] ?? 0) : 0,
+    below ? (rows[here - stride] ?? 0) : 0,
+    inside && below ? (rows[here - stride - step] ?? 0) : 0,
+  ] as const;
+}
+
 /** Reads a PNG of 8-bit RGB or RGBA without interlace: Chromium's, and this script's own. */
 function readPng(file: Buffer): Picture {
   const width = file.readUInt32BE(16);
@@ -327,25 +310,11 @@ function readPng(file: Buffer): Picture {
   const stride = width * colours;
   const rows = Buffer.alloc(stride * height);
   for (let y = 0; y < height; y++) {
-    const filter = raw[y * (stride + 1)];
+    const filter = raw[y * (stride + 1)] ?? 0;
     for (let i = 0; i < stride; i++) {
-      const here = y * stride + i;
-      const left = i < colours ? 0 : (rows[here - colours] ?? 0);
-      const up = y === 0 ? 0 : (rows[here - stride] ?? 0);
-      const corner = y === 0 || i < colours ? 0 : (rows[here - stride - colours] ?? 0);
-      let guess = 0;
-      if (filter === 1) guess = left;
-      else if (filter === 2) guess = up;
-      else if (filter === 3) guess = (left + up) >> 1;
-      else if (filter === 4) {
-        const [a, b, c] = [up - corner, left - corner, left + up - 2 * corner].map(Math.abs) as [
-          number,
-          number,
-          number,
-        ];
-        guess = a <= b && a <= c ? left : b <= c ? up : corner;
-      }
-      rows[here] = (raw[y * (stride + 1) + 1 + i] ?? 0) + guess;
+      rows[y * stride + i] =
+        (raw[y * (stride + 1) + 1 + i] ?? 0) +
+        guess(filter, ...around(rows, stride, colours, y, i));
     }
   }
   if (colours === 4) return { width, height, rgba: rows };
@@ -354,28 +323,39 @@ function readPng(file: Buffer): Picture {
   return { width, height, rgba };
 }
 
-/** RGBA always, which tauri-codegen requires of an icon. The pictures are flat, so no row filter makes them smaller. */
+/** RGBA always, which tauri-codegen requires of an icon. Each row has the filter that leaves it the least. */
 function writePng({ width, height, rgba }: Picture): Buffer {
-  const chunk = (type: string, body: Buffer) => {
-    const out = Buffer.alloc(body.length + 12);
-    out.writeUInt32BE(body.length);
+  const chunk = (type: string, inside: Buffer) => {
+    const out = Buffer.alloc(inside.length + 12);
+    out.writeUInt32BE(inside.length);
     out.write(type, 4, "latin1");
-    body.copy(out, 8);
-    out.writeUInt32BE(crc32(out.subarray(4, body.length + 8)), body.length + 8);
+    inside.copy(out, 8);
+    out.writeUInt32BE(crc32(out.subarray(4, inside.length + 8)), inside.length + 8);
     return out;
   };
   const head = Buffer.alloc(13);
   head.writeUInt32BE(width);
   head.writeUInt32BE(height, 4);
   head.set([8, 6], 8);
-  const rows = Buffer.alloc((width * 4 + 1) * height);
+  const stride = width * 4;
+  const rows: Buffer[] = [];
   for (let y = 0; y < height; y++) {
-    rgba.copy(rows, y * (width * 4 + 1) + 1, y * width * 4, (y + 1) * width * 4);
+    const tries = [0, 1, 2, 3, 4].map((filter) => {
+      const row = Buffer.alloc(stride + 1, filter);
+      let rest = 0;
+      for (let i = 0; i < stride; i++) {
+        const left = (rgba[y * stride + i] ?? 0) - guess(filter, ...around(rgba, stride, 4, y, i));
+        row[i + 1] = left;
+        rest += Math.abs((left << 24) >> 24);
+      }
+      return { row, rest };
+    });
+    rows.push(tries.reduce((best, one) => (one.rest < best.rest ? one : best)).row);
   }
   return Buffer.concat([
     PNG_SIGNATURE,
     chunk("IHDR", head),
-    chunk("IDAT", deflateSync(rows, { level: 9 })),
+    chunk("IDAT", deflateSync(Buffer.concat(rows), { level: 9 })),
     chunk("IEND", Buffer.alloc(0)),
   ]);
 }
@@ -449,11 +429,6 @@ const ICNS_PNG = {
 } as const satisfies Record<string, MacSize>;
 
 function writeIcns(picture: ReadonlyMap<number, Picture>): Buffer {
-  const at = (size: number) => {
-    const found = picture.get(size);
-    if (found === undefined) throw new Error(`No macOS picture of ${size}.`);
-    return found;
-  };
   const channel = ({ rgba }: Picture, k: number) =>
     Buffer.from(Uint8Array.from({ length: rgba.length / 4 }, (_, i) => rgba[i * 4 + k] ?? 0));
   const entry = (type: string, body: Buffer) => {
@@ -466,10 +441,10 @@ function writeIcns(picture: ReadonlyMap<number, Picture>): Buffer {
     "icns",
     Buffer.concat([
       ...Object.entries(ICNS_PACKED).flatMap(([type, [mask, size]]) => [
-        entry(type, Buffer.concat([0, 1, 2].map((k) => pack(channel(at(size), k))))),
-        entry(mask, channel(at(size), 3)),
+        entry(type, Buffer.concat([0, 1, 2].map((k) => pack(channel(only(picture, size), k))))),
+        entry(mask, channel(only(picture, size), 3)),
       ]),
-      ...Object.entries(ICNS_PNG).map(([type, size]) => entry(type, writePng(at(size)))),
+      ...Object.entries(ICNS_PNG).map(([type, size]) => entry(type, writePng(only(picture, size)))),
     ]),
   );
 }
@@ -540,47 +515,57 @@ function isCurrent(name: string, wanted: string | Buffer): boolean {
 
 // ── The files ─────────────────────────────────────────
 
-const WINDOWS_CORNER = 2 / 48;
-const LINUX_CORNER = 8 / 128;
+/** The icon drawn on each canvas of `clear`. */
+async function icons<Size extends number>(
+  clear: Readonly<Record<Size, number>>,
+  corner: number,
+  shadow: (size: number) => number = () => 0,
+): Promise<ReadonlyMap<number, Picture>> {
+  const drawn = new Map<number, Picture>();
+  for (const [name, edge] of Object.entries<number>(clear)) {
+    const size = Number(name);
+    drawn.set(size, await draw(icon(size, edge, corner, shadow(size)), size));
+  }
+  return drawn;
+}
 
-const windows = new Map<number, Picture>();
-// 24, 30, 36, 42 and 48 are the taskbar's sizes at 100 to 200%; 16, 20, 24, 28 and 32 the title bar's.
-for (const size of [16, 20, 24, 28, 30, 32, 36, 40, 42, 48, 60, 64, 72, 128, 256]) {
-  windows.set(size, await draw(squareIcon(size, WINDOWS_CORNER), size));
+function only(from: ReadonlyMap<number, Picture>, size: number): Picture {
+  const found = from.get(size);
+  if (found === undefined) throw new Error(`No picture of ${size}.`);
+  return found;
 }
-const mac = new Map<number, Picture>();
-for (const size of [16, 32, 64, 128, 256, 512, 1024] as const) {
-  mac.set(size, await draw(macIcon(size), size));
-}
-const linux = async (size: number) => writePng(await draw(squareIcon(size, LINUX_CORNER), size));
-const touch = writePng(await draw(fullBleed(180, 5), 180));
-const small = [16, 32, 48].flatMap((size) => windows.get(size) ?? []);
+
+const windows = await icons(WINDOWS_CLEAR, WINDOWS_CORNER);
+const linux = await icons(LINUX_CLEAR, LINUX_CORNER);
+// Under 128 the template's shadow is less than a pixel.
+const mac = await icons(MAC_CLEAR, MAC_CORNER, (size) => (size < 128 ? 0 : size * MAC_SHADOW));
+const touch = writePng(await draw(fullBleed(180), 180));
 
 /** The sign's paths, one for each cut that src/styles/shell.css can choose. */
 let rail = readFileSync(resolve(root, RAIL), "utf8");
-for (const grid of [16, 20, 24, 28]) {
+for (const grid of [16, 20, 24, 28, 32]) {
   const sign = new RegExp(`(<path[^>]*className="cut-${grid}"[^>]*\\sd=")[^"]+`);
   if (!sign.test(rail)) throw new Error(`${RAIL} has no path of the class "cut-${grid}".`);
-  rail = rail.replace(sign, `$1${path(cut(`cut-${grid}`))}`);
+  rail = rail.replace(sign, `$1${outline(`cut-${grid}`)}`);
 }
 
 const files: Readonly<Record<string, string | Buffer>> = {
   "src-tauri/icons/icon.ico": writeIco([...windows.values()]),
   "src-tauri/icons/icon.icns": writeIcns(mac),
-  "src-tauri/icons/icon.png": await linux(1024),
-  "src-tauri/icons/128x128@2x.png": await linux(256),
-  "src-tauri/icons/128x128.png": await linux(128),
-  "src-tauri/icons/32x32.png": await linux(32),
+  "src-tauri/icons/icon.png": writePng(only(linux, 1024)),
+  "src-tauri/icons/128x128@2x.png": writePng(only(linux, 256)),
+  "src-tauri/icons/128x128.png": writePng(only(linux, 128)),
+  "src-tauri/icons/32x32.png": writePng(only(linux, 32)),
   "src/assets/favicon.svg": favicon(),
-  "src/assets/icon-32.png": await linux(32),
+  "src/assets/icon-32.png": writePng(only(windows, 32)),
   "src/assets/apple-touch-icon.png": touch,
   "site/favicon.svg": favicon(),
-  "site/favicon.ico": writeIco(small),
+  "site/favicon.ico": writeIco([16, 32, 48].map((size) => only(windows, size))),
   "site/mark.svg": header(),
   "site/apple-touch-icon.png": touch,
   "site/og.png": writePng(await draw(card(), 1200, 630)),
-  ".github/readme/hero-light.svg": banner(DAY),
-  ".github/readme/hero-dark.svg": banner(NIGHT),
+  ".github/readme/hero-light.svg": banner(PAPER, DAY_INK),
+  ".github/readme/hero-dark.svg": banner(PLATE, NIGHT_INK),
   [RAIL]: rail,
 };
 await browser.close();

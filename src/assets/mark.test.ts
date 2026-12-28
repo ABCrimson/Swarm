@@ -6,18 +6,35 @@ import { describe, expect, it } from "vitest";
 const read = (path: string) => readFileSync(path);
 const text = (path: string) => readFileSync(path, "utf8");
 
-/** Width, colour type and, for the flat RGBA that `pnpm mark` writes, the channels of a pixel. */
+/** Size, colour type and the channels of a pixel of an RGBA picture that `pnpm mark` wrote. */
 function png(file: Buffer) {
   expect(file.subarray(0, 8)).toStrictEqual(Buffer.from("89504e470d0a1a0a", "hex"));
   const width = file.readUInt32BE(16);
-  // One IDAT, right after IHDR; no row has a filter.
-  const rows = inflateSync(file.subarray(41, 41 + file.readUInt32BE(33)));
+  const height = file.readUInt32BE(20);
+  const stride = width * 4;
+  // One IDAT, right after IHDR.
+  const raw = inflateSync(file.subarray(41, 41 + file.readUInt32BE(33)));
+  // A row of nothing above and a pixel of nothing on the left, which the first ones are guessed from.
+  const line = stride + 4;
+  const rows = Buffer.alloc(line * (height + 1));
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)];
+    for (let i = 0; i < stride; i++) {
+      const here = (y + 1) * line + 4 + i;
+      const [left = 0, up = 0, corner = 0] = [here - 4, here - line, here - line - 4].map(
+        (at) => rows[at],
+      );
+      const near = [left, up, corner].toSorted(
+        (one, two) => Math.abs(left + up - corner - one) - Math.abs(left + up - corner - two),
+      );
+      const guess = [0, left, up, (left + up) >> 1, near[0] ?? 0][filter ?? 0] ?? 0;
+      rows[here] = (raw[y * (stride + 1) + 1 + i] ?? 0) + guess;
+    }
+  }
   return {
-    size: [width, file.readUInt32BE(20)],
+    size: [width, height],
     colourType: file[25],
-    at: (x: number, y: number) => [
-      ...rows.subarray(y * (width * 4 + 1) + 1 + x * 4).subarray(0, 4),
-    ],
+    at: (x: number, y: number) => [...rows.subarray((y + 1) * line + 4 + x * 4).subarray(0, 4)],
   };
 }
 
@@ -43,25 +60,20 @@ function icns(file: Buffer): Map<string, Buffer> {
   return entries;
 }
 
-/** The path of one cut in the source, and its strokes. */
-function cut(id: string) {
-  const path = new RegExp(`id="${id === "master" ? id : `cut-${id}`}" d="([^"]+)"`).exec(
-    text("src/assets/mark.svg"),
-  )?.[1];
-  if (path === undefined) throw new Error(`No cut ${id}`);
-  const strokes = [...path.matchAll(/M(\d+) (\d+)h(\d+)v(\d+)/g)].map((m) =>
-    m.slice(1).map(Number),
-  );
-  return { path, strokes };
+const source = text("src/assets/mark.svg");
+
+/** One cut of the bare mark in the source. */
+function cut(grid: number): string {
+  const path = new RegExp(`<path id="cut-${grid}" d="([^"]+)"`).exec(source)?.[1];
+  if (path === undefined) throw new Error(`No cut ${grid}`);
+  return path;
 }
 
-/** The sizes of the .ico that are not the master's, with the scale and the name of their cut. */
-const SMALL = [
-  ...[16, 20, 24, 28, 30, 32, 36, 40, 42, 60, 72].map((n) => [n, 1, String(n)] as const),
-  [48, 2, "24"] as const,
-];
-
-const isInk = ([r = 255]: number[]) => r < 60;
+/** Where a row passes from the ground onto a thread or off it. */
+function sides(row: readonly number[][]): number[] {
+  const thread = row.map(([, green = 0]) => green > 90);
+  return thread.flatMap((on, x) => (on === (thread[x - 1] ?? false) ? [] : [x]));
+}
 
 describe("the app icons", () => {
   it("has every file the bundler is told of", () => {
@@ -94,52 +106,60 @@ describe("the app icons", () => {
     expect(entries.map(({ size }) => size)).toStrictEqual(sizes.map((size) => [size, size]));
   });
 
-  /** The pictures of the .ico with the strokes each should show. */
-  const ladder = () =>
-    ico(read("src-tauri/icons/icon.ico")).map((icon) => {
-      const [, scale, id] = SMALL.find(([size]) => size === icon.named) ?? [0, icon.named / 32];
-      const strokes = cut(id ?? "master").strokes.map((stroke) => stroke.map((n) => n * scale));
-      return { ...icon, strokes, weight: strokes[0]?.[3] ?? 0 };
+  /** The pictures of the .ico, each with the pixels it leaves clear round its plate. */
+  const windows = (from: number, to: number) =>
+    ico(read("src-tauri/icons/icon.ico")).flatMap((icon) => {
+      if (icon.named < from || icon.named > to) return [];
+      const [, clear = 0] =
+        [
+          [256, 10],
+          [128, 5],
+          [40, 2],
+          [36, 1],
+        ].find(([n = 0]) => icon.named >= n) ?? [];
+      return [{ ...icon, clear }];
     });
+  const row = ({ size: [width = 0], at }: ReturnType<typeof png>, y: number) =>
+    Array.from({ length: width }, (_, x) => at(x, y));
 
-  it("draws the cut made for each small size, not one scaled down", () => {
-    for (const { named, strokes, at } of ladder()) {
-      for (const [x = 0, y = 0, w = 0, h = 0] of strokes) {
-        const rows = [y - 1, y, y + h - 1, y + h].map((row) => isInk(at(x + w / 2, row)));
-        const columns = [x - 1, x, x + w - 1, x + w].map((column) => isInk(at(column, y)));
-        expect([rows, columns], `${named} px, stroke at ${y}`).toStrictEqual([
-          [false, true, true, false],
-          [false, true, true, false],
-        ]);
+  it("lets the three threads in on whole pixels at every small size", () => {
+    for (const icon of windows(16, 72)) {
+      // Clear of the rim and its corners, and before the threads turn.
+      const y = icon.named < 28 ? 1 : icon.clear + 3;
+      const seen = sides(row(icon, y));
+      expect(seen, `${icon.named} px`).toHaveLength(6);
+      const [a = 0, b = 0, c = 0, d = 0, e = 0, f = 0] = seen;
+      expect([d - c, f - e], `${icon.named} px, one thickness`).toStrictEqual([b - a, b - a]);
+      expect(e - c, `${icon.named} px, one distance`).toBe(c - a);
+      // No blended column between ground and thread.
+      for (const x of seen) {
+        const [one, two] = [icon.at(x - 1, y)[1] ?? 0, icon.at(x, y)[1] ?? 0];
+        expect(Math.min(one, two), `${icon.named} px at ${x}`).toBeLessThan(45);
+        expect(Math.max(one, two), `${icon.named} px at ${x}`).toBeGreaterThan(110);
       }
     }
   });
 
-  it("keeps the plate whole round the strokes: paper or rim, never ink, along all four edges", () => {
-    for (const { named, at } of ladder()) {
-      const clear = named < 64 ? 0 : Math.floor(named / 32);
+  it("keeps the plate whole where the cord leaves it: one rim along all four edges, from 28 px", () => {
+    for (const { named, clear, at } of windows(28, 256)) {
       const [first, last] = [clear, named - 1 - clear];
-      // The corners are round: 2 in 48 of the plate.
-      for (let i = first + Math.ceil(named / 24); i <= last - Math.ceil(named / 24); i++) {
+      const rim = at(first, named / 2);
+      // The corners are round: they take less than 3 in 10 of an edge.
+      for (let i = Math.ceil(named * 0.3); i <= named * 0.7; i++) {
         for (const pixel of [at(i, first), at(i, last), at(first, i), at(last, i)]) {
-          expect(pixel[0], `${named} px, ${i} along an edge`).toBeGreaterThan(150);
-          expect(pixel[3]).toBe(255);
+          expect(pixel, `${named} px, ${i} along an edge`).toStrictEqual(rim);
         }
       }
     }
   });
 
-  it("grows heavier by whole pixels, each step lighter for its size than the one before", () => {
-    const steps = Map.groupBy(ladder(), ({ weight }) => weight);
-    expect([...steps].map(([weight, icons]) => [weight, icons.map(({ named }) => named)])).toEqual([
-      [2, [16, 20, 24]],
-      [3, [28, 30, 32, 36, 40, 42]],
-      [4, [48, 60, 64, 72]],
-      [8, [128]],
-      [16, [256]],
-    ]);
-    const heaviest = [...steps].map(([weight, icons]) => weight / (icons[0]?.named ?? 0));
-    expect(heaviest).toStrictEqual(heaviest.toSorted((one, two) => two - one));
+  it("gives one thread the app's live colour, and the bare mark none", () => {
+    const live = /--color-live: (oklch\([^)]+\));/.exec(text("src/styles/tokens.css"))?.[1];
+    for (const side of [14, 16, 20, 24]) {
+      const flat = new RegExp(`<symbol id="cord-${side}"[^>]*>(.+)</symbol>`).exec(source)?.[1];
+      expect(flat?.split(`fill="${live}"`), `${side} px`).toHaveLength(2);
+    }
+    expect(source.match(/<path id="cut-[^>]*fill/)).toBeNull();
   });
 
   it("holds every macOS size, with the two an app bundle shows scrambled as PNG packed", () => {
@@ -187,15 +207,13 @@ describe("the bare mark", () => {
     ].map(([, scale = "1", path]) => [Number(scale), path]);
 
   it.each([
-    ["site/favicon.svg", 16, [16, 20, 24, 28]],
-    ["src/assets/favicon.svg", 16, [16, 20, 24, 28]],
-    ["site/mark.svg", 24, [24, 30, 36, 42]],
+    ["site/favicon.svg", 16, [16, 20, 24, 28, 32]],
+    ["src/assets/favicon.svg", 16, [16, 20, 24, 28, 32]],
+    ["site/mark.svg", 24, [24, 30, 36, 42, 48]],
   ])(
-    "%s has the cuts for 100 to 175%%, and an ink for the day and one for the night",
+    "%s has the cuts for 100 to 200%%, and an ink for the day and one for the night",
     (file, box, grids) => {
-      expect(paths(file)).toStrictEqual(
-        grids.map((grid) => [+(box / grid).toFixed(6), cut(String(grid)).path]),
-      );
+      expect(paths(file)).toStrictEqual(grids.map((grid) => [+(box / grid).toFixed(6), cut(grid)]));
       const inks =
         /path\{fill:oklch\(([\d.]+) .*prefers-color-scheme:dark\)\{path\{fill:oklch\(([\d.]+) /
           .exec(text(file))
@@ -213,16 +231,16 @@ describe("the bare mark", () => {
         expect(id, page).toBe(`x${scale}`);
         expect(text("site/mark.svg"), page).toContain(`id="${id}"`);
       }
-      expect(text(page).match(/mark\.svg#x/g), page).toHaveLength(3);
+      expect(text(page).match(/mark\.svg#x/g), page).toHaveLength(4);
     }
   });
 
   it("is the sign at the top of the thread list, in each cut its stylesheet can show", () => {
     const rail = text("src/components/shell/Rail.tsx");
     const css = text("src/styles/shell.css");
-    for (const grid of [16, 20, 24, 28]) {
+    for (const grid of [16, 20, 24, 28, 32]) {
       const path = new RegExp(`<path[^>]*className="cut-${grid}"[^>]*>`).exec(rail)?.[0];
-      expect(path).toContain(`d="${cut(String(grid)).path}"`);
+      expect(path).toContain(`d="${cut(grid)}"`);
       if (grid > 16) expect(path).toContain(`scale(${+(16 / grid).toFixed(6)})`);
       expect(css).toContain(`.brand .cut-${grid} {`);
     }

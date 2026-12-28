@@ -50,7 +50,7 @@ test.describe("The sign at the top of the rail", () => {
     [1.25, "cut-20"],
     [1.5, "cut-24"],
     [1.75, "cut-28"],
-    [2, "cut-16"],
+    [2, "cut-32"],
   ] as const) {
     test.describe(`at ${scale * 100}%`, () => {
       test.use({ deviceScaleFactor: scale });
