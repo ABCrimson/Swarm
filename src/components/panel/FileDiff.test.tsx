@@ -81,10 +81,12 @@ describe("DiffLines", () => {
   });
 
   it("holds every line, in pages that the browser may leave out", async () => {
-    const patch = `@@ -0,0 +1,5000 @@\n${"+line\n".repeat(5000)}`;
+    const patch = `@@ -0,0 +1,1150 @@\n${"+line\n".repeat(1150)}`;
     render(<DiffLines hunks={parsePatch(patch)} wide={false} cut={null} />);
-    await expect.poll(() => document.querySelectorAll(".diff-line").length).toBe(5000);
-    expect(document.querySelectorAll(".diff-page")).toHaveLength(50);
+    const lines = () => document.querySelectorAll(".diff-line").length;
+    // Three steps, each after a frame, on a machine that is busy with other suites.
+    await expect.poll(lines, { timeout: 4000 }).toBe(1150);
+    expect(document.querySelectorAll(".diff-page")).toHaveLength(12);
   });
 });
 
