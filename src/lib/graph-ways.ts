@@ -167,6 +167,12 @@ export function waysOf(lines: readonly Line[], boxes: ReadonlyMap<string, Box>):
   const withLoops = (box: Box): Box =>
     loops.has(box) ? { ...box, x: box.x - LANE, width: box.width + 2 * LANE } : box;
 
+  /** The height at which a line can go straight between two cards side by side: that of both, but for the ends of loops. */
+  const facing = (a: Box, b: Box): [high: number, low: number] => {
+    const loop = loops.has(a) || loops.has(b) ? CORNER : 0;
+    return [Math.max(a.y, b.y) + loop, Math.min(foot(a), foot(b)) - loop];
+  };
+
   for (const line of lines) {
     const [from, to] = [boxes.get(line.source), boxes.get(line.target)];
     if (from === undefined || to === undefined) continue;
@@ -205,18 +211,20 @@ export function waysOf(lines: readonly Line[], boxes: ReadonlyMap<string, Box>):
       others.every(
         (box) => box.x >= start || box.x + box.width <= end || box.y >= low || foot(box) <= high,
       );
-    // The gap between two neighbours has no room for a number.
-    if (isBeside && line.count < 2) {
-      const key = [line.source, line.target].sort().join(" ");
-      besides.set(key, [...(besides.get(key) ?? []), { line, left, right }]);
+    const pair = [line.source, line.target].sort().join(" ");
+    const group = besides.get(pair) ?? [];
+    const [upTo, downTo] = facing(from, to);
+    const hasRoom = group.length === 0 || (group.length + 1) * LANE <= downTo - upTo;
+    // The gap between two neighbours has no room for a number, nor for more lines than can be pressed.
+    if (isBeside && hasRoom && line.count < 2) {
+      besides.set(pair, [...group, { line, left, right }]);
     } else if (
       foot(upper) < lower.y &&
       along([turn([middle(upper), foot(upper)], [middle(lower), lower.y], 0)]).every((point) =>
         others.every((box) => !isOn(point, box)),
       )
     ) {
-      const key = [line.source, line.target].sort().join(" ");
-      downs.push({ line, upper, lower, lanes: [], gaps: [[key, foot(upper), lower.y]] });
+      downs.push({ line, upper, lower, lanes: [], gaps: [[pair, foot(upper), lower.y]] });
     } else overs.push({ line, left, right, band: first });
   }
 
@@ -230,8 +238,10 @@ export function waysOf(lines: readonly Line[], boxes: ReadonlyMap<string, Box>):
 
   for (const group of besides.values()) {
     for (const [i, { line, left, right }] of group.entries()) {
-      const [high, low] = [Math.max(left.y, right.y), Math.min(foot(left), foot(right))];
-      const y = high + ((i + 0.5) / group.length) * (low - high);
+      const [high, low] = facing(left, right);
+      const step = (low - high) / group.length;
+      const y = high + (i + 0.5) * step;
+      if (group.length > 1) place.closeTo(line, step);
       set(line, left, [straight([left.x + left.width, y], [right.x, y])]);
     }
   }
@@ -353,6 +363,10 @@ function placesOf(downs: readonly Down[], overs: readonly Over[], lines: readonl
   ];
   const places = new Map<Line, Map<Box, number>>();
   const reach = new Map<Line, number>();
+  /** Says that the next line stands `step` from `line`, so that neither takes the other's press. */
+  const closeTo = (line: Line, step: number): void => {
+    reach.set(line, Math.min(reach.get(line) ?? REACH, step * 1.6));
+  };
   const bySide = Map.groupBy(ends, ([side, { box }]) => `${side} ${box.x} ${box.y}`);
   for (const group of bySide.values()) {
     const inOrder = group
@@ -363,14 +377,12 @@ function placesOf(downs: readonly Down[], overs: readonly Over[], lines: readonl
     for (const [i, { line, box }] of inOrder.entries()) {
       const x = middle(box) + (i - (inOrder.length - 1) / 2) * step;
       places.set(line, (places.get(line) ?? new Map<Box, number>()).set(box, x));
-      reach.set(line, Math.min(reach.get(line) ?? REACH, step * 1.6));
+      closeTo(line, step);
     }
   }
   return Object.assign(
     (line: Line, box: Box): number => places.get(line)?.get(box) ?? middle(box),
-    {
-      reach: (line: Line): number => reach.get(line) ?? REACH,
-    },
+    { closeTo, reach: (line: Line): number => reach.get(line) ?? REACH },
   );
 }
 

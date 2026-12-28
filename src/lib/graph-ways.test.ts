@@ -124,6 +124,52 @@ describe("waysOf", () => {
     expect(faults(lines, boxes)).toEqual([]);
   });
 
+  // A line of one event has no number, and goes straight from card to card while there is room beside the others.
+  it.each(
+    [1, 2, 4, 6, 7, 8, 10, 12].flatMap((count) => [
+      [count, "side by side", cards(card(0, 0), card(260, 0))] as const,
+      [count, "one lower than the other", cards(card(0, 0), card(260, 40))] as const,
+      [
+        count,
+        "with a rank over them",
+        cards(card(0, 100), card(260, 100), card(130, 0, 40)),
+      ] as const,
+    ]),
+  )(
+    "keeps %i lines of one event apart, both ways, between two threads %s",
+    (count, _where, boxes) => {
+      const lines = Array.from({ length: count }, (_, i) =>
+        i % 2 === 0 ? line("a", "b", 1, `${i}`) : line("b", "a", 1, `${i}`),
+      );
+      expect(faults(lines, boxes)).toEqual([]);
+      // Those that go straight: the next one is as far away as a lane, and what takes the press of one ends short of it.
+      const ways = waysOf(lines, boxes);
+      const beside = lines.flatMap(({ id }) => {
+        const [, y] = /^M[\d.-]+,([\d.-]+) L[\d.-]+,\1$/.exec(ways.get(id)?.path ?? "") ?? [];
+        return y === undefined ? [] : [[Number(y), ways.get(id)?.reach ?? 0] as const];
+      });
+      expect(beside.length).toBeGreaterThan(0);
+      for (const [i, [y, reach]] of beside.entries()) {
+        const next = beside[i + 1]?.[0] ?? Number.POSITIVE_INFINITY;
+        expect(next - y).toBeGreaterThanOrEqual(11);
+        expect(next - y - reach / 2).toBeGreaterThan(2);
+      }
+    },
+  );
+
+  it("goes straight between two cards clear of the loops round their corners", () => {
+    const boxes = cards(card(0, 0), card(260, 0));
+    const loops = ["x", "y", "z"].flatMap((kind) => [
+      line("a", "a", 1, kind),
+      line("b", "b", 1, kind),
+    ]);
+    const lines = ["v", "w", "x"].flatMap((kind) => [
+      line("a", "b", 1, kind),
+      line("b", "a", 1, kind),
+    ]);
+    expect(faults([...lines, ...loops], boxes)).toEqual([]);
+  });
+
   it("leads a line that skips a rank past the card between, apart from the lines to that card", () => {
     const boxes = cards(card(0, 0), card(0, 160), card(0, 320));
     const lines = [line("a", "b", 3), line("b", "c", 4), line("a", "c", 2), line("c", "a", 5)];
