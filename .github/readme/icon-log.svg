@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" role="img" aria-label="One line with a stroke for each event">
-<title>One line with a stroke for each event</title>
-<g fill="none" stroke="oklch(0.6 0.01 230)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-<style>.s{stroke-width:4}</style>
-<path d="M9 7v34"/><path class="s" d="M16 11h22"/><path d="M16 18h9M16 24h15M16 30h6"/><path class="s" d="M16 37h17"/>
-</g>
-</svg>
