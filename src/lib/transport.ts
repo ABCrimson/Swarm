@@ -1,6 +1,7 @@
 import { isTauri, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getLastSeq } from "#lib/event-cursor";
+import { FrameQueue } from "#lib/frame-queue";
 import { isError } from "#lib/is-error";
 
 /**
@@ -56,6 +57,9 @@ const noopUnlisten: UnlistenFn = () => {};
 
 // ── tauriTransport ───────────────────────────────────────────────────
 
+/** The events that the shell sent, each for the one who listens. An answer that comes after them is told after them. */
+const arrived = new FrameQueue<() => void>((tell) => tell());
+
 /**
  * Tauri IPC. Outside the desktop shell (a plain `pnpm dev` browser
  * preview) every command resolves `undefined` and every subscription is
@@ -64,11 +68,25 @@ const noopUnlisten: UnlistenFn = () => {};
 export const tauriTransport: Transport = {
   async invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
     if (!isTauri()) return undefined as T;
-    return tauriInvoke<T>(cmd, args);
+    try {
+      return await tauriInvoke<T>(cmd, args);
+    } finally {
+      arrived.flush();
+    }
   },
   async listen<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
     if (!isTauri() || LINK_CHANNELS.includes(event)) return noopUnlisten;
-    return tauriListen<T>(event, (e) => handler(e.payload));
+    if (event !== EVENT_CHANNEL) return tauriListen<T>(event, (e) => handler(e.payload));
+    let isOver = false;
+    const unlisten = await tauriListen<T>(event, ({ payload }) =>
+      arrived.push(() => {
+        if (!isOver) handler(payload);
+      }),
+    );
+    return () => {
+      isOver = true;
+      unlisten();
+    };
   },
   async connect(): Promise<void> {
     // Tauri IPC has no connection lifecycle to establish.
@@ -493,6 +511,10 @@ export class WsTransport implements Transport {
   private connection: Connection | null = null;
   private connectPromise: Promise<void> | null = null;
   private readonly listeners = new Set<(payload: unknown) => void>();
+  /** The events of the socket. Every other frame, and the end of the socket, is told after those that came before it. */
+  private readonly arrived = new FrameQueue((event) => {
+    for (const listener of this.listeners) listener(event);
+  });
   /** Who listens on each of {@link LINK_CHANNELS}. */
   private readonly reports = new Map(
     LINK_CHANNELS.map((channel) => [channel, new Set<(payload: unknown) => void>()]),
@@ -627,6 +649,7 @@ export class WsTransport implements Transport {
     }, DEFAULT_RPC_DEADLINE_MS);
 
     ws.addEventListener("open", () => {
+      this.arrived.flush();
       const lastSeq = getLastSeq();
       helloSeq = lastSeq;
       helloToken = readToken();
@@ -651,6 +674,7 @@ export class WsTransport implements Transport {
       }
 
       if (isControlFrame(raw)) {
+        this.arrived.flush();
         if (raw.frame === "ready") {
           // The log was deleted or restored from a backup, so everything
           // this tab shows belongs to another log, and the event bus would
@@ -684,11 +708,12 @@ export class WsTransport implements Transport {
         return;
       }
 
-      // Bare `DomainEvent` — deliver to every `swarm://events` listener.
-      for (const listener of this.listeners) listener(raw);
+      // Bare `DomainEvent` — for every `swarm://events` listener.
+      if (raw != null) this.arrived.push(raw);
     });
 
     ws.addEventListener("close", (ev) => {
+      this.arrived.flush();
       this.clearWatchdogs(conn);
       for (const pending of conn.pending.values()) {
         pending.reject(new RpcConnectionLostError(pending.cmd));
@@ -736,6 +761,7 @@ export class WsTransport implements Transport {
 
   /** Closes `conn` and, without waiting for its `close` event (a half-open socket's closing handshake can stall until the browser gives up on TCP), rejects its pending calls and handshake and starts the reconnect. Idempotent with the `close` listener. */
   private abandon(conn: Connection): void {
+    this.arrived.flush();
     conn.ws.close();
     this.clearWatchdogs(conn);
     for (const pending of conn.pending.values())

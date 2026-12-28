@@ -478,7 +478,47 @@ describe("wsTransport", () => {
       socket.simulateServerFrame(event(4));
       socket.simulateServerFrame(event(5));
 
-      expect(received).toStrictEqual([1, 2, 3, 4, 5]);
+      // What came before the end of the replay is told before it; a live burst has its frames.
+      expect(received).toStrictEqual([1, 2, 3]);
+      await vi.waitFor(() => expect(received).toStrictEqual([1, 2, 3, 4, 5]));
+    });
+
+    it("tells a burst of events in one pass a frame, though each comes by itself", async () => {
+      vi.useFakeTimers();
+      const received: number[] = [];
+      const listening = transport.listen<{ seq: number }>(EVENT_CHANNEL, ({ seq }) =>
+        received.push(seq),
+      );
+      const socket = openAndReady(0);
+      await listening;
+      for (let seq = 1; seq <= 50; seq++) socket.simulateServerFrame(event(seq));
+      expect(received).toHaveLength(1);
+      vi.advanceTimersToNextFrame();
+      expect(received).toStrictEqual(Array.from({ length: 50 }, (_, index) => index + 1));
+    });
+
+    it("tells the answer to an rpc, and the end of the socket, after the events before them", async () => {
+      const received: number[] = [];
+      const listening = transport.listen<{ seq: number }>(EVENT_CHANNEL, ({ seq }) =>
+        received.push(seq),
+      );
+      const socket = openAndReady(0);
+      await listening;
+      const answered = transport.invoke("list_workers").then(() => received.length);
+      await vi.waitFor(() => expect(lastRpc(socket).cmd).toBe("list_workers"));
+      for (const seq of [1, 2, 3]) socket.simulateServerFrame(event(seq));
+      socket.simulateServerFrame({
+        frame: "rpcResult",
+        id: lastRpc(socket).id,
+        ok: true,
+        result: [],
+      });
+      expect(received).toStrictEqual([1, 2, 3]);
+      await expect(answered).resolves.toBe(3);
+
+      for (const seq of [4, 5, 6]) socket.simulateServerFrame(event(seq));
+      socket.simulateAbruptClose();
+      expect(received).toStrictEqual([1, 2, 3, 4, 5, 6]);
     });
 
     it("never delivers a control frame or a malformed frame to an event listener", async () => {
@@ -507,7 +547,7 @@ describe("wsTransport", () => {
       socket.simulateServerFrame({ frame: "replayEnd", seq: 3 });
       socket.simulateServerFrame(event(4));
 
-      expect(received).toStrictEqual([3, 4]);
+      await vi.waitFor(() => expect(received).toStrictEqual([3, 4]));
     });
 
     it("brackets each socket's replay on swarm://replay: start on ready, end with replayEnd's seq", async () => {
@@ -1482,5 +1522,37 @@ describe("selection", () => {
     expect(constructed).toBeInstanceOf(web.WsTransport);
     expect(window.location.hash).toBe("");
     expect(window.sessionStorage.getItem("swarmd.token")).toBe("fragment-token");
+  });
+});
+
+describe("tauriTransport", () => {
+  it("tells a burst of events in one pass a frame, and an answer after the events before it", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("isTauri", true);
+    vi.resetModules();
+    const { EVENT_CHANNEL, tauriTransport } = await import("#lib/transport");
+    const { listen } = await import("@tauri-apps/api/event");
+    const { invoke } = await import("@tauri-apps/api/core");
+    let send: (payload: unknown) => void = () => {};
+    vi.mocked(listen).mockImplementationOnce(async (event, handler) => {
+      send = (payload) => handler({ event, id: 1, payload: payload as never });
+      return () => {};
+    });
+    const received: number[] = [];
+    const stop = await tauriTransport.listen<number>(EVENT_CHANNEL, (seq) => received.push(seq));
+    for (let seq = 1; seq <= 5; seq++) send(seq);
+    expect(received).toStrictEqual([1]);
+    vi.advanceTimersToNextFrame();
+    expect(received).toStrictEqual([1, 2, 3, 4, 5]);
+
+    send(6);
+    vi.mocked(invoke).mockResolvedValueOnce("done");
+    await expect(tauriTransport.invoke("list_workers")).resolves.toBe("done");
+    expect(received).toStrictEqual([1, 2, 3, 4, 5, 6]);
+
+    send(7);
+    stop();
+    vi.advanceTimersToNextFrame();
+    expect(received).toStrictEqual([1, 2, 3, 4, 5, 6]);
   });
 });
