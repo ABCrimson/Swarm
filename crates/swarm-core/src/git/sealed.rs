@@ -699,13 +699,20 @@ impl Sealed {
 
     /// Marks those of `paths` "skip worktree" that are not on the disk because the
     /// patterns of a sparse checkout leave them out, and returns them: see
-    /// [`sparse`]. Git compares what the index has for them then.
+    /// [`sparse`]. Git compares what the index has for them then. An unmerged one has
+    /// no entry that could stand for the file, and is not among them.
     fn mark_left_out<'a>(
         &self,
         paths: impl Iterator<Item = &'a [u8]>,
     ) -> Result<HashSet<&'a [u8]>, AppError> {
         let absent = paths.filter(|path| sparse::is_absent(&inside::below(&self.root, path)));
-        let left_out = sparse::left_out(&self.toplevel, absent, self.time_left())?;
+        let mut left_out = sparse::left_out(&self.toplevel, absent, self.time_left())?;
+        if !left_out.is_empty() {
+            let (index, bytes) = self.copied_index()?;
+            let oid_len = oid_len(self.sha256);
+            left_out = index_file::merged(index, bytes, oid_len, self.until, &left_out)
+                .map_err(|why| not_read(&why))?;
+        }
         if left_out.is_empty() {
             return Ok(left_out);
         }
@@ -817,15 +824,20 @@ impl Sealed {
         if ran.cut || !ran.output.success() || is_ignored(&ran.output) {
             return Err(unfinished("update-index", &ran));
         }
-        let index = File::open(self.private.0.join("index"))?;
-        let bytes = index.metadata()?.len();
+        let (index, bytes) = self.copied_index()?;
         let names: HashSet<&[u8]> = paths.split(|&byte| byte == 0).collect();
-        let index = BufReader::new(index);
         match index_file::has_one_of(index, bytes, oid_len(self.sha256), self.until, &names) {
             Ok(false) => Ok(()),
             Ok(true) => Err(incomparable(&"git did not take a name out of it")),
             Err(why) => Err(not_read(&why)),
         }
+    }
+
+    /// The copied index to be read, and its length.
+    fn copied_index(&self) -> io::Result<(BufReader<File>, u64)> {
+        let index = File::open(self.private.0.join("index"))?;
+        let bytes = index.metadata()?.len();
+        Ok((BufReader::new(index), bytes))
     }
 
     /// The submodules that git is kept from comparing with their folders, in the

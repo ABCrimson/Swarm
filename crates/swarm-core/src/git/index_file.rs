@@ -224,6 +224,29 @@ pub(super) fn has_one_of(
     Ok(has_one)
 }
 
+/// Those of `names` that git can mark in the index `file`, for which all is as for
+/// [`read_through`]: it has one entry for each of them. An unmerged one has an entry
+/// for each side, and `git update-index` ends at the first that it cannot mark.
+pub(super) fn merged<'a>(
+    file: impl BufRead,
+    bytes: u64,
+    oid_len: usize,
+    until: Instant,
+    names: &HashSet<&'a [u8]>,
+) -> io::Result<HashSet<&'a [u8]>> {
+    let mut found = HashSet::new();
+    let room = &mut Room::new(MAX_WRITTEN);
+    read_through(file, bytes, oid_len, until, room, |path, entry, _| {
+        if entry.flags & STAGE == 0
+            && let Some(&name) = names.get(path)
+        {
+            found.insert(name);
+        }
+        Ok(())
+    })?;
+    Ok(found)
+}
+
 /// Writes the index `file`, for which all is as for [`read_through`], to `to`
 /// without the entries whose flags are at one of `cut`. It has all that git
 /// needs, in version 3, where every entry has its path in full: in version 4 one
@@ -814,6 +837,12 @@ mod tests {
         let names: Vec<_> = good.submodules.iter().map(|(name, _)| &name[..]).collect();
         assert_eq!(names, [b"l", b"m", b"m", b"m"]);
         assert_eq!(good.with_line_feed, [b"a\nb"]);
+
+        let whole = index(2, 5, SHA1, &[&odd[..], &sides].concat());
+        let names = HashSet::from([&b"a\nb"[..], b"b", b"l", b"m"]);
+        let bytes = whole.len() as u64;
+        let found = merged(&whole[..], bytes, SHA1, soon(), &names).unwrap();
+        assert_eq!(found, HashSet::from([&b"a\nb"[..], b"l"]));
 
         for (what, entries, rest) in [
             ("two paths", vec![file("b"), file("a")], Vec::new()),
