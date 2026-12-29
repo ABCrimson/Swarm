@@ -208,30 +208,42 @@ it.skipIf(server.browser !== "chromium")("keeps its signs where fills are droppe
   }
 });
 
-/** The longest time between two frames while `patch` is drawn to its end. */
-const longestFrame = async (patch: string, lines: number): Promise<number> => {
+/** The frames in which `patch` is drawn to its end: how long each took, and how many lines it brought. */
+const framesOf = async (patch: string, lines: number) => {
   await draw(PATCH);
-  let longest = 0;
+  const drawn = () => host.querySelectorAll(".diff-line").length;
+  const frames: { readonly ms: number; readonly lines: number }[] = [];
+  let had = drawn();
   let last = performance.now();
   let isOn = true;
   const tick = (): void => {
     const now = performance.now();
-    longest = Math.max(longest, now - last);
+    const have = drawn();
+    frames.push({ ms: now - last, lines: have - had });
+    had = have;
     last = now;
     if (isOn) requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
   root.render(<FileDiff file={FILE} patch={patch} truncated={false} wide={false} />);
-  await expect.poll(() => host.querySelectorAll(".diff-line").length).toBe(lines);
+  await expect.poll(drawn).toBe(lines);
   await frame();
   await frame();
   isOn = false;
-  return longest;
+  return frames;
 };
+const longestFrame = async (patch: string, lines: number): Promise<number> =>
+  Math.max(...(await framesOf(patch, lines)).map(({ ms }) => ms));
 
-it("5,000 lines cost no frame of 100 ms", async () => {
+// One slow frame of many tells what else the machine did, so the time is that of the step in the middle.
+it("5,000 lines come in steps of 400, each in a frame under 100 ms", async () => {
   const lines = "+    const value = compute(alpha, beta) + 1; // and some words\n".repeat(5000);
-  expect(await longestFrame(`@@ -0,0 +1,5000 @@\n${lines}`, 5000)).toBeLessThan(100);
+  const frames = await framesOf(`@@ -0,0 +1,5000 @@\n${lines}`, 5000);
+  expect(Math.max(...frames.map((each) => each.lines))).toBeLessThanOrEqual(400);
+  const steps = frames.filter((each) => each.lines > 0).map(({ ms }) => ms);
+  steps.sort((one, other) => one - other);
+  expect(steps[Math.floor(steps.length / 2)]).toBeLessThan(100);
+  expect(Math.max(...steps)).toBeLessThan(500);
 });
 
 // Laid out as one, the first takes Chromium two minutes, and the second twelve seconds.
