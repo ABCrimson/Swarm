@@ -396,6 +396,8 @@
 
   /* Over the row of the button, from where that begins to where it ends. */
   .ship-bar > .menu {
+    /* The area says where it stands: an inset of the menu's own would move it inside of that. */
+    inset: auto;
     justify-self: start;
     max-inline-size: 100%;
     position-area: top center;
