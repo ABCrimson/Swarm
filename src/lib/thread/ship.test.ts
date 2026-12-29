@@ -3,12 +3,16 @@ import {
   commitPaths,
   ELSEWHERE_SOURCE,
   elsewhereLines,
-  isAllShipped,
   longestStep,
   type OnScreen,
+  type OwnShip,
+  overBy,
   type ShipRecord,
+  type ShipStand,
   shipStand,
+  shipWord,
   stillTrue,
+  whyNever,
   whyNot,
 } from "#lib/thread/ship";
 import { rpcDeadlineMs } from "#lib/transport";
@@ -46,6 +50,17 @@ describe("shipStand", () => {
     expect(standAt(1000 + 30_000, between)).toBe("stopped");
   });
 
+  it("says until when it waits for one", () => {
+    const made = ship({ step: { name: "commit", status: "ok", at: 2000 } });
+    for (const one of [ship(), made, ship({ step: null })]) {
+      const until = overBy(one, longest);
+      expect([standAt(until - 1, one), standAt(until, one)]).toEqual([
+        "awaiting",
+        expect.not.stringMatching("awaiting"),
+      ]);
+    }
+  });
+
   it("asks the newest ship of this thread, wherever it was sent from", () => {
     const old = ship({ end: 1100, ok: false });
     const other = ship({ id: "s3", worker: "b", seq: 99 });
@@ -79,8 +94,61 @@ describe("shipStand", () => {
 
   it("has nothing to say of a ship that had nothing to commit and went no further", () => {
     const empty = ship({ step: { name: "commit", status: "error", at: 1000 } });
-    expect(standAt(1000 + 29_999, empty)).toBe("awaiting");
-    expect(standAt(1000 + 30_000, empty)).toBe("none");
+    expect(standAt(1001, empty)).toBe("none");
+    // Two windows pressed at once: what the slower one was refused hides nothing of the other.
+    const won = ship({ id: "s0", seq: 9, end: 1100, ok: true });
+    expect(standAt(1200, empty, won)).toBe("shipped");
+    expect(standAt(1200, empty, ship({ id: "s0", seq: 9 }))).toBe("awaiting");
+  });
+
+  it("knows of this window's own ship what the log cannot say yet", () => {
+    const own = (how: OwnShip["how"], id = "s1"): OwnShip => ({ id, at: 900, how, cmd: null });
+    const standOf = (mine: OwnShip, ...ships: readonly ShipRecord[]) =>
+      shipStand(ships, A, 5_000_000, longest, mine);
+    // It goes on from a commit that had nothing to hold to the push of those that wait.
+    const empty = ship({ step: { name: "commit", status: "error", at: 1000 } });
+    expect(standOf(own("runs"), empty)).toEqual({ kind: "awaiting", ship: empty });
+    // No row of it is here, and its answer was lost: a second one must not follow.
+    expect(standOf(own("lost"))).toMatchObject({
+      kind: "awaiting",
+      ship: { id: "s1", worker: A, at: 900, step: null },
+    });
+    // A hook changed the commit, and nothing goes on.
+    const made = ship({ sha: "c0ffee", step: { name: "commit", status: "ok", at: 1000 } });
+    expect(shipStand([made], A, 1001, longest, own("over")).kind).toBe("stopped");
+    expect(shipStand([made], A, 1001, longest, own("over", "s9")).kind).toBe("awaiting");
+    // Its receipt is the last word.
+    expect(standOf(own("runs"), ship({ end: 1100, ok: true })).kind).toBe("shipped");
+  });
+
+  it("waits for no ship that this window knows to be over, however many came after it", () => {
+    const made = ship({ sha: "c0ffee", step: { name: "commit", status: "ok", at: 1000 } });
+    const sent = ship({ id: "s2", seq: 20, at: 1500, end: 2000, ok: true, pushedRef: "origin/x" });
+    const own: OwnShip = { id: "s2", at: 1500, how: "over", cmd: null };
+    const standBy = (over: readonly string[]) =>
+      shipStand([made, sent], A, 2001, longest, own, new Set(over));
+    expect(standBy(["s1", "s2"])).toEqual({ kind: "shipped", ship: sent });
+    expect(standBy(["s2"])).toEqual({ kind: "awaiting", ship: made });
+  });
+
+  it("waits for no push of a commit that a newer ship has brought to origin", () => {
+    const made = ship({ sha: "c0ffee", step: { name: "commit", status: "ok", at: 1000 } });
+    const newer = (over: Partial<ShipRecord>) =>
+      standAt(2001, made, ship({ id: "s2", seq: 20, at: 1500, end: 2000, ...over }));
+    expect(newer({ ok: true, sha: "c0ffee", pushedRef: "origin/x" })).toBe("shipped");
+    expect(newer({ ok: true, sha: "f00d", pushedRef: "origin/x" })).toBe("awaiting");
+    expect(newer({ ok: false, sha: "c0ffee" })).toBe("awaiting");
+    // Of one whose commit nobody named, too.
+    expect(newer({ ok: true, sha: null, pushedRef: "origin/x" })).toBe("awaiting");
+    const bare = ship({ step: { name: "commit", status: "ok", at: 1000 } });
+    const sent = ship({ id: "s2", seq: 20, end: 2000, ok: true, pushedRef: "origin/x" });
+    expect(standAt(2001, bare, sent)).toBe("awaiting");
+    // Its own push still runs, and may bring a commit made since.
+    const pushes = ship({ sha: "c0ffee", step: { name: "push", status: "running", at: 1000 } });
+    const brought = { ok: true, sha: "c0ffee", pushedRef: "origin/x" } as const;
+    expect(
+      standAt(2001, pushes, ship({ id: "s2", seq: 20, at: 1500, end: 2000, ...brought })),
+    ).toBe("awaiting");
   });
 
   it("gives a step as long as its command may take, and one it does not know the longest", () => {
@@ -122,7 +190,7 @@ const preflight = (over: Partial<ShipPreflight> = {}): ShipPreflight => ({
   ...over,
 });
 const read = { seal: "s", failed: false };
-const seen: OnScreen = { list: "s", files: [read], error: null };
+const seen: OnScreen = { list: "s", files: [read], error: null, reads: false };
 const commit = { sha: "c", subject: "wip", message: "wip", files: 1, withheld: [] };
 const ENV = { path: ".env", reason: "Looks Like A Credential" };
 const why = (
@@ -139,12 +207,16 @@ describe("whyNot", () => {
     expect(whyNot(null, "all", "fix", seen, 1, true)).toBe("Reading What Would Be Sent");
   });
 
-  it("holds while the list, or one open file, is older than the seal", () => {
-    expect(why({ seal: "t" })).toBe("Reading The Changes Again");
+  it.each([
+    ["reads", true, "Reading The Changes Again"],
+    ["stands still", false, "The Changes Above Are Not What Would Be Sent Now. Read Them Again."],
+  ])("holds what is older than the seal, and says that it %s", (_, reads, words) => {
+    const screen = { ...seen, reads };
+    expect(why({ seal: "t" }, screen)).toBe(words);
     for (const seal of ["r", null]) {
       const files = [read, { seal, failed: false }];
-      expect(why({}, { ...seen, files })).toBe("Reading The Changes Again");
-      expect(why({}, { ...seen, list: seal, files: [] })).toBe("Reading The Changes Again");
+      expect(why({}, { ...screen, files })).toBe(words);
+      expect(why({}, { ...screen, list: seal, files: [] })).toBe(words);
     }
   });
 
@@ -242,34 +314,86 @@ describe("commitPaths", () => {
   });
 });
 
-describe("isAllShipped", () => {
-  it("is true only while the pushed commit is all there is", () => {
-    const done = shipStand(
-      [ship({ end: 1, ok: true, sha: "h1", pushedRef: "origin/x" })],
-      A,
-      2,
-      longest,
-    );
-    expect(isAllShipped(done, preflight({ unstaged: [] }))).toBe(true);
-    expect(isAllShipped(done, preflight())).toBe(false);
-    expect(isAllShipped(done, preflight({ unstaged: [], headSha: "h2" }))).toBe(false);
-    expect(isAllShipped(done, preflight({ unstaged: [], unpushed: [commit] }))).toBe(false);
-    expect(isAllShipped(done, preflight({ unstaged: [], gone: [".env"] }))).toBe(false);
-    // What is never sent does not wait.
-    const left = { unstaged: [], untracked: [".env"], skipped: [ENV] };
-    expect(isAllShipped(done, preflight(left))).toBe(true);
-    const committed = shipStand([ship({ end: 1, ok: true, sha: "h1" })], A, 2, longest);
-    expect(isAllShipped(committed, preflight({ unstaged: [] }))).toBe(false);
-    const failed = ship({ end: 1, ok: false, sha: "h1", pushedRef: "origin/x" });
-    const noPage = shipStand([failed], A, 2, longest);
-    expect(isAllShipped(noPage, preflight({ unstaged: [] }))).toBe(true);
+describe("whyNever", () => {
+  it("says what no reading and no message can change", () => {
+    const never = (over: Partial<ShipPreflight>) => whyNever(preflight(over), "all");
+    expect(never({})).toBeNull();
+    expect(never({ unpushed: [{ ...commit, withheld: [ENV] }] })).toMatch(/^An Earlier Commit/);
+    expect(never({ unpushedMore: true })).toMatch(/^More Commits/);
+    expect(never({ blockers: ["No `origin` Remote."] })).toBe("No `origin` Remote.");
+    expect(never({ headSha: null })).toBe("This Branch Has No Commit To Stand On.");
+    const { unpushed: _, ...old } = preflight();
+    expect(whyNever(old, "all")).toMatch(/^This Server Does Not Say Which/);
   });
+});
+
+describe("shipWord", () => {
+  const ready = preflight();
+  type Known = Parameters<typeof shipWord>[1];
+  const READY: Known = {
+    preflight: ready,
+    isCurrent: true,
+    mode: "all",
+    isCut: false,
+    mayShip: true,
+  };
+  const word = (stand: ShipStand, over: Partial<ShipPreflight> = {}, more: Partial<Known> = {}) =>
+    shipWord(stand, { ...READY, preflight: { ...ready, ...over }, ...more }, undefined);
+  const none: ShipStand = { kind: "none" };
+
+  it("offers only what the foot lets go", () => {
+    expect(word(none)).toBe("offer");
+    expect(word(none, {}, { mayShip: false })).toBeNull();
+    expect(word(none, { headSha: null })).toBeNull();
+    expect(word(none, { blockers: ["No `origin` Remote."] })).toBeNull();
+    expect(word(none, { unpushed: [{ ...commit, withheld: [ENV] }] })).toBeNull();
+    expect(word(none, {}, { isCut: true })).toBeNull();
+    expect(word(none, { unstaged: [] }, { mode: "staged" })).toBeNull();
+    expect(word(none, { unstaged: [] })).toBeNull();
+    expect(word(none, {}, { preflight: null })).toBeNull();
+  });
+
+  it("calls a ship of this window that runs Shipping, and one whose answer was lost Awaiting", () => {
+    const stand: ShipStand = { kind: "awaiting", ship: ship() };
+    const own = { id: "s1", at: 900, cmd: null };
+    expect(shipWord(stand, READY, { ...own, how: "runs" })).toBe("shipping");
+    expect(shipWord(stand, READY, { ...own, how: "lost" })).toBe("awaiting");
+    expect(shipWord(stand, READY, { ...own, how: "runs", id: "s2" })).toBe("awaiting");
+    expect(shipWord(stand, READY, undefined)).toBe("awaiting");
+  });
+
+  it("offers what nobody staged, which goes once somebody chooses everything", () => {
+    const staged = { mode: "staged" } as const;
+    expect(word(none, {}, staged)).toBe("offer");
+    expect(word(none, { blockers: ["No `origin` Remote."] }, staged)).toBeNull();
+    // What is staged goes first, or says why it cannot.
+    expect(word(none, { staged: ["fit.py"] }, staged)).toBeNull();
+  });
+
+  it.each(["all", "staged"] as const)(
+    "says Shipped only while nothing else stands there, by %s",
+    (mode) => {
+      const done: ShipStand = {
+        kind: "shipped",
+        ship: ship({ end: 1, ok: true, sha: "h1", pushedRef: "origin/x" }),
+      };
+      const nothing = { unstaged: [] };
+      expect(word(done, nothing, { mode })).toBe("shipped");
+      expect(word(done, nothing, { mode, isCurrent: false })).toBeNull();
+      expect(word(done, {}, { mode })).toBe("offer");
+      expect(word(done, {}, { mode, mayShip: false })).toBeNull();
+      expect(word(done, { ...nothing, untracked: [".env"], skipped: [ENV] }, { mode })).toBeNull();
+    },
+  );
 });
 
 describe("stillTrue", () => {
   const LATER = 5_000_000;
-  const now = (one: ShipRecord, over: Partial<ShipPreflight>) =>
-    stillTrue(shipStand([one], A, LATER, longest), preflight({ unstaged: [], ...over })).kind;
+  const now = (one: ShipRecord, over: Partial<ShipPreflight>, isCurrent = true) =>
+    stillTrue(shipStand([one], A, LATER, longest), {
+      preflight: preflight({ unstaged: [], ...over }),
+      isCurrent,
+    }).kind;
   const waiting = { unpushed: [{ ...commit, sha: "h1" }], ahead: 1 };
 
   it("calls a commit unpushed only as long as origin does not have it", () => {
@@ -296,12 +420,32 @@ describe("stillTrue", () => {
     expect(now(ship({ sha: "h0" }), { ...waiting, unpushedMore: true })).toBe("unknown");
   });
 
-  it("keeps an error while there is something to send, and Shipped while there is not", () => {
+  it("keeps an error while there is something to send", () => {
     const failed = ship({ end: 1100, ok: false, sha: "h1" });
     expect(now(failed, waiting)).toBe("failed");
     expect(now(failed, {})).toBe("none");
-    const shipped = ship({ end: 1100, ok: true, sha: "h1", pushedRef: "origin/x" });
-    expect(now(shipped, {})).toBe("shipped");
-    expect(now(shipped, { unstaged: ["fit.py"] })).toBe("none");
+  });
+
+  const pushed = ship({ end: 1100, ok: true, sha: "h1", pushedRef: "origin/x" });
+  it.each([
+    ["with its page", pushed],
+    // The push arrived, and what failed after it is said beside what went out.
+    ["without its page", { ...pushed, ok: false }],
+  ])("says of a push %s that all is shipped only while nothing else stands there", (_, one) => {
+    expect(now(one, {})).toBe("shipped");
+    // A turn runs, or came to an end since: nobody knows what stands there now.
+    expect(now(one, {}, false)).toBe("out");
+    const more: readonly Partial<ShipPreflight>[] = [
+      { staged: ["a"] },
+      { unstaged: ["fit.py"] },
+      { untracked: ["new.py"] },
+      { gone: [".env"] },
+      // Nobody can say whether it is what it was when the ship ended.
+      { untracked: [".env"], skipped: [ENV] },
+    ];
+    for (const over of more) expect(now(one, over)).toBe("out");
+    // Another commit: what went out is not the newest any more.
+    expect(now({ ...one, ok: true }, { headSha: "h2" })).toBe("none");
+    expect(now({ ...one, ok: true }, waiting)).toBe("none");
   });
 });

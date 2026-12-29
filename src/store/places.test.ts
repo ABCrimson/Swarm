@@ -81,6 +81,13 @@ describe("what is kept", () => {
     ["a tab of a later version", { open: true, tab: "board" }, { open: true, tab: "why" }],
     ["no panel at all", undefined, { open: false, tab: "why" }],
     ["a panel that is none", "open", { open: false, tab: "why" }],
+    ["a panel without a width", { open: true, tab: "changes" }, { open: true, tab: "changes" }],
+    ["a wide one", { open: true, tab: "why", wide: true }, { open: true, tab: "why", wide: true }],
+    [
+      "a width that is none",
+      { open: true, tab: "family", wide: "very" },
+      { open: true, tab: "family" },
+    ],
   ])("keeps the rest of the frame for %s", (_, panel, kept) => {
     localStorage.setItem("swarm:ui:frame", JSON.stringify({ dense: true, byProject: true, panel }));
     expect(createStore().get(frameAtom)).toEqual({ dense: true, byProject: true, panel: kept });

@@ -1876,10 +1876,23 @@ describe("a ship beside the page that shows it", () => {
       expect(mockGitStageCommit).toHaveBeenCalledTimes(2);
       if (state === "idle") {
         expect(result.current.shipId).toBeNull();
-        expect(toast.info).not.toHaveBeenCalled();
+        expect(toast.info).not.toHaveBeenCalledWith(expect.stringContaining("Awaiting"));
       }
     },
   );
+
+  it("ends once the page was read, and keeps the newest record in whatever order they come", async () => {
+    const { result } = await beside();
+    const [older, newer] = [1, 2].map(() => Promise.withResolvers<ShipContext>());
+    if (older === undefined || newer === undefined) throw new Error("No records");
+    mockShipContext.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+    await act(() => result.current.commitAndPush());
+    await act(() => result.current.commitAndPush());
+    expect(mockGitStageCommit).toHaveBeenCalledTimes(2);
+    await act(async () => newer.resolve(makeContext({ seqTo: 9 })));
+    await act(async () => older.resolve(makeContext({ seqTo: 3 })));
+    expect(result.current.context?.seqTo).toBe(9);
+  });
 
   it("opens the compare page without waiting for the reading", async () => {
     const { result } = await beside();
@@ -1933,6 +1946,43 @@ describe("a ship beside the page that shows it", () => {
       expect(result.current.message).toContain("next.ts");
       unmount();
     }
+  });
+
+  it("says why a press sends nothing while the ship of a view that is gone still ends", async () => {
+    const gone = await beside();
+    const release = heldPush();
+    const running = gone.result.current.commitAndPush();
+    await act(async () => {});
+    gone.unmount();
+    const { result } = await beside();
+    await act(() => result.current.commitAndPush());
+    expect(mockGitStageCommit).toHaveBeenCalledOnce();
+    expect(result.current.state).toBe("idle");
+    expect(toast.info).toHaveBeenCalledExactlyOnceWith(
+      "Nothing Was Sent: The Last Ship Of This Thread Is Still Ending. Press Again In A Moment.",
+    );
+    await act(async () => {
+      release();
+      await running;
+    });
+  });
+
+  it("shows the record that this view asked for, also when one for a view that is gone came first", async () => {
+    const finish = heldPush();
+    const gone = await beside();
+    const running = gone.result.current.commitAndPush();
+    await act(async () => {});
+    gone.unmount();
+    const own = Promise.withResolvers<ShipContext>();
+    mockShipContext.mockReturnValueOnce(own.promise);
+    const { result } = await beside();
+    expect(result.current.contextState).toBe("loading");
+    await act(async () => {
+      finish();
+      await running;
+    });
+    await act(async () => own.resolve(makeContext()));
+    expect(result.current.contextState).toBe("ready");
   });
 
   it("what was typed goes when the view was left before the ship ended, also from the view that came after it", async () => {

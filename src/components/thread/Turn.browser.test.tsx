@@ -10,7 +10,7 @@ import { Fragment } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { Markdown } from "#components/thread/Markdown";
 import { StepRow } from "#components/thread/StepRow";
 import { NewSince, Quiet } from "#components/thread/Steps";
@@ -122,6 +122,7 @@ it("says the day beside the column from 1,120 px on, under the time where a pane
           <ThreadHeader
             panelOpen={false}
             onPanel={() => {}}
+            onChanges={() => {}}
             thread={row}
             rows={new Map()}
             onBack={() => {}}
@@ -194,6 +195,138 @@ it("says the day beside the column from 1,120 px on, under the time where a pane
     expect(words?.height).toBe(0);
   }
   expect(at(1440, "Dec 23").box(".at-day").width).toBe(0);
+});
+
+/** The turn that wrote, `count` times over in other folders, drawn alone. */
+const wrote = turns.find(({ files }) => files.length > 0);
+if (wrote === undefined) throw new Error("No turn wrote");
+const wroteMore = (count: number): typeof wrote => ({
+  ...wrote,
+  items: Array.from({ length: count }, (_, at) =>
+    wrote.items.flatMap((item) => {
+      if (item.kind !== "step" || item.step !== "edit") return [];
+      const input = {
+        file_path: `folder_${at}/of_it/fit.py`,
+        old_string: "a\n",
+        new_string: "b\n",
+      };
+      return { ...item, seq: item.seq + at, call: { ...item.call, name: "Edit", input } };
+    }),
+  ).flatMap((made) => made.slice(0, 1)),
+});
+/** Draws `turn` in a tile `width` wide, and at least `height` high where one is given. */
+const drawAlone = (turn: typeof wrote, width: number, beside: boolean, height = 0): void => {
+  host.style.inlineSize = `${width}px`;
+  host.style.blockSize = "900px";
+  flushSync(() =>
+    root.render(
+      <div className="scroller">
+        <div className="turn-row">
+          <div style={{ display: "grid", minBlockSize: height }}>
+            <Turn
+              {...{ turn, beside, day: null, status: null, partial: false, hasWorktree: true }}
+              {...{ seen: null, picked: null, way: false, since: null, upTo: null }}
+              root={null}
+            />
+          </div>
+        </div>
+      </div>,
+    ),
+  );
+};
+const isDrawn = (element: Element): boolean => element.getClientRects().length > 0;
+
+it.each([700, 1120, 1440])(
+  "no line of a turn moves when its margin gets edits, or the panel opens, at %i px",
+  (width) => {
+    const lines = () =>
+      [...host.querySelectorAll(".prompt, .fold, .md > *, .said, .turn, .turn-row")].map((one) => {
+        const { x, y, width: across, height } = one.getBoundingClientRect();
+        return [one.className, x, y, across, height];
+      });
+    drawAlone({ ...wrote, items: wrote.items.filter(({ kind }) => kind !== "step") }, width, true);
+    const heights = (): number =>
+      host.querySelector(".turn")?.getBoundingClientRect().height ?? Number.NaN;
+    expect(host.querySelector(".turn-edits")).toBeNull();
+    drawAlone(wrote, width, true);
+    expect(host.querySelector(".turn-edits")).not.toBeNull();
+    const beside = lines();
+    const height = heights();
+    drawAlone(wrote, width, false);
+    expect(host.querySelector(".turn-edits")).toBeNull();
+    expect(lines()).toEqual(beside);
+    expect(heights()).toBe(height);
+  },
+);
+
+it("at 1440 px a low turn shows whole files only, and more of them when it is higher", async () => {
+  let before = -1;
+  for (const height of [40, 60, 100, 150, 220, 260, 420, 600]) {
+    drawAlone(wroteMore(11), 1440, true, height);
+    // What is lower than the turn is cut by its row.
+    const end = host.querySelector(".turn")?.getBoundingClientRect().bottom ?? 0;
+    const files = [...host.querySelectorAll(".turn-file")].filter(isDrawn);
+    expect(files.length).toBeGreaterThanOrEqual(before);
+    before = files.length;
+    const shown = [...files, ...[...host.querySelectorAll(".turn-last figure")].filter(isDrawn)];
+    for (const one of shown) {
+      expect(one.getBoundingClientRect().bottom).toBeLessThanOrEqual(end);
+    }
+  }
+  expect(before).toBe(9);
+  expect([...host.querySelectorAll(".turn-file")].at(-1)?.textContent).toBe("3 More Files");
+  await expect.poll(() => host.querySelectorAll(".turn-last .diff-line").length).toBe(2);
+  expect([...host.querySelectorAll(".turn-last figure")].filter(isDrawn)).toHaveLength(1);
+});
+
+it("names beside a turn the first files, as many as have room, and none half", async () => {
+  drawAlone(wroteMore(11), 1440, true);
+  const edits = host.querySelector<HTMLElement>(".turn-edits");
+  if (edits === null) throw new Error("No files");
+  const files = [...edits.querySelectorAll(".turn-file")];
+  for (let room = 0; room <= 240; room += 12) {
+    edits.style.flex = `0 0 ${room}px`;
+    const count = Math.min(9, Math.floor(room / 24));
+    // WebKit answers a box that grew from nothing some frames later.
+    await expect
+      .poll(() => files.map(isDrawn), { message: `${room} px` })
+      .toEqual(files.map((_, at) => at < count));
+  }
+});
+
+it("draws five rows of the last edit, however long its lines are, and all of its way on", async () => {
+  const long = Array.from({ length: 9 }, (_, at) => `${"word ".repeat(60)}${at}\n`).join("");
+  const turn = wroteMore(1);
+  const [item] = turn.items;
+  if (item?.kind !== "step") throw new Error("No step");
+  const input = { file_path: "a.py", old_string: "x\n", new_string: long };
+  const call = { ...item.call, input };
+  drawAlone({ ...turn, items: [{ ...item, call }] }, 1440, true, 400);
+  await expect.poll(() => host.querySelectorAll(".turn-last .diff-line").length).toBe(5);
+  const box = (selector: string) => host.querySelector(selector)?.getBoundingClientRect();
+  await expect.poll(() => box(".turn-last .diff")?.height).toBe(100);
+  expect(box(".turn-more")?.top).toBe(box(".turn-last .diff")?.bottom);
+  expect(host.querySelector(".turn-more")?.textContent).toBe("5 More Lines");
+});
+
+it("Tab beside a low turn with many files stays in sight", async () => {
+  drawAlone(wroteMore(11), 1440, true, 100);
+  // A Tab may scroll.
+  const end = (): number => host.querySelector(".turn")?.getBoundingClientRect().bottom ?? 0;
+  const stops = [...host.querySelectorAll<HTMLElement>(".turn-edits button")];
+  expect(stops.length).toBeGreaterThan(9);
+  const reached = new Set<Element>();
+  host.querySelector<HTMLElement>(".fold")?.focus();
+  for (let press = 0; press < 16; press++) {
+    await userEvent.tab();
+    const now = document.activeElement;
+    if (now?.closest(".turn-edits") == null) continue;
+    reached.add(now);
+    expect(now.getBoundingClientRect().height).toBeGreaterThan(0);
+    expect(now.getBoundingClientRect().bottom).toBeLessThanOrEqual(end());
+  }
+  expect(reached.size).toBeGreaterThan(0);
+  expect(reached.size).toBeLessThan(9);
 });
 
 it("shows the whole command of a call that has no result, with what is not known of it underneath", () => {
@@ -282,6 +415,7 @@ it("begins every title on one axis, and the facts beside it on another, whoever 
         <ThreadHeader
           panelOpen={false}
           onPanel={() => {}}
+          onChanges={() => {}}
           thread={{ ...row, ...more }}
           rows={new Map()}
           onBack={() => {}}

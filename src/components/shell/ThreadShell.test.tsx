@@ -59,8 +59,9 @@ describe("ThreadShell", () => {
       earlierError: null,
     };
     useAnswers.setState({ answers: new Map() });
-    // Each case leaves threads that it opened, which are seen then.
-    useThreadFacts.setState({ facts: new Map() });
+    // Each case leaves threads that it opened. That they are seen then is saved a moment later, into the
+    // next case, where one that failed would need nobody any more.
+    useThreadFacts.setState({ facts: new Map(), markSeen: () => {} });
     const running = { id: tides.id, state: "running", startedAt: "2026-12-24T12:00:00Z" } as const;
     useWorkerStore.setState({ listed: true, workers: new Map([[tides.id, running]]) });
   });

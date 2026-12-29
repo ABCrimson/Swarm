@@ -53,6 +53,27 @@ it.each([
   expect(getByRole(to)).toHaveFocus();
 });
 
+it("gives the focus of a text box in a panel to its tab, where no letter that follows does anything", () => {
+  const panel = (asks: boolean) => (
+    <main data-tile="a">
+      <div role="log" />
+      <aside className="panel">
+        <button type="button" role="tab" aria-selected>
+          Changes
+        </button>
+        {asks && <Question />}
+      </aside>
+    </main>
+  );
+  const { getByRole, rerender } = render(panel(true));
+  getByRole("textbox").focus();
+  rerender(panel(false));
+  expect(getByRole("tab")).toHaveFocus();
+  // Nobody has done anything since: the next box of the same question has it again.
+  rerender(panel(true));
+  expect(getByRole("textbox")).toHaveFocus();
+});
+
 it.each([
   ["to its selected tab in one column", true, '[role="tab"]'],
   ["to the message box beside it", false, "textarea"],

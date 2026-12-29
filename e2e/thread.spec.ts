@@ -346,14 +346,25 @@ test.describe("A thread in Threads", () => {
         })
         .toBe(true);
     await open("Offline Tide Tables");
-    // The end is not shown first: the first frame has the line where it was.
-    const painted = await rail.getByRole("button", { name: LONG }).evaluate(async (row, turn) => {
-      if (row instanceof HTMLElement) row.click();
-      const find = () => document.querySelector(`[data-turn="${turn}"]`);
-      while (find() === null) await new Promise(requestAnimationFrame);
-      const { top = 0 } = document.querySelector('[role="log"]')?.getBoundingClientRect() ?? {};
-      return (find()?.getBoundingClientRect().top ?? 0) - top;
-    }, left.turn);
+    // The end is not shown first: the first frame has the line where it was. The row is looked for at
+    // the press: a thread that finished moves on when it was read, and a click on its old row opens nothing.
+    const painted = await rail.evaluate(
+      async (list, { name, turn }) => {
+        const rows = [...list.querySelectorAll<HTMLElement>("[data-thread]")];
+        const row = rows.find(({ textContent }) => textContent.includes(name));
+        if (row === undefined) throw new Error(`The rail has no row for ${name}`);
+        const from = performance.now();
+        row.click();
+        const find = () => document.querySelector(`[data-turn="${turn}"]`);
+        while (find() === null) {
+          await new Promise(requestAnimationFrame);
+          if (performance.now() - from > 5000) throw new Error(`No turn ${turn} after 5 s`);
+        }
+        const { top = 0 } = document.querySelector('[role="log"]')?.getBoundingClientRect() ?? {};
+        return (find()?.getBoundingClientRect().top ?? 0) - top;
+      },
+      { name: LONG, turn: left.turn },
+    );
     expect(Math.abs(painted - left.away)).toBeLessThanOrEqual(1);
     await expectSame();
     await rail.getByRole("button", { name: "Swarm" }).click();

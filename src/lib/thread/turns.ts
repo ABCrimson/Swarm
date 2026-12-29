@@ -22,7 +22,7 @@ import {
 import {
   count,
   fields,
-  relativePath,
+  gitPath,
   SUBAGENT_TOOLS,
   text,
   unwrapped,
@@ -393,8 +393,8 @@ export function readTarget({ name, input }: ToolCall): string {
 /** Whether a result says that the call did what it was for: a failed one read, wrote and started nothing. */
 const landed = ({ end, failed }: ToolCall): boolean => end !== null && !failed;
 
-/** What `items` of `turn` did, counted. */
-export function receiptOf(turn: Turn, items: readonly TurnItem[]): Receipt {
+/** What `items` of `turn` did, counted, in a thread whose folder is `root`. */
+export function receiptOf(turn: Turn, items: readonly TurnItem[], root: string | null): Receipt {
   const read = new Set<string>();
   const edited = new Set<string>();
   let started = 0;
@@ -419,9 +419,11 @@ export function receiptOf(turn: Turn, items: readonly TurnItem[]): Receipt {
     by[item.step] += 1;
     if (!landed(item.call)) continue;
     if (item.step === "thread") started += 1;
-    if (item.step === "read") read.add(readTarget(item.call));
+    if (item.step === "read") read.add(gitPath(readTarget(item.call), root));
     if (item.step === "edit") {
-      for (const path of writtenBy(item.call.name, item.call.input)) edited.add(path);
+      for (const path of writtenBy(item.call.name, item.call.input)) {
+        edited.add(gitPath(path, root));
+      }
     }
   }
   return {
@@ -823,13 +825,13 @@ function endedTurn(turn: Turn, settled: Settled | null | undefined): Turn {
   return { ...turn, outcome, error, cancelled, endSeq: Number(settled.id) };
 }
 
-function filesOf(items: readonly TurnItem[], lane: Lane | undefined): string[] {
+function filesOf(items: readonly TurnItem[], root: string | null): string[] {
   const paths = items.flatMap((item) =>
     item.kind === "step" && item.ran && landed(item.call)
       ? writtenBy(item.call.name, item.call.input)
       : [],
   );
-  return [...new Set(paths.map((path) => relativePath(path, lane?.root)))];
+  return [...new Set(paths.map((path) => gitPath(path, root)))];
 }
 
 /**
@@ -1052,10 +1054,11 @@ export function turnsOf(
 ): readonly ThreadTurn[] {
   const tail = heardHere ?? NO_TAIL;
   const lane = recording.lanes.get(thread);
+  const root = lane?.root ?? null;
   const known = new Map(previous.map((turn) => [turn.id, turn]));
   const answers = tail.answers ?? NO_ANSWERS;
   const recorded = new Map((lane?.turns ?? []).map((turn) => [turn.id, turn]));
-  const aheads = asksAhead(recording, recorded, tail.items, lane?.root ?? null, answers);
+  const aheads = asksAhead(recording, recorded, tail.items, root, answers);
   const heard = tailTurns(tail, recording, lane, recorded, aheads);
   const asks = laterAsks(lane, answers);
   let count = 0;
@@ -1098,8 +1101,8 @@ export function turnsOf(
       items,
       later,
       ahead,
-      files: filesOf(items, lane),
-      receipt: receiptOf(turn, items),
+      files: filesOf(items, root),
+      receipt: receiptOf(turn, items, root),
     };
   });
   const same = previous.length === turns.length && turns.every((turn, i) => turn === previous[i]);

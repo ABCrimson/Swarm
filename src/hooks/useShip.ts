@@ -40,6 +40,7 @@ import type { EventPayload } from "#lib/event-payloads";
 import { errorMessage } from "#lib/is-error";
 import { CLAUDE_MODELS } from "#lib/models";
 import { composeShipBody, generateCausalProse } from "#lib/ship-causal";
+import { toShipError } from "#lib/ship-error";
 import { plainLead } from "#lib/ship-lead";
 import { generateCommitMessage, shippableCandidatePaths } from "#lib/ship-message";
 import {
@@ -51,9 +52,10 @@ import {
   shipCompareUrl,
   shipContext,
 } from "#lib/tauri";
-import { commitPaths } from "#lib/thread/ship";
+import { commitPaths, type OwnShip } from "#lib/thread/ship";
 import { isOutcomeUnknown, rpcDeadlineMs } from "#lib/transport";
 import { useCompose } from "#store/compose";
+import { noteShip } from "#store/own-ships";
 import type {
   CommitOutcome,
   PushOutcome,
@@ -514,11 +516,19 @@ const inFlightWorkers = new Set<string>();
 
 /**
  * Workers whose running attempt lost a reply and waits for the daemon's
- * record. A subset of `inFlightWorkers`, kept so a second ship request
- * can say why it did nothing. Added when `reconcileUnconfirmed` starts,
- * removed with the guard.
+ * record, each with what ends that wait. A subset of `inFlightWorkers`, kept
+ * so a second ship request can say why it did nothing. Added when
+ * `reconcileUnconfirmed` starts, removed with the guard.
  */
-const awaitingConfirmation = new Set<string>();
+const awaitingConfirmation = new Map<string, () => void>();
+
+/**
+ * Ends the wait for a ship of `workerId` whose reply was lost, as its longest
+ * time would: for one of which the daemon, asked again, has nothing to tell.
+ */
+export function stopAwaiting(workerId: string): void {
+  awaitingConfirmation.get(workerId)?.();
+}
 
 /** The newest refetch per worker, so a superseded refetch's failure can stay silent. */
 const latestRefresh = new Map<string, symbol>();
@@ -621,6 +631,10 @@ async function refreshPreflight(
   }
 }
 
+/** Numbers the fetches of causal records, and keeps for each view the newest that it was given: an older answer that comes after it is dropped. */
+let contextTickets = 0;
+const loadedContext = new WeakMap<ShipDispatch, number>();
+
 /**
  * Best-effort causal record fetch. A failure never surfaces as a ship
  * error and never blocks the `"previewing"` transition — the Causal
@@ -634,8 +648,13 @@ async function fetchContext(
   { silent = false } = {},
 ): Promise<void> {
   if (!silent) dispatch({ type: "contextRequested" });
+  contextTickets += 1;
+  const ticket = contextTickets;
   try {
-    dispatch({ type: "contextLoaded", context: await shipContext(workerId) });
+    const context = await shipContext(workerId);
+    if (ticket < (loadedContext.get(dispatch) ?? 0)) return;
+    loadedContext.set(dispatch, ticket);
+    dispatch({ type: "contextLoaded", context });
   } catch (err) {
     console.error("useShip: ship_context failed", err);
     if (!silent) dispatch({ type: "contextFailed" });
@@ -675,9 +694,9 @@ async function generateProse(
  * recorder and the terminal transition live here once. The guard is held
  * until the attempt has fully ended, including an unconfirmed one (see
  * `reconcileUnconfirmed`), so a second request for the same worker is
- * dropped meanwhile; it says so with an info toast only when the first
- * is awaiting confirmation, since a plain double-click needs no
- * explanation. After a failure the worktree may still have changed (a
+ * dropped meanwhile; it says so with an info toast when the first is
+ * awaiting confirmation, and beside a page always. Without a page a plain
+ * double-click needs no explanation. After a failure the worktree may still have changed (a
  * commit landed, then the push was rejected), so preflight and the
  * causal record are refreshed silently before the guard is released:
  * a retry then starts from the real state (B2's recovery needs a
@@ -700,18 +719,24 @@ async function runAction(
 ): Promise<void> {
   if (inFlightWorkers.has(workerId)) {
     if (awaitingConfirmation.has(workerId)) toast.info(STILL_AWAITING_NOTICE);
+    // Beside a page the button waits for the end of its own attempt, so this is one of a view that is gone.
+    else if (draft.page !== null) toast.info(STILL_ENDING_NOTICE);
     return;
   }
   inFlightWorkers.add(workerId);
 
   const shipId = crypto.randomUUID();
+  const own: OwnShip = { id: shipId, at: Date.now(), how: "runs", cmd: null };
+  noteShip(workerId, own);
   dispatch({ type: "actionStarted", shipId });
   const attempt: ShipAttempt = { recorder: recordShip(workerId, shipId, dispatch), known: {} };
 
   const { page } = draft;
   let prUrl: string | undefined;
   try {
-    const outcome = await carryOut(workerId, shipId, draft, dispatch, steps, attempt);
+    const outcome = await carryOut(workerId, shipId, draft, dispatch, steps, attempt, own);
+    // Of one that nobody confirmed only the log can still tell.
+    noteShip(workerId, outcome.kind === "interrupted" ? null : { ...own, how: "over" });
     if (outcome.kind === "settled") {
       dispatch({ type: "actionSettled", result: outcome.result });
       prUrl = outcome.result.prUrl;
@@ -737,11 +762,10 @@ async function runAction(
     }
     if (page !== null) {
       awaitingConfirmation.delete(workerId);
-      await Promise.all([
-        page.read(),
-        fetchContext(workerId, dispatch, { silent: true }),
-        openComparePage(prUrl),
-      ]);
+      // The next ship waits for what stands there now, and for neither of these.
+      void fetchContext(workerId, dispatch, { silent: true });
+      void openComparePage(prUrl);
+      await page.read();
     }
   } finally {
     attempt.recorder.dispose();
@@ -794,15 +818,17 @@ async function carryOut(
   dispatch: ShipDispatch,
   steps: ShipSteps,
   attempt: ShipAttempt,
+  own: OwnShip,
 ): Promise<ShipOutcome> {
   try {
     return { kind: "settled", result: await steps(workerId, shipId, draft, attempt) };
   } catch (err) {
-    if (err instanceof ReceiptMissing) {
-      return reconcileUnconfirmed(workerId, err.cmd, dispatch, attempt, "replied");
-    }
-    if (!isOutcomeUnknown(err)) return { kind: "failed", error: toShipError(err) };
-    return reconcileUnconfirmed(workerId, err.cmd, dispatch, attempt, "lost");
+    const isReplied = err instanceof ReceiptMissing;
+    if (!isReplied && !isOutcomeUnknown(err)) return { kind: "failed", error: toShipError(err) };
+    const until = Date.now() + rpcDeadlineMs(err.cmd) + SHIP_SETTLED_TIMEOUT_MS;
+    noteShip(workerId, { ...own, how: "lost", cmd: err.cmd, until });
+    const how = isReplied ? "replied" : "lost";
+    return reconcileUnconfirmed(workerId, err.cmd, dispatch, attempt, how);
   }
 }
 
@@ -817,6 +843,9 @@ const UNCONFIRMED_NOTICE =
 
 const STILL_AWAITING_NOTICE =
   "A Ship For This Worker Is Still Awaiting The Daemon's Confirmation. Try Again Once It Settles.";
+
+const STILL_ENDING_NOTICE =
+  "Nothing Was Sent: The Last Ship Of This Thread Is Still Ending. Press Again In A Moment.";
 
 /** The receipt of a ship whose reply was ok arrived late or not at all. */
 const RECEIPT_MISSING_NOTICE =
@@ -838,7 +867,7 @@ const RECEIPT_MISSING_NOTICE =
  *   idle and the panel reloads the preview;
  * - nothing at all means the call may still be running or the daemon
  *   restarted: same return to idle, and the user decides from the
- *   reloaded preview.
+ *   reloaded preview. `stopAwaiting` brings that about sooner.
  *
  * Both of the daemon's records are persistent events replayed to a
  * client that reconnects, which is how a reply lost with the socket is
@@ -853,7 +882,7 @@ async function reconcileUnconfirmed(
   { recorder, known }: ShipAttempt,
   how: "lost" | "replied",
 ): Promise<ShipOutcome> {
-  awaitingConfirmation.add(workerId);
+  awaitingConfirmation.set(workerId, recorder.giveUp);
   dispatch({
     type: "progressReported",
     row: {
@@ -1087,6 +1116,8 @@ interface ShipRecorder {
    * terminal row recorded, or `"timeout"` after `timeoutMs`.
    */
   readonly next: (timeoutMs: number, terminalOf?: string) => Promise<RecorderWake>;
+  /** Every wait ends as if its time were over, now and from now on. */
+  readonly giveUp: () => void;
   /** Drops the event subscriptions. */
   readonly dispose: () => void;
 }
@@ -1102,6 +1133,7 @@ function recordShip(workerId: string, shipId: string, dispatch: ShipDispatch): S
   let receipt: ShipReceipt | null = null;
   const stepStatus = new Map<string, ShipProgressRow["status"]>();
   const waiters = new Set<() => void>();
+  let hasGivenUp = false;
   const notify = (): void => {
     for (const waiter of [...waiters]) waiter();
   };
@@ -1135,6 +1167,7 @@ function recordShip(workerId: string, shipId: string, dispatch: ShipDispatch): S
   };
   const ready = (terminalOf: string | undefined): RecorderWake | null => {
     if (receipt !== null) return "receipt";
+    if (hasGivenUp) return "timeout";
     return terminalOf !== undefined && terminalRowSeen(terminalOf) ? "terminal" : null;
   };
 
@@ -1156,6 +1189,10 @@ function recordShip(workerId: string, shipId: string, dispatch: ShipDispatch): S
       const timer = setTimeout(() => finish("timeout"), timeoutMs);
       waiters.add(check);
       return promise;
+    },
+    giveUp: () => {
+      hasGivenUp = true;
+      notify();
     },
     dispose: () => {
       offProgress();
@@ -1190,22 +1227,4 @@ class ReceiptMissing extends Error {
  */
 async function requireReceipt(recorder: ShipRecorder, cmd: string): Promise<void> {
   if ((await recorder.next(SHIP_SETTLED_TIMEOUT_MS)) === "timeout") throw new ReceiptMissing(cmd);
-}
-
-/**
- * Extracts the typed `ShipError` from a thrown `ShipCommandError`. Anything
- * else (a task panic, a network hiccup) is an `"unknown"` failure whose lead
- * says Ship cannot tell whether git ran, with the error's own text as its
- * `output` (`null` when that text is blank).
- */
-function toShipError(err: unknown): ShipError {
-  if (err instanceof ShipCommandError) return err.shipError;
-  const text = errorMessage(err);
-  return {
-    kind: "unknown",
-    message:
-      "The Ship Request Failed, And Ship Cannot Tell Whether Git Ran — Refresh Preflight To See What Landed, Then Ship Again.",
-    remedy: null,
-    output: text.trim() === "" ? null : text,
-  };
 }

@@ -19,6 +19,11 @@ if (typeof HTMLCanvasElement !== "undefined") {
   HTMLCanvasElement.prototype.getContext = () => null;
 }
 
+// jsdom lays nothing out, so it has no way to bring anything into sight either.
+if (typeof Element !== "undefined") {
+  Element.prototype.scrollIntoView ??= () => {};
+}
+
 // ── Tauri APIs ──────────────────────────────────────
 // jsdom has no Tauri bridge; every module the source imports is stubbed
 // here with the members the source actually uses. A test that needs a

@@ -87,13 +87,15 @@ export const tilesAtom = atomWithSettings<Tiles>(
 );
 
 /** The tabs of the panel, in their order. A tab stands here once there is something in it. */
-export const PANEL_TABS = ["why", "family"] as const;
+export const PANEL_TABS = ["why", "changes", "files", "commands", "family"] as const;
 export type PanelTab = (typeof PANEL_TABS)[number];
 
 /** Whether the panel beside the thread is open, and on which tab. */
 export interface PanelFrame {
   readonly open: boolean;
   readonly tab: PanelTab;
+  /** Whether it lies over the thread, as wide as the tile leaves, where it would stand beside it. */
+  readonly wide?: boolean | undefined;
 }
 
 /** How the frame is drawn. Each part has its own default, so a later one costs none of the others. */
@@ -114,7 +116,11 @@ export const frameAtom = atomWithSettings<Frame>(
       dense: z.boolean().catch(false),
       byProject: z.boolean().catch(false),
       panel: z
-        .object({ open: z.boolean().catch(false), tab: z.enum(PANEL_TABS).catch("why") })
+        .object({
+          open: z.boolean().catch(false),
+          tab: z.enum(PANEL_TABS).catch("why"),
+          wide: z.boolean().optional().catch(undefined),
+        })
         .catch({ open: false, tab: "why" }),
     }),
   },

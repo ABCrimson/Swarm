@@ -10,9 +10,9 @@ import { frameAtom, type PanelFrame } from "#store/places";
  * room beside the column, and what stood there goes elsewhere (`TurnMargin`):
  * the line that is read is held, whatever that does to those around it.
  *
- * The focus of a panel that closes goes back to what had it before the panel. On
- * a phone it goes into the panel that opens, because there it covers its button,
- * but never away from a question.
+ * The focus of a panel that closes goes back to what had it before the panel. It
+ * goes into a panel that opens over what has it, as over everything on a phone
+ * and over the end of the header in a narrow tile, but never away from a question.
  */
 export function usePanel(
   frameRef: RefObject<HTMLElement | null>,
@@ -51,7 +51,8 @@ export function usePanel(
       if (from === null || document.activeElement !== from) focusTile(tile);
     } else if (next.open && !was.open) {
       const asks = document.activeElement?.closest(".dock")?.querySelector("[data-ask]");
-      if (!asks) coverOf(tile)?.focus({ preventScroll: true });
+      const under = document.activeElement;
+      if (!asks) coverOf(tile?.contains(under) ? under : tile)?.focus({ preventScroll: true });
     }
   };
   return [panel, show];

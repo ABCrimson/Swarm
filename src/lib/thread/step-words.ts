@@ -129,6 +129,9 @@ const DECIDED: Readonly<Record<PermissionDecision, string>> = {
   deny: ANSWERS.denied,
 };
 
+/** Of a call in a turn or a thread that is over: nothing says how far it came. */
+export const NO_RESULT = "No Result Recorded";
+
 /** What ended a question that nobody answered. */
 const OVER: Partial<Record<EndedBy, readonly [verb: string, note: string | null]>> = {
   provider: ["Withdrawn", null],

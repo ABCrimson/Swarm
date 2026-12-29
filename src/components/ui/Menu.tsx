@@ -42,6 +42,7 @@ export function Menu({
   label,
   groups,
   source,
+  anchor = source,
   held = false,
   onClose,
 }: {
@@ -49,19 +50,21 @@ export function Menu({
   /** A line stands between two groups. */
   readonly groups: readonly (readonly MenuEntry[])[];
   readonly source: HTMLElement;
+  /** What it stands beside, where that is not `source`. */
+  readonly anchor?: HTMLElement | null;
   readonly held?: boolean;
   /** Once it has closed, for whatever reason, or was never opened. */
   readonly onClose: () => void;
 }): React.ReactElement {
   const menuRef = useRef<HTMLDivElement>(null);
   const id = useId();
-  const anchor = `--menu-${id.replaceAll(/[^\w-]/g, "")}`;
+  const name = `--menu-${id.replaceAll(/[^\w-]/g, "")}`;
   const closed = useEffectEvent(onClose);
 
   useEffect(() => {
     const menu = menuRef.current;
     if (menu === null) return;
-    source.style.setProperty("anchor-name", anchor);
+    anchor?.style.setProperty("anchor-name", name);
     const cancel = openContextMenu(
       held,
       () => {
@@ -72,10 +75,10 @@ export function Menu({
     );
     return () => {
       cancel();
-      source.style.removeProperty("anchor-name");
+      anchor?.style.removeProperty("anchor-name");
       if (menu.matches(":popover-open")) menu.hidePopover();
     };
-  }, [source, held, anchor]);
+  }, [source, held, anchor, name]);
 
   const hide = (): void => menuRef.current?.hidePopover();
   return (
@@ -86,7 +89,7 @@ export function Menu({
       aria-label={label}
       tabIndex={-1}
       className="menu"
-      style={{ positionAnchor: anchor }}
+      style={{ positionAnchor: name }}
       onToggle={(event) => {
         if (event.newState !== "closed") return;
         const { activeElement: at, body } = document;
@@ -116,9 +119,9 @@ export function Menu({
         // biome-ignore lint/suspicious/noArrayIndexKey: a group has no other name, and the groups of one menu do not move
         <Fragment key={index}>
           {index > 0 && <hr />}
-          {group.map(({ label: name, hint, checked, why, danger, run }) => (
+          {group.map(({ label: entry, hint, checked, why, danger, run }) => (
             <button
-              key={name}
+              key={entry}
               type="button"
               {...(checked === undefined
                 ? { role: "menuitem" }
@@ -135,7 +138,7 @@ export function Menu({
               }}
             >
               <span>
-                {name}
+                {entry}
                 {why !== undefined && <span className="menu-why">{why}</span>}
               </span>
               {hint !== undefined && (

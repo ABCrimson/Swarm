@@ -199,7 +199,14 @@ describe("Turn", () => {
   ] as const)("says what became of a message with no turn: %s, %s, %s", (...one) => {
     const [unstarted, ended, error, words] = one;
     const turn = { ...done.turn, outcome: "open" as const, end: null, error };
-    const row = { ...done, unstarted, items: [], files: [], turn, receipt: receiptOf(turn, []) };
+    const row = {
+      ...done,
+      unstarted,
+      items: [],
+      files: [],
+      turn,
+      receipt: receiptOf(turn, [], null),
+    };
     const { container } = show(row, { ended });
     expect(container.querySelector(".ending")).toHaveTextContent(words);
     expect(container).not.toHaveTextContent("Nothing Was Changed.");
@@ -241,7 +248,7 @@ describe("Turn", () => {
         ...done,
         items,
         turn,
-        receipt: { ...receiptOf(turn, items), durationMs: null, dollars: null, tokens: null },
+        receipt: { ...receiptOf(turn, items, null), durationMs: null, dollars: null, tokens: null },
       });
       if (head === null) expect(container.querySelector(".fold")).toBeNull();
       else expect(container.querySelector(".fold")).toHaveTextContent(new RegExp(`^${head}$`));
@@ -378,7 +385,7 @@ describe("Turn", () => {
   });
 
   it("says nothing of the steps when a part of the turn is not loaded and none is here", () => {
-    const bare = { ...done, items: [], receipt: receiptOf(done.turn, []) };
+    const bare = { ...done, items: [], receipt: receiptOf(done.turn, [], null) };
     const lineOf = (partial: boolean, turn: ThreadTurn = bare) => {
       const { container, unmount } = show(turn, { partial });
       const line = container.querySelector(".fold")?.textContent;
@@ -446,6 +453,30 @@ describe("Turn", () => {
     show({ ...done, turn: { ...done.turn, outcome }, files: ["a", "b"] });
     expect(screen.getByText(words)).toBeVisible();
     expect(screen.getByText(/2 Changed Files Kept In The Worktree\.$/)).toBeVisible();
+  });
+
+  it("says under a finished turn what is left of it, and leads there where there is a way", () => {
+    const words = "2 Changed Files Kept In The Worktree.";
+    const both = { ...done, files: ["a", "b"] };
+    const { rerender } = render(<Turn {...plain} turn={both} hasWorktree />);
+    const button = screen.getByRole("button", { name: words });
+    expect(button.dataset).toMatchObject({ opens: "changes" });
+    // Nothing was counted that would lead anywhere.
+    rerender(<Turn {...plain} turn={{ ...done, files: [] }} hasWorktree />);
+    expect(screen.queryByText(/Changed File|Kept/)).toBeNull();
+    const lost = { ...done, files: [], turn: { ...done.turn, outcome: "lost" as const } };
+    rerender(<Turn {...plain} turn={lost} partial hasWorktree />);
+    expect(screen.getByText(/What It Changed Is Not Wholly Known\./).tagName).not.toBe("BUTTON");
+  });
+
+  it("nothing beside a turn that changed nothing, and nothing claimed about one whose record is cut", () => {
+    const wrote = pick("harmonics", ({ files }) => files.length > 0);
+    const { container, rerender } = render(<Turn {...plain} turn={wrote} beside />);
+    expect(container.querySelectorAll(".turn-file")).toHaveLength(3);
+    rerender(<Turn {...plain} turn={wrote} beside partial />);
+    expect(container.querySelector(".turn-margin")).toBeNull();
+    rerender(<Turn {...plain} turn={{ ...wrote, items: [], files: [] }} beside />);
+    expect(container.querySelector(".turn-margin")).toBeNull();
   });
 
   it("calls the home folder no worktree", () => {

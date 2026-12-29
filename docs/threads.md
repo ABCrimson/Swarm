@@ -507,8 +507,9 @@ a slider, "What Was Recorded" (`Spine.tsx`), that says what a mark is and leads 
 
 ## The Panel
 
-Beside the thread stands a panel with tabs: Why, which tells what led to the selected event and what followed it, and
-Family, which tells who started whom.
+Beside the thread stands a panel with tabs: Why, which tells what led to the selected event and what followed it;
+Changes, which shows what the thread changed and ships it; Files, which lists what its calls wrote and read; Commands,
+which lists what it ran and how that ended; and Family, which tells who started whom.
 
 - **What is not here is named by why it is not, and these are never merged:** each leaves a person something else to
   do. The words are in `Why.tsx`, `Family.tsx` and `Lack.tsx`.
@@ -530,6 +531,10 @@ Family, which tells who started whom.
   (`src/lib/recorder/chain.ts`), and a link that the log does not name is called one here as well.
 - **A thread's own read holds only its own events.** What another thread did because of one of them is only in the log
   of all threads, which may begin later. What Followed takes it from there, and says when a part of it is not here.
+- **Files and Commands say only what the calls say.** What a command did to a file is in no record, and Files says so.
+  "Exit 1" stands only where the result holds a code, which Codex gives and Claude Code does not: without one it is
+  "Ended" or "Failed". A command that nobody allowed never shows how it ended, and is one row with its question
+  (`callSeq`). A list is empty only for a whole log; else none is "In The Part Of The Log That Is Loaded".
 - **W on a row asks for what the state of the thread rests on** (`restsOn` in `threads.ts`), never for the last event:
   after a stop or an end that is the exit of the agent, which nothing in the log caused.
 - **The panel moves no line of the thread and covers no question.** It stands inside the tile, so that the tile keeps
@@ -537,12 +542,50 @@ Family, which tells who started whom.
   lies over the thread and ends where the dock begins while a question is open. In a window of one column it is a third
   place after the list and the thread, and a question stays under it. From 1,120 px on the day of a turn stands beside
   the text, where the panel goes, so it stands under the time while the panel is open
-  (`.turn-margin[data-beside="false"]`). What else comes to stand beside a turn needs such a second place.
+  (`.turn-margin[data-beside="false"]`). What else comes to stand beside a turn needs such a second place, or something
+  in the text that says where it went, as the line under the turn does for its files.
+- **What stands beside a turn ends where the turn does.** A row has `contain: content`, so whatever is higher is cut. The
+  files a turn changed and its last edit are shown one whole line after the other, as many as have room: the box is asked
+  for its height (`@container edits`, spine.css), and the heights of the lines in it are fixed for that. What has no room
+  is `display: none`, or Tab would stop at a button that nobody sees.
+- **A button of a turn takes no function.** It says in `data-opens` where it leads, and `Scroller` hears it: a function
+  among the props of a turn would draw every turn again with each event of the log.
+- **Git knows the thread, and only the calls know a turn.** "This Turn" in Changes, and the files beside a turn, are read
+  from what each call sent and what Codex answered (`edits.ts`). A file that Claude Code writes whole has no count,
+  because what stood there before is not in the log. What git finds no difference in any more is no row of Changes, so a
+  file beside a turn then leads to the step that wrote it.
+- **No ship is offered while one may still run** (`shipStand`). The log is asked, because another window may have begun
+  it, and while a part of the log is missing the button is held. A log that begins later than a push may have begun is
+  loaded further back while Changes is on screen, and what holds the button says "Reading" only while something reads
+  (`lackOf`, `whyNot`): else it names what is missing, beside a button that brings it. What the log cannot say yet this window knows of its own
+  ships alone (`own-ships.ts`): that the last one runs, that an answer to it was lost, and which of all of them are over.
+  A ship of another window whose commit or push failed has no receipt either, and the failed step is its end; one that
+  stopped before its push is over once another ship brought that commit to `origin`. Whatever is awaited, whoever sent
+  it, is awaited until a time that the foot names. The header and the foot read the same functions, so neither offers
+  what the other holds.
+- **"Shipped" is said only while git can prove it** (`stillTrue`): the pushed commit is the newest, no commit waits, no
+  file stands there otherwise than in it, and the reading that says so began after the last turn (`isCurrent`). It is so
+  by either mode and after a reload. Whoever leaves the window may go to an editor, and what a thread does while the
+  server is away is not heard: either ends the word at once, and all is read again when both are back (`useWatch`).
+  The classic view hides the threads, which hear nothing meanwhile, so they read again after it, too.
+  Until the first reading after a ship of this window, git's own answer to its push says it, where that ship left no
+  file behind. Neither the record of the ship nor the opener of its page holds the next one. What
+  another program writes while the window stays in front is told by nothing, and is read with the next turn, the next
+  ship or the next return. A file that is left out of every commit counts as well, because no seal covers it and nobody
+  can say whether it changed since the ship. While more stands there, or while that cannot be told, the commit, its
+  branch and its page stay readable under "What Went Out", until the next press or the next commit.
 - **`anchor(--dock top, 100%)` errs to the small side on purpose.** WebKit lays the panel out without the anchor first.
   A fallback that made the panel high then would let nothing in it scroll, and put what is read back to its beginning.
 - **Every change of the panel goes through `usePanel`.** It holds the line that is read, gives the focus back to what had
-  it before the panel, and on a phone, where the panel covers its own button, puts the focus into it, but never takes it
-  from a question. What goes away inside the panel with the focus on it gives it to the selected tab (`useHandOff`).
+  it before the panel, and puts the focus into a panel that opens over what has it (`coverOf`): over everything on a
+  phone, and over the end of the header in a tile narrower than 1,016 px. It never takes it from a question. What goes
+  away inside the panel with the focus on it gives it to the selected tab (`useHandOff`).
+- **Changes has one guard for the focus, and no button of it sees to that by itself** (`keepInTab`). A control that
+  leaves the page or is disabled while it has the focus, by its own press or by an answer that comes, gives it to the
+  heading of its part. The guard watches the page and not React, so a new button needs nothing. It takes the focus back
+  from the rail, which takes any that is nowhere in the same change. The heading is brought into sight only where the
+  control was in sight or was just pressed: who has gone on by the wheel since reads on where they are. What the head of
+  the thread says of its changes goes with a turn, and gives the focus to "Panel" beside it (`MayGo`).
 - **One thing at a time has the scroller** (`hold.ts`): a jump goes through `bringTo`, and whatever opens or closes
   around a line through `holdLine` or `holdReading`. Each takes over from the one before, and a reader who scrolls ends
   it. Whoever sets `scrollTop` calls `letGo` first, or two pull at one transcript.
@@ -550,9 +593,11 @@ Family, which tells who started whom.
   gives it to the message box directly gives it to something that a phone does not show.
 - **The panel is a chunk of its own** (`PanelPart.tsx`), read when the page is idle, so that no thread and no press waits
   for it. A press that is faster opens an empty panel, which can already be closed.
-- **A new tab** gets a name in `PANEL_TABS` (`src/store/places.ts`), its words in `NAMES` and its body in `Panel.tsx`. It
-  stands there once there is something in it: a tab with nothing to say yet is not one. A tab that was visited stays
-  mounted in a hidden `<Activity>` and keeps its place.
+- **A new tab** gets a name in `PANEL_TABS` (`src/store/places.ts`), its words in `NAMES` and its body in `Panel.tsx`. A
+  body that is a chunk of its own is read when its tab is opened, and stands in `LAZY` of
+  `scripts/check-first-screen.ts`. One that reaches zod by another way than through `lib/tauri.ts` makes two chunks of
+  what the first screen loads, which costs it 0.8 KB. A tab stands there once there is something in it: one with nothing
+  to say yet is none. A tab that was visited stays mounted in a hidden `<Activity>` and keeps its place.
 
 ## Who Sends What Waits
 

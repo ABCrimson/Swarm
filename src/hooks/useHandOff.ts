@@ -3,15 +3,23 @@ import { type RefObject, useLayoutEffect } from "react";
 /** The box of a tile's message. A question that asks why it is denied, and a queued message that is changed, have one of their own, before it. */
 const MESSAGE = "textarea:not([data-ask] *, .queued-edit *)";
 
-const SELECTED_TAB = '[role="tab"][aria-selected="true"]';
+export const SELECTED_TAB = '[role="tab"][aria-selected="true"]';
 
 /** What has the focus of a panel that covers its tile: the selected tab, or the way back while the tabs are still being read. */
 const COVERS = `.panel ${SELECTED_TAB}, .panel[data-late] > .panel-head > .back`;
 
-/** That of the panel that covers the tile of `from`, as an open one does in a window of one column (spine.css); else null. */
+/**
+ * That of the panel that covers `from`: an open one covers its whole tile in a window of one column, and
+ * else what stands under it at the far side of a narrow tile (spine.css). Null where none does.
+ */
 export function coverOf(from: Element | null): HTMLElement | null {
+  const tile = from?.closest("[data-tile]");
+  const panel = tile?.querySelector(".panel");
+  if (!from || !panel) return null;
   const narrow = globalThis.matchMedia?.("(width < 760px)").matches ?? false;
-  return narrow ? (from?.closest("[data-tile]")?.querySelector<HTMLElement>(COVERS) ?? null) : null;
+  const under = (): boolean =>
+    !panel.contains(from) && from.getBoundingClientRect().left > panel.getBoundingClientRect().left;
+  return narrow || under() ? (tile?.querySelector<HTMLElement>(COVERS) ?? null) : null;
 }
 
 /**
@@ -100,9 +108,9 @@ export function useLeaveToTranscript(leavingRef: RefObject<HTMLElement | null>):
  * selected tab: who reads there goes on there. A layout effect's cleanup runs
  * before the part leaves the document, while the focus is still in it.
  *
- * Whoever types in a text box of that part gets the transcript: the rest of the
- * sentence would stand in the message box, and its Enter would send it. The next
- * card of the same `question` gives it back.
+ * Whoever types in a text box of that part gets the transcript, where no tab is: the
+ * rest of the sentence would stand in the message box, and its Enter would send it.
+ * The next part of the same `question` gives it back.
  */
 export function useHandOff(leavingRef: RefObject<HTMLElement | null>, question = ""): void {
   useLayoutEffect(() => {
@@ -112,14 +120,12 @@ export function useHandOff(leavingRef: RefObject<HTMLElement | null>, question =
     return () => {
       const holder = document.activeElement;
       if (leaving?.contains(holder) !== true) return;
-      if (holder instanceof HTMLTextAreaElement) {
-        focusPart(leaving, null);
-        leaveBox(question, holder);
-        return;
-      }
+      const isBox = holder instanceof HTMLTextAreaElement;
       const tab = leaving.closest(".panel")?.querySelector<HTMLElement>(SELECTED_TAB);
       if (tab) tab.focus({ preventScroll: true });
+      else if (isBox) focusPart(leaving, null);
       else focusTile(leaving);
+      if (isBox) leaveBox(question, holder);
     };
   }, [leavingRef, question]);
 }

@@ -485,6 +485,80 @@
     }
   }
 
+  /* ── On its way out ────────────────────────────── */
+  /* In the head of a tile, before its menu: the lines that came and went, and the last word on the ship. */
+  .tile-counts {
+    font-variant-numeric: tabular-nums;
+
+    > [data-kind="add"] {
+      margin-inline-end: 0.5ch;
+      color: var(--color-diff-add-ink);
+    }
+
+    > [data-kind="del"] {
+      color: var(--color-diff-del-ink);
+    }
+  }
+
+  .tile-ship {
+    flex: none;
+    color: var(--color-fg);
+    font-size: 12px;
+    white-space: nowrap;
+
+    &:not(.button) {
+      margin-inline: 8px;
+    }
+
+    &.button {
+      color: var(--color-fg-bright);
+      font-size: 13px;
+
+      &:is([data-ship="rejected"], [data-ship="failed"]) {
+        color: var(--color-rose);
+      }
+    }
+  }
+
+  .tile-head > .button.plain {
+    padding-inline: 8px;
+  }
+
+  /* Open, the counts are a word like "Panel" beside them: only the selected tab is filled. */
+  .tile-head > .tile-counts[aria-expanded="true"]:not(:hover) {
+    --tint: 0%;
+  }
+
+  /* The one of them that begins something is drawn as a button (shell.css draws those of a head as words). */
+  .tile-head > .tile-ship[data-ship="offer"] {
+    --tint: 9%;
+    margin-inline: 4px;
+
+    &:hover {
+      --tint: 15%;
+    }
+  }
+
+  /* The title keeps 88 px (shell.css), so they leave before it has less: the ship first, by its longest
+     words, then the lines, by "+12,345 −12,345". The menu has both ways. */
+  @container tile (width < 570px) {
+    .tile-head > .tile-ship:not([data-ship="offer"]) {
+      display: none;
+    }
+  }
+
+  @container tile (width < 470px) {
+    .tile-head > .tile-ship {
+      display: none;
+    }
+  }
+
+  @container tile (width < 390px) {
+    .tile-head > .tile-counts {
+      display: none;
+    }
+  }
+
   /* ── The panel ─────────────────────────────────── */
   .panel {
     display: flex;
@@ -495,7 +569,10 @@
     flex-direction: column;
     width: clamp(320px, 100cqi - 696px, 480px);
     max-width: calc(100% - 48px);
-    background: var(--color-void);
+    background: var(--ground);
+
+    /* What it stands on, also for what must cover the lines that go by under it. */
+    --ground: var(--color-void);
   }
 
   /* With less room it lies over the thread, and never over a question: it ends where the dock begins. */
@@ -505,7 +582,8 @@
 
   @container tile (width < 1016px) {
     .panel {
-      background: var(--color-surface-2);
+      --ground: var(--color-surface-2);
+      width: 480px;
       box-shadow: var(--shadow-lift);
     }
 
@@ -526,6 +604,25 @@
   }
 
   @container tile (width >= 1016px) {
+    /* Wider, for long lines: over the thread too, and so as in a narrower tile. */
+    .panel[data-wide="true"] {
+      --ground: var(--color-surface-2);
+      width: clamp(480px, 100cqi - 120px, 960px);
+      box-shadow: var(--shadow-lift);
+    }
+
+    .tile:has(> .dock > .ask) > .panel[data-wide="true"] {
+      inset-block-end: anchor(--dock top, 100%);
+    }
+
+    @supports not (anchor-name: --dock) {
+      .tile:has(> .panel[data-wide="true"]):has(> .dock > .ask) > .dock {
+        position: relative;
+        z-index: 12;
+        background: var(--color-void);
+      }
+    }
+
     .tile[data-panel] > .tile-head {
       max-width: calc(100% - clamp(320px, 100cqi - 696px, 480px));
 
@@ -548,9 +645,29 @@
     height: 48px;
     padding-inline: 12px 8px;
 
+    /* It scrolls where it has no room for all of them, with some for the ring of the focus. */
     > [role="tablist"] {
       display: flex;
-      gap: 4px;
+      flex: 0 1 auto;
+      gap: 2px;
+      min-inline-size: 0;
+      margin: -4px;
+      padding: 4px;
+      overflow-x: auto;
+      /* One that a key reached stands clear of the fade. */
+      scroll-padding-inline: 20px;
+      scrollbar-width: none;
+    }
+
+    > .panel-wide {
+      margin-inline-start: auto;
+    }
+  }
+
+  /* With less room the panel lies over the thread as it is. */
+  @container tile (width < 1016px) {
+    .panel-head > .panel-wide {
+      display: none;
     }
   }
 
@@ -561,9 +678,26 @@
     }
   }
 
+  /* It fades out where it goes on, on either side, as what stands under it does below. */
+  @supports (animation-timeline: scroll()) {
+    .panel-head > [role="tablist"] {
+      mask-image: linear-gradient(
+        to right,
+        transparent,
+        black var(--tabs-past) calc(100% - var(--rail-more)),
+        transparent
+      );
+      animation-name: rail-more, tabs-past;
+      animation-timing-function: linear;
+      animation-fill-mode: both;
+      animation-timeline: scroll(self inline);
+    }
+  }
+
   .tab {
+    flex: none;
     height: 28px;
-    padding-inline: 8px;
+    padding-inline: 6px;
     border-radius: 6px;
     color: var(--color-fg-muted);
     font-size: 13px;
@@ -580,9 +714,11 @@
   }
 
   .panel-body {
+    --panel-over: 8px;
+    --panel-side: 20px;
     flex: 1 1 0;
     min-height: 0;
-    padding: 8px 20px 24px;
+    padding: var(--panel-over) var(--panel-side) 24px;
     overflow: hidden auto;
     /* An entry that a key reached stands clear of the fade. */
     scroll-padding-block-end: 24px;
@@ -778,7 +914,7 @@
       inset: 0;
       width: auto;
       max-width: none;
-      background: var(--color-void);
+      --ground: var(--color-void);
       box-shadow: none;
     }
 
@@ -821,7 +957,8 @@
 
     /* The line about the server stands over its words (shell.css). */
     .panel-body {
-      padding: 22px 28px 24px;
+      --panel-over: 22px;
+      --panel-side: 28px;
 
       summary {
         line-height: 44px;
@@ -829,6 +966,454 @@
     }
 
     .kin {
+      padding-block: 12px;
+    }
+  }
+
+  /* ── A file by its name ────────────────────────── */
+  .changed-path {
+    display: flex;
+    flex: 1 1 0;
+    min-width: 0;
+    color: var(--color-fg-muted);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    white-space: pre;
+
+    > * {
+      flex: 0 1 auto;
+      overflow: hidden;
+      text-overflow: ellipsis;
+
+      /* A letter and the dots: with less room there would be a letter that no dots follow. */
+      &:not(:empty) {
+        min-width: 2ch;
+      }
+    }
+
+    /* The front of the folder gives way first, then the folder the file is in, and the name last. The
+       steps between them are so wide that what the next one gives rounds to nothing. */
+    > :first-child {
+      flex-shrink: 1000000000;
+    }
+
+    > :nth-child(2) {
+      flex-shrink: 10000;
+    }
+
+    > :last-child {
+      color: var(--color-fg-bright);
+    }
+  }
+
+  .changed-word,
+  .changed-counts {
+    flex: none;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+
+    > [data-kind="add"] {
+      color: var(--color-diff-add-ink);
+    }
+
+    > [data-kind="del"] {
+      color: var(--color-diff-del-ink);
+    }
+  }
+
+  /* ── The files (Changes.tsx) ───────────────────── */
+  .changed-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0 12px;
+    margin-block-end: 12px;
+
+    .panel-body & > h3 {
+      margin-block: 0;
+    }
+
+    > h3:focus-visible {
+      outline-offset: 4px;
+    }
+
+    > p {
+      color: var(--color-fg-muted);
+      font-variant-numeric: tabular-nums;
+    }
+  }
+
+  :is(.acts, .said) + .changed-head {
+    margin-block-start: 20px;
+  }
+
+  /* From edge to edge, as the lines under it. */
+  .changed {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: calc(100% + 2 * var(--panel-side));
+    min-height: 32px;
+    margin-inline: calc(-1 * var(--panel-side));
+    padding-inline: var(--panel-side);
+    text-align: start;
+  }
+
+  button.changed {
+    cursor: pointer;
+
+    &:hover {
+      background: color-mix(in oklab, var(--color-fg-bright) 6%, var(--ground));
+    }
+
+    &:focus-visible {
+      outline-offset: -2px;
+    }
+
+    /* While its lines go by it stays, and closes them. */
+    &[aria-expanded="true"] {
+      position: sticky;
+      z-index: 1;
+      /* It is counted from under the padding of what scrolls. */
+      inset-block-start: calc(-1 * var(--panel-over));
+
+      &:not(:hover) {
+        background: var(--ground);
+      }
+    }
+  }
+
+  .changed-head .changed-counts {
+    font-size: inherit;
+  }
+
+  .changed-edits {
+    padding-block-end: 8px;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    line-height: 20px;
+    overflow-wrap: anywhere;
+  }
+
+  /* The way from a file to its lines lies on the row, whose words keep clear of it. */
+  .touched-way {
+    position: absolute;
+    z-index: 2;
+    inset-inline-end: 0;
+  }
+
+  .changed-edits > button,
+  .touched-way {
+    min-height: 24px;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    text-align: start;
+    text-decoration: underline;
+    text-decoration-color: var(--color-spine);
+    text-underline-offset: 3px;
+    cursor: pointer;
+
+    &:is(:hover, :focus-visible) {
+      color: var(--color-fg-bright);
+    }
+  }
+
+  /* Two words of which one is on. */
+  .changed-view {
+    display: flex;
+    gap: 4px;
+    margin-inline-start: -8px;
+  }
+
+  .changed-by {
+    min-height: 28px;
+    padding-inline: 8px;
+    border-radius: 6px;
+    color: var(--color-fg);
+    font-size: 13px;
+    cursor: pointer;
+
+    &:hover {
+      color: var(--color-fg-bright);
+    }
+
+    &[aria-pressed="true"] {
+      background: color-mix(in oklab, var(--color-fg-bright) 9%, var(--ground));
+      color: var(--color-fg-bright);
+      font-weight: 500;
+    }
+  }
+
+  .changed-foot,
+  .changed-lack {
+    margin-block-start: 20px;
+  }
+
+  .changed-lack {
+    color: var(--color-fg-muted);
+    font-size: 12px;
+
+    > ul > li {
+      padding-block: 4px;
+    }
+  }
+
+  @media (width < 760px) {
+    .changed,
+    .changed-edits > button,
+    .touched-way {
+      min-height: 44px;
+    }
+  }
+
+  /* ── What was touched, and what ran ────────────── */
+  .touched-line {
+    display: flex;
+    position: relative;
+    align-items: center;
+
+    > .changed:not(:last-child) {
+      padding-inline-end: calc(var(--panel-side) + 64px);
+    }
+  }
+
+  .touches {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 16px;
+  }
+
+  .ran-line {
+    display: flex;
+    flex: 1 1 0;
+    min-width: 0;
+    color: var(--color-fg);
+    font-size: 12px;
+    white-space: pre;
+
+    > :first-child {
+      flex: 0 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    > :last-child {
+      flex: none;
+    }
+  }
+
+  .ran-end[data-tone="fail"] {
+    color: var(--color-rose);
+  }
+
+  .ran-detail {
+    padding-block: 4px 12px;
+
+    > :not(:first-child) {
+      margin-block-start: 8px;
+    }
+  }
+
+  .told-list {
+    container-type: inline-size;
+    margin-block-start: 8px;
+  }
+
+  /* With little room the name or the command has the line, and what is said of it the next. */
+  @container (width < 400px) {
+    :is(.touched, .ran) {
+      flex-wrap: wrap;
+      gap: 0 12px;
+      padding-block: 6px;
+
+      > :first-child {
+        flex-basis: 100%;
+      }
+    }
+  }
+
+  /* ── What a turn changed ───────────────────────── */
+  .turn-edits,
+  .turn-margin:not(:has(> p)) {
+    display: none;
+  }
+
+  /* The box ends where its turn does. Its lines have fixed heights, and one that has no room is not
+     there at all: neither cut, nor a stop of Tab that nobody sees. */
+  @container tile (width >= 1120px) {
+    .turn-margin[data-beside="true"]:has(> .turn-edits) {
+      display: flex;
+      inset-block-end: 0;
+      flex-direction: column;
+      /* As high as the turn, like the line: a browser would hold it in place of the words that are read. */
+      overflow-anchor: none;
+    }
+
+    .turn-edits,
+    .turn-last {
+      flex: 1 1 0;
+      min-height: 0;
+    }
+
+    .turn-edits {
+      display: flex;
+      container: edits / size;
+      flex-direction: column;
+    }
+
+    .turn-last {
+      container: last / size;
+    }
+  }
+
+  .turn-name {
+    overflow: hidden;
+    color: var(--color-fg);
+    font-family: var(--font-mono);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .turn-file {
+    display: none;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    width: 100%;
+    height: 24px;
+
+    .changed-counts > [data-kind] {
+      color: inherit;
+    }
+  }
+
+  /* The space over it is not its own, of which it is asked whether the figure has room. */
+  .turn-last {
+    margin-block-start: 8px;
+  }
+
+  .turn-last > figure {
+    display: none;
+    height: 148px;
+  }
+
+  .turn-last figcaption,
+  .turn-more {
+    display: block;
+    height: 24px;
+    line-height: 24px;
+  }
+
+  .turn-step {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    width: 100%;
+
+    > time {
+      margin-inline-start: auto;
+      font-variant-numeric: tabular-nums;
+    }
+  }
+
+  .turn-file,
+  .turn-step,
+  .turn-more {
+    text-align: start;
+    cursor: pointer;
+
+    &:hover,
+    &:hover .turn-name {
+      color: var(--color-fg-bright);
+    }
+  }
+
+  @container edits (height >= 24px) {
+    .turn-file:nth-child(1) {
+      display: flex;
+    }
+  }
+
+  @container edits (height >= 48px) {
+    .turn-file:nth-child(2) {
+      display: flex;
+    }
+  }
+
+  @container edits (height >= 72px) {
+    .turn-file:nth-child(3) {
+      display: flex;
+    }
+  }
+
+  @container edits (height >= 96px) {
+    .turn-file:nth-child(4) {
+      display: flex;
+    }
+  }
+
+  @container edits (height >= 120px) {
+    .turn-file:nth-child(5) {
+      display: flex;
+    }
+  }
+
+  @container edits (height >= 144px) {
+    .turn-file:nth-child(6) {
+      display: flex;
+    }
+  }
+
+  @container edits (height >= 168px) {
+    .turn-file:nth-child(7) {
+      display: flex;
+    }
+  }
+
+  @container edits (height >= 192px) {
+    .turn-file:nth-child(8) {
+      display: flex;
+    }
+  }
+
+  @container edits (height >= 216px) {
+    .turn-file:nth-child(9) {
+      display: flex;
+    }
+  }
+
+  /* What the files leave: caption 24, five lines of 20, "4 More Lines" 24. */
+  @container last (height >= 148px) {
+    .turn-last > figure {
+      display: block;
+    }
+  }
+
+  /* What is left of a turn's files, where the words lead to them. */
+  .turn > .left {
+    margin-block-start: 8px;
+  }
+
+  .kept {
+    text-align: start;
+    text-decoration: underline;
+    text-decoration-color: var(--color-spine);
+    text-underline-offset: 3px;
+    cursor: pointer;
+
+    &:hover {
+      color: var(--color-fg-bright);
+    }
+  }
+
+  /* A finger has room for it, and no line moves for that. */
+  @media (width < 760px) {
+    .kept {
+      margin-block: -12px;
       padding-block: 12px;
     }
   }
@@ -876,5 +1461,22 @@
     .tab[aria-selected="true"] {
       outline: 1px solid Highlight;
     }
+  }
+}
+
+@property --tabs-past {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0;
+}
+
+@keyframes tabs-past {
+  from {
+    --tabs-past: 0;
+  }
+
+  10%,
+  to {
+    --tabs-past: 16px;
   }
 }

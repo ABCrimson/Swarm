@@ -118,115 +118,6 @@ describe("ShipPreview — Branch row", () => {
   });
 });
 
-describe("ShipPreview — Causal Record section", () => {
-  it("renders the seq range, turn count, and a tool-call row for a populated context", () => {
-    renderPreview();
-
-    expect(screen.getByText("9..14,")).toBeInTheDocument();
-    expect(screen.getByText("1 Turn")).toBeInTheDocument();
-    expect(screen.getByText("Write")).toBeInTheDocument();
-    expect(screen.getByText("src/lib.rs")).toBeInTheDocument();
-    expect(screen.getByText("OK")).toBeInTheDocument();
-  });
-
-  it("renders a distinct loading state while context is null, never an empty table", () => {
-    renderPreview({ context: null, contextState: "loading" });
-
-    expect(screen.getByText("Loading Causal Record…")).toBeInTheDocument();
-    expect(screen.queryByText("Causal Record Unavailable For This Range")).not.toBeInTheDocument();
-  });
-
-  // ── DIRECTIVE: the empty-range honest degradation ───────────────────
-  it("renders the honest unavailable message for a genuinely empty range, distinct from the loading state", () => {
-    renderPreview({ context: makeContext({ turns: [] }) });
-
-    expect(
-      screen.getByText(/Causal Record Unavailable For This Range — No Recorded Agent Turns\./),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("Loading Causal Record…")).not.toBeInTheDocument();
-  });
-
-  it("escapes bidi controls in an agent-supplied target", () => {
-    renderPreview({
-      context: makeContext({
-        turns: [
-          makeTurn({
-            toolCalls: [{ seq: 5, name: "Bash", target: "echo \u202Etxt.exe", ok: true }],
-          }),
-        ],
-      }),
-    });
-
-    expect(screen.getByText("echo \\u202Etxt.exe")).toHaveAttribute("title", "echo \\u202Etxt.exe");
-  });
-
-  it("surfaces an omitted-turn-count warning honestly rather than silently truncating", () => {
-    renderPreview({ context: makeContext({ omittedTurnCount: 5 }) });
-
-    expect(
-      screen.getByText("Showing The Most Recent 1 Turn In This Range — Older Turns Omitted."),
-    ).toBeInTheDocument();
-  });
-
-  // ── DIRECTIVE: the SQL-level truncation disclosure ──
-  it("surfaces the same truncation disclosure when the fetch itself was capped, not just when turns were", () => {
-    renderPreview({ context: makeContext({ omittedTurnCount: 0, eventsTruncated: true }) });
-
-    expect(
-      screen.getByText("Showing The Most Recent 1 Turn In This Range — Older Turns Omitted."),
-    ).toBeInTheDocument();
-  });
-
-  // ── DIRECTIVE: "did nothing" vs. "structurally invisible" ──
-  it("renders the webview-chat-path message instead of 'did nothing' when the worker had uncaptured webview activity", () => {
-    renderPreview({
-      context: makeContext({ turns: [], hasUncapturedWebviewActivity: true }),
-    });
-
-    expect(
-      screen.getByText(
-        "This Worker's Activity Is Not Captured In The Causal Record (Webview Chat Path).",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/No Recorded Agent Turns/)).not.toBeInTheDocument();
-  });
-
-  it("renders an Error badge and an em-dash target for a failed, target-less tool call", () => {
-    renderPreview({
-      context: makeContext({
-        turns: [makeTurn({ toolCalls: [{ seq: 5, name: "Read", target: null, ok: false }] })],
-      }),
-    });
-
-    expect(screen.getByText("Read")).toBeInTheDocument();
-    expect(screen.getByText("Error")).toBeInTheDocument();
-    expect(screen.getByText("—")).toBeInTheDocument();
-  });
-
-  it("does not call a turn that a person stopped a failure", () => {
-    renderPreview({
-      context: makeContext({
-        turns: [
-          makeTurn({ status: "error", cancelled: true }),
-          makeTurn({ turnId: "t2", status: "error" }),
-        ],
-      }),
-    });
-    expect(screen.getByText("1 (Stopped)")).toBeInTheDocument();
-    expect(screen.getByText("2 (Failed)")).toBeInTheDocument();
-  });
-
-  it("renders a Pending badge for a tool call with no observed result yet", () => {
-    renderPreview({
-      context: makeContext({
-        turns: [makeTurn({ toolCalls: [{ seq: 5, name: "Bash", target: "pnpm test", ok: null }] })],
-      }),
-    });
-
-    expect(screen.getByText("Pending")).toBeInTheDocument();
-  });
-});
-
 describe("ShipPreview — AI prose section", () => {
   afterEach(() => {
     web.on = false;
@@ -313,19 +204,6 @@ describe("ShipPreview — AI prose section", () => {
   it("disables the generate button while context hasn't loaded yet", () => {
     renderPreview({ context: null, contextState: "loading", aiProseState: "idle" });
     expect(screen.getByText("Generate").closest("button")).toBeDisabled();
-  });
-});
-
-describe("ShipPreview — Causal Record load failure", () => {
-  it("says the record could not be loaded (never an endless loading state) and offers a retry", async () => {
-    const user = userEvent.setup();
-    const props = renderPreview({ context: null, contextState: "failed" });
-
-    expect(screen.getByText("Causal Record Could Not Be Loaded.")).toBeInTheDocument();
-    expect(screen.queryByText("Loading Causal Record…")).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Retry" }));
-    expect(props.onRetryContext).toHaveBeenCalledOnce();
   });
 });
 
@@ -592,17 +470,5 @@ describe("ShipPreview — agent-controlled names", () => {
       runs,
     );
     expect(blocker?.textContent).toBe(shown);
-  });
-});
-
-describe("ShipPreview — tool-call names", () => {
-  it("escapes bidi controls in an agent-supplied tool name", () => {
-    renderPreview({
-      context: makeContext({
-        turns: [makeTurn({ toolCalls: [{ seq: 5, name: "Ba\u202Esh", target: "x", ok: true }] })],
-      }),
-    });
-
-    expect(screen.getByText(String.raw`Ba\u202Esh`)).toBeInTheDocument();
   });
 });

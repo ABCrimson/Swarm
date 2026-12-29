@@ -18,12 +18,14 @@ import { Quote } from "#components/thread/Quote";
 import { askTitle, RequestCard } from "#components/thread/RequestCard";
 import { NewSince, Quiet } from "#components/thread/Steps";
 import { ThreadComposer } from "#components/thread/ThreadComposer";
-import { ThreadHeader } from "#components/thread/ThreadHeader";
+import { type HeaderChanges, ThreadHeader } from "#components/thread/ThreadHeader";
 import { ToLatest } from "#components/thread/ToLatest";
 import { Turn, type TurnProps } from "#components/thread/Turn";
 import { useBeyond } from "#hooks/useBeyond";
+import { type Changes, useChanges } from "#hooks/useChanges";
 import { coverOf, enterTile, focusTile } from "#hooks/useHandOff";
 import { useNewSince } from "#hooks/useNewSince";
+import { useNow } from "#hooks/useNow";
 import { useRecorderFeed } from "#hooks/useRecorderFeed";
 import { newestIn, type ThreadTurns, useThreadTurns } from "#hooks/useThreadTurns";
 import type { PermissionDecision } from "#lib/agent-events";
@@ -34,10 +36,19 @@ import { neverRan, type Recording } from "#lib/recorder/recording";
 import { spoken, tell } from "#lib/recorder/words";
 import type { LeftOver } from "#lib/thread/actions";
 import { drawnAhead } from "#lib/thread/ahead";
+import { linesOf } from "#lib/thread/changes";
 import { bringTo, holdLine, inSight } from "#lib/thread/hold";
 import { rowKey } from "#lib/thread/keys";
 import { pagesOf, type TurnPage } from "#lib/thread/pages";
 import { rowIn } from "#lib/thread/places";
+import {
+  type LogLack,
+  longestStep,
+  type OwnShip,
+  type ShipStand,
+  shipStand,
+  shipWord,
+} from "#lib/thread/ship";
 import { type Boundary, marksOf, newIn, rowAt } from "#lib/thread/spine";
 import type { ThreadStatus } from "#lib/thread/status";
 import { eventWords, overIn } from "#lib/thread/step-words";
@@ -47,6 +58,7 @@ import { costLine } from "#lib/thread/words";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
 import { type ThreadQueue, useCompose } from "#store/compose";
 import { useLostAt } from "#store/link";
+import { useOwnShips } from "#store/own-ships";
 import { type PanelFrame, readingPlacesAtom } from "#store/places";
 import { type Selected, selectedEventAtom } from "#store/selection";
 import { useThreadFacts } from "#store/thread-facts";
@@ -206,6 +218,7 @@ function Scroller({
   asks,
   scrollerRef,
   onWhy,
+  onOpens,
   children,
 }: {
   readonly id: string;
@@ -214,6 +227,8 @@ function Scroller({
   readonly scrollerRef: RefObject<HTMLDivElement | null>;
   /** Asks why the event of a row happened. */
   readonly onWhy: (seq: number) => void;
+  /** Goes where a button of a turn leads, which says it in its attributes (`TurnMargin`). */
+  readonly onOpens: (button: HTMLElement) => void;
   readonly children: React.ReactNode;
 }): React.ReactElement {
   const places = useAtomValue(readingPlacesAtom);
@@ -250,6 +265,11 @@ function Scroller({
       aria-live="off"
       // biome-ignore lint/a11y/noNoninteractiveTabindex: a scroller must take the focus so that it scrolls without a mouse (WCAG 2.1.1)
       tabIndex={0}
+      onClick={({ target }) => {
+        const button =
+          target instanceof Element ? target.closest<HTMLElement>("[data-opens]") : null;
+        if (button !== null) onOpens(button);
+      }}
       onKeyDown={(event) => {
         const { target, nativeEvent } = event;
         const row = target instanceof Element ? target.closest<HTMLElement>("[data-seq]") : null;
@@ -310,6 +330,7 @@ function Page({
   ended,
   root,
   inHome,
+  hasWorktree,
   provider,
   seen,
   way,
@@ -337,6 +358,7 @@ function Page({
     readonly ended: boolean;
     readonly root: string | null;
     readonly inHome: boolean;
+    readonly hasWorktree: boolean;
     readonly provider: string | null;
   }): React.ReactElement {
   return (
@@ -361,6 +383,7 @@ function Page({
           ended={ended}
           root={root}
           inHome={inHome}
+          hasWorktree={hasWorktree}
           provider={provider}
         />
       ))}
@@ -377,7 +400,7 @@ interface Paged {
 
 /** What the thread did, turn by turn. */
 function Transcript({
-  thread: { id, kind, status, open, provider, inHome },
+  thread: { id, kind, status, open, provider, inHome, worktreePath },
   log,
   common,
   own,
@@ -428,6 +451,7 @@ function Transcript({
             ended={open === false}
             root={root}
             inHome={inHome}
+            hasWorktree={worktreePath !== null}
             provider={provider}
           />
         );
@@ -517,6 +541,51 @@ function WhySaid({
       {said}
     </p>
   );
+}
+
+/** How often it is asked whether a ship may still be under way. */
+const STAND_MS = 5000;
+
+/** Whether a part of the log that was read, or should have been, is not here. */
+const isMissing = ({ recording, unread, error, torn }: ThreadTurns): boolean =>
+  recording === null || unread || error !== null || torn;
+
+/** Why the log cannot say that no ship of the thread runs. Null when it can. */
+function lackOf(log: ThreadTurns, now: number): LogLack | null {
+  const { recording, loading, error, closing, earlier, loadingEarlier, earlierError } = log;
+  if (isMissing(log)) {
+    return error === null && (loading || closing || recording === null) ? "reading" : "failed";
+  }
+  // Of a log that is not loaded from its beginning, what is here has to reach as far back as a step can take.
+  if (!earlier || recording === null || now - recording.from >= longestStep("push")) return null;
+  if (loadingEarlier) return "reading";
+  return earlierError === null ? "short" : "failed";
+}
+
+/** What the header says of the thread's changes; undefined until they were read, but for a ship on its way. */
+function headerOf(
+  { list, preflight, isCurrent, isAfterShip, mode }: Changes,
+  stand: ShipStand,
+  isFree: boolean,
+  own: OwnShip | undefined,
+): HeaderChanges | undefined {
+  const isCut = list?.truncated === true;
+  const mayShip = isFree && isAfterShip;
+  const ship = shipWord(stand, { preflight, isCurrent, mode, isCut, mayShip }, own);
+  if (list === null) {
+    return ship === "awaiting" || ship === "shipping"
+      ? { added: null, removed: null, files: 0, partly: false, ship }
+      : undefined;
+  }
+  const { files, truncated, notCompared } = list;
+  const { insertions, deletions, known } = linesOf(files);
+  return {
+    added: known === 0 ? null : insertions,
+    removed: known === 0 ? null : deletions,
+    files: files.length,
+    partly: truncated || notCompared.length > 0 || known < files.length,
+    ship,
+  };
 }
 
 /** The selections that a tile has shown. A thread that is opened again goes back to none of them. */
@@ -661,7 +730,77 @@ export function ThreadTile({
     if (tile && to && !stays) bringTo(() => rowIn(tile, to));
   };
 
-  const askWhy = (seq: number): void => select(seq, { open: true, tab: "why" });
+  const askWhy = (seq: number): void => select(seq, { ...panel, open: true, tab: "why" });
+
+  // It is read here and not in the panel, which may be closed.
+  const begun = known.turns.findLast(({ unstarted }) => unstarted === null);
+  const turn = begun?.turn.outcome === "open" ? begun.id : null;
+  const now = useNow(STAND_MS);
+  const ownShip = useOwnShips(({ ships }) => ships.get(id));
+  const over = useOwnShips((s) => s.over);
+  const stand = shipStand(recording?.ships.values() ?? [], id, now, longestStep, ownShip, over);
+  const lack = lackOf(known, now);
+  const isSeen = panel.open && panel.tab === "changes";
+  const isShort = isSeen && thread.worktreePath !== null && lack === "short";
+  const loadFurther = useEffectEvent(known.loadEarlier);
+  // A thread that did much in the last minutes has a log that says so only further back. Before the
+  // paint: nobody has to press for it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another thread has another log
+  useLayoutEffect(() => {
+    if (isShort) loadFurther();
+  }, [isShort, id]);
+  const changes = useChanges(thread, {
+    turn,
+    begun: begun?.id ?? null,
+    // The clock ends a ship of which nobody will say any more, and then all is read again.
+    ship: "ship" in stand ? `${stand.kind}:${stand.ship.id}` : stand.kind,
+    wrote: recording?.files.findLast(({ worker }) => worker === id)?.seq ?? null,
+    seen: isSeen,
+  });
+
+  /**
+   * What of Changes a press asked for, until it is there: a file, by its path in git, or the foot,
+   * which then takes the focus.
+   */
+  const [wish, setWish] = useState<{
+    readonly thread: string;
+    readonly file: string | null;
+  } | null>(null);
+  // It may come late, with the code of the panel: who has gone elsewhere by then stays there.
+  const isLeft = wish?.thread !== id || !panel.open || panel.tab !== "changes";
+  const isListed = (path: string): boolean =>
+    changes.list?.files.some((file) => file.path === path) ?? true;
+  if (wish !== null && (isLeft || (wish.file !== null && !isListed(wish.file)))) setWish(null);
+  const wished = wish?.thread === id ? wish : null;
+
+  /** Opens Changes, and there the file that git calls `file`. */
+  const openChanges = (file: string | null): void => {
+    onPanel({ ...panel, open: true, tab: "changes" });
+    if (file === null) return;
+    const { list, open, toggle } = changes;
+    const isWithheld = list?.files.some(({ path, withheld }) => path === file && withheld !== null);
+    if (!open.has(file) && isWithheld !== true) toggle(file);
+    setWish({ thread: id, file });
+  };
+
+  /**
+   * Where a button of a turn leads: to a step of it, or to Changes, and there to one file. A file in which
+   * git finds no difference any more has nothing there, and neither has a thread without a worktree, or on
+   * a server that shows no changes: then it is the step that wrote it.
+   */
+  const openFrom = ({ dataset }: HTMLElement): void => {
+    const { opens, path, event } = dataset;
+    const { list, offered } = changes;
+    const file = list?.files.find(
+      (one) => path !== undefined && (one.path === path || one.previousPath === path),
+    );
+    const isGone = path !== undefined && list !== null && file === undefined;
+    if (opens === "step" || thread.worktreePath === null || !offered || isGone) {
+      if (event !== undefined) select(Number(event));
+      return;
+    }
+    openChanges(file?.path ?? path ?? null);
+  };
 
   /** While Why is open: the way from the selected event back to the message of its turn. */
   const isWhy = panel.open && panel.tab === "why";
@@ -699,6 +838,13 @@ export function ThreadTile({
         {...{ thread, rows, waiting, onBack, onAct }}
         panelOpen={panel.open}
         onPanel={() => onPanel({ ...panel, open: !panel.open })}
+        changes={headerOf(changes, stand, turn === null && !asks && lack === null, ownShip)}
+        changesOpen={panel.open && panel.tab === "changes"}
+        onChanges={(ship) => {
+          onPanel({ ...panel, open: true, tab: "changes" });
+          // After the panel, which takes the focus where it covers the thread.
+          setWish(ship ? { thread: id, file: null } : null);
+        }}
       />
       {/* A question that comes while the thread is open takes no focus, so it is said, and so is
           the answer, with which the card goes. A line that stands before its words come is read
@@ -711,7 +857,14 @@ export function ThreadTile({
       </p>
       <WhySaid seq={isWhy ? (own?.seq ?? null) : null} wordsOf={wordsOf} tileRef={tileRef} />
       {/* The key: another thread's transcript is not scrolled to where this one was. */}
-      <Scroller key={id} id={id} asks={asks} scrollerRef={scrollerRef} onWhy={askWhy}>
+      <Scroller
+        key={id}
+        id={id}
+        asks={asks}
+        scrollerRef={scrollerRef}
+        onWhy={askWhy}
+        onOpens={openFrom}
+      >
         <Transcript
           thread={thread}
           log={log}
@@ -782,14 +935,28 @@ export function ThreadTile({
       {panel.open && (
         <PanelPart
           key={`panel-${id}`}
-          {...{ thread, rows, recording, log, swarm }}
+          {...{ thread, rows, recording, log, swarm, changes }}
           turns={log.turns}
           tab={panel.tab}
+          {...{ stand, lack }}
+          onReadLog={isMissing(known) ? known.retry : known.loadEarlier}
+          busy={asks ? "question" : turn === null ? null : "turn"}
           selected={own?.seq ?? null}
-          onTab={(tab) => onPanel({ open: true, tab })}
+          wide={panel.wide === true}
+          onWide={(wide) => onPanel({ ...panel, wide })}
+          onTab={(tab) => onPanel({ ...panel, open: true, tab })}
           onGo={(to, seq) => {
             if (to !== id) onGo(to, seq);
             else if (seq !== null) select(seq);
+          }}
+          toShip={wished !== null && wished.file === null}
+          toFile={wished?.file ?? null}
+          onShip={() => setWish(null)}
+          onFile={() => setWish(null)}
+          onOpenFile={openChanges}
+          onDraft={() => {
+            if (coverOf(tileRef.current) !== null) onPanel({ ...panel, open: false });
+            focusTile(tileRef.current);
           }}
           onClose={() => onPanel({ ...panel, open: false })}
         />
