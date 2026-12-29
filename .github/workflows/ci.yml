@@ -122,8 +122,26 @@ jobs:
       - name: knip
         run: pnpm exec knip --treat-config-hints-as-errors
 
+  # Everything that needs a browser, in three jobs side by side: one after the
+  # other they take longer than a job may.
   e2e:
-    name: End-to-End (Playwright)
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: End-to-End (Chromium)
+            report: chromium
+            engines: chromium
+            desktop: chromium
+            web: web
+          - name: End-to-End (WebKit)
+            report: webkit
+            engines: webkit
+            desktop: webkit
+            web: web-webkit
+          - name: Components In The Browser
+            engines: chromium webkit
     runs-on: ubuntu-26.04
     container: *ubuntu
     timeout-minutes: 20
@@ -180,27 +198,32 @@ jobs:
           DEADLINE: 780
         run: >-
           bash .github/scripts/install-with-retry.sh
-          pnpm exec playwright install --with-deps --only-shell chromium webkit
+          pnpm exec playwright install --with-deps --only-shell ${{ matrix.engines }}
 
       # With CI set, playwright.config.ts builds both production bundles (the
       # desktop one, and the `--mode web` one `swarmd --serve-ui` serves) and
       # serves them with `vite preview` on 4173 and 4174, not the dev servers.
-      # Chromium and WebKit both run, each against both bundles; Firefox stays
+      # Chromium and WebKit each run against both bundles; Firefox stays
       # opt-in. --shuffle randomizes spec order each run: the suite must not
       # depend on it.
       - name: Playwright
-        run: pnpm test:e2e --shuffle --project=chromium --project=web --project=webkit --project=web-webkit
+        if: ${{ matrix.desktop }}
+        env:
+          DESKTOP: ${{ matrix.desktop }}
+          WEB: ${{ matrix.web }}
+        run: pnpm test:e2e --shuffle --project="$DESKTOP" --project="$WEB"
 
       # The *.browser.test.tsx suites in real Chromium and WebKit (vitest.config.ts,
       # project `browser`); the unit project runs in the frontend job.
       - name: Vitest browser mode
+        if: ${{ !matrix.desktop }}
         run: pnpm test:browser
 
       - name: Upload Playwright report
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.report }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.report }}
           path: playwright-report/
           retention-days: 14
 
