@@ -168,6 +168,26 @@ const inThreads = async (page: Page): Promise<Shell> => {
   return shell;
 };
 
+const inPages = (page: Page, title: string) =>
+  page.getByRole("menuitem", { name: new RegExp(`^${title}`) });
+
+/** The ways that a page beside the threads is opened. */
+const WAYS = {
+  "the palette": async (_: Page, shell: Shell, title: string) => {
+    await shell.view(title);
+  },
+  mouse: async (page: Page, shell: Shell, title: string) => {
+    await shell.rail.getByRole("button", { name: "Pages" }).click();
+    await inPages(page, title).click();
+  },
+  key: async (page: Page, shell: Shell, title: string) => {
+    await shell.rail.getByRole("button", { name: "Pages" }).focus();
+    await page.keyboard.press("Enter");
+    await inPages(page, title).focus();
+    await page.keyboard.press("Enter");
+  },
+};
+
 for (const title of VIEWS) {
   test(`${title}: a press beside the threads, and the keys`, async ({ page }) => {
     const shell = await inThreads(page);
@@ -180,25 +200,12 @@ for (const title of VIEWS) {
     await sweep(page, await shell.view(title), title, () => shell.view(title));
   });
 
-  test(`${title}: opened beside the threads, and the keys`, async ({ page }) => {
-    const shell = await inThreads(page);
-    const ways = {
-      palette: () => shell.view(title),
-      mouse: async () => {
-        await shell.rail.getByRole("button", { name: "Pages" }).click();
-        await page.getByRole("menuitem", { name: new RegExp(`^${title}`) }).click();
-      },
-      key: async () => {
-        await shell.rail.getByRole("button", { name: "Pages" }).focus();
-        await page.keyboard.press("Enter");
-        await page.getByRole("menuitem", { name: new RegExp(`^${title}`) }).focus();
-        await page.keyboard.press("Enter");
-      },
-    };
-    const view = page.getByRole("main", { name: title, exact: true });
-    for (const [way, open] of Object.entries(ways)) {
+  for (const [way, open] of Object.entries(WAYS)) {
+    test(`${title}: opened beside the threads by ${way}, and the keys`, async ({ page }) => {
+      const shell = await inThreads(page);
+      const view = page.getByRole("main", { name: title, exact: true });
       await shell.open("Search Index");
-      await open();
+      await open(page, shell, title);
       await expect(view.getByRole("heading", { level: 1, name: title })).toBeVisible();
       soft(await held(page), way).not.toMatch(/^body|ring$/);
       const box = await boxOf(view);
@@ -210,8 +217,8 @@ for (const title of VIEWS) {
       if (box !== null)
         await scrolls(page, box, `${title} by ${way}, under a dialog`, async () => {});
       soft(await held(page), way).not.toMatch(/^body|ring$/);
-    }
-  });
+    });
+  }
 
   test(`${title}: after a reload, and the keys`, async ({ page }) => {
     const shell = await inThreads(page);
