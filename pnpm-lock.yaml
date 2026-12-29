@@ -190,6 +190,9 @@ snapshots:
 			"@oxc-transform-react/binding-wasm32-wasip1>@emnapi/runtime": "2.0.0-rc.1",
 			"@crimson_dev/use-resize-observer>react:peer": "19.3.0-canary-0572957b-20261221",
 		},
+		"patchedDependencies": {
+			"@vitest/browser-playwright@5.2.0-beta.3": "c433ca924c608c367f17a201aea3083763a6c9a35ea8b9aa62a65332e71ae20b",
+		},
 	},
 
 	"projects": {

@@ -49,3 +49,11 @@ overrides:
   "@oxc-transform-react/binding-wasm32-wasip1>@emnapi/core": 2.0.0-rc.1
   "@oxc-transform-react/binding-wasm32-wasip1>@emnapi/runtime": 2.0.0-rc.1
   "@crimson_dev/use-resize-observer>react:peer": 19.3.0-canary-0572957b-20261221
+
+# Vitest finds the frame of the running suite by a name that every suite's frame has, so the
+# first key or press of a suite can reach for the frame of the suite before it and fail with
+# "Frame was detached" (vitest-dev/vitest#11876, #11928, both open on 2026-12-29). The patch
+# asks for the frame that is on the page. It names one version: the install fails when that
+# moves, which is the time to see whether the patch is still needed.
+patchedDependencies:
+  "@vitest/browser-playwright@5.2.0-beta.3": patches/@vitest__browser-playwright@5.2.0-beta.3.patch

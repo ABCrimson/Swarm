@@ -1,0 +1,33 @@
+diff --git a/dist/index.js b/dist/index.js
+index 08671d52813ae3435b09a60ac5bdac3c6867d117..c4ce5aece8ec2e971df066e4ee9b540e6f03459e 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -1434,21 +1434,13 @@ class PlaywrightBrowserProvider {
+ 		return {
+ 			page,
+ 			context: this.contexts.get(sessionId),
+-			frame() {
+-				return new Promise((resolve, reject) => {
+-					const frame = page.frame("vitest-iframe");
+-					if (frame) {
+-						return resolve(frame);
+-					}
+-					const timeout = setTimeout(() => {
+-						const err = new Error(`Cannot find "vitest-iframe" on the page. This is a bug in Vitest, please report it.`);
+-						reject(err);
+-					}, 1e3).unref();
+-					page.on("frameattached", (frame) => {
+-						clearTimeout(timeout);
+-						resolve(frame);
+-					});
+-				});
++			async frame() {
++				// By the element that is on the page, not by name: the iframe of the file before has the same name, and under load the client still lists it.
++				const element = await page.locator("[data-vitest=\"true\"]").elementHandle({ timeout: 1e3 });
++				const frame = await element.contentFrame();
++				await element.dispose();
++				if (!frame) throw new Error(`Cannot find "vitest-iframe" on the page. This is a bug in Vitest, please report it.`);
++				return frame;
+ 			},
+ 			get iframe() {
+ 				return page.frameLocator("[data-vitest=\"true\"]");
